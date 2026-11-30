@@ -112,6 +112,8 @@ interface QuotaOverrideRow {
 }
 
 const PROXY_NAME = "valueserp";
+/** Pausen vor den Wiederholungen, wenn der Suchdienst selbst mit 429 drosselt (PM-2026-0060). */
+const UPSTREAM_429_PAUSEN_MS = [1_500, 4_000];
 
 /**
  * Resolve the effective per-(tenant, proxy) limits by overlaying
@@ -451,8 +453,18 @@ proxyRouter.post(
 
     const url = `${VALUESERP_ENDPOINT}?${params.toString()}`;
     const upstreamStart = Date.now();
-    const upstream = await fetch(url, { method: "GET" });
-    const text = await upstream.text();
+    // PM-2026-0060: Der Suchdienst drosselt kurzzeitig (429), wenn mehrere Abfragen dicht
+    // hintereinander kommen; Sekunden spaeter geht dieselbe Abfrage durch. Vorher reichte der
+    // Gateway das 429 sofort durch und beim Aufrufer brach die ganze Stufe ab. Jetzt: bis zu
+    // zwei weitere Versuche mit Pause, erst danach 429 an den Aufrufer.
+    let upstream = await fetch(url, { method: "GET" });
+    let text = await upstream.text();
+    for (const pauseMs of UPSTREAM_429_PAUSEN_MS) {
+      if (upstream.status !== 429) break;
+      await new Promise((r) => setTimeout(r, pauseMs));
+      upstream = await fetch(url, { method: "GET" });
+      text = await upstream.text();
+    }
     const latencyMs = Date.now() - upstreamStart;
 
     if (!upstream.ok) {
@@ -479,7 +491,10 @@ proxyRouter.post(
         throw new HTTPException(503, { message: "valueserp_auth_failed" });
       }
       if (upstream.status === 429) {
-        throw new HTTPException(429, { message: "valueserp_rate_limited" });
+        // Auch nach den Wiederholungen gedrosselt: dem Aufrufer sagen, wann es sich lohnt.
+        throw new HTTPException(429, {
+          res: new Response("valueserp_rate_limited", { status: 429, headers: { "retry-after": "15" } }),
+        });
       }
       throw new HTTPException(502, { message: "valueserp_upstream_failed" });
     }

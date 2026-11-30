@@ -356,6 +356,27 @@ interface CompanyContact {
     informedAt: string;
     channel: string | null;
   }>;
+  /** PM-2026-0063 — Leads der Organisation, deren LinkedIn-Profil zu einem Kontakt gehört. */
+  personLeads?: PersonLead[];
+}
+export interface PersonLead {
+  personId: string;
+  leadId: string;
+  aktivitaet: string;
+  postUrl: string | null;
+  postTitel: string | null;
+  kommentar: string | null;
+  status: string;
+  createdAt: string;
+}
+
+/** Ein Satz zur Herkunft aus einem LinkedIn-Lead (für die Marke am Kontakt). */
+export function leadHinweis(l: Pick<PersonLead, "aktivitaet" | "postTitel" | "kommentar" | "createdAt">): string {
+  const tag = new Date(l.createdAt);
+  const datum = Number.isFinite(tag.getTime()) ? ` am ${tag.toLocaleDateString("de-DE")}` : "";
+  const was = l.aktivitaet === "comment" ? "kommentiert" : "darauf reagiert";
+  const post = l.postTitel ? `den beobachteten LinkedIn-Post „${l.postTitel.slice(0, 120)}“` : "einen beobachteten LinkedIn-Post";
+  return `Hat${datum} ${post} ${was}${l.aktivitaet === "comment" && l.kommentar ? `: „${l.kommentar.slice(0, 200)}“` : ""}.`;
 }
 
 /** Fakt-Id → Belegseite. `lastObsId` zeigt auf die Beobachtung, die den
@@ -2007,6 +2028,7 @@ function ContactsTab({ id }: { id: string }) {
                   data.personNotices?.find((n) => n.personId === pid)
                     ?.informedAt ?? null
                 }
+                leads={(data.personLeads ?? []).filter((l) => l.personId === pid)}
               />
             ))}
           </div>
@@ -2232,6 +2254,7 @@ function PersonCard({
   obsHerkunft,
   personId,
   informiertAm = null,
+  leads = [],
 }: {
   facts: Fact[];
   companyId?: string;
@@ -2244,6 +2267,8 @@ function PersonCard({
   /** C1 — Person-ID (entityId der Personen-Fakten). */
   personId?: string;
   informiertAm?: string | null;
+  /** PM-2026-0063 — Leads, aus denen diese Person bekannt ist (jüngster zuerst). */
+  leads?: PersonLead[];
 }) {
   // C1 — Herkunft, Art.-14-Hinweis, Informiert am, Loeschen.
   const qc = useQueryClient();
@@ -2488,6 +2513,11 @@ function PersonCard({
         </div>
         <div className="pc__ident">
           <h4 className="pc__name">{name}</h4>
+          {leads.length > 0 && (
+            <span className="pc__lead" title={leads.map((l) => leadHinweis(l)).join("\n")}>
+              LinkedIn-Lead
+            </span>
+          )}
           {rang > 0 && (
             <span className="pc__rang" title="Nach Rolle eingeordnet — bestimmt die Reihenfolge der Karten">
               {RANG_TITEL[rang]}

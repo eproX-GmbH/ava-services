@@ -3571,6 +3571,13 @@ a.heartbeat-decision__company:hover {
 .pc__avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; letter-spacing: 0.02em; background: var(--color-indigo-50); color: var(--color-indigo-700); }
 .pc__ident { min-width: 0; flex: 1; }
 .pc__name { margin: 0; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+/* PM-2026-0063: Kontakt stammt aus einem LinkedIn-Lead (Anlass im Tooltip) */
+.pc__lead {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; margin-right: 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: default;
+  color: var(--color-brand-700); background: color-mix(in srgb, var(--color-brand-500) 14%, transparent);
+}
+:root.dark .pc__lead { color: var(--color-brand-300); }
 .pc__role { margin: 0.15rem 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
 /* v0.1.690 — Herkunft des Kontakts. Steht in derselben Zeile wie Position
    und Abteilung, aber eine Spur zurueckgenommen: die Angabe hilft beim

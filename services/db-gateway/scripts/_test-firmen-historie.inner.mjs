@@ -4,6 +4,8 @@ import R0 from "../src/lib/rollengruppe.ts";
 import Z0 from "../src/lib/fluktuation-zaehlen.ts";
 import B0 from "../src/lib/rollenwechsel-beleg.ts";
 const B = B0.default ?? B0;
+import G0 from "../src/lib/contact-extraction/geteilte-seite.ts";
+const G = G0.default ?? G0;
 const R = R0.default ?? R0;
 const F = R;
 let fehler = 0;
@@ -110,6 +112,63 @@ pruefe("Beginn laut Profil nur, wenn die Beschaeftigung den neuen Titel traegt",
   assert.equal(B.beginnFuerTitel("Werkstudent", null, "Werkstudent"), null);
   assert.equal(B.beginnFuerTitel("Werkstudent", "kein datum", "Werkstudent"), null);
 });
+
+
+console.log("Geteilte LinkedIn-Firmenseite (PM-2026-0062)");
+pruefe("Firmenseite als Schluessel", () => {
+  assert.equal(G.firmenseite("https://www.linkedin.com/company/zimmer-group"), "linkedin:zimmer-group");
+  assert.equal(G.firmenseite("https://de.linkedin.com/company/Zimmer-Group/?originalSubdomain=de"), "linkedin:zimmer-group");
+  assert.equal(G.firmenseite("https://www.linkedin.com/company/holzmann-medien-gmbh-%26-co.-kg"), "linkedin:holzmann-medien-gmbh-&-co.-kg");
+  assert.equal(G.firmenseite("https://www.linkedin.com/in/jonas-zimmer"), null);
+  assert.equal(G.firmenseite("https://www.zimmer-group.com/team"), null);
+  assert.equal(G.firmenseite(null), null);
+});
+pruefe("Zimmer GmbH und Zimmer Group GmbH: dieselbe Seite belegt beide Zuordnungen", () => {
+  const belege = [
+    { companyId: "FREIBURG_HRB_371273", url: "https://www.linkedin.com/company/zimmer-group" },
+    { companyId: "FREIBURG_HRB_371946", url: "https://www.linkedin.com/company/zimmer-group" },
+    { companyId: "FREIBURG_HRB_371946", url: null },
+  ];
+  assert.equal(G.belegtDieselbeSeite(belege, "FREIBURG_HRB_371946", "FREIBURG_HRB_371273"), true);
+  assert.equal(G.belegtDieselbeSeite(belege, "FREIBURG_HRB_371273", "FREIBURG_HRB_371946"), true);
+});
+pruefe("echter Wechsel: verschiedene Firmenseiten, oder gar keine Seite als Beleg", () => {
+  const belege = [
+    { companyId: "A_HRB_1", url: "https://www.linkedin.com/company/alpha" },
+    { companyId: "B_HRB_2", url: "https://www.linkedin.com/company/beta" },
+    { companyId: "C_HRB_3", url: "https://www.gamma.de/team" },
+    { companyId: "D_HRB_4", url: "https://www.gamma.de/team" },
+  ];
+  assert.equal(G.belegtDieselbeSeite(belege, "A_HRB_1", "B_HRB_2"), false);
+  assert.equal(G.belegtDieselbeSeite(belege, "C_HRB_3", "D_HRB_4"), false);
+  assert.equal(G.belegtDieselbeSeite(belege, "A_HRB_1", "A_HRB_1"), false);
+  assert.equal(G.belegtDieselbeSeite(belege, "A_HRB_1", null), false);
+  assert.equal(G.belegtDieselbeSeite([], "A_HRB_1", "B_HRB_2"), false);
+});
+
+
+console.log("Lead-Herkunft am Kontakt (PM-2026-0063)");
+{
+  const LL = await import("../src/lib/linkedin-leads.ts");
+  const L = LL.default ?? LL;
+  pruefe("Profil-Slug", () => {
+    assert.equal(L.profilSlug("https://www.linkedin.com/in/christian-sedlmayr-32aa14165"), "christian-sedlmayr-32aa14165");
+    assert.equal(L.profilSlug("https://de.linkedin.com/in/Christian-Sedlmayr-32aa14165/?locale=de"), "christian-sedlmayr-32aa14165");
+    assert.equal(L.profilSlug("https://www.linkedin.com/company/holzmann-medien"), null);
+    assert.equal(L.profilSlug(null), null);
+  });
+  pruefe("Lead wird dem Kontakt mit gleichem Profil zugeordnet, juengster zuerst, hoechstens drei", () => {
+    const lead = (id, url, am) => ({ id, profileUrl: url, aktivitaet: "comment", postUrl: "https://www.linkedin.com/posts/x", postTitel: "Post", kommentar: "k".repeat(400), status: "offen", createdAt: am });
+    const r = L.leadsJePerson(
+      [{ personId: "p1", url: "https://www.linkedin.com/in/christian-sedlmayr-32aa14165" }, { personId: "p2", url: "https://www.linkedin.com/in/jemand-anders" }, { personId: "p3", url: null }],
+      [lead("a", "https://de.linkedin.com/in/christian-sedlmayr-32aa14165/", "2026-11-27T05:03:48Z"), lead("b", "https://www.linkedin.com/in/christian-sedlmayr-32aa14165", "2026-11-28T05:03:48Z"), lead("c", "https://www.linkedin.com/in/dritte-person", "2026-11-28T05:03:48Z"),
+       lead("d", "https://www.linkedin.com/in/christian-sedlmayr-32aa14165", "2026-11-20T00:00:00Z"), lead("e", "https://www.linkedin.com/in/christian-sedlmayr-32aa14165", "2026-11-10T00:00:00Z")],
+    );
+    assert.deepEqual(r.map((x) => `${x.personId}:${x.leadId}`), ["p1:b", "p1:a", "p1:d"]);
+    assert.equal(r[0].kommentar.length, 300);
+    assert.deepEqual(L.leadsJePerson([], [lead("a", "https://www.linkedin.com/in/x", "2026-11-27T05:03:48Z")]), []);
+  });
+}
 
 console.log(fehler ? `\n${fehler} Fehler.` : "\nAlles gruen.");
 process.exit(fehler ? 1 : 0);

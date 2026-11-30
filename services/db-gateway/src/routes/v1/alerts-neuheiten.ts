@@ -37,6 +37,7 @@ import { gfDiffBereinigen } from "../../lib/stammdaten-vergleich";
 import { getGatewayPool } from "../../lib/producer-pools";
 import { logger } from "../../lib/logger";
 import { beginnFuerTitel, rollenwechselBeleg, schreibweise } from "../../lib/rollenwechsel-beleg";
+import { belegtDieselbeSeite } from "../../lib/contact-extraction/geteilte-seite";
 import { ErrorShape } from "./schemas";
 import { gleicherName } from "../../lib/buying-center-vorschlag";
 
@@ -427,6 +428,9 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
     // Letzte Sichtung des alten Werts vor dem Signal; erste Sichtung des neuen.
     const vorherGesehenAm = obs.filter((o) => o.norm === altNorm && o.am < signalAm).reduce<number | null>((m, o) => (m === null || o.am > m ? o.am : m), null);
     const neuErstGesehen = obs.filter((o) => o.norm === neuNorm).reduce<number | null>((m, o) => (m === null || o.am < m ? o.am : m), null);
+    // PM-2026-0062: "Arbeitgeberwechsel" zwischen zwei Firmen, die auf dieselbe LinkedIn-Firmenseite
+    // fuehren (Schwesterfirmen einer Gruppe), ist keiner.
+    if (typ === "employer-changed" && belegtDieselbeSeite((s.beobachtungen ?? []).map((o) => ({ companyId: o.value, url: o.url })), s.before, s.after)) continue;
     if (typ === "job-changed") {
       // Umformulierung derselben Rolle: kein Wechsel.
       if (altNorm === neuNorm) continue;

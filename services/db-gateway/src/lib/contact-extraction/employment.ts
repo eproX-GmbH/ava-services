@@ -4,6 +4,7 @@ import {
   reconcilePerson,
 } from "./employee-contact";
 import { buildSignalDedupKey } from "./hashing";
+import { teiltFirmenseite } from "./geteilte-seite";
 
 export type PersonEmploymentFacts = {
   employmentCompanyId?: {
@@ -133,6 +134,10 @@ export async function upsertCurrentEmployment(
     const sameCompany = e.companyId === companyId;
     const sameTitle = (e.title ?? null) === title;
     const sameDept = (e.department ?? null) === department;
+    // PM-2026-0062: Fuehren beide Firmen auf dieselbe LinkedIn-Firmenseite (Schwesterfirmen einer
+    // Gruppe), belegt deren Mitarbeiterliste keinen Wechsel: Die Beschaeftigung bei der anderen
+    // Firma bleibt bestehen, statt bei jedem Lauf hin- und herzuspringen.
+    if (!sameCompany && (await teiltFirmenseite(prisma, { personId: args.personId, a: e.companyId, b: companyId }))) continue;
     if (!sameCompany || !sameTitle || !sameDept) {
       await prisma.employment.update({
         where: { id: e.id },

@@ -1399,5 +1399,26 @@
   {
     "frage": "kann ich auf dem server mein kostenloses chatgpt konto nutzen",
     "erwartet": "ava-server-chatgpt-abo"
+  },
+  {
+    "frage": "Bei einer Firma stehen mehrere Leute am selben Tag als ausgeschieden, die sind aber alle noch da",
+    "erwartet": [
+      "personalwechsel",
+      "meldungen-falschmeldung"
+    ]
+  },
+  {
+    "frage": "Woran erkenne ich am Kontakt, dass er aus einem LinkedIn-Lead kommt?",
+    "erwartet": [
+      "linkedin-leads",
+      "linkedin-lead-kontakt-fehlt"
+    ]
+  },
+  {
+    "frage": "Die Ansprechpartner-Recherche ist mit Fehler 429 rate limited abgebrochen, was nun?",
+    "erwartet": [
+      "schritt-wiederholen",
+      "daten-fehlen-bei-firma"
+    ]
   }
 ]

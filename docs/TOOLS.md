@@ -4,7 +4,7 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-11-27
+Stand: 2026-11-30
 Anzahl Tools: 322
 
 ## Firmen (32)
@@ -223,13 +223,14 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
 
-Sucht die LinkedIn-Profil-URL einer Person (site:linkedin.com/in Suche via SERP), prueft ob der Profil-Slug plausibel zum Namen passt, und speichert den besten Treffer am Kontakt der Firma (companyId + fullName noetig; Firmenname verbessert die Suche). Bei mehreren plausiblen Treffern werden die Kandidaten zurueckgegeben — dann per ask_user_choice klaeren lassen und mit chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage.
+Sucht die LinkedIn-Profil-URL einer Person (site:linkedin.com/in Suche via SERP), prueft ob der Profil-Slug plausibel zum Namen passt, und speichert den besten Treffer am Kontakt der Firma (companyId + fullName noetig; Firmenname verbessert die Suche). Bei mehreren plausiblen Treffern werden die Kandidaten zurueckgegeben — dann per ask_user_choice klaeren lassen und mit chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage. Ist das Profil schon bekannt (der Nutzer hat es genannt): direkt mit chosenUrl aufrufen, optional `title` fuer die Rolle; die Person wird dann als Kontakt angelegt, auch wenn sie noch nicht an der Firma steht.
 
 _Parameter:_
 - `companyId: string` (required) — AVA-companyId der Firma.
 - `fullName: string` (required) — Voller Personenname.
 - `companyName: string` — Firmenname fuer die Suche (empfohlen).
 - `chosenUrl: string` — Bereits geklaerte Profil-URL — ueberspringt die Suche und speichert direkt.
+- `title: string` — Rolle der Person, falls bekannt (wird mit gespeichert).
 
 ### `firmen_ereignisse`
 

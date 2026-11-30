@@ -170,12 +170,23 @@ export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte
     const q = quellenGruppe(quelle);
     if (q) { const set = quellen.get(pid) ?? new Set<string>(); set.add(q); quellen.set(pid, set); }
   }
+  // PM-2026-0063: Herkunft aus einem LinkedIn-Lead der Organisation (juengster Lead je Person).
+  const leadJePerson = new Map<string, string>();
+  for (const l of (Array.isArray(roh["personLeads"]) ? roh["personLeads"] : []) as Zeile[]) {
+    const pid = s(l["personId"]);
+    if (!pid || leadJePerson.has(pid)) continue;
+    const tag = new Date(s(l["createdAt"]) ?? "");
+    const datum = Number.isFinite(tag.getTime()) ? ` am ${tag.toLocaleDateString("de-DE")}` : "";
+    const post = s(l["postTitel"]) ? `den beobachteten LinkedIn-Post „${s(l["postTitel"])!.slice(0, 100)}“` : "einen beobachteten LinkedIn-Post";
+    leadJePerson.set(pid, `Hat${datum} ${post} ${l["aktivitaet"] === "comment" ? "kommentiert" : "darauf reagiert"} (LinkedIn-Lead, Status ${s(l["status"]) ?? "offen"}).`);
+  }
   const liste = [...personen.values()]
     .filter((p) => p["name"])
     .map((p) => {
       const pid = String(p["personId"]);
       const q = quellen.get(pid);
-      return { ...p, ...besteAdresse(adressen.get(pid) ?? []), ...(q ? { quelle: [...q] } : {}) };
+      const lead = leadJePerson.get(pid);
+      return { ...p, ...besteAdresse(adressen.get(pid) ?? []), ...(q ? { quelle: [...q] } : {}), ...(lead ? { linkedinLead: lead } : {}) };
     });
   return {
     firma: s(roh["companyName"]),

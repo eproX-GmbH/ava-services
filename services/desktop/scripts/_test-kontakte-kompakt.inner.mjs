@@ -26,6 +26,15 @@ assert.deepEqual(k.firmenkontakt.emails, ["info@test.de"]);
 assert.ok(!JSON.stringify(k).includes("xxxx"), "kein Verlauf/keine Signale");
 assert.match(k.hinweis, /mitBelegen/);
 
+// PM-2026-0063: Herkunft aus einem LinkedIn-Lead steht am Kontakt (juengster Lead je Person).
+const mitLead = kompakteKontakte({ ...roh, personLeads: [
+  { personId: "p1", leadId: "l2", aktivitaet: "comment", postTitel: "KI im Vertrieb", status: "offen", createdAt: "2026-11-27T05:03:48Z" },
+  { personId: "p1", leadId: "l1", aktivitaet: "reaction", postTitel: null, status: "offen", createdAt: "2026-10-01T05:00:00Z" },
+  { personId: "p2", leadId: "l3", aktivitaet: "reaction", status: "offen", createdAt: "2026-10-01T05:00:00Z" },
+] });
+assert.match(mitLead.personen[0].linkedinLead, /KI im Vertrieb.*kommentiert \(LinkedIn-Lead, Status offen\)/);
+assert.equal(k.personen[0].linkedinLead, undefined, "ohne Lead kein Feld");
+
 // E-Mail-Status (2026-11-10): eine Stelle fuer die Belastbarkeit einer Adresse.
 assert.equal(emailStatus("pattern:smtp"), "bestätigt");
 assert.equal(emailStatus("zuordnung:smtp"), "bestätigt");

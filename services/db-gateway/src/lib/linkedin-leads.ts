@@ -295,3 +295,75 @@ async function leadsListeNachId(pool: Pool, tenantId: string, id: string): Promi
   );
   return rows.rows[0] ? zeile(rows.rows[0]) : null;
 }
+
+// ---- Lead-Herkunft am Kontakt (PM-2026-0063) ---------------------------------------------------
+// Ein Kontakt, dessen LinkedIn-Profil zu einem Lead der Organisation gehoert, soll das zeigen,
+// egal auf welchem Weg er in den Bestand kam (Uebernahme des Leads, Firmenaufnahme im Chat,
+// Mitarbeiterliste). Reiner Lesezugriff: Abgleich ueber den Profil-Slug.
+
+/** Slug eines LinkedIn-Profils ("christian-sedlmayr-32aa14165"), sonst null. */
+export function profilSlug(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url);
+  if (!m?.[1]) return null;
+  let slug = m[1];
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {
+    /* unveraendert */
+  }
+  slug = slug.trim().toLowerCase();
+  return slug || null;
+}
+
+export interface PersonLead {
+  personId: string;
+  leadId: string;
+  aktivitaet: string;
+  postUrl: string | null;
+  postTitel: string | null;
+  kommentar: string | null;
+  status: string;
+  createdAt: string;
+}
+
+/** Ordnet Leads den Personen zu; je Person der juengste Lead zuerst, hoechstens drei. */
+export function leadsJePerson(
+  profile: Array<{ personId: string; url: string | null | undefined }>,
+  leads: Array<{ id: string; profileUrl: string; aktivitaet: string; postUrl: string | null; postTitel: string | null; kommentar: string | null; status: string; createdAt: Date | string }>,
+): PersonLead[] {
+  const jeSlug = new Map<string, Set<string>>();
+  for (const p of profile) {
+    const slug = profilSlug(p.url);
+    if (!slug || !p.personId) continue;
+    jeSlug.set(slug, (jeSlug.get(slug) ?? new Set()).add(p.personId));
+  }
+  const out: PersonLead[] = [];
+  const zahl = new Map<string, number>();
+  const sortiert = [...leads].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  for (const l of sortiert) {
+    const slug = profilSlug(l.profileUrl);
+    for (const personId of slug ? (jeSlug.get(slug) ?? []) : []) {
+      const n = zahl.get(personId) ?? 0;
+      if (n >= 3) continue;
+      zahl.set(personId, n + 1);
+      out.push({ personId, leadId: l.id, aktivitaet: l.aktivitaet, postUrl: l.postUrl ?? null, postTitel: l.postTitel ?? null, kommentar: l.kommentar ? l.kommentar.slice(0, 300) : null, status: l.status, createdAt: new Date(l.createdAt).toISOString() });
+    }
+  }
+  return out;
+}
+
+/** Leads der Organisation zu den LinkedIn-Profilen der Kontakte einer Firma. */
+export async function leadsZuProfilen(pool: Pool, tenantId: string, profile: Array<{ personId: string; url: string | null | undefined }>): Promise<PersonLead[]> {
+  const slugs = [...new Set(profile.map((p) => profilSlug(p.url)).filter((s): s is string => Boolean(s)))].slice(0, 500);
+  if (slugs.length === 0) return [];
+  await ensureLeadsSchema(pool);
+  const r = await pool.query(
+    `SELECT id, "profileUrl", aktivitaet, "postUrl", "postTitel", kommentar, status, "createdAt" FROM "LinkedInLead"
+      WHERE "tenantId" = $1 AND lower(substring("profileUrl" from 'linkedin\.com/in/([^/?#]+)')) = ANY($2::text[])
+      ORDER BY "createdAt" DESC LIMIT 600`,
+    [tenantId, slugs],
+  );
+  return leadsJePerson(profile, r.rows as never);
+}
+

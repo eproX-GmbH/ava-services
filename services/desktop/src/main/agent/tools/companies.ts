@@ -1296,7 +1296,10 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "(companyId + fullName noetig; Firmenname verbessert die Suche). " +
       "Bei mehreren plausiblen Treffern werden die Kandidaten " +
       "zurueckgegeben — dann per ask_user_choice klaeren lassen und mit " +
-      "chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage.",
+      "chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage. Ist das Profil " +
+      "schon bekannt (der Nutzer hat es genannt): direkt mit chosenUrl " +
+      "aufrufen, optional `title` fuer die Rolle; die Person wird dann als " +
+      "Kontakt angelegt, auch wenn sie noch nicht an der Firma steht.",
     parameters: {
       type: "object",
       required: ["companyId", "fullName"],
@@ -1312,6 +1315,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           description:
             "Bereits geklaerte Profil-URL — ueberspringt die Suche und speichert direkt.",
         },
+        title: { type: "string", description: "Rolle der Person, falls bekannt (wird mit gespeichert)." },
       },
     },
     schema: yup
@@ -1320,6 +1324,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         fullName: yup.string().trim().min(3).max(200).required(),
         companyName: yup.string().trim().max(200).optional(),
         chosenUrl: yup.string().trim().max(500).optional(),
+        title: yup.string().trim().max(200).optional(),
       })
       .noUnknown(true),
     preview: (r) => {
@@ -1354,7 +1359,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           `/v1/companies/${encodeURIComponent(args.companyId)}/contacts/linkedin-url`,
           {
             method: "POST",
-            body: { fullName: args.fullName, linkedinUrl: url },
+            body: { fullName: args.fullName, linkedinUrl: url, ...(args.title ? { title: args.title } : {}) },
             signal: c.signal,
           },
         );

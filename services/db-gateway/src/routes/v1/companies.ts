@@ -6,6 +6,7 @@ import { callUpstream } from "../../lib/upstream";
 import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
 import { vorgabeLesen } from "../../lib/website-vorgabe";
 import { logoInhalt, logosFuerListe, logosLesen, type FirmenLogos } from "../../lib/firmen-logos";
+import { leadsZuProfilen, type PersonLead } from "../../lib/linkedin-leads";
 import { ladeWebsiteRecherche } from "../../lib/website-research";
 import { clearHold, setHold } from "../../lib/company-holds";
 import { tombstoneCompany } from "../../lib/company-tombstones";
@@ -1341,6 +1342,18 @@ companiesRouter.openapi(contactsRoute, async (c) => {
       /* Compliance-Tabellen optional */
     }
 
+    // PM-2026-0063: Kontakte, deren LinkedIn-Profil zu einem Lead der Organisation gehoert,
+    // tragen den Hinweis darauf, egal wie sie in den Bestand kamen. Nur lesend; ohne Leads leer.
+    let personLeads: PersonLead[] = [];
+    try {
+      const profile = (facts.rows as Array<Record<string, unknown>>)
+        .filter((f) => f.entityType === "PERSON" && f.field === "linkedinUrl" && f.status === "ACTIVE" && typeof f.value === "string")
+        .map((f) => ({ personId: String(f.entityId ?? f.personId ?? ""), url: f.value as string }));
+      personLeads = await leadsZuProfilen(getGatewayPool(), c.get("auth").tenantId, profile);
+    } catch (err) {
+      logger.warn({ companyId, err: err instanceof Error ? err.message : String(err) }, "contacts: Lead-Herkunft nicht lesbar (weiter ohne)");
+    }
+
     // Befund 2026-10-10: Die Personen-Fakten anderer Firmen kamen vollstaendig mit
     // (joyce@quikk.de von QUIKK stand bei Strategic IT und wurde dort Beleg fuer
     // ein Adressmuster). Aus anderen Firmen nur noch die Identitaet (Name, Profile);
@@ -1390,6 +1403,7 @@ companiesRouter.openapi(contactsRoute, async (c) => {
         companySignals: signals.rows as Array<Record<string, unknown>>,
         employments: employments.rows as Array<Record<string, unknown>>,
         personNotices,
+        personLeads,
         createdAt: company.createdAt.toISOString(),
         updatedAt: company.updatedAt.toISOString(),
       },

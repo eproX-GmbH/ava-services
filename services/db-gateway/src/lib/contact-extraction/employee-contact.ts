@@ -6,6 +6,7 @@ import {
   CreateObservationInput,
 } from "./observation";
 import { reconcileEntity } from "./reconcile-entity";
+import { teiltFirmenseite } from "./geteilte-seite";
 import { nameIdentityForm, falteUmlaute } from "./sanitize-person";
 
 export function sha256(input: string): string {
@@ -510,6 +511,9 @@ export async function emitEmployerChangeSignal(
     (f) => f.id !== active.id && f.status === "INACTIVE",
   );
   if (!previous) return null;
+
+  // PM-2026-0062: Beide Firmen fuehren auf dieselbe LinkedIn-Firmenseite: kein Arbeitgeberwechsel.
+  if (await teiltFirmenseite(prisma, { personId: args.personId, a: previous.value, b: active.value })) return null;
 
   const dedupKey = buildSignalDedupKey({
     entityType: "PERSON",

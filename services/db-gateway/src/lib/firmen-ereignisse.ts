@@ -92,6 +92,7 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
     const r = await kontakt.query<{
       id: string; companyId: string; personId: string; fullName: string | null; title: string | null; isCurrent: boolean;
       startDate: Date | null; endDate: Date | null; firstSeen: Date; lastSeen: Date; ab: Date; url: string | null; source: string | null;
+      geteilteSeite: boolean;
     }>(
       // ab = erster Abruf der Firma DURCH DIE QUELLE, die die Person zuerst gesehen hat: Kommt
       // eine Quelle neu hinzu (LinkedIn-Mitarbeiterliste nach der Website), ist ihr erster Fund
@@ -106,7 +107,16 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
          SELECT "companyId", min("firstSeen") AS ab FROM "Employment" WHERE "companyId" = ANY($1::text[]) GROUP BY 1
        )
        SELECT e.id, e."companyId", e."personId", p."fullName", e.title, e."isCurrent", e."startDate", e."endDate",
-              e."firstSeen", e."lastSeen", greatest(f.ab, coalesce(b.ab, f.ab)) AS ab, q.url, q.source
+              e."firstSeen", e."lastSeen", greatest(f.ab, coalesce(b.ab, f.ab)) AS ab, q.url, q.source,
+              -- PM-2026-0062: Die Person ist bei einer ANDEREN Firma aktuell, und beide Zuordnungen
+              -- stammen von derselben LinkedIn-Firmenseite (Schwesterfirmen): nicht ausgeschieden.
+              EXISTS (
+                SELECT 1 FROM "Employment" e3 JOIN "EmploymentSource" s3 ON s3."employmentId" = e3.id
+                 WHERE e3."personId" = e."personId" AND e3."companyId" <> e."companyId" AND e3."isCurrent"
+                   AND s3.url ILIKE '%linkedin.com/company/%'
+                   AND s3.url IN (SELECT s4.url FROM "EmploymentSource" s4 JOIN "Employment" e4 ON e4.id = s4."employmentId"
+                                   WHERE e4."personId" = e."personId" AND e4."companyId" = e."companyId" AND s4.url IS NOT NULL)
+              ) AS "geteilteSeite"
          FROM "Employment" e
          JOIN firma f ON f."companyId" = e."companyId"
          LEFT JOIN "Person" p ON p.id = e."personId"
@@ -151,7 +161,7 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
         const zeit = jetzt.startDate ?? jetzt.firstSeen;
         zeilenWechsel.push({ ...basis(jetzt), id: `wechsel:${jetzt.id}`, art: "wechsel", rolleVorher: vorher.title, rolle: jetzt.title, gruppe: b.gruppe, ebene: b.ebene, gruppeVorher: a.gruppe, ebeneVorher: a.ebene, zeitpunkt: iso(zeit)!, zeitpunktArt: jetzt.startDate ? "laut_profil" : "erstmals_gesehen" });
       }
-      if (arten.has("verlassen") && geschlossen) {
+      if (arten.has("verlassen") && geschlossen && !reihe.some((e) => e.geteilteSeite)) {
         const rolle = rolleEinordnen(letzte.title);
         if (rolle.gruppe !== "sonstige") out.push({ ...basis(letzte), id: `verlassen:${letzte.id}`, art: "verlassen", rolleVorher: letzte.title, rolle: null, gruppe: rolle.gruppe, ebene: rolle.ebene, gruppeVorher: rolle.gruppe, ebeneVorher: rolle.ebene, zeitpunkt: iso(letzte.endDate ?? letzte.lastSeen)!, zeitpunktArt: "festgestellt" });
       }
