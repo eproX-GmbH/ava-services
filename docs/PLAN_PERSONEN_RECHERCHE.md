@@ -1,7 +1,18 @@
 # Plan: Gezielte Recherche nach einer einzelnen Person
 
-Stand 30.11.2026: Entwurf zur Abnahme, nichts gebaut. Anlass: PM-2026-0061 (Patrick Dettlev,
-28.11.2026).
+Stand 01.12.2026: erste Fassung gebaut (Joyce: „so fixen, wie du meinst“; Entscheidungen wie
+empfohlen). Anlass: PM-2026-0061 (Patrick Dettlev, 28.11.2026).
+
+Gebaut: Werkzeug `person_recherche` (immer geladen), Logik in
+`services/desktop/src/main/agent/person-recherche.ts` (Abfragen, Bewertung „Name UND Firma“,
+Einordnung eindeutig / mehrdeutig / nicht gefunden; ohne KI-Urteil, nach festen Regeln),
+Gateway-Route `POST /v1/companies/{id}/contacts/person` (Anlage auch ohne LinkedIn-Profil, Beleg
+Pflicht, Quelle `agent:person_recherche`), Prompt-Regel, Lösungskarte `person-gezielt-suchen`.
+E1: Anlage mit Bestätigung. E2: höchstens vier Abfragen, kein zweiter Durchgang. E3: Fund nur von
+der Firmenwebsite zählt, mit der Seite als Beleg. E4: keine Durchwahl aus Suchtreffern.
+Offen: Erreichbarkeit im selben Lauf (heute weist das Werkzeug auf `email_muster_vorschau` und
+`email_adresse_pruefen` hin; nur eine im Treffer veröffentlichte Adresse kommt direkt mit),
+Quellenliste am Kontakt, App im Browser.
 
 ## 1. Anlass
 

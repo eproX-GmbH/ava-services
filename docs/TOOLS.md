@@ -4,10 +4,10 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-11-30
-Anzahl Tools: 322
+Stand: 2026-12-01
+Anzahl Tools: 323
 
-## Firmen (32)
+## Firmen (33)
 
 ### `bestand_suchen`
 
@@ -314,6 +314,18 @@ Setzt fuer meine Organisation den Vermerk 'Informiert am' an der Person (Kanal o
 _Parameter:_
 - `personId: string` (required)
 - `kanal: string`
+
+### `person_recherche`
+
+_Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
+
+Sucht gezielt nach einer einzelnen Person bei einer Firma (hoechstens 4 Suchabfragen) und zaehlt nur Treffer, in denen Name UND Firma belegt sind. Genau ein Profil oder nur Fundstellen → legt die Person nach Bestaetigung als Kontakt an (Rolle, Profil, Beleg). Mehrere Profile → `kandidaten`: per ask_user_choice waehlen lassen und mit `linkedinUrl` erneut aufrufen. Nichts gefunden → ehrlich sagen, mit `geprueft`. IMMER dieses Werkzeug, wenn der Nutzer nach EINER Person fragt, die nicht unter den Kontakten steht; dafuer NIE die Ansprechpartner-Recherche der ganzen Firma (retry_stage company-contact, firma_neu_verarbeiten) starten. Ist das Profil schon bekannt, `linkedinUrl` mitgeben: dann ohne Suche anlegen. E-Mail: `email` im Ergebnis ist eine VEROEFFENTLICHTE Adresse. Fehlt sie, danach `email_muster_vorschau` (abgeleitete Adresse der Person) und `email_adresse_pruefen` (Pruefung beim Mail-Server); abgeleitet, bestaetigt und veroeffentlicht getrennt nennen, ein Catch-all ist keine Bestaetigung.
+
+_Parameter:_
+- `companyId: string` (required) — AVA-companyId der Firma.
+- `fullName: string` (required) — Voller Name der Person.
+- `title: string` — Rolle, falls der Nutzer sie genannt hat.
+- `linkedinUrl: string` — Bekanntes oder ausgewaehltes LinkedIn-Profil: ueberspringt die Suche.
 
 ### `verflechtungen_person`
 

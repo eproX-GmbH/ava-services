@@ -1410,8 +1410,8 @@
   {
     "frage": "Woran erkenne ich am Kontakt, dass er aus einem LinkedIn-Lead kommt?",
     "erwartet": [
-      "linkedin-leads",
-      "linkedin-lead-kontakt-fehlt"
+      "linkedin-lead-am-kontakt",
+      "linkedin-leads"
     ]
   },
   {
@@ -1419,6 +1419,22 @@
     "erwartet": [
       "schritt-wiederholen",
       "daten-fehlen-bei-firma"
+    ]
+  },
+  {
+    "frage": "Kannst du nur Jörg Baumann bei der Zimmer GmbH suchen, ohne die ganze Firma neu zu recherchieren?",
+    "erwartet": [
+      "person-gezielt-suchen",
+      "kontakt-suchen",
+      "linkedin-profil-finden"
+    ]
+  },
+  {
+    "frage": "Ein Ansprechpartner fehlt bei der Firma, ich kenne aber seinen Namen. Wie kommt er rein?",
+    "erwartet": [
+      "person-gezielt-suchen",
+      "kontakte-einer-firma",
+      "kontakte-passen-nicht"
     ]
   }
 ]

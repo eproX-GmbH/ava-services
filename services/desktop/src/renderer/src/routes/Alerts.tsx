@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAlertsStore } from "../store/alerts";
 import { AlertMarkdown } from "../components/AlertMarkdown";
 import type { Alert, AlertKind, AlertSeverity } from "../../../shared/types";
+import { FirmenLogoVon } from "../components/FirmenLogo";
 
 // `/alerts` route (Phase 8.f1).
 //
@@ -162,12 +163,15 @@ export function Alerts() {
                             synthetische `linkedin-ext:`-ID ohne Detailseite
                             → dann nur der Name als Text (404-Link vermieden). */}
                         {isInternalCompany(a.companyId) ? (
-                          <Link
-                            to={`/companies/${encodeURIComponent(a.companyId)}`}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {a.companyName}
-                          </Link>
+                          <span className="alert__firma">
+                            <FirmenLogoVon companyId={a.companyId} name={a.companyName} groesse={18} />
+                            <Link
+                              to={`/companies/${encodeURIComponent(a.companyId)}`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {a.companyName}
+                            </Link>
+                          </span>
                         ) : (
                           <span>{a.companyName}</span>
                         )}

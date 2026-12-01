@@ -6,9 +6,10 @@
 
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import { getGatewayPool } from "../../lib/producer-pools";
-import { leadAendern, leadLesen, leadsAblegen, leadsListe, leadsPosts } from "../../lib/linkedin-leads";
+import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
+import { leadAendern, leadLesen, leadsAblegen, leadsListe, leadsPosts, leadsAbgleichen } from "../../lib/linkedin-leads";
 import { ErrorShape } from "./schemas";
+import { logger } from "../../lib/logger";
 
 export const linkedinLeadsRouter = new OpenAPIHono();
 
@@ -44,6 +45,10 @@ linkedinLeadsRouter.openapi(createRoute({ method: "get", path: "/linkedin-leads"
   if (!auth?.tenantId) throw new HTTPException(401, { message: "auth_context_missing" });
   const q = c.req.valid("query");
   // Standard: eigene Leads; alle=true zeigt die der ganzen Organisation.
+  // PM-2026-0063: Leads, deren Person inzwischen Kontakt im eigenen Bestand ist, bekommen Firma und Person.
+  await leadsAbgleichen(getGatewayPool(), auth.tenantId, getProducerPool("company-contact")).catch((err) =>
+    logger.warn({ tenantId: auth.tenantId, err: err instanceof Error ? err.message : String(err) }, "linkedin-leads: Abgleich mit dem Bestand gescheitert (Liste kommt trotzdem)"),
+  );
   return c.json(await leadsListe(getGatewayPool(), auth.tenantId, { ...q, actorId: q.alle ? null : auth.actorId }), 200);
 });
 

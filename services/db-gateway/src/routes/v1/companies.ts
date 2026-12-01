@@ -7,6 +7,7 @@ import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
 import { vorgabeLesen } from "../../lib/website-vorgabe";
 import { logoInhalt, logosFuerListe, logosLesen, type FirmenLogos } from "../../lib/firmen-logos";
 import { leadsZuProfilen, type PersonLead } from "../../lib/linkedin-leads";
+import { aktuellTrotzGeteilterSeite, GETEILTE_SEITE_SQL } from "../../lib/contact-extraction/geteilte-seite";
 import { ladeWebsiteRecherche } from "../../lib/website-research";
 import { clearHold, setHold } from "../../lib/company-holds";
 import { tombstoneCompany } from "../../lib/company-tombstones";
@@ -1243,6 +1244,43 @@ companiesRouter.openapi(contactLinkedinRoute, async (c) => {
   );
 });
 
+// ---- POST /v1/companies/:companyId/contacts/person ---------------------------
+// PM-2026-0061: gezielt recherchierte Einzelperson als Kontakt anlegen, auch ohne LinkedIn-Profil
+// (Fund auf der Firmenwebsite oder XING). Gleiches Nadeloehr wie alle Kontakte; Pflicht ist ein
+// Beleg: ein Profil oder die Seite, auf der Name und Firma stehen.
+const contactPersonBody = z.object({
+  fullName: z.string().min(3).max(200),
+  title: z.string().max(200).optional(),
+  linkedinUrl: z.string().max(500).optional(),
+  xingUrl: z.string().max(500).optional(),
+  evidenceUrl: z.string().max(1000).optional(),
+});
+companiesRouter.post("/companies/:companyId/contacts/person", async (c) => {
+  await requireFeature(getGatewayPool(), c.get("auth"), "kontakte");
+  const companyId = c.req.param("companyId") ?? "";
+  const body = contactPersonBody.safeParse(await c.req.json().catch(() => null));
+  if (!companyId || !body.success) throw new HTTPException(400, { message: "invalid_body" });
+  const linkedin = body.data.linkedinUrl ? normalizeLinkedInProfileUrl(body.data.linkedinUrl) : null;
+  if (body.data.linkedinUrl && !linkedin) throw new HTTPException(400, { message: "linkedinUrl ist keine LinkedIn-Profil-URL (erwartet linkedin.com/in/<slug>)." });
+  const xing = body.data.xingUrl && /^https:\/\/(www\.)?xing\.com\/profile\/[^/?#]+/i.test(body.data.xingUrl) ? body.data.xingUrl.split(/[?#]/)[0]! : null;
+  const beleg = body.data.evidenceUrl && /^https?:\/\//i.test(body.data.evidenceUrl) ? body.data.evidenceUrl : null;
+  if (!linkedin && !xing && !beleg) throw new HTTPException(400, { message: "Ohne Beleg wird keine Person angelegt: Profil-URL oder Fundstelle (evidenceUrl) angeben." });
+  const auth = c.get("auth");
+  try {
+    const r = await applySingleEmployeeCandidate({
+      companyId,
+      candidate: { fullName: body.data.fullName, ...(body.data.title ? { title: body.data.title } : {}), ...(linkedin ? { linkedinUrl: linkedin } : {}), ...(xing ? { xingUrl: xing } : {}) },
+      source: "agent:person_recherche",
+      evidenceUrl: beleg ?? linkedin ?? xing,
+      runId: `person-recherche:${auth?.tenantId ?? "?"}:${Date.now()}`,
+    });
+    return c.json({ saved: true, personId: r.personId, created: r.created, linkedinUrl: linkedin, xingUrl: xing }, 200);
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : String(err), companyId }, "contacts/person: Kontakt nicht angelegt");
+    throw new HTTPException(500, { message: `Kontakt nicht angelegt: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` });
+  }
+});
+
 /** Personen-Fakten, die firmenuebergreifend gelten (wer jemand ist, nicht wo erreichbar). */
 const PERSON_IDENTITAET = new Set(["fullName", "firstName", "lastName", "linkedinUrl", "xingUrl"]);
 
@@ -1323,8 +1361,11 @@ companiesRouter.openapi(contactsRoute, async (c) => {
       ),
       pool.query(`SELECT * FROM "Observation" WHERE "companyId" = $1`, [companyId]),
       pool.query(`SELECT * FROM "SignalEvent" WHERE "companyId" = $1`, [companyId]),
-      pool.query(`SELECT * FROM "Employment" WHERE "companyId" = $1`, [companyId]),
+      // PM-2026-0062: Wer hier nur wegen der geteilten LinkedIn-Firmenseite einer Schwesterfirma
+      // "beendet" wurde, bleibt in der Kontaktliste (aktuellTrotzGeteilterSeite).
+      pool.query(`SELECT e.*, (NOT e."isCurrent" AND ${GETEILTE_SEITE_SQL}) AS "geteilteSeite" FROM "Employment" e WHERE e."companyId" = $1`, [companyId]),
     ]);
+    employments.rows = aktuellTrotzGeteilterSeite(employments.rows as Array<{ personId?: string; isCurrent?: boolean; lastSeen?: Date; geteilteSeite?: boolean }>);
 
     // C1 — „Informiert am" (Art. 14) je Person fuer den aufrufenden Tenant.
     let personNotices: Array<{ personId: string; informedAt: string; channel: string | null }> = [];

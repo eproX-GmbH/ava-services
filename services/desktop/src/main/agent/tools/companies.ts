@@ -13,6 +13,7 @@ import { verarbeitungsstand, type MatrixZeile } from "../verarbeitungsstand";
 import { pruefeFirmenDomain } from "../../firmen-web/domain-gate";
 import { gateHinweis } from "./firma-finden";
 import { isProcessingPaused, PROCESSING_PAUSED_MESSAGE } from "../../processing-control";
+import { auswerten, domainVon, suchAnfragen, trefferBewerten, type SuchTreffer } from "../person-recherche";
 
 /** P10 — Felder des Steckbriefs (Register-Grunddaten), die auch fuer ruhende Firmen sichtbar sind. */
 const STECKBRIEF_FELDER = ["id", "name", "legalName", "legalForm", "registerType", "registerNumber", "districtCourt", "location", "city", "street", "zipCode", "country", "registerStatus", "closedAt", "insolvencyStatus", "insolvencyAt", "uid"] as const;
@@ -1420,6 +1421,137 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     },
   });
 
+  // PM-2026-0061 — gezielte Recherche nach EINER Person (Logik in ../person-recherche.ts):
+  // suchen, Name UND Firma pruefen, als Kontakt anlegen. Kein Neustart der Firmen-Recherche.
+  const personRecherche = defineTool({
+    name: "person_recherche",
+    summary:
+      "EINE Person gezielt recherchieren (Name + Firma): LinkedIn, XING, Firmenwebsite und Web durchsuchen, Zugehoerigkeit pruefen, als Kontakt anlegen.",
+    category: "kontakte person recherche suchen finden linkedin xing einzelperson ansprechpartner",
+    description:
+      "Sucht gezielt nach einer einzelnen Person bei einer Firma (hoechstens 4 Suchabfragen) und zaehlt nur Treffer, in denen Name UND Firma belegt sind. " +
+      "Genau ein Profil oder nur Fundstellen → legt die Person nach Bestaetigung als Kontakt an (Rolle, Profil, Beleg). Mehrere Profile → `kandidaten`: per ask_user_choice " +
+      "waehlen lassen und mit `linkedinUrl` erneut aufrufen. Nichts gefunden → ehrlich sagen, mit `geprueft`. " +
+      "IMMER dieses Werkzeug, wenn der Nutzer nach EINER Person fragt, die nicht unter den Kontakten steht; dafuer NIE die Ansprechpartner-Recherche der ganzen Firma " +
+      "(retry_stage company-contact, firma_neu_verarbeiten) starten. Ist das Profil schon bekannt, `linkedinUrl` mitgeben: dann ohne Suche anlegen. " +
+      "E-Mail: `email` im Ergebnis ist eine VEROEFFENTLICHTE Adresse. Fehlt sie, danach `email_muster_vorschau` (abgeleitete Adresse der Person) und `email_adresse_pruefen` " +
+      "(Pruefung beim Mail-Server); abgeleitet, bestaetigt und veroeffentlicht getrennt nennen, ein Catch-all ist keine Bestaetigung.",
+    parameters: {
+      type: "object",
+      required: ["companyId", "fullName"],
+      properties: {
+        companyId: { type: "string", description: "AVA-companyId der Firma." },
+        fullName: { type: "string", description: "Voller Name der Person." },
+        title: { type: "string", description: "Rolle, falls der Nutzer sie genannt hat." },
+        linkedinUrl: { type: "string", description: "Bekanntes oder ausgewaehltes LinkedIn-Profil: ueberspringt die Suche." },
+      },
+    },
+    schema: yup
+      .object({
+        companyId: yup.string().trim().min(2).required(),
+        fullName: yup.string().trim().min(3).max(200).required(),
+        title: yup.string().trim().max(200).optional(),
+        linkedinUrl: yup.string().trim().max(500).optional(),
+      })
+      .noUnknown(true),
+    preview: (r) => {
+      const res = r as { angelegt?: boolean; stand?: string; kandidaten?: unknown[]; error?: string; abgebrochen?: boolean };
+      if (res.error) return res.error;
+      if (res.angelegt) return "Kontakt angelegt";
+      if (res.abgebrochen) return "Nicht angelegt";
+      if (res.kandidaten?.length) return `${res.kandidaten.length} Profile — Auswahl nötig`;
+      return res.stand === "nicht_gefunden" ? "Nicht gefunden" : "Recherche fertig";
+    },
+    run: async (args, c) => {
+      const cid = encodeURIComponent(args.companyId);
+      const firma = await gateway.request<{ name?: string | null; location?: string | null }>(`/v1/companies/${cid}`, { signal: c.signal }).catch(() => null);
+      if (!firma?.name) return { error: "Firma nicht gefunden." };
+      const [profil, website] = await Promise.all([
+        gateway.request<{ url?: string | null }>(`/v1/companies/${cid}/profile`, { signal: c.signal }).catch(() => null),
+        gateway.request<{ companySerp?: { url?: string | null } | null }>(`/v1/companies/${cid}/website`, { signal: c.signal }).catch(() => null),
+      ]);
+      const domain = domainVon(profil?.url ?? website?.companySerp?.url ?? null);
+
+      const anlegen = async (a: { linkedinUrl: string | null; xingUrl: string | null; belegUrl: string | null; rolle: string | null }): Promise<Record<string, unknown>> => {
+        const wo = a.linkedinUrl ?? a.xingUrl ?? a.belegUrl ?? "";
+        const value = await c.ui.confirmAction(
+          {
+            kind: "additive",
+            prompt: `Als Kontakt bei ${firma.name} anlegen?\n\n${args.fullName}${a.rolle ? `, ${a.rolle}` : ""}\n${wo}`,
+            confirmValue: "save",
+            options: [
+              { value: "save", label: "Anlegen", description: "Person als Kontakt speichern" },
+              { value: "cancel", label: "Verwerfen" },
+            ],
+          },
+          c.signal,
+        );
+        if (value !== "save") return { angelegt: false, abgebrochen: true };
+        try {
+          const res = await gateway.request<{ personId: string; created: boolean }>(`/v1/companies/${cid}/contacts/person`, {
+            method: "POST",
+            body: {
+              fullName: args.fullName,
+              ...(a.rolle ? { title: a.rolle } : {}),
+              ...(a.linkedinUrl ? { linkedinUrl: a.linkedinUrl } : {}),
+              ...(a.xingUrl ? { xingUrl: a.xingUrl } : {}),
+              ...(a.belegUrl ? { evidenceUrl: a.belegUrl } : {}),
+            },
+            signal: c.signal,
+          });
+          return { angelegt: true, personId: res.personId, neu: res.created };
+        } catch (e) {
+          // Der Fund bleibt im Ergebnis: Der Nutzer bekommt Profil und Beleg auch, wenn das Speichern scheitert.
+          return { angelegt: false, speicherFehler: `Der Fund ließ sich nicht als Kontakt speichern (${e instanceof Error ? e.message.slice(0, 160) : String(e)}). Nenne dem Nutzer den Fund trotzdem und biete an, es später erneut zu versuchen.` };
+        }
+      };
+
+      // Profil schon bekannt oder aus der Auswahl: ohne Suche anlegen.
+      if (args.linkedinUrl) {
+        const norm = profileFromSerpUrl(args.linkedinUrl);
+        if (!norm) return { error: "linkedinUrl ist keine LinkedIn-Profil-URL (linkedin.com/in/…)." };
+        return { stand: "eindeutig", linkedinUrl: norm, ...(await anlegen({ linkedinUrl: norm, xingUrl: null, belegUrl: null, rolle: args.title ?? null })) };
+      }
+
+      const anfragen = suchAnfragen({ name: args.fullName, firma: firma.name, domain, ort: firma.location ?? null });
+      const treffer: SuchTreffer[] = [];
+      let gescheitert = 0;
+      for (const q of anfragen) {
+        try {
+          // Frist je Suche: Eine haengende Abfrage beim Suchdienst darf den Chat nicht blockieren.
+          const frist = AbortSignal.timeout(25_000);
+          const body = await gateway.request<{ organic_results?: SuchTreffer[] }>("/v1/proxy/valueserp", { method: "POST", body: { q, num: 10 }, signal: c.signal ? AbortSignal.any([c.signal, frist]) : frist });
+          treffer.push(...(body.organic_results ?? []));
+        } catch {
+          gescheitert++;
+        }
+      }
+      const a = auswerten(trefferBewerten(treffer, { name: args.fullName, firma: firma.name, domain }));
+      const geprueft = `${anfragen.length - gescheitert} von ${anfragen.length} Suchen (LinkedIn, XING${domain ? `, ${domain}` : ""}, Web), ${treffer.length} Treffer gelesen`;
+      const belege = a.belege.map((b) => ({ art: b.art, url: b.url, titel: b.titel }));
+      if (gescheitert === anfragen.length) return { error: "Die Suche ist gerade nicht erreichbar. Bitte in ein paar Minuten erneut versuchen." };
+      if (a.stand === "nicht_gefunden") {
+        return { stand: a.stand, angelegt: false, geprueft, hinweis: `Kein Treffer, der ${args.fullName} UND ${firma.name} belegt. Nichts angelegt. Hat der Nutzer ein Profil oder eine Fundstelle, mit linkedinUrl erneut aufrufen.` };
+      }
+      if (a.stand === "mehrdeutig") {
+        return { stand: a.stand, angelegt: false, geprueft, kandidaten: a.kandidaten.map((k) => ({ url: k.url, titel: k.titel, rolle: k.rolle })), hinweis: "Mehrere Profile passen zu Name und Firma: per ask_user_choice waehlen lassen, dann mit linkedinUrl erneut aufrufen. Nichts automatisch zuordnen." };
+      }
+      const rolle = args.title ?? a.rolle;
+      const ergebnis = await anlegen({ linkedinUrl: a.linkedinUrl, xingUrl: a.xingUrl, belegUrl: a.belegUrl, rolle });
+      return {
+        stand: a.stand,
+        ...ergebnis,
+        linkedinUrl: a.linkedinUrl,
+        xingUrl: a.xingUrl,
+        rolle,
+        ...(a.email ? { email: a.email, emailHerkunft: "veröffentlicht (im Suchtreffer genannt)" } : {}),
+        belege,
+        geprueft,
+        ...(a.email ? {} : { naechsterSchritt: "Keine veröffentlichte Adresse gefunden: email_muster_vorschau für diese Firma, dann email_adresse_pruefen für den Lokalteil der Person." }),
+      };
+    },
+  });
+
   // C1 — Personen: Herkunft, Art.-14-Hinweis, Informiert am, Loeschung.
   const personHerkunft = defineTool({
     name: "person_herkunft",
@@ -1709,6 +1841,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     linkedInSignals,
     crmSummary,
     linkedinLookup,
+    personRecherche,
     techStack,
     kunden,
     kundenUmkehrsuche,

@@ -305,6 +305,9 @@ export const ALWAYS_ON_CORE_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   // 2026-11-08 (PM-2026-0009): Personenfragen ("E-Mail von X") gehen direkt
   // an die Kontakte, ohne Umweg ueber Firmensuche und Rueckfrage.
   "kontakt_suchen",
+  // 2026-12-01 (PM-2026-0061): Fehlt eine einzelne Person, startete das Modell die
+  // Ansprechpartner-Recherche der ganzen Firma neu. Der gezielte Weg ist immer da.
+  "person_recherche",
   // 2026-11-19 (Firmenhistorie H2): "Welche neuen Vertriebsleiter gab es?" lief
   // ueber alerts_list und fand nur die persoenlich gemeldete Auswahl der letzten
   // Tage (Befund Patrick 2026-11-19). Always-on wie bestand_suchen.

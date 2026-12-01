@@ -3571,6 +3571,8 @@ a.heartbeat-decision__company:hover {
 .pc__avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; letter-spacing: 0.02em; background: var(--color-indigo-50); color: var(--color-indigo-700); }
 .pc__ident { min-width: 0; flex: 1; }
 .pc__name { margin: 0; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+/* Meldungen: kleines Firmenlogo vor dem Firmennamen, mittig zur Zeile */
+.alert__firma { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
 /* PM-2026-0063: Kontakt stammt aus einem LinkedIn-Lead (Anlass im Tooltip) */
 .pc__lead {
   display: inline-flex; align-items: center; height: 20px; padding: 0 8px; margin-right: 6px; border-radius: 999px;

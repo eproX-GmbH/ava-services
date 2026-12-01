@@ -49,3 +49,29 @@ export async function teiltFirmenseite(prisma: PrismaClient, args: { personId: s
   });
   return belegtDieselbeSeite(obs.map((o) => ({ companyId: o.value, url: o.evidenceUrl })), args.a, args.b);
 }
+
+/**
+ * Kontaktliste einer Firma: Personen, deren Beschaeftigung hier nur beendet wurde, weil ein Lauf
+ * der Schwesterfirma (gleiche LinkedIn-Firmenseite) sie dorthin umgezogen hat, gelten weiter als
+ * aktuell. Je Person wird die juengste Zeile als aktuell ausgegeben; an den Daten aendert das
+ * nichts (der naechste Lauf der Firma oeffnet die Zeile ohnehin wieder).
+ */
+export function aktuellTrotzGeteilterSeite<T extends { personId?: string | null; isCurrent?: boolean | null; lastSeen?: Date | string | null; geteilteSeite?: boolean | null }>(zeilen: T[]): T[] {
+  const mitAktueller = new Set(zeilen.filter((z) => z.isCurrent !== false && z.personId).map((z) => z.personId as string));
+  const juengste = new Map<string, T>();
+  for (const z of zeilen) {
+    if (!z.personId || mitAktueller.has(z.personId) || !z.geteilteSeite) continue;
+    const da = juengste.get(z.personId);
+    if (!da || new Date(z.lastSeen ?? 0).getTime() > new Date(da.lastSeen ?? 0).getTime()) juengste.set(z.personId, z);
+  }
+  return zeilen.map((z) => (z.personId && juengste.get(z.personId) === z ? { ...z, isCurrent: true } : z));
+}
+
+/** SQL-Ausdruck zu `aktuellTrotzGeteilterSeite`: Alias `e` = Employment der Firma. */
+export const GETEILTE_SEITE_SQL = `EXISTS (
+  SELECT 1 FROM "Employment" e3 JOIN "EmploymentSource" s3 ON s3."employmentId" = e3.id
+   WHERE e3."personId" = e."personId" AND e3."companyId" <> e."companyId" AND e3."isCurrent"
+     AND s3.url ILIKE '%linkedin.com/company/%'
+     AND s3.url IN (SELECT s4.url FROM "EmploymentSource" s4 JOIN "Employment" e4 ON e4.id = s4."employmentId"
+                     WHERE e4."personId" = e."personId" AND e4."companyId" = e."companyId" AND s4.url IS NOT NULL))`;
+

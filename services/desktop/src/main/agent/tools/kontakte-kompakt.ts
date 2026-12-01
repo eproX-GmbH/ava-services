@@ -32,6 +32,7 @@ export function quellenGruppe(source: string | null | undefined): string | null 
   if (source.startsWith("apify:")) return "LinkedIn";
   if (source.startsWith("search") || source.startsWith("valueserp:")) return "Websuche";
   if (source === "agent:datenschutz") return "Datenschutzerklärung";
+  if (source === "agent:person_recherche") return "gezielte Recherche";
   if (source.startsWith("agent:")) return "Firmenwebsite";
   if (source.startsWith("pattern:")) return "abgeleitet (E-Mail-Muster)";
   if (source.startsWith("zuordnung:")) return "Firmenadresse, der Person zugeordnet";

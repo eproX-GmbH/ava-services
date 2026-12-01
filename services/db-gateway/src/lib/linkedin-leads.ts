@@ -162,6 +162,69 @@ async function aufraeumen(pool: Pool, tenantId: string): Promise<void> {
   await pool.query(`DELETE FROM "LinkedInLead" WHERE "tenantId" = $1 AND "status" IN ('offen', 'ungeklaert') AND "loeschenAb" < NOW()`, [tenantId]).catch(() => undefined);
 }
 
+// ---- Lead schon als Kontakt im Bestand (PM-2026-0063) -------------------------------------------
+// Nimmt ein Nutzer die Firma auf anderem Weg auf (Chat, Import) und die Person des Leads ist dort
+// danach Kontakt, stand am Lead weiter keine Firma. Der Abgleich traegt Firma und Person nach; der
+// Lead bleibt "offen" (die Reaktion hat vielleicht noch niemand gesehen), zeigt aber "Firma
+// bestaetigt", und die Uebernahme geht ohne Suche. Bedingung: Die Person ist bei der Firma aktuell
+// beschaeftigt UND die eigene Organisation hat sie dort selbst beobachtet (also die Firma selbst
+// aufbereitet); Kontakte aus dem Bestand anderer Organisationen zaehlen nicht.
+
+export interface KontaktTreffer {
+  personId: string;
+  companyId: string;
+  profilUrl: string;
+}
+
+/** Welche offenen Leads einen Kontakt im eigenen Bestand haben (reine Zuordnung, ohne Datenbank). */
+export function abgleichPlan(leads: Array<{ id: string; profileUrl: string }>, kontakte: KontaktTreffer[]): Array<{ id: string; personId: string; companyId: string }> {
+  const jeSlug = new Map<string, KontaktTreffer>();
+  for (const k of kontakte) {
+    const slug = profilSlug(k.profilUrl);
+    if (slug && !jeSlug.has(slug)) jeSlug.set(slug, k);
+  }
+  const out: Array<{ id: string; personId: string; companyId: string }> = [];
+  for (const l of leads) {
+    const k = jeSlug.get(profilSlug(l.profileUrl) ?? "");
+    if (k) out.push({ id: l.id, personId: k.personId, companyId: k.companyId });
+  }
+  return out;
+}
+
+const ABGLEICH_ABSTAND_MS = 10 * 60_000;
+const letzterAbgleich = new Map<string, number>();
+
+/** Abgleich je Organisation, hoechstens alle zehn Minuten; Fehler bleiben folgenlos (Liste kommt trotzdem). */
+export async function leadsAbgleichen(pool: Pool, tenantId: string, kontaktPool: Pool, jetzt = Date.now()): Promise<number> {
+  if (jetzt - (letzterAbgleich.get(tenantId) ?? 0) < ABGLEICH_ABSTAND_MS) return 0;
+  letzterAbgleich.set(tenantId, jetzt);
+  const offen = await pool.query<{ id: string; profileUrl: string }>(
+    `SELECT id, "profileUrl" FROM "LinkedInLead" WHERE "tenantId" = $1 AND status IN ('offen', 'ungeklaert') AND "personId" IS NULL ORDER BY "createdAt" DESC LIMIT 200`,
+    [tenantId],
+  );
+  const schluessel = [...new Set(offen.rows.map((l) => profilSlug(l.profileUrl)).filter((x): x is string => Boolean(x)))].map((slug) => `url:https://www.linkedin.com/in/${slug}`);
+  if (schluessel.length === 0) return 0;
+  // Wie beim Anlegen von Personen: ueber den Identitaetsschluessel des Profils.
+  const kontakte = await kontaktPool.query<KontaktTreffer>(
+    `SELECT DISTINCT ON (f."entityId") f."entityId" AS "personId", e."companyId", substring(f.value from 5) AS "profilUrl"
+       FROM "Fact" f
+       JOIN "Employment" e ON e."personId" = f."entityId" AND e."isCurrent"
+      WHERE f."entityType" = 'PERSON' AND f.field = 'identityKey' AND f.status = 'ACTIVE' AND lower(f.value) = ANY($1::text[])
+        AND EXISTS (SELECT 1 FROM "Observation" o WHERE o."personId" = f."entityId" AND o."companyId" = e."companyId" AND o."tenantId" = $2)
+      ORDER BY f."entityId", e."lastSeen" DESC`,
+    [schluessel.map((k) => k.toLowerCase()), tenantId],
+  );
+  const plan = abgleichPlan(offen.rows, kontakte.rows);
+  for (const p of plan) {
+    await pool.query(
+      `UPDATE "LinkedInLead" SET "companyId" = $3, "personId" = $4, status = 'offen', "updatedAt" = NOW()
+        WHERE "tenantId" = $1 AND id = $2 AND status IN ('offen', 'ungeklaert') AND "personId" IS NULL`,
+      [tenantId, p.id, p.companyId, p.personId],
+    );
+  }
+  return plan.length;
+}
+
 export async function leadsListe(pool: Pool, tenantId: string, q: { status?: LeadStatus | "alle"; postUrl?: string; nurKommentare?: boolean; seite: number; groesse: number; actorId?: string | null }): Promise<{ gesamt: number; items: LeadZeile[] }> {
   await ensureLeadsSchema(pool);
   await aufraeumen(pool, tenantId);

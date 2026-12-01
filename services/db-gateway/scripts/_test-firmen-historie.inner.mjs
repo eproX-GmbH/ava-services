@@ -147,6 +147,18 @@ pruefe("echter Wechsel: verschiedene Firmenseiten, oder gar keine Seite als Bele
 });
 
 
+pruefe("Kontaktliste: durch die geteilte Seite beendete Person bleibt aktuell, juengste Zeile", () => {
+  const z = [
+    { id: 1, personId: "p1", isCurrent: false, lastSeen: "2026-09-20T00:00:00Z", geteilteSeite: true },
+    { id: 2, personId: "p1", isCurrent: false, lastSeen: "2026-10-25T00:00:00Z", geteilteSeite: true },
+    { id: 3, personId: "p2", isCurrent: false, lastSeen: "2026-10-25T00:00:00Z", geteilteSeite: false },
+    { id: 4, personId: "p3", isCurrent: true, lastSeen: "2026-10-25T00:00:00Z", geteilteSeite: false },
+    { id: 5, personId: "p3", isCurrent: false, lastSeen: "2026-09-01T00:00:00Z", geteilteSeite: false },
+  ];
+  assert.deepEqual(G.aktuellTrotzGeteilterSeite(z).map((x) => `${x.id}:${x.isCurrent}`), ["1:false", "2:true", "3:false", "4:true", "5:false"]);
+  assert.equal(z[1].isCurrent, false, "Eingabe bleibt unveraendert");
+});
+
 console.log("Lead-Herkunft am Kontakt (PM-2026-0063)");
 {
   const LL = await import("../src/lib/linkedin-leads.ts");
@@ -167,6 +179,14 @@ console.log("Lead-Herkunft am Kontakt (PM-2026-0063)");
     assert.deepEqual(r.map((x) => `${x.personId}:${x.leadId}`), ["p1:b", "p1:a", "p1:d"]);
     assert.equal(r[0].kommentar.length, 300);
     assert.deepEqual(L.leadsJePerson([], [lead("a", "https://www.linkedin.com/in/x", "2026-11-27T05:03:48Z")]), []);
+  });
+  pruefe("Offener Lead, dessen Person schon Kontakt im eigenen Bestand ist, wird zugeordnet", () => {
+    const plan = L.abgleichPlan(
+      [{ id: "l1", profileUrl: "https://www.linkedin.com/in/christian-sedlmayr-32aa14165" }, { id: "l2", profileUrl: "https://www.linkedin.com/in/niemand" }, { id: "l3", profileUrl: "https://de.linkedin.com/in/Christian-Sedlmayr-32aa14165/" }],
+      [{ personId: "p1", companyId: "MEMMINGEN_HRA_5059", profilUrl: "https://www.linkedin.com/in/christian-sedlmayr-32aa14165" }],
+    );
+    assert.deepEqual(plan, [{ id: "l1", personId: "p1", companyId: "MEMMINGEN_HRA_5059" }, { id: "l3", personId: "p1", companyId: "MEMMINGEN_HRA_5059" }]);
+    assert.deepEqual(L.abgleichPlan([{ id: "l1", profileUrl: "kein profil" }], []), []);
   });
 }
 

@@ -114,6 +114,8 @@ interface QuotaOverrideRow {
 const PROXY_NAME = "valueserp";
 /** Pausen vor den Wiederholungen, wenn der Suchdienst selbst mit 429 drosselt (PM-2026-0060). */
 const UPSTREAM_429_PAUSEN_MS = [1_500, 4_000];
+/** Frist je Abruf beim Suchdienst; die Aufrufer (Producer 60 s) warten laenger als Frist plus Wiederholungen. */
+const UPSTREAM_FRIST_MS = 30_000;
 
 /**
  * Resolve the effective per-(tenant, proxy) limits by overlaying
@@ -457,14 +459,27 @@ proxyRouter.post(
     // hintereinander kommen; Sekunden spaeter geht dieselbe Abfrage durch. Vorher reichte der
     // Gateway das 429 sofort durch und beim Aufrufer brach die ganze Stufe ab. Jetzt: bis zu
     // zwei weitere Versuche mit Pause, erst danach 429 an den Aufrufer.
-    let upstream = await fetch(url, { method: "GET" });
-    let text = await upstream.text();
-    for (const pauseMs of UPSTREAM_429_PAUSEN_MS) {
-      if (upstream.status !== 429) break;
-      await new Promise((r) => setTimeout(r, pauseMs));
-      upstream = await fetch(url, { method: "GET" });
-      text = await upstream.text();
+    // Befund 2026-12-01 (Echttest person_recherche): Eine Abfrage `site:<domain> "Name"` kam vom
+    // Suchdienst nie zurueck; ohne Frist hing der Aufrufer endlos. Jetzt: Frist je Versuch,
+    // danach 504 mit Eintrag im Audit.
+    const abruf = async (): Promise<{ status: number; ok: boolean; text: string }> => {
+      const r = await fetch(url, { method: "GET", signal: AbortSignal.timeout(UPSTREAM_FRIST_MS) });
+      return { status: r.status, ok: r.ok, text: await r.text() };
+    };
+    let upstream: { status: number; ok: boolean; text: string };
+    try {
+      upstream = await abruf();
+      for (const pauseMs of UPSTREAM_429_PAUSEN_MS) {
+        if (upstream.status !== 429) break;
+        await new Promise((r) => setTimeout(r, pauseMs));
+        upstream = await abruf();
+      }
+    } catch (err) {
+      await recordAudit(pool, { tenantId, actorId, qHash, status: 504, latencyMs: Date.now() - upstreamStart, cacheHit: false });
+      logger.warn({ tenantId, actorId, err: err instanceof Error ? err.message : String(err) }, "valueserp upstream: keine Antwort in der Frist");
+      throw new HTTPException(504, { message: "valueserp_upstream_timeout" });
     }
+    const text = upstream.text;
     const latencyMs = Date.now() - upstreamStart;
 
     if (!upstream.ok) {
