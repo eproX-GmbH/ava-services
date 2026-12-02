@@ -3,7 +3,7 @@
 // Werte zeigen wir nur so, wie sie im Spec stehen, nichts wird ergaenzt.
 
 import { useMemo, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { defineRegistry, type BaseComponentProps } from "@json-render/react";
 import { gatewayFetch } from "../../../api/gateway";
@@ -161,18 +161,66 @@ function Ring({ anteile, format }: { anteile: Array<{ label: string; wert: numbe
 type Zelle = string | number | null | { text: string; companyId?: string | null; personId?: string | null };
 type SpaltenTyp = "text" | "zahl" | "geld" | "prozent" | "veraenderung" | "marke" | "datum";
 
+// Text-Zellen duerfen Links in der Schreibweise des Chats tragen, etwa den Beleg
+// `[01.12.2026 · Website](https://…)` oder `[Name](company:<id>)`. Befund 2026-12-02:
+// Ohne Umsetzung stand die Schreibweise roh in der Zelle und machte die Tabelle
+// so breit, dass sie quer scrollte.
+const ZELLEN_LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+
+function ZellenText({ text }: { text: string }) {
+  if (!text.includes("](")) return <span>{text}</span>;
+  const teile: ReactNode[] = [];
+  let pos = 0;
+  for (const m of text.matchAll(ZELLEN_LINK)) {
+    const start = m.index ?? 0;
+    const label = m[1] ?? "";
+    const ziel = m[2] ?? "";
+    if (start > pos) teile.push(text.slice(pos, start));
+    if (/^https?:\/\//i.test(ziel)) {
+      teile.push(
+        <a
+          key={start}
+          className="gu-link"
+          href={ziel}
+          onClick={(e) => {
+            e.preventDefault();
+            void window.api.shell.openExternal(ziel);
+          }}
+        >
+          {label}
+        </a>,
+      );
+    } else if (ziel.startsWith("company:") && ziel.length > 8) {
+      teile.push(
+        <Link key={start} className="gu-link" to={`/companies/${encodeURIComponent(ziel.slice(8))}`}>
+          {label}
+        </Link>,
+      );
+    } else {
+      teile.push(label);
+    }
+    pos = start + m[0].length;
+  }
+  if (pos < text.length) teile.push(text.slice(pos));
+  return <span>{teile}</span>;
+}
+
 function TabellenZelle({ wert, typ }: { wert: Zelle; typ: SpaltenTyp }) {
   const navigate = useNavigate();
   if (wert === null || wert === undefined || wert === "") return <span className="gu-gedaempft">–</span>;
   if (typeof wert === "object") {
     const ziel = wert.companyId ? `/companies/${encodeURIComponent(wert.companyId)}` : wert.personId ? `/personen/${encodeURIComponent(wert.personId)}` : null;
     if (wert.companyId && ziel) {
+      // Link statt Knopf: Ein Knopf ist ein geschlossener Kasten. Bricht der Name um,
+      // kuerzt text-box (logo-zeile__oben/__unten) den Kasten auf seine letzte Zeile
+      // und die Zeilen davor ragen in die Kopfzeile (Befund 2026-12-02). Ein Link
+      // bricht als Fliesstext um, gekuerzt werden nur erste und letzte Zeile.
       return (
         <LogoZeile hoehe={20} className="gu-logo-zelle" logo={<FirmenLogoVon companyId={wert.companyId} name={wert.text} groesse={20} />}>
           <span className="logo-zeile__oben logo-zeile__unten">
-            <button type="button" className="gu-link" onClick={() => navigate(ziel)}>
+            <Link className="gu-link" to={ziel}>
               {wert.text}
-            </button>
+            </Link>
           </span>
         </LogoZeile>
       );
@@ -192,7 +240,7 @@ function TabellenZelle({ wert, typ }: { wert: Zelle; typ: SpaltenTyp }) {
     if (typ === "prozent") return <span>{formatWert(wert, "pct")}</span>;
     return <span>{formatWert(wert, "num")}</span>;
   }
-  return <span>{wert}</span>;
+  return <ZellenText text={wert} />;
 }
 
 // ---- Registry ---------------------------------------------------------------

@@ -9674,6 +9674,8 @@ body.sprachmodus .upstream-banner, body.sprachmodus .tier-banner, body.sprachmod
   color: var(--color-brand-700); font-weight: 500;
 }
 :root.dark .gu-link { color: var(--color-brand-300); }
+/* Als <a> (Tabellenzelle: Firmenname, Beleg): ohne die Unterstreichung des Browsers */
+a.gu-link { text-decoration: none; }
 .gu-link:hover { text-decoration: underline; }
 .gu-firma {
   display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; min-width: 0;
