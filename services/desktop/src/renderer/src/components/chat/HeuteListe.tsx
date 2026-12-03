@@ -8,7 +8,7 @@
 //   - Die Obergrenze setzt der Hauptprozess; verdraengte Eintraege verschwinden.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Check, ChevronDown, Clock, Mail, Phone, Radar, UserPlus, Workflow, X } from "lucide-react";
 import { ExternalLinkIcon as ExternIcon, LinkedInIcon as Linkedin } from "../icons";
@@ -351,12 +351,15 @@ export function HeuteListe({
   neu,
   melde,
   onAuftrag,
+  ablaeufe,
 }: {
   eintraege: HeuteEintrag[];
   wartend: number;
   neu: ReadonlySet<string>;
   melde: (id: string, r: HeuteRueckmeldung) => void;
   onAuftrag: (text: string) => void;
+  /** Zwischen Titel und Handlungen: was AVA gerade selbst tut (Abläufe). Oben, weil es sonst unter fünf Einträgen verschwindet. */
+  ablaeufe?: ReactNode;
 }): JSX.Element {
   const [menue, setMenue] = useState<{ id: string; art: "spaeter" | "passt_nicht" } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -388,6 +391,7 @@ export function HeuteListe({
           {mehr > 0 && ` ${mehr === 1 ? "Ein weiterer Eintrag wartet" : `${mehr} weitere warten`} dahinter.`}
         </p>
       </div>
+      {ablaeufe}
       <ul className="heute__liste">
         {eintraege.map((e) => (
           <Eintrag

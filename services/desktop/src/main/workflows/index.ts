@@ -21,6 +21,8 @@ import {
 } from "../../shared/workflow-types";
 import { WorkflowStore, validateDefinition, type ValidationProblem } from "./store";
 import { WorkflowRunner } from "./runner";
+import { ablaufLage } from "./lage";
+import { HEUTE_ABLAEUFE_LEER, HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe } from "../../shared/heute-types";
 import { buildCatalog, catalogForAgent, isToolAllowedInWorkflows } from "./catalog";
 import type { CompanyScope } from "./context";
 import { WORKFLOW_TEMPLATES, templateToDefinition } from "./templates";
@@ -50,6 +52,8 @@ export class WorkflowService {
   readonly store: WorkflowStore;
   readonly runner: WorkflowRunner;
   private timer: NodeJS.Timeout | null = null;
+  /** Wartende Laeufe (Status „wartet“) fuer die Heute-Liste; null = noch nicht eingelesen. */
+  private wartende: Map<string, string> | null = null;
 
   constructor(private readonly deps: WorkflowServiceDeps, dir?: string) {
     this.store = new WorkflowStore(dir);
@@ -58,7 +62,15 @@ export class WorkflowService {
       store: this.store,
       providers: deps.providers,
       getAutonomyLevel: deps.getAutonomyLevel,
-      emit: deps.emit,
+      emit: (frame) => {
+        // Wartende Laeufe mitschreiben: ihre Dateien sind oft Tage alt und fielen
+        // sonst aus der Lage der Heute-Liste.
+        if (frame.kind === "execution-finished" && this.wartende) {
+          if (frame.execution.status === "waiting") this.wartende.set(frame.execution.id, frame.execution.workflowId);
+          else this.wartende.delete(frame.execution.id);
+        }
+        deps.emit(frame);
+      },
       audit: deps.audit,
       getDefinition: (id) => this.store.get(id),
       notify: deps.notify,
@@ -503,6 +515,41 @@ export class WorkflowService {
     const running = this.runner.runningExecutions().filter((e) => e.workflowId === workflowId);
     const stored = this.store.listExecutions(workflowId, limit).filter((e) => !running.some((r) => r.id === e.id));
     return [...running, ...stored].slice(0, limit);
+  }
+
+  /**
+   * Lage fuer die Heute-Liste: was in den naechsten 30 Minuten startet, was gerade
+   * laeuft oder wartet und was in den letzten 30 Minuten endete.
+   */
+  lage(jetzt = Date.now()): HeuteAblaeufe {
+    if (!this.deps.featureEnabled()) return HEUTE_ABLAEUFE_LEER;
+    const definitionen = this.store.list();
+    if (!this.wartende) {
+      this.wartende = new Map();
+      for (const w of definitionen) for (const ex of this.store.listExecutions(w.id, 30)) if (ex.status === "waiting") this.wartende.set(ex.id, w.id);
+    }
+    const running = this.runner.runningExecutions();
+    const laeuft = new Set(running.map((r) => r.id));
+    const wartend: WorkflowExecution[] = [];
+    for (const [id, workflowId] of [...this.wartende]) {
+      if (laeuft.has(id)) continue;
+      // Frisch lesen: Fortschritt (Firmen fertig/offen) schreibt der Zeitplaner ohne Ereignis.
+      const ex = this.store.getExecution(workflowId, id);
+      if (ex?.status === "waiting") wartend.push(ex);
+      else this.wartende.delete(id);
+    }
+    const seit = jetzt - HEUTE_ABLAUF_MINUTEN * 60_000;
+    const beendet = definitionen.flatMap((w) => this.store.executionsSince(w.id, seit)).filter((ex) => !laeuft.has(ex.id));
+    return ablaufLage({
+      definitionen,
+      unterwegs: [...running, ...wartend],
+      beendet,
+      naechsterStart: (w) => {
+        if (!w.enabled || w.trigger.kind !== "schedule" || this.blockedReason(w)) return null;
+        return this.nextRunAt(w, w.trigger.intervalMinutes ? (this.store.listExecutions(w.id, 1)[0]?.startedAt ?? null) : null);
+      },
+      jetzt,
+    });
   }
 
   /** v0.1.612 — Historie ueber alle Workflows (Laeufe-Seite). */

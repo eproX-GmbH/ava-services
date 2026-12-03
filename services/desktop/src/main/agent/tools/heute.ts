@@ -24,6 +24,8 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. " +
       "art 'freigabe', 'lead', 'radar': eine Entscheidung, die schon wartet (offene Workflow-Freigabe, LinkedIn-Leads, heisse Radar-Treffer) mit Anzahl und der Seite, auf der entschieden wird (ziel). " +
       "`wartend` nennt, wie viele offene Handlungen es insgesamt gibt; `einstellungen` zeigt, was der Nutzer eingestellt hat. " +
+      "`ablaeufe` zeigt, was AVA selbst gerade tut: Workflows, die in den naechsten 30 Minuten starten (anstehend), die laufen oder auf Firmendaten bzw. eine Freigabe warten (laufend, mit Schritt und Fortschritt) " +
+      "und die in den letzten 30 Minuten endeten (kuerzlich, ergebnis erfolg oder fehler mit Schritt und Ursache). Nutze es bei 'laeuft gerade ein Workflow', 'ist der Ablauf durch', 'warum ist der Workflow gescheitert'. " +
       "Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). " +
       "Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. " +
       "Ist die Liste leer, liegt heute nichts vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.",
@@ -38,7 +40,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         dienst.anstossen({ entscheidungen: true });
         await dienst.fertig();
       }
-      return { ...dienst.liste(), einstellungen: deps.settings()?.get() ?? null };
+      return { ...dienst.liste(), ablaeufe: dienst.ablaeufe(), einstellungen: deps.settings()?.get() ?? null };
     },
   });
 

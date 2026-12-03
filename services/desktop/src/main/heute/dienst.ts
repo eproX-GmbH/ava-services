@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
-import { HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_HOECHSTENS, HEUTE_TAGE, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
+import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_HOECHSTENS, HEUTE_TAGE, type HeuteAblaeufe, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
 import { uhrzeitMinuten } from "./eingabe";
 import { morgentext } from "./text";
 import { ANRUF_ARTEN, bezugAusText, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
@@ -144,6 +144,8 @@ export interface HeuteDeps {
   signal?: (art: string, companyId: string) => void;
   /** Morgentext verschicken (H7, Telegram); fehlt die Angabe oder ist der Kanal nicht bereit, passiert nichts. */
   morgentext?: { bereit: () => boolean; senden: (text: string) => Promise<void> };
+  /** Ablaeufe rund um jetzt (gleich faellig, unterwegs, eben fertig); fehlt die Angabe, bleibt der Block leer. */
+  ablaeufe?: () => HeuteAblaeufe;
   /** Wird gerufen, wenn sich die sichtbare Liste geaendert hat (Live-Ereignis). */
   geaendert: () => void;
   jetzt?: () => number;
@@ -460,6 +462,17 @@ export class HeuteDienst {
     this.schreibe();
     this.deps.geaendert();
     return this.liste();
+  }
+
+  /** Was AVA gerade selbst tut: Ablaeufe, die gleich starten, laufen oder eben fertig wurden. */
+  ablaeufe(): HeuteAblaeufe {
+    if (this.deps.erlaubt?.() === false || !this.einstellung().an) return HEUTE_ABLAEUFE_LEER;
+    try {
+      return this.deps.ablaeufe?.() ?? HEUTE_ABLAEUFE_LEER;
+    } catch (err) {
+      this.deps.log?.(`Ablaeufe nicht lesbar: ${err instanceof Error ? err.message : String(err)}`);
+      return HEUTE_ABLAEUFE_LEER;
+    }
   }
 
   /** Einstellung oder Organisations-Vorgabe hat sich geaendert: Fenster neu zeichnen lassen. */

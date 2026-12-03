@@ -1498,5 +1498,30 @@
       "telegram-heute-liste",
       "heute-liste-einstellen"
     ]
+  },
+  {
+    "frage": "mein workflow schickt nach der aufnahme mehrere mails statt einer sammelmail",
+    "erwartet": "workflow-alle-abwarten"
+  },
+  {
+    "frage": "der ablauf soll erst weitermachen wenn alle firmen fertig verarbeitet sind",
+    "erwartet": [
+      "workflow-alle-abwarten",
+      "workflow-mehrere-firmen"
+    ]
+  },
+  {
+    "frage": "wo sehe ich ob gerade ein workflow läuft und wie weit er ist",
+    "erwartet": [
+      "heute-liste-ablaeufe",
+      "workflow-laeufe-pruefen"
+    ]
+  },
+  {
+    "frage": "welche abläufe starten in der nächsten halben stunde",
+    "erwartet": [
+      "heute-liste-ablaeufe",
+      "workflow-zeitplan"
+    ]
   }
 ]

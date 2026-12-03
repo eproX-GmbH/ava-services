@@ -33,6 +33,7 @@ import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
 import { listCandidatesWithMatches } from "../main/discovery/list";
 import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
+import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
 import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
 import { VorschlaegeSettingsStore } from "../main/suggestions/settings";
 import { ThemenStore } from "../main/themen/store";
@@ -3312,6 +3313,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     },
     relevanz: async (ids) => new Map([...(await relevanz.werte("firma", ids)).entries()].map(([id, w]) => [id, w.rang])),
     angemeldet: () => auth.getStatus().signedIn === true,
+    // Was AVA gerade selbst tut; ist der Bereich in der Organisation abgeschaltet, bleibt der Block leer.
+    ablaeufe: () => (workflowService && featureEnabled("workflows") ? workflowService.lage() : HEUTE_ABLAEUFE_LEER),
     entscheidungen: async () => {
       const liste: HeuteEntscheidung[] = [];
       const jetzt = new Date().toISOString();

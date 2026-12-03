@@ -8,11 +8,13 @@ import D0 from "../src/main/heute/dienst.ts";
 import B0 from "../src/main/heute/bezug.ts";
 import T0 from "../src/main/heute/text.ts";
 import E0 from "../src/main/heute/eingabe.ts";
+import L0 from "../src/main/workflows/lage.ts";
 const A = A0.default ?? A0;
 const D = D0.default ?? D0;
 const B = B0.default ?? B0;
 const T = T0.default ?? T0;
 const E = E0.default ?? E0;
+const L = L0.default ?? L0;
 let fehler = 0;
 const pruefe = async (name, fn) => { try { await fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.message}`); } };
 
@@ -355,6 +357,81 @@ await pruefe("Eingaben: nur bekannte Rueckmeldungen und lesbare Uhrzeiten", () =
   assert.deepEqual(store.set({ telegram: { an: true, uhrzeit: "quatsch" } }).telegram, { an: true, uhrzeit: "07:30" });
   assert.equal(store.set({ telegram: { uhrzeit: "06:45" } }).telegram.uhrzeit, "06:45");
 });
+
+console.log("Ablaeufe rund um jetzt");
+{
+  const MIN = 60_000;
+  const um = (min) => new Date(JETZT + min * MIN).toISOString();
+  const def = (id, name, extra = {}) => ({ id, name, enabled: true, trigger: { kind: "schedule", at: "10:00" }, nodes: [
+    { name: "Start", type: "trigger", parameters: {} },
+    { name: "Lesen", type: "tool", parameters: {} },
+    { name: "Warten", type: "wait", parameters: {} },
+    { name: "Notiz", type: "note", parameters: {} },
+    { name: "Mail", type: "tool", parameters: {} },
+  ], ...extra });
+  const lauf = (o) => ({ id: "ex1", workflowId: "w1", workflowName: "Tagesbericht", workflowVersion: 1, trigger: "schedule", dryRun: false, status: "running", startedAt: um(-5), nodeRuns: {}, ...o });
+  const schritt = (status, min = -4) => [{ startedAt: um(min), status, inputItems: 1, outputItems: [1] }];
+  const lage = (o) => L.ablaufLage({ definitionen: [def("w1", "Tagesbericht"), def("w2", "Wochenplan")], unterwegs: [], beendet: [], naechsterStart: () => null, jetzt: JETZT, ...o });
+
+  await pruefe("anstehend: nur Starts in den naechsten 30 Minuten, der naechste zuerst", () => {
+    const l = lage({ naechsterStart: (d) => (d.id === "w1" ? um(25) : um(45)) });
+    assert.deepEqual(l.anstehend.map((a) => [a.name, a.um]), [["Tagesbericht", um(25)]]);
+    const beide = lage({ naechsterStart: (d) => (d.id === "w1" ? um(25) : um(3)) });
+    assert.deepEqual(beide.anstehend.map((a) => a.name), ["Wochenplan", "Tagesbericht"]);
+  });
+  await pruefe("anstehend: ein Workflow, der schon laeuft, steht nicht zugleich als faellig da", () => {
+    const l = lage({ naechsterStart: () => um(5), unterwegs: [lauf({})] });
+    assert.deepEqual(l.anstehend.map((a) => a.workflowId), ["w2"]);
+  });
+  await pruefe("laufend: Fortschritt zaehlt Arbeitsschritte ohne Start und Notiz", () => {
+    const l = lage({ unterwegs: [lauf({ nodeRuns: { Start: schritt("success", -5), Lesen: schritt("success"), Warten: schritt("running", -3) } })] });
+    const x = l.laufend[0];
+    assert.equal(x.zustand, "laeuft");
+    assert.equal(x.schritt, "Warten");
+    assert.deepEqual([x.fertig, x.gesamt], [1, 3]);
+  });
+  await pruefe("laufend: wartender Lauf nennt Firmen fertig/offen, Freigabe ist ein eigener Zustand", () => {
+    const w = lage({ unterwegs: [lauf({ status: "waiting", waiting: { node: "Warten", transactionId: "tx", stufen: [], weitergegeben: [], seit: um(-5), bis: um(600), fertig: 1, offen: 3 }, nodeRuns: { Start: schritt("success"), Lesen: schritt("success"), Warten: schritt("success") } })] }).laufend[0];
+    assert.equal(w.zustand, "wartet");
+    assert.deepEqual([w.schritt, w.firmenFertig, w.firmenOffen, w.fertig, w.gesamt], ["Warten", 1, 3, 1, 3]);
+    const f = lage({ unterwegs: [lauf({ status: "paused", pausedAt: { node: "Mail", reason: "confirmation" }, nodeRuns: { Lesen: schritt("success"), Mail: schritt("paused") } })] }).laufend[0];
+    assert.deepEqual([f.zustand, f.schritt], ["freigabe", "Mail"]);
+  });
+  await pruefe("laufend: hoechstens vier Zeilen, der Rest als Zahl; Probelaeufe zaehlen nicht", () => {
+    const viele = Array.from({ length: 6 }, (_, i) => lauf({ id: `ex${i}`, startedAt: um(-i) }));
+    const l = lage({ unterwegs: [...viele, lauf({ id: "probe", dryRun: true, trigger: "test" })] });
+    assert.equal(l.laufend.length, 4);
+    assert.equal(l.weitereLaufend, 2);
+  });
+  await pruefe("kuerzlich: nur die letzten 30 Minuten, je Workflow und Ergebnis eine Zeile, Fehler zuerst", () => {
+    const l = lage({ beendet: [
+      lauf({ id: "a", status: "success", finishedAt: um(-10) }),
+      lauf({ id: "b", status: "success", finishedAt: um(-4) }),
+      lauf({ id: "c", status: "success", finishedAt: um(-50) }),
+      lauf({ id: "d", status: "cancelled", finishedAt: um(-2) }),
+      lauf({ id: "e", workflowId: "w2", workflowName: "Wochenplan", status: "error", finishedAt: um(-20), error: "Node „Tagesmail senden“: Tagesgrenze für Mails erreicht (1 je Tag)." }),
+      lauf({ id: "probe", status: "error", finishedAt: um(-1), dryRun: true, trigger: "test", error: "x" }),
+    ] });
+    assert.deepEqual(l.kuerzlich.map((k) => [k.name, k.ergebnis, k.anzahl, k.executionId]), [["Wochenplan", "fehler", 1, "e"], ["Tagesbericht", "erfolg", 2, "b"]]);
+    assert.equal(l.kuerzlich[0].schritt, "Tagesmail senden");
+    assert.equal(l.kuerzlich[0].text, "Tagesgrenze für Mails erreicht (1 je Tag).");
+  });
+  await pruefe("lesbarer Fehler: Schritt getrennt, technische Meldungen uebersetzt", () => {
+    assert.deepEqual(L.lesbarerLaufFehler("Node „Sub“: Node „Firma lesen“: fetch failed"), { schritt: "Firma lesen", text: "Die Verbindung zum Dienst ist fehlgeschlagen. Beim nächsten Lauf versuche ich es erneut." });
+    assert.equal(L.lesbarerLaufFehler("Node „Warten“: Warten-Node: kein Vorgang vorhanden").text, "Warten-Schritt: kein Vorgang vorhanden");
+    assert.equal(L.lesbarerLaufFehler("HTTP 429 Too Many Requests").schritt, null);
+    assert.match(L.lesbarerLaufFehler("HTTP 429 Too Many Requests").text, /zu vieler Anfragen/);
+    assert.match(L.lesbarerLaufFehler(undefined).text, /ohne Fehlermeldung/);
+  });
+  await pruefe("Dienst: Ablaeufe folgen dem Schalter der Liste und der Organisation", () => {
+    const voll = { anstehend: [{ workflowId: "w1", name: "Tagesbericht", um: um(5) }], laufend: [], kuerzlich: [], weitereLaufend: 0 };
+    const mit = (extra) => new D.HeuteDienst({ dir: mkdtempSync(join(tmpdir(), "heute-abl-")), alerts: () => [], kontakte: async () => null, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => {}, ablaeufe: () => voll, ...extra });
+    assert.equal(mit({}).ablaeufe().anstehend.length, 1);
+    assert.equal(mit({ erlaubt: () => false }).ablaeufe().anstehend.length, 0);
+    assert.equal(mit({ einstellungen: () => ({ ...D0.HEUTE_EINSTELLUNGEN_STANDARD, an: false, arten: {}, telegram: { an: false, uhrzeit: "07:30" }, startansicht: true, hoechstens: 5 }) }).ablaeufe().anstehend.length, 0);
+    assert.equal(mit({ ablaeufe: () => { throw new Error("kaputt"); } }).ablaeufe().laufend.length, 0);
+  });
+}
 
 console.log(fehler ? `\n${fehler} Fehler.` : "\nAlles gruen.");
 process.exit(fehler ? 1 : 0);

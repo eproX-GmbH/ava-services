@@ -5,7 +5,7 @@ import { ipcMain } from "electron";
 import { featureEnabled } from "../org-policy";
 import type { HeuteDienst, HeuteEinstellungenStore } from "../heute/dienst";
 import { rueckmeldungAusEingabe } from "../heute/eingabe";
-import { HEUTE_EINSTELLUNGEN_STANDARD, type HeuteArt, type HeuteEinstellungen, type HeuteListe } from "../../shared/heute-types";
+import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, type HeuteArt, type HeuteEinstellungen, type HeuteListe } from "../../shared/heute-types";
 
 const LEER: HeuteListe = { eintraege: [], wartend: 0, stand: null, startansicht: false };
 const ARTEN: HeuteArt[] = ["anruf", "freigabe", "lead", "radar"];
@@ -17,6 +17,8 @@ export function registerHeuteIpc(deps: { heuteDienst: { readonly current: HeuteD
   const einstellungen = (): HeuteEinstellungenAntwort => ({ ...(deps.heuteEinstellungen.current?.get() ?? HEUTE_EINSTELLUNGEN_STANDARD), orgErlaubt: featureEnabled("heute"), telegramBereit: featureEnabled("telegram") && deps.telegramVerbunden() });
 
   ipcMain.handle("heute:liste", () => deps.heuteDienst.current?.liste() ?? LEER);
+
+  ipcMain.handle("heute:ablaeufe", () => deps.heuteDienst.current?.ablaeufe() ?? HEUTE_ABLAEUFE_LEER);
 
   ipcMain.handle("heute:rueckmeldung", (_e, id: unknown, eingabe: unknown) => {
     const dienst = deps.heuteDienst.current;

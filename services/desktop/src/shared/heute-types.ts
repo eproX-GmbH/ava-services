@@ -102,3 +102,61 @@ export interface AlertBezug {
 export const HEUTE_HOECHSTENS = 5;
 /** So lange bleibt ein unbearbeiteter Anlass auf der Liste (Messung H0). */
 export const HEUTE_TAGE = 14;
+
+// ---- Ablaeufe (Workflows) rund um jetzt -------------------------------------
+// Neben den Handlungen zeigt die Liste, was AVA selbst gerade tut: was gleich
+// startet, was laeuft (mit Fortschritt) und was eben fertig wurde. „Gleich“ und
+// „eben“ sind dasselbe Fenster.
+
+export const HEUTE_ABLAUF_MINUTEN = 30;
+
+export interface HeuteAblaufAnstehend {
+  workflowId: string;
+  name: string;
+  /** ISO: geplanter Start laut Zeitplan. */
+  um: string;
+}
+
+export interface HeuteAblaufLaufend {
+  executionId: string;
+  workflowId: string;
+  name: string;
+  /** Firma des Laufs, wenn er fuer eine einzelne Firma laeuft. */
+  firma: string | null;
+  seit: string;
+  /** laeuft = arbeitet gerade; wartet = pausiert, bis Firmen verarbeitet sind; freigabe = wartet auf den Nutzer. */
+  zustand: "laeuft" | "wartet" | "freigabe";
+  /** Schritt, an dem der Lauf gerade steht. */
+  schritt: string | null;
+  /** Abgeschlossene Schritte und Schritte insgesamt (ohne Start und Notizen). */
+  fertig: number;
+  gesamt: number;
+  /** Nur bei „wartet“: wie viele Firmen schon verarbeitet sind und wie viele noch fehlen. */
+  firmenFertig?: number;
+  firmenOffen?: number;
+}
+
+export interface HeuteAblaufFertig {
+  workflowId: string;
+  name: string;
+  /** Juengster Lauf dieser Gruppe (fuer den Sprung in den Lauf). */
+  executionId: string;
+  ergebnis: "erfolg" | "fehler";
+  /** Wie viele Laeufe dieses Workflows im Fenster so endeten. */
+  anzahl: number;
+  /** ISO: Ende des juengsten Laufs. */
+  beendetAm: string;
+  /** Bei Fehlern: Schritt und Ursache in einem lesbaren Satz. */
+  schritt: string | null;
+  text: string | null;
+}
+
+export interface HeuteAblaeufe {
+  anstehend: HeuteAblaufAnstehend[];
+  laufend: HeuteAblaufLaufend[];
+  kuerzlich: HeuteAblaufFertig[];
+  /** Laufende Laeufe ueber die gezeigten hinaus. */
+  weitereLaufend: number;
+}
+
+export const HEUTE_ABLAEUFE_LEER: HeuteAblaeufe = { anstehend: [], laufend: [], kuerzlich: [], weitereLaufend: 0 };

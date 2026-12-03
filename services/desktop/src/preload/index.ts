@@ -1868,6 +1868,7 @@ const api = {
   // Heute-Liste (docs/PLAN_DASHBOARD.md): was jetzt dran ist, mit Live-Ereignis.
   heute: {
     liste: (): Promise<import("../shared/heute-types").HeuteListe> => ipcRenderer.invoke("heute:liste"),
+    ablaeufe: (): Promise<import("../shared/heute-types").HeuteAblaeufe> => ipcRenderer.invoke("heute:ablaeufe"),
     rueckmeldung: (id: string, r: import("../shared/heute-types").HeuteRueckmeldung): Promise<import("../shared/heute-types").HeuteListe> =>
       ipcRenderer.invoke("heute:rueckmeldung", id, r),
     getSettings: (): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean }> => ipcRenderer.invoke("heute:getSettings"),

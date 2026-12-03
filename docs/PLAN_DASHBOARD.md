@@ -319,6 +319,23 @@ nicht wieder. Ohne Modell lädt die Liste trotzdem.
 
 - 2026-12-03: Plan vorgelegt. Bestand gesichtet (Meldungen, Relevanz, Kontakte, Chat-Start,
   App-Kanal). Offen: Abnahme und die Entscheidungen 1 bis 11. Nichts gebaut.
+- 2026-12-03, **Abläufe an der Heute-Liste** (Wunsch Joyce), Kandidat v0.1.1000 (in der
+  statischen Vorschau geprüft, nicht in der echten App).
+  - **Was gezeigt wird:** ein Block „Abläufe“ zwischen Überschrift und Handlungen (im
+    leeren Chat unter den Vorschlägen): Workflows, die laut Zeitplan in den nächsten
+    30 Minuten starten; Läufe, die unterwegs sind, mit Schritt und Fortschritt (läuft,
+    wartet auf Firmendaten mit „n von m Firmen fertig“, wartet auf Freigabe); Läufe, die
+    in den letzten 30 Minuten endeten, erfolgreich oder mit Fehler (Schritt und Ursache
+    als ein Satz, `lesbarerLaufFehler`). Abgebrochene Läufe und Probeläufe aus dem Editor
+    erscheinen nicht. Je Workflow und Ergebnis eine Zeile, höchstens vier laufende.
+  - **Technik:** reine Berechnung in `main/workflows/lage.ts`, Daten aus
+    `WorkflowService.lage()` (liest nur Lauf-Dateien, die im Fenster geschrieben wurden;
+    wartende Läufe hält der Dienst über die Lauf-Ereignisse nach). Der Heute-Dienst reicht
+    sie über `ablaeufe()` durch (Schalter der Liste und der Organisation gelten), IPC
+    `heute:ablaeufe`, Werkzeug `heute_liste` liefert sie als `ablaeufe` mit. Die Anzeige
+    lädt bei jedem Lauf-Ereignis (gebündelt), beim Zurückkehren ins Fenster und alle
+    30 Sekunden neu. Keine neue Einstellung.
+  - **Offen:** PWA und Morgentext zeigen die Abläufe nicht.
 - 2026-12-03, **H7, Teil in diesem Repo gebaut**, Kandidat v0.1.999 (nicht in der echten
   App geprüft).
   - **Morgentext per Telegram:** Nur auf Wunsch (Einstellung „Morgens aufs Handy“ oder

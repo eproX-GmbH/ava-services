@@ -3,7 +3,7 @@
 // Workflows liegen auf dem Geraet; Teilen mit der Organisation kommt in W7).
 
 import { paths } from "../../core/platform";
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import * as yup from "yup";
@@ -378,6 +378,26 @@ export class WorkflowStore {
       .filter((e): e is WorkflowExecution => e !== null)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       .slice(0, limit);
+  }
+
+  /**
+   * Laeufe, deren Datei seit `seitMs` geschrieben wurde. Liest nur die frischen
+   * Dateien (Heute-Liste fragt oft; listExecutions wuerde jedes Mal alle 200 lesen).
+   */
+  executionsSince(workflowId: string, seitMs: number): WorkflowExecution[] {
+    const d = this.execDir(workflowId);
+    const out: WorkflowExecution[] = [];
+    for (const f of readdirSync(d)) {
+      if (!f.endsWith(".json")) continue;
+      try {
+        const p = join(d, f);
+        if (statSync(p).mtimeMs < seitMs) continue;
+        out.push(JSON.parse(readFileSync(p, "utf8")) as WorkflowExecution);
+      } catch {
+        // halb geschriebene oder gerade geloeschte Datei: beim naechsten Mal
+      }
+    }
+    return out;
   }
 
   getExecution(workflowId: string, executionId: string): WorkflowExecution | null {
