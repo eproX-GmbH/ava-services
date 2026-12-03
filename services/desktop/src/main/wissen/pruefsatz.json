@@ -1436,5 +1436,21 @@
       "kontakte-einer-firma",
       "kontakte-passen-nicht"
     ]
+  },
+  {
+    "frage": "mach das bitte im hintergrund und melde dich wenn du fertig bist",
+    "erwartet": "aufgabe-im-hintergrund"
+  },
+  {
+    "frage": "finde fünf firmen in minden die ich bis freitag anschreiben kann",
+    "erwartet": "aufgabe-im-hintergrund"
+  },
+  {
+    "frage": "kannst du so eine aufgabe selbst planen und abarbeiten",
+    "erwartet": "aufgabe-im-hintergrund"
+  },
+  {
+    "frage": "der abruf beim handelsregister ist fehlgeschlagen",
+    "erwartet": "schritt-wiederholen"
   }
 ]

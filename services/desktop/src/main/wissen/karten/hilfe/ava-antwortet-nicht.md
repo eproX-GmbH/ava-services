@@ -13,9 +13,9 @@ aktionen:
   - { art: app_oeffnen, ziel: modell, label: "Modell prüfen" }
   - { art: app_oeffnen, ziel: verbrauch, label: "Verbrauch ansehen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-03
 ---
-Große Aufgaben, etwa viele Firmen auf einmal, dauern manchmal ein paar Minuten. Was ich gerade mache, steht neben „Denkt nach“.
+Große Aufgaben, etwa viele Firmen auf einmal, dauern manchmal ein paar Minuten. Was ich gerade mache, steht neben „Denkt nach“. Aufgaben mit mehreren Schritten lasse ich im Hintergrund laufen und melde mich mit dem Ergebnis; du kannst das auch verlangen: „Mach das im Hintergrund.“
 
 Wenn sich länger nichts tut:
 - Mit dem Stopp-Knopf rechts im Eingabefeld brichst du die laufende Antwort ab und kannst neu fragen.

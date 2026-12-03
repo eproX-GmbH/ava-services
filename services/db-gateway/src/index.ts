@@ -252,8 +252,10 @@ const PROD = gatewayRolle() === "prod";
 if (!PROD) logger.info("GATEWAY_ROLLE=staging: nur Anfragen und Cloud-Abgleich für Staging-Konten, keine globalen Jobs");
 
 // Persist-Bus nur im Prod-Gateway (Staging würde Producer-Ergebnisse mit Kandidaten-Code speichern).
+// 2026-12-03: mit Wiederholung (persistBus.starten). Ein einziger gescheiterter Verbindungsaufbau
+// beim Start hat am 02.12. dazu gefuehrt, dass 31 Stunden lang nichts gespeichert wurde.
 if (PROD) import("./lib/persist-bus")
-  .then(({ persistBus }) => persistBus.ensureConnected())
+  .then(({ persistBus }) => persistBus.starten())
   .catch((err) => {
     logger.error({ err }, "persist-bus failed to start");
   });

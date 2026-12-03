@@ -36,6 +36,7 @@
 
 import { RETRYABLE_ERROR_SQL_RE } from "./retry-policy";
 import { AMQPClient, type CloudEvent } from "@ava/event";
+import { busStarten, type StartOptionen } from "./persist-start";
 import type pg from "pg";
 import { z } from "zod";
 
@@ -2211,11 +2212,17 @@ class PersistBus {
   /** Idempotent. Connects + binds + subscribes all producer queues. */
   public async ensureConnected(): Promise<void> {
     if (this.connecting) return this.connecting;
-    if (this.zustaende.length > 0) return;
+    if (this.zustaende.length === BINDINGS.length) return;
 
     this.connecting = (async () => {
       const env = loadEnv();
+      // Der Waechter laeuft ab dem ersten Versuch: Bleibt eine schon verbundene Bindung ohne
+      // Konsument, abonniert er neu oder beendet den Prozess (Neustart durch Fly).
+      this.waechterStarten();
       for (const binding of BINDINGS) {
+        // Fortsetzbar: Scheitert der Verbindungsaufbau mittendrin, macht der naechste Versuch bei
+        // der ersten fehlenden Bindung weiter (keine doppelten Verbindungen).
+        if (this.zustaende.some((z) => z.queue === binding.queue)) continue;
         const client = new AMQPClient(binding.queue);
         await client.connect(env.EVENT_BUS_URL);
         const zustand: BindungsZustand = {
@@ -2230,9 +2237,14 @@ class PersistBus {
           letzterFehler: null,
         };
         this.zustaende.push(zustand);
-        await this.abonnieren(binding, zustand);
+        try {
+          await this.abonnieren(binding, zustand);
+        } catch (err) {
+          // Verbunden, aber ohne Konsument: der Waechter holt das Abonnement nach.
+          zustand.letzterFehler = (err as Error).message;
+          logger.error({ producer: zustand.producer, err: zustand.letzterFehler }, "persist-bus: abonnieren beim Start fehlgeschlagen, der Waechter versucht es erneut");
+        }
       }
-      this.waechterStarten();
     })();
 
     try {
@@ -2240,6 +2252,21 @@ class PersistBus {
     } finally {
       this.connecting = undefined;
     }
+  }
+
+  /**
+   * Start mit Wiederholung. Ausfall 02.–03.12.2026: Nach einem Neustart der Maschine scheiterte der
+   * erste Verbindungsaufbau; es gab keinen zweiten Versuch und (ohne Bindungen) auch keinen
+   * Waechter. 31 Stunden lang wurde kein Producer-Ergebnis gespeichert, /health blieb gruen.
+   * Jetzt: wiederholen, bis alle Bindungen stehen; gelingt das in `fristMs` nicht, endet der Prozess
+   * fuer einen sauberen Neustart, und der Betreiber bekommt eine Nachricht.
+   */
+  public async starten(opts: Partial<StartOptionen> = {}): Promise<"verbunden" | "aufgegeben"> {
+    return busStarten({
+      verbinden: () => this.ensureConnected(),
+      vollstaendig: () => this.zustaende.length === BINDINGS.length,
+      ...opts,
+    });
   }
 
   /** Zustand je Bindung fuer /health/persist. */

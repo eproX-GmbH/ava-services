@@ -7,6 +7,8 @@ import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
 import { vorgabeLesen } from "../../lib/website-vorgabe";
 import { logoInhalt, logosFuerListe, logosLesen, type FirmenLogos } from "../../lib/firmen-logos";
 import { leadsZuProfilen, type PersonLead } from "../../lib/linkedin-leads";
+import { websiteAusRadar } from "../../lib/radar-website";
+import { resolveCompanyNames } from "../../lib/company-names";
 import { aktuellTrotzGeteilterSeite, GETEILTE_SEITE_SQL } from "../../lib/contact-extraction/geteilte-seite";
 import { ladeWebsiteRecherche } from "../../lib/website-research";
 import { clearHold, setHold } from "../../lib/company-holds";
@@ -463,6 +465,18 @@ companiesRouter.openapi(websiteRoute, async (c) => {
   payload.themen = recherche.themen;
   const vorgabe = await vorgabeLesen(companyId, pool).catch(() => null);
   payload.websiteVorgabe = vorgabe ? { url: vorgabe.url, domain: vorgabe.domain, updatedAt: vorgabe.updatedAt } : null;
+  // PM-2026-0064: Hat die Firma noch keine Website (weder gefunden noch vorgegeben), aber der
+  // Firmenradar kennt sie, geht dessen Domain als Vorgabe an die Website-Stufe. Vorher suchte die
+  // Stufe nach dem Namen neu und fand bei Radar-Firmen oft nur Verzeichnisse.
+  if (!payload.websiteVorgabe && !payload.website && !payload.companySerp?.url) {
+    try {
+      const name = (await resolveCompanyNames(getGatewayPool(), [companyId])).get(companyId) ?? null;
+      const radar = await websiteAusRadar(getGatewayPool(), companyId, name);
+      if (radar) payload.websiteVorgabe = { url: radar.url, domain: radar.domain, updatedAt: new Date().toISOString(), quelle: "radar" };
+    } catch (err) {
+      logger.warn({ companyId, err: err instanceof Error ? err.message : String(err) }, "website: Radar-Vorgabe nicht lesbar (weiter ohne)");
+    }
+  }
   // Firmenlogos (docs/PLAN_FIRMENLOGOS.md): nur die Angaben; das Bild liefert /v1/logos/{sha256}.
   const logos = (await logosLesen([companyId], pool).catch(() => new Map<string, FirmenLogos>())).get(companyId);
   if (logos && (logos.zeichen || logos.wortmarke)) payload.logos = logos;
