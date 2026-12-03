@@ -45,9 +45,17 @@ export interface HeuteEinstellungen {
   /** Obergrenze der Eintraege, 1 bis 5. */
   hoechstens: number;
   arten: Record<HeuteArt, boolean>;
+  /** Morgentext per Telegram (H7): nur auf Wunsch, werktags zur gewaehlten Uhrzeit ("HH:MM"). */
+  telegram: { an: boolean; uhrzeit: string };
 }
 
-export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true } };
+export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = {
+  an: true,
+  startansicht: true,
+  hoechstens: 5,
+  arten: { anruf: true, freigabe: true, lead: true, radar: true },
+  telegram: { an: false, uhrzeit: "07:30" },
+};
 
 export interface HeuteEintrag {
   id: string;

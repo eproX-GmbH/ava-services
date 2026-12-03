@@ -113,6 +113,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. " +
       "an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); " +
       "hoechstens = Obergrenze der Eintraege (1 bis 5); anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. " +
+      "telegram = die Liste werktags morgens als Textnachricht per Telegram schicken (nur wenn Telegram verbunden ist), uhrzeit = wann, im Format HH:MM (Standard 07:30); an Tagen ohne Eintrag kommt keine Nachricht. " +
       "Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.",
     parameters: {
       type: "object",
@@ -124,6 +125,8 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         freigaben: { type: "boolean" },
         leads: { type: "boolean" },
         radar: { type: "boolean" },
+        telegram: { type: "boolean", description: "Morgentext per Telegram" },
+        uhrzeit: { type: "string", description: "Uhrzeit des Morgentexts, HH:MM" },
       },
     },
     schema: yup
@@ -135,6 +138,12 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         freigaben: yup.boolean().optional(),
         leads: yup.boolean().optional(),
         radar: yup.boolean().optional(),
+        telegram: yup.boolean().optional(),
+        uhrzeit: yup
+          .string()
+          .trim()
+          .matches(/^([01]?\d|2[0-3]):[0-5]\d$/, "Uhrzeit im Format HH:MM")
+          .optional(),
       })
       .noUnknown(true),
     preview: (r: Record<string, any>) => (r.error ? r.error : r.geaendert ? "Einstellung der Heute-Liste geändert" : "Einstellung der Heute-Liste gelesen"),
@@ -151,6 +160,8 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       if (args.freigaben !== undefined) teile.push(`Freigaben → ${anAus(args.freigaben)}`);
       if (args.leads !== undefined) teile.push(`LinkedIn-Leads → ${anAus(args.leads)}`);
       if (args.radar !== undefined) teile.push(`Radar-Treffer → ${anAus(args.radar)}`);
+      if (args.telegram !== undefined) teile.push(`Morgentext per Telegram → ${anAus(args.telegram)}`);
+      if (args.uhrzeit !== undefined) teile.push(`Morgentext um ${args.uhrzeit} Uhr`);
       if (teile.length === 0) return { geaendert: false, ...store.get() };
       const value = await c.ui.confirmAction(
         { kind: "additive", prompt: `Einstellung der Heute-Liste ändern: ${teile.join(", ")}?`, confirmValue: "ja", options: [{ value: "ja", label: "Ändern" }, { value: "nein", label: "Abbrechen" }] },
@@ -167,6 +178,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
           ...(args.leads !== undefined ? { lead: args.leads } : {}),
           ...(args.radar !== undefined ? { radar: args.radar } : {}),
         },
+        telegram: { ...(args.telegram !== undefined ? { an: args.telegram } : {}), ...(args.uhrzeit !== undefined ? { uhrzeit: args.uhrzeit } : {}) },
       });
       deps.get()?.einstellungGeaendert();
       return { geaendert: true, ...next };

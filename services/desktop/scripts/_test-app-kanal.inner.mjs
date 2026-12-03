@@ -28,6 +28,8 @@ class FakeAgent extends EventEmitter {
 }
 const agent = new FakeAgent();
 const frames = [];
+let heuteEintraege = ["h1", "h2"];
+const heuteRueck = [];
 let uploadBytes = null;
 const bildKanten = [];
 const kanal = new AppKanal({
@@ -47,6 +49,11 @@ const kanal = new AppKanal({
   extras: {
     anhang: async (i) => { uploadBytes = i.bytes; return { id: "att-1", marker: "[attachment]" }; },
     bild: (b, kante) => { bildKanten.push(kante); return bildVerkleinern(b, kante); },
+    // Heute-Liste (docs/PLAN_DASHBOARD.md, H7): nachgebaut, die echte Logik prueft test-heute.
+    heute: {
+      liste: () => ({ eintraege: heuteEintraege.map((id) => ({ id })), wartend: heuteEintraege.length, stand: null, startansicht: true }),
+      rueckmeldung: (id, eingabe) => { heuteRueck.push([id, eingabe]); heuteEintraege = heuteEintraege.filter((x) => x !== id); return { eintraege: heuteEintraege.map((x) => ({ id: x })), wartend: heuteEintraege.length }; },
+    },
   },
 });
 
@@ -148,6 +155,19 @@ ok(frames.some((f) => f.kanal === "app" && f.ereignis.art === "durchlauf" && !f.
   ok(desktop.code === "startet" && /startet noch/.test(desktop.text), "Desktop: lokales Modell startet noch");
   const ohne = nichtBereitText("OpenAI API key not set.", "desktop");
   ok(ohne.code === "kein_modell" && /KI & Kosten/.test(ohne.text) && !/API key/.test(ohne.text), "Desktop ohne Zugang: Hinweis auf die Einstellungen, kein englischer Text");
+}
+
+{
+  // Heute-Liste ueber den App-Kanal: Liste lesen, Rueckmeldung geben, Ereignis bei Aenderung.
+  await kanal.anfrage("abo", { an: true });
+  const l = await kanal.anfrage("heute", {});
+  ok(l.wartend === 2 && l.eintraege.length === 2, "Heute-Liste: Anfrage liefert die Liste");
+  const nach = await kanal.anfrage("heute_rueckmeldung", { id: "h1", rueckmeldung: { art: "erledigt" } });
+  ok(nach.wartend === 1 && heuteRueck.length === 1 && heuteRueck[0][0] === "h1" && heuteRueck[0][1].art === "erledigt", "Heute-Liste: Rückmeldung kommt mit Eintrag und Art an");
+  const vorher = frames.length;
+  kanal.heuteGeaendert();
+  const ereignis = frames.slice(vorher).find((f) => f.kanal === "app" && f.ereignis.art === "heute");
+  ok(ereignis && ereignis.ereignis.wartend === 1, "Heute-Liste: Ereignis mit der Zahl der wartenden Einträge");
 }
 
 console.log(fehler ? `\n${fehler} Fehler` : "\nAlle Prüfungen grün.");

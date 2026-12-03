@@ -45,6 +45,9 @@ const ARTEN: Record<string, number> = {
   sprache_verbrauch: 10_000,
   meldungen: 15_000,
   meldung_status: 10_000,
+  // Heute-Liste (docs/PLAN_DASHBOARD.md, H7)
+  heute: 15_000,
+  heute_rueckmeldung: 10_000,
   push_schluessel: 10_000,
   push_abo: 10_000,
   push_test: 20_000,

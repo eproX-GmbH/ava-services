@@ -45,6 +45,8 @@ export type AppEreignis =
   | { art: "verworfen"; warteId: string; conversationId: string; grund: string }
   | { art: "warteschlange"; laenge: number }
   | { art: "meldungen"; ungelesen: number }
+  /** Heute-Liste (docs/PLAN_DASHBOARD.md, H7) hat sich geaendert; die App laedt sie neu. */
+  | { art: "heute"; wartend: number }
   /** Hintergrundaufgaben (docs/PLAN_HINTERGRUNDAUFGABEN.md) haben sich geaendert; die App laedt ihre Liste neu. */
   | { art: "aufgaben"; conversationIds: string[] };
 
@@ -82,6 +84,11 @@ export interface AppKanalExtras {
     gesehen: (id: string) => boolean;
     verwerfen: (id: string) => boolean;
     alleGesehen: () => number;
+  };
+  /** Heute-Liste: dieselbe Liste und dieselben Rueckmeldungen wie im Fenster. */
+  heute?: {
+    liste: () => { wartend: number };
+    rueckmeldung: (id: string, eingabe: unknown) => unknown;
   };
   /** Wo diese AVA ihre Einstellungen hat: Server → kurzlebiger Link zur Setup-Seite; Desktop → in der App. */
   einstellungen?: () => { ort: "server" | "desktop"; url: string | null; bereiche: string[] };
@@ -180,6 +187,12 @@ export class AppKanal {
   /** Meldungen haben sich geändert (neu, gelesen, verworfen). */
   aufgabenGeaendert(conversationIds: string[]): void {
     if (this.deps.extras?.aufgaben && this.abo()) this.deps.senden({ kanal: "app", ereignis: { art: "aufgaben", conversationIds } });
+  }
+
+  /** Heute-Liste hat sich geaendert (neues Signal, Rueckmeldung, Einstellung). */
+  heuteGeaendert(): void {
+    const h = this.deps.extras?.heute;
+    if (h && this.abo()) this.deps.senden({ kanal: "app", ereignis: { art: "heute", wartend: h.liste().wartend } });
   }
 
   meldungenGeaendert(): void {
@@ -383,6 +396,11 @@ export class AppKanal {
         this.meldungenGeaendert();
         return { ok: true, ergebnis: r, ungelesen: m.ungelesen() };
       }
+      // ---- Heute-Liste (docs/PLAN_DASHBOARD.md, H7)
+      case "heute":
+        return this.extra("heute").liste();
+      case "heute_rueckmeldung":
+        return this.extra("heute").rueckmeldung(String(daten.id ?? ""), daten.rueckmeldung);
       case "push_schluessel": {
         const p = this.extra("push");
         return { schluessel: p.schluessel(), abonniert: typeof daten.endpoint === "string" ? p.hatAbo(daten.endpoint) : false };

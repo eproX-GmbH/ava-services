@@ -32,6 +32,7 @@ import { NutzerstandService } from "../main/suggestions/nutzerstand";
 import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
 import { listCandidatesWithMatches } from "../main/discovery/list";
+import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
 import { VorschlaegeSettingsStore } from "../main/suggestions/settings";
 import { ThemenStore } from "../main/themen/store";
@@ -3374,9 +3375,19 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     einstellungen: () => heuteEinstellungen!.get(),
     erlaubt: () => featureEnabled("heute"),
     signal: (art, companyId) => relevanz.erfasse(art, companyId),
-    geaendert: () => windows().broadcast("heute:changed"),
+    // Morgentext per Telegram (H7): nur wenn Telegram erlaubt und verbunden ist.
+    morgentext: {
+      bereit: () => featureEnabled("telegram") && telegramStore.hasToken() && telegramStore.getConfig().chatId !== null,
+      senden: (text) => telegramChannel.sendRaw(text),
+    },
+    geaendert: () => {
+      windows().broadcast("heute:changed");
+      appKanalRef?.heuteGeaendert();
+    },
     log: (m) => console.log(m),
   });
+  // Im Minutentakt pruefen, ob der Morgentext faellig ist; der Dienst sendet hoechstens einmal je Werktag.
+  setInterval(() => void heuteDienst?.morgentextPruefen().catch(() => undefined), 60_000).unref();
   // Firmenstatus-Waechter: Insolvenz, Loeschung, Loeschungsankuendigung, Liquidation bei "Meine Firmen".
   const statusWatcher = new StatusWatcher({
     gatewayRequest: (path) => gatewayClient.request(path),
@@ -4374,6 +4385,13 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
           if (providers.keySource("openai") !== "organisation") return { gemeldet: false };
           await gatewayClient.request("/v1/llm-usage", { method: "POST", body: { provider: "openai", model: v.model, channel: "chat", latencyMs: v.latencyMs ?? 0, usage: v.usage, ...(typeof v.sekunden === "number" ? { sekunden: v.sekunden } : {}) } });
           return { gemeldet: true };
+        },
+      },
+      heute: {
+        liste: () => heuteDienst!.liste(),
+        rueckmeldung: (id, eingabe) => {
+          const r = rueckmeldungAusEingabe(eingabe);
+          return r && id ? heuteDienst!.rueckmeldung(id, r) : heuteDienst!.liste();
         },
       },
       meldungen: {

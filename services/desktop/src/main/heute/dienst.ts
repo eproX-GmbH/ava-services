@@ -15,6 +15,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
 import { HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_HOECHSTENS, HEUTE_TAGE, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
+import { uhrzeitMinuten } from "./eingabe";
+import { morgentext } from "./text";
 import { ANRUF_ARTEN, bezugAusText, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
 
 const TAG_MS = 86_400_000;
@@ -74,14 +76,15 @@ export class HeuteEinstellungenStore {
         startansicht: roh.startansicht !== false,
         hoechstens: Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : std.hoechstens,
         arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false },
+        telegram: { an: roh.telegram?.an === true, uhrzeit: uhrzeitMinuten(roh.telegram?.uhrzeit) !== null ? String(roh.telegram!.uhrzeit).trim() : std.telegram.uhrzeit },
       };
     } catch {
-      this.cache = { ...std, arten: { ...std.arten } };
+      this.cache = { ...std, arten: { ...std.arten }, telegram: { ...std.telegram } };
     }
     return this.cache;
   }
 
-  set(patch: { an?: boolean; startansicht?: boolean; hoechstens?: number; arten?: Partial<Record<HeuteArt, boolean>> }): HeuteEinstellungen {
+  set(patch: { an?: boolean; startansicht?: boolean; hoechstens?: number; arten?: Partial<Record<HeuteArt, boolean>>; telegram?: { an?: boolean; uhrzeit?: string } }): HeuteEinstellungen {
     const alt = this.get();
     const n = Number(patch.hoechstens);
     const next: HeuteEinstellungen = {
@@ -89,6 +92,11 @@ export class HeuteEinstellungenStore {
       startansicht: patch.startansicht ?? alt.startansicht,
       hoechstens: patch.hoechstens !== undefined && Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : alt.hoechstens,
       arten: { ...alt.arten, ...(patch.arten ?? {}) },
+      telegram: {
+        an: patch.telegram?.an ?? alt.telegram.an,
+        // Eine unlesbare Uhrzeit aendert nichts.
+        uhrzeit: uhrzeitMinuten(patch.telegram?.uhrzeit) !== null ? patch.telegram!.uhrzeit!.trim() : alt.telegram.uhrzeit,
+      },
     };
     this.cache = next;
     try {
@@ -112,6 +120,8 @@ interface Datei {
   artRuhe: Record<string, string>;
   /** Schluessel einer Entscheidung → bis wann sie zurueckgestellt ist und wie viele es da waren. */
   entscheidungSpaeter: Record<string, { bis: string; anzahl: number }>;
+  /** Kalendertag (JJJJ-MM-TT, Ortszeit), an dem der Morgentext zuletzt geprueft und erledigt wurde. */
+  morgentextAm?: string | null;
   stand: string | null;
 }
 
@@ -132,6 +142,8 @@ export interface HeuteDeps {
   erlaubt?: () => boolean;
   /** Rueckmeldung an die Relevanz der Firma (H5), z. B. `firma.heute.erledigt`. */
   signal?: (art: string, companyId: string) => void;
+  /** Morgentext verschicken (H7, Telegram); fehlt die Angabe oder ist der Kanal nicht bereit, passiert nichts. */
+  morgentext?: { bereit: () => boolean; senden: (text: string) => Promise<void> };
   /** Wird gerufen, wenn sich die sichtbare Liste geaendert hat (Live-Ereignis). */
   geaendert: () => void;
   jetzt?: () => number;
@@ -173,6 +185,7 @@ export class HeuteDienst {
           firmenRuhe: objekt<string>(roh.firmenRuhe),
           artRuhe: objekt<string>(roh.artRuhe),
           entscheidungSpaeter: objekt<{ bis: string; anzahl: number }>(roh.entscheidungSpaeter),
+          morgentextAm: typeof roh.morgentextAm === "string" ? roh.morgentextAm : null,
           stand: typeof roh.stand === "string" ? roh.stand : null,
         };
         return this.daten;
@@ -452,6 +465,40 @@ export class HeuteDienst {
   /** Einstellung oder Organisations-Vorgabe hat sich geaendert: Fenster neu zeichnen lassen. */
   einstellungGeaendert(): void {
     this.deps.geaendert();
+  }
+
+  /**
+   * Morgentext (H7): einmal je Werktag, fruehestens zur gewaehlten Uhrzeit und hoechstens
+   * vier Stunden danach (wer AVA erst am Nachmittag startet, bekommt kein „Guten Morgen“).
+   * Steht nichts auf der Liste, geht keine Nachricht raus. Wird im Minutentakt gerufen.
+   */
+  async morgentextPruefen(): Promise<"gesendet" | "leer" | "nichts"> {
+    const e = this.einstellung();
+    const kanal = this.deps.morgentext;
+    if (!kanal || this.deps.erlaubt?.() === false || !e.an || !e.telegram.an || !this.deps.angemeldet() || !kanal.bereit()) return "nichts";
+    const jetzt = new Date(this.jetzt());
+    const tag = jetzt.getDay();
+    if (tag === 0 || tag === 6) return "nichts";
+    const ab = uhrzeitMinuten(e.telegram.uhrzeit) ?? 450;
+    const minuten = jetzt.getHours() * 60 + jetzt.getMinutes();
+    if (minuten < ab || minuten > ab + 240) return "nichts";
+    const heute = `${jetzt.getFullYear()}-${String(jetzt.getMonth() + 1).padStart(2, "0")}-${String(jetzt.getDate()).padStart(2, "0")}`;
+    const d = this.lade();
+    if (d.morgentextAm === heute) return "nichts";
+    // Vor dem Versand als erledigt vermerken: Ein Fehlschlag soll nicht jede Minute neu senden.
+    d.morgentextAm = heute;
+    this.schreibe();
+    this.anstossen({ entscheidungen: true });
+    await this.fertig();
+    const text = morgentext(this.liste());
+    if (!text) return "leer";
+    try {
+      await kanal.senden(text);
+      return "gesendet";
+    } catch (err) {
+      this.deps.log?.(`[heute] Morgentext nicht gesendet: ${err instanceof Error ? err.message : String(err)}`);
+      return "nichts";
+    }
   }
 }
 

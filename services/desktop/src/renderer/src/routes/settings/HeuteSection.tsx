@@ -13,7 +13,7 @@ const ARTEN: Array<{ art: HeuteArt; text: string }> = [
 ];
 
 export function HeuteSection(): JSX.Element | null {
-  const [s, setS] = useState<(HeuteEinstellungen & { orgErlaubt: boolean }) | null>(null);
+  const [s, setS] = useState<(HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean }) | null>(null);
   useEffect(() => {
     void window.api.heute.getSettings().then(setS);
   }, []);
@@ -62,6 +62,27 @@ export function HeuteSection(): JSX.Element | null {
               </label>
             </div>
           ))}
+          {/* Morgentext nur anbieten, wenn Telegram verbunden und erlaubt ist (sonst ausblenden statt ausgrauen). */}
+          {s.telegramBereit && (
+            <>
+              <h4 className="vs-anzeige__titel">Morgens aufs Handy</h4>
+              <div className="alerts-prefs__row">
+                <label className="alerts-prefs__check">
+                  <input type="checkbox" checked={s.telegram.an} onChange={(e) => setze({ telegram: { an: e.target.checked } })} />
+                  <span>Die Liste werktags per Telegram schicken</span>
+                </label>
+                <p className="muted small">Eine kurze Textnachricht mit Namen, Nummern und Anlässen. An Tagen ohne Eintrag kommt keine Nachricht.</p>
+              </div>
+              {s.telegram.an && (
+                <div className="alerts-prefs__row">
+                  <label className="field heute-einst__zahl">
+                    <span>Uhrzeit</span>
+                    <input type="time" value={s.telegram.uhrzeit} onChange={(e) => e.target.value && setze({ telegram: { uhrzeit: e.target.value } })} />
+                  </label>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
     </section>

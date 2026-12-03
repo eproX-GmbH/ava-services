@@ -6,9 +6,13 @@ import { join } from "node:path";
 import A0 from "../src/main/heute/auswahl.ts";
 import D0 from "../src/main/heute/dienst.ts";
 import B0 from "../src/main/heute/bezug.ts";
+import T0 from "../src/main/heute/text.ts";
+import E0 from "../src/main/heute/eingabe.ts";
 const A = A0.default ?? A0;
 const D = D0.default ?? D0;
 const B = B0.default ?? B0;
+const T = T0.default ?? T0;
+const E = E0.default ?? E0;
 let fehler = 0;
 const pruefe = async (name, fn) => { try { await fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.message}`); } };
 
@@ -41,6 +45,7 @@ const dienst = (alerts, opt = {}) => {
     ...(opt.entscheidungen ? { entscheidungen: opt.entscheidungen } : {}),
     ...(opt.einstellungen ? { einstellungen: opt.einstellungen } : {}),
     ...(opt.erlaubt ? { erlaubt: opt.erlaubt } : {}),
+    ...(opt.morgentext ? { morgentext: opt.morgentext } : {}),
     signal: (art, companyId) => { signale.push(`${art}:${companyId}`); },
   });
   return { d, zeit, geaendert: () => geaendert, signale };
@@ -197,7 +202,7 @@ await pruefe("Relevanz der Firma hebt den Rang", async () => {
 });
 
 console.log("Entscheidungen, Ergebnis, Einstellungen (H4 bis H6)");
-const STD = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true } };
+const STD = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true }, telegram: { an: false, uhrzeit: "07:30" } };
 const entscheidungen = (leads = 3) => async () => [
   { schluessel: "freigabe:a1", art: "freigabe", titel: "Workflow „X“ wartet auf deine Freigabe", text: "Schritt „Mail“", ziel: "/workflows", anzahl: 1, seit: vor(0) },
   { schluessel: "lead", art: "lead", titel: `${leads} LinkedIn-Leads warten`, text: "", ziel: "/linkedin", anzahl: leads, seit: vor(1) },
@@ -291,6 +296,64 @@ await pruefe("Einstellungs-Speicher: Standard, Grenzen, Teilaenderung der Arten"
   const n = store.set({ arten: { radar: false }, startansicht: false });
   assert.deepEqual(n.arten, { ...STD.arten, radar: false });
   assert.equal(n.startansicht, false);
+});
+
+console.log("Morgentext und Eingaben (H7)");
+await pruefe("Morgentext: reiner Text mit Nummer, Zentrale-Hinweis und Entscheidung; leer ergibt nichts", async () => {
+  const { d } = dienst([meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH", headline: "Zweite GmbH sucht Vertrieb", kind: "job-posting" })], {
+    kontakte: async (id) => (id === "F2" ? { firmenkontakt: { telefon: ["+49 30 200 0"] }, personen: [{ personId: "x", name: "Hans Chef", rolle: "Geschäftsführer" }] } : kontakte),
+    entscheidungen: async () => (await entscheidungen()()).filter((x) => x.art === "radar"),
+  });
+  await d.abgleichen();
+  const text = T.morgentext(d.liste());
+  assert.match(text, /^Guten Morgen\. Heute sind 3 Dinge dran:/);
+  assert.match(text, /1\. Erika Beispiel \(Vertriebsleiterin\), Musterwerk GmbH\nTel\. \+49 5221 100 12\nAnlass: /);
+  assert.match(text, /Zentrale \+49 30 200 0, nach Hans Chef fragen/);
+  assert.match(text, /3\. 2 heiße Radar-Treffer warten/);
+  assert.ok(!/[*_#`]/.test(text), "kein Markdown");
+  assert.equal(T.morgentext({ eintraege: [], wartend: 0, stand: null, startansicht: true }), null);
+});
+await pruefe("Morgentext: einmal je Werktag im Zeitfenster, nicht am Wochenende, nicht ohne Wunsch", async () => {
+  const gesendet = [];
+  let e = { ...STD, telegram: { an: true, uhrzeit: "07:30" } };
+  let bereit = true;
+  const { d, zeit } = dienst([meldung({})], { einstellungen: () => e, morgentext: { bereit: () => bereit, senden: async (t) => { gesendet.push(t); } } });
+  const um = (y, m, t, h, min) => new Date(y, m - 1, t, h, min, 0).getTime();
+  zeit.jetzt = um(2026, 12, 3, 7, 10); // Donnerstag, zu frueh
+  assert.equal(await d.morgentextPruefen(), "nichts");
+  zeit.jetzt = um(2026, 12, 3, 7, 31);
+  assert.equal(await d.morgentextPruefen(), "gesendet");
+  assert.equal(await d.morgentextPruefen(), "nichts"); // schon erledigt fuer heute
+  assert.equal(gesendet.length, 1);
+  zeit.jetzt = um(2026, 12, 5, 8, 0); // Samstag
+  assert.equal(await d.morgentextPruefen(), "nichts");
+  zeit.jetzt = um(2026, 12, 7, 13, 0); // Montag, Fenster vorbei
+  assert.equal(await d.morgentextPruefen(), "nichts");
+  zeit.jetzt = um(2026, 12, 8, 8, 0); // Dienstag, Telegram nicht verbunden
+  bereit = false;
+  assert.equal(await d.morgentextPruefen(), "nichts");
+  bereit = true;
+  e = { ...STD, telegram: { an: false, uhrzeit: "07:30" } };
+  assert.equal(await d.morgentextPruefen(), "nichts");
+  assert.equal(gesendet.length, 1);
+});
+await pruefe("Morgentext: an einem Tag ohne Eintrag geht nichts raus", async () => {
+  const gesendet = [];
+  const { d, zeit } = dienst([], { einstellungen: () => ({ ...STD, telegram: { an: true, uhrzeit: "07:30" } }), morgentext: { bereit: () => true, senden: async (t) => { gesendet.push(t); } } });
+  zeit.jetzt = new Date(2026, 11, 3, 8, 0, 0).getTime();
+  assert.equal(await d.morgentextPruefen(), "leer");
+  assert.equal(gesendet.length, 0);
+});
+await pruefe("Eingaben: nur bekannte Rueckmeldungen und lesbare Uhrzeiten", () => {
+  assert.deepEqual(E.rueckmeldungAusEingabe({ art: "erledigt", ergebnis: "termin" }), { art: "erledigt", ergebnis: "termin" });
+  assert.deepEqual(E.rueckmeldungAusEingabe({ art: "erledigt", ergebnis: "quatsch" }), { art: "erledigt" });
+  assert.equal(E.rueckmeldungAusEingabe({ art: "spaeter", bis: "kein Datum" }), null);
+  assert.equal(E.rueckmeldungAusEingabe({ art: "loeschen" }), null);
+  assert.equal(E.uhrzeitMinuten("07:30"), 450);
+  assert.equal(E.uhrzeitMinuten("25:00"), null);
+  const store = new D.HeuteEinstellungenStore(mkdtempSync(join(tmpdir(), "heute-tg-")));
+  assert.deepEqual(store.set({ telegram: { an: true, uhrzeit: "quatsch" } }).telegram, { an: true, uhrzeit: "07:30" });
+  assert.equal(store.set({ telegram: { uhrzeit: "06:45" } }).telegram.uhrzeit, "06:45");
 });
 
 console.log(fehler ? `\n${fehler} Fehler.` : "\nAlles gruen.");

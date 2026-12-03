@@ -10,7 +10,10 @@ ohne Neuladen. Vorlage war ein Entwurf „AVA-Tagesbericht“ mit Zähler-Kachel
 Status: **Abgenommen am 2026-12-03 (Joyce: „Ja, H1–H3 bauen“, mit den Empfehlungen aus
 Abschnitt 5). H0 gemessen; H1 bis H3 gebaut, lokal gegen die Produktivsysteme geprüft und
 als Kandidat v0.1.995 auf Staging; H4 bis H6 gebaut, ebenfalls lokal geprüft und als
-Kandidat v0.1.997 auf Staging. Offen ist H7 (PWA und Telegram). Stand in Abschnitt 7.**
+Kandidat v0.1.997 auf Staging. H7: der Teil in diesem Repo (Morgentext per Telegram, Liste
+über den App-Kanal) ist Kandidat v0.1.999, auf Joyces Wort ohne lokale Probe getaggt; die
+Ansicht in der PWA liegt als lokaler Commit im Repo `ava-app` (Zweig `feat/heute-liste`,
+nicht gepusht). Beides ist noch nicht gegen echte Daten geprüft. Stand in Abschnitt 7.**
 
 ## 0. Ergebnis in drei Sätzen
 
@@ -316,6 +319,42 @@ nicht wieder. Ohne Modell lädt die Liste trotzdem.
 
 - 2026-12-03: Plan vorgelegt. Bestand gesichtet (Meldungen, Relevanz, Kontakte, Chat-Start,
   App-Kanal). Offen: Abnahme und die Entscheidungen 1 bis 11. Nichts gebaut.
+- 2026-12-03, **H7, Teil in diesem Repo gebaut**, Kandidat v0.1.999 (nicht in der echten
+  App geprüft).
+  - **Morgentext per Telegram:** Nur auf Wunsch (Einstellung „Morgens aufs Handy“ oder
+    `heute_einstellen` mit `telegram` und `uhrzeit`), werktags frühestens zur gewählten
+    Uhrzeit (Standard 07:30) und höchstens vier Stunden danach, einmal am Tag. Reiner
+    Text aus `main/heute/text.ts`: Person, Nummer oder „Zentrale … nach … fragen“, Anlass;
+    Entscheidungen als eine Zeile. An Tagen ohne Eintrag und am Wochenende geht nichts
+    raus. Der Abschnitt in den Einstellungen erscheint nur, wenn Telegram verbunden und
+    erlaubt ist. Geprüft wird im Minutentakt; AVA muss zu der Zeit laufen.
+  - **App-Kanal für die PWA:** Anfragen `heute` (Liste) und `heute_rueckmeldung`
+    (`{ id, rueckmeldung }`, dieselbe Prüfung wie im Fenster über
+    `main/heute/eingabe.ts`), Ereignis `{ art: "heute", wartend }` bei jeder Änderung.
+    Das Gateway kennt beide Anfragen (`routes/app.ts`, Fristen 15 und 10 Sekunden).
+    Eine ältere AVA antwortet auf `heute` mit „nicht verfügbar“; die PWA muss die Liste
+    dann weglassen.
+  - **Dazu:** Zeitfelder (`input[type="time"]`) bekommen jetzt die normalen Feldstile;
+    eigene Lösungskarte `telegram-heute-liste`.
+  - **Geprüft:** `test:heute` (33 Prüfungen, darunter Zeitfenster, Wochenende, leerer
+    Tag), `test:app-kanal` (Liste, Rückmeldung, Ereignis), Vorschau des
+    Einstellungs-Abschnitts, Typprüfung Desktop und Gateway, Desktop- und Server-Build,
+    Wissenssuche (326 von 331 im Volltext, 321 von 331 mit Vektoren, dieselben
+    Fehltreffer wie zuvor).
+  - **PWA (`ava-app`, Commit 66976eb auf `feat/heute-liste`, Basis `origin/staging`,
+    nicht gepusht):** Liste auf der Startseite „Chats“ über der Suche und im leeren Chat;
+    dieselben Rückmeldungen wie am Rechner (Ergebnisfrage, Später, Passt nicht); Ereignis
+    `heute` lädt neu, vorhandene Einträge behalten ihren Platz. Nummern sind antippbar.
+    Leads führen auf die Leads-Seite; Freigaben und Radar-Treffer verweisen auf AVA am
+    Rechner, weil die PWA dafür keine Seite hat. Kennt die AVA oder der Gateway die
+    Anfrage nicht, erscheint nichts. Geprüft: `tsc`, `eslint`, `next build`, Sichtprüfung
+    der echten Komponente mit erfundenen Daten (375 und 1280 Pixel, hell und dunkel,
+    alle Rückmeldungen, ältere AVA). Der Dev-Server der PWA ließ sich im Browser-Bereich
+    nicht starten, deshalb gab es keine Probe der ganzen Seite mit Anmeldung.
+  - **Offen:** Ein echter Morgentext über Telegram wurde nicht verschickt. Die PWA ist
+    nicht gegen eine echte AVA geprüft; das geht erst, wenn Staging-Gateway und AVA die
+    neuen Anfragen kennen (nächster Kandidat) und der Zweig auf `staging` liegt. Push der
+    PWA nur mit Freigabe, zuerst auf `staging`.
 - 2026-12-03, **H4 bis H6 gebaut**, Kandidat v0.1.997.
   - **H4, wartende Entscheidungen:** Offene Workflow-Freigaben (je Freigabe ein Eintrag,
     ganz oben, weil sie einen Lauf aufhalten), LinkedIn-Leads ohne Entscheidung und heiße

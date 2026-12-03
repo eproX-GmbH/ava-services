@@ -372,6 +372,7 @@ input[type="password"],
 input[type="url"],
 input[type="tel"],
 input[type="date"],
+input[type="time"],
 .wf-panel input:not([type]),
 textarea {
   font: inherit;

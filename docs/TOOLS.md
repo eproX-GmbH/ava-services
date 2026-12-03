@@ -1524,10 +1524,10 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/discovery.ts`
 
-Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand, sortiert nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, falls discovery_match_run gelaufen ist). bereitsInAva = Firma ist schon im Bestand; profiliert = Mini-Profil vorhanden.
+Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt NACH dem Ordnen: geliefert werden die besten N von allen offenen. gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen Kandidaten, auch die nicht gelieferten. bereitsInAva = Firma ist schon im Bestand; profiliert = Mini-Profil vorhanden.
 
 _Parameter:_
-- `limit: integer` — Max Ergebnisse (Default 50, max 200).
+- `limit: integer` — Wie viele der besten Kandidaten geliefert werden (Default 50, max 200).
 
 ### `discovery_decide`
 
@@ -1660,16 +1660,9 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
 
-Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); hoechstens = Obergrenze der Eintraege (1 bis 5); anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.
+Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); hoechstens = Obergrenze der Eintraege (1 bis 5); anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. telegram = die Liste werktags morgens als Textnachricht per Telegram schicken (nur wenn Telegram verbunden ist), uhrzeit = wann, im Format HH:MM (Standard 07:30); an Tagen ohne Eintrag kommt keine Nachricht. Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.
 
-_Parameter:_
-- `an: boolean`
-- `startansicht: boolean`
-- `hoechstens: integer`
-- `anrufe: boolean`
-- `freigaben: boolean`
-- `leads: boolean`
-- `radar: boolean`
+_Parameter:_ keine.
 
 ### `heute_liste`
 

@@ -1484,5 +1484,19 @@
   {
     "frage": "ich habe den ansprechpartner nicht erreicht, was mache ich mit dem eintrag",
     "erwartet": "heute-liste"
+  },
+  {
+    "frage": "kann ava mir morgens per telegram schicken wen ich anrufen soll",
+    "erwartet": [
+      "telegram-heute-liste",
+      "heute-liste-einstellen"
+    ]
+  },
+  {
+    "frage": "um wie viel uhr kommt die heute liste aufs handy",
+    "erwartet": [
+      "telegram-heute-liste",
+      "heute-liste-einstellen"
+    ]
   }
 ]
