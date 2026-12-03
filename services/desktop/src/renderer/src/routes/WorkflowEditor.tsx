@@ -3,7 +3,7 @@
 // Node-Färbung. Zum Bauen ist der Chat gedacht; hier: Kontrolle und
 // kleine Korrekturen. Positionen ohne Wert werden per dagre gelegt.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { dauerText, firmaText } from "./WorkflowRuns";
@@ -23,6 +23,7 @@ import {
   type Node,
   type NodeChange,
   type NodeProps,
+  type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import dagre from "dagre";
@@ -36,7 +37,8 @@ import type {
   WorkflowProgressFrame,
   WorkflowTrigger,
 } from "../../../shared/workflow-types";
-import { FirmenAuswahl, statusPill, triggerText } from "./Workflows";
+import { FirmenAuswahl, ausloeserText, statusPill, triggerText, zeitpunktText } from "./Workflows";
+import { AlertIcon, CheckIcon, ChevronLeftIcon, CrossIcon, CursorIcon, NODE_ART, NodeIcon, PauseIcon, PlayIcon, RedoIcon, SkipIcon, UndoIcon, nodeGruppe } from "../components/workflow-icons";
 import { PIPELINE_STAGES, STAGE_LABELS, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../../shared/workflow-dependencies";
 
 type WfNodeData = {
@@ -62,6 +64,20 @@ function outputsOf(n: WorkflowNode): string[] {
   return OUTPUTS[n.type] ?? [""];
 }
 
+const STATUS_TEXT: Record<WorkflowNodeRun["status"], string> = { success: "erfolgreich", error: "Fehler", skipped: "übersprungen", running: "läuft", paused: "wartet auf Freigabe" };
+
+/** "1 Item", "15 Items" — die Einzahl sah auf Kanten und Schritten falsch aus ("1 Items"). */
+const itemsText = (n: number): string => (n === 1 ? "1 Item" : `${n} Items`);
+
+/** Kante: Beschriftung aus Ausgang und Item-Zahl; durchlaufene Kanten faerben sich. */
+function kantenAnzeige(basis: string, count: number | undefined, laeuft: boolean): Pick<Edge, "label" | "animated" | "className"> {
+  return {
+    label: [basis, count !== undefined ? itemsText(count) : ""].filter(Boolean).join(" · ") || undefined,
+    animated: laeuft,
+    className: count !== undefined && count > 0 ? "wf-edge--durchlaufen" : count === 0 ? "wf-edge--leer" : undefined,
+  };
+}
+
 /** Workflow laeuft selbststaendig: jeder Schreib-Schritt gilt als freigegeben. */
 const SelbststaendigContext = createContext(false);
 
@@ -71,21 +87,33 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
   const outs = outputsOf(n);
   const status = data.run?.status;
   const cls = ["wf-node", `wf-node--${n.type}`, selected ? "wf-node--selected" : "", n.disabled ? "wf-node--aus" : "", status ? `wf-node--${status}` : ""].filter(Boolean).join(" ");
-  const subtitle = n.type === "tool" ? String(n.parameters.tool ?? "") : n.type === "trigger" ? "Start" : n.type;
+  const subtitle = n.type === "tool" ? String(n.parameters.tool ?? "") : NODE_ART[n.type];
   return (
     <div className={cls}>
       {n.type !== "trigger" && <Handle type="target" position={Position.Left} id="in" />}
-      <div className="wf-node__title">{n.name}</div>
-      <div className="wf-node__sub">{subtitle}</div>
+      <div className="wf-node__kopf">
+        <span className={`wf-node__icon wf-node__icon--${nodeGruppe(n.type)}`}>
+          <NodeIcon type={n.type} size={16} />
+        </span>
+        <div className="wf-node__text">
+          <div className="wf-node__title" title={n.name}>
+            {n.name}
+          </div>
+          <div className={`wf-node__sub${n.type === "tool" ? " wf-node__sub--mono" : ""}`}>{subtitle}</div>
+        </div>
+      </div>
+      {status && (
+        <span className={`wf-node__status wf-node__status--${status}`} title={STATUS_TEXT[status]}>
+          {status === "success" ? <CheckIcon size={11} strokeWidth={3} /> : status === "error" ? <CrossIcon size={11} strokeWidth={3} /> : status === "paused" ? <PauseIcon size={10} /> : status === "skipped" ? <SkipIcon size={11} strokeWidth={3} /> : <span className="wf-spinner" />}
+        </span>
+      )}
       <div className="wf-node__badges">
         {data.write && <span className={`wf-badge ${frei ? "wf-badge--ok" : "wf-badge--warn"}`}>{frei ? "freigegeben" : "Schreib-Schritt"}</span>}
-        {n.type === "ai" && <span className="wf-badge">KI</span>}
         {nodeRequirementsMitSub(n, () => null).slice(0, 3).map((r) => (
           <span key={r.stage} className="wf-badge" title={`Braucht ${STAGE_LABELS[r.stage]}: ${r.grund}`}>
             ↳ {STAGE_LABELS[r.stage]}
           </span>
         ))}
-        {n.type === "human" && <span className="wf-badge">Freigabe</span>}
         {n.mode === "allItems" && <span className="wf-badge">alle Items</span>}
         {data.warten ? (
           <span className="wf-badge wf-badge--wait" title="Lauf wartet passiv auf den Vorgang; fertige Firmen gehen sofort an die Folge-Schritte">
@@ -94,7 +122,7 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
         ) : (
           data.run && (
             <span className="wf-badge wf-badge--items" title={data.gesamt && data.gesamt.durchgaenge > 1 ? `${data.gesamt.durchgaenge} Durchgaenge` : undefined}>
-              {data.gesamt && data.gesamt.durchgaenge > 1 ? `${data.gesamt.items} Items · ${data.gesamt.durchgaenge}×` : `${data.run.outputItems.reduce((a, b) => a + b, 0)} Items`}
+              {data.gesamt && data.gesamt.durchgaenge > 1 ? `${itemsText(data.gesamt.items)} · ${data.gesamt.durchgaenge}×` : itemsText(data.run.outputItems.reduce((a, b) => a + b, 0))}
             </span>
           )
         )}
@@ -110,6 +138,7 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
 }
 
 const nodeTypes = { wf: WfNode };
+const EDGE_OPTIK = { labelBgPadding: [6, 3] as [number, number], labelBgBorderRadius: 8 };
 
 function layout(def: WorkflowDefinition): Map<string, [number, number]> {
   const g = new dagre.graphlib.Graph();
@@ -124,6 +153,30 @@ function layout(def: WorkflowDefinition): Map<string, [number, number]> {
     if (p) pos.set(n.name, [Math.round(p.x - 110), Math.round(p.y - 45)]);
   }
   return pos;
+}
+
+/** Ab diesem Zoom sind Schritt-Namen noch gut lesbar. */
+const LESBAR = 0.6;
+
+/**
+ * Ausschnitt beim Oeffnen: Passt der ganze Ablauf lesbar ins Fenster, wird er
+ * mittig eingepasst. Sonst beginnt die Ansicht lesbar am Start-Schritt und der
+ * Ablauf laeuft nach rechts aus dem Bild. Vorher verkleinerte die Einpassung
+ * bis zur Zoom-Untergrenze und schnitt lange Ablaeufe an beiden Raendern ab.
+ */
+function anfangsAnsicht(nodes: WfFlowNode[], breite: number, hoehe: number): Viewport {
+  if (nodes.length === 0 || breite <= 0 || hoehe <= 0) return { x: 0, y: 0, zoom: 1 };
+  const B = 250, H = 84, rand = 36;
+  const minX = Math.min(...nodes.map((n) => n.position.x));
+  const maxX = Math.max(...nodes.map((n) => n.position.x)) + B;
+  const minY = Math.min(...nodes.map((n) => n.position.y));
+  const maxY = Math.max(...nodes.map((n) => n.position.y)) + H;
+  const passend = Math.min((breite - 2 * rand) / (maxX - minX), (hoehe - 2 * rand) / (maxY - minY), 1);
+  if (passend >= LESBAR) {
+    return { zoom: passend, x: (breite - (maxX - minX) * passend) / 2 - minX * passend, y: (hoehe - (maxY - minY) * passend) / 2 - minY * passend };
+  }
+  const start = nodes.find((n) => n.data.wf.type === "trigger") ?? nodes.reduce((a, n) => (n.position.x < a.position.x ? n : a));
+  return { zoom: LESBAR, x: rand - minX * LESBAR, y: hoehe / 2 - (start.position.y + H / 2) * LESBAR };
 }
 
 function toFlow(def: WorkflowDefinition, catalog: WorkflowCatalogEntry[], ex: WorkflowExecution | null): { nodes: WfFlowNode[]; edges: Edge[] } {
@@ -153,8 +206,11 @@ function toFlow(def: WorkflowDefinition, catalog: WorkflowCatalogEntry[], ex: Wo
           sourceHandle: String(outIdx),
           target: t.node,
           targetHandle: "in",
-          label: [label, count !== undefined ? `${count} Items` : ""].filter(Boolean).join(" · ") || undefined,
-          animated: run?.status === "running",
+          // Der Ausgangsname steht eigens in data: aus dem fertigen Label liess er sich
+          // nicht zurueckgewinnen (ohne Namen wurde die Item-Zahl verdoppelt: "200 Items · 200 Items").
+          data: { basis: label ?? "" },
+          ...EDGE_OPTIK,
+          ...kantenAnzeige(label ?? "", count, run?.status === "running"),
         });
       }
     });
@@ -514,6 +570,14 @@ export function WorkflowEditor(): JSX.Element {
   const [history, setHistory] = useState<Array<{ nodes: WfFlowNode[]; edges: Edge[]; def: WorkflowDefinition }>>([]);
   const [future, setFuture] = useState<Array<{ nodes: WfFlowNode[]; edges: Edge[]; def: WorkflowDefinition }>>([]);
   const [andere, setAndere] = useState<Array<{ id: string; name: string }>>([]);
+  // Start-Ausschnitt des Canvas: einmal je geoeffnetem Workflow aus Flaeche und Schritt-Positionen.
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [startAnsicht, setStartAnsicht] = useState<Viewport | null>(null);
+  useLayoutEffect(() => {
+    if (startAnsicht || !def || !canvasRef.current) return;
+    const r = canvasRef.current.getBoundingClientRect();
+    setStartAnsicht(anfangsAnsicht(nodes, r.width, r.height));
+  }, [def, nodes, startAnsicht]);
 
   const load = useCallback(async () => {
     const [d, c, ex] = await Promise.all([window.api.workflows.get(id), window.api.workflows.catalog(), window.api.workflows.executions(id, 30)]);
@@ -613,9 +677,8 @@ export function WorkflowEditor(): JSX.Element {
       prev.map((e) => {
         const run = shownExecution?.nodeRuns[e.source]?.at(-1);
         const count = run ? summe(e.source, Number(e.sourceHandle ?? 0)) : undefined;
-        const base = String(e.label ?? "").split(" · ")[0] ?? "";
-        const label = [base, count !== undefined ? `${count} Items` : ""].filter(Boolean).join(" · ");
-        return { ...e, label: label || undefined, animated: run?.status === "running" };
+        const basis = String((e.data as { basis?: string } | undefined)?.basis ?? "");
+        return { ...e, ...EDGE_OPTIK, ...kantenAnzeige(basis, count, run?.status === "running") };
       }),
     );
   }, [shownExecution]);
@@ -780,60 +843,75 @@ export function WorkflowEditor(): JSX.Element {
     <div className="wf-editor">
       <div className="wf-editor__bar">
         <div className="wf-editor__title">
-          <Link to="/workflows" className="link">
-            ← Workflows
+          <Link to="/workflows" className="wf-back" title="Zurück zu allen Workflows">
+            <ChevronLeftIcon size={16} />
+            Workflows
           </Link>
-          {titelEdit ? (
-            <input
-              className="wf-title-input"
-              autoFocus
-              value={titelDraft}
-              onChange={(e) => setTitelDraft(e.target.value)}
-              onBlur={() => {
-                const n = titelDraft.trim();
-                setTitelEdit(false);
-                if (n && n !== def.name) {
-                  snapshot();
-                  setDef({ ...def, name: n });
-                  setDirty(true);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                if (e.key === "Escape") {
-                  setTitelDraft(def.name);
-                  setTitelEdit(false);
-                }
-              }}
-            />
-          ) : (
-            <strong
-              className="wf-title"
-              title="Klicken zum Umbenennen"
-              onClick={() => {
-                setTitelDraft(def.name);
-                setTitelEdit(true);
-              }}
-            >
-              {def.name}
-            </strong>
-          )}
-          <span className="muted">v{def.version} · Trigger: {triggerText(def.trigger)}</span>
-          {shownExecution && statusPill(shownExecution.status)}
-          {dirty && <span className="pill pill--paused">ungespeichert</span>}
-          {kosten && <span className="muted small" title="Grobe Kostenuebersicht je Lauf">{kosten.hinweis}</span>}
+          <div className="wf-editor__titelblock">
+            <div className="wf-editor__titelzeile">
+              {titelEdit ? (
+                <input
+                  className="wf-title-input"
+                  autoFocus
+                  value={titelDraft}
+                  onChange={(e) => setTitelDraft(e.target.value)}
+                  onBlur={() => {
+                    const n = titelDraft.trim();
+                    setTitelEdit(false);
+                    if (n && n !== def.name) {
+                      snapshot();
+                      setDef({ ...def, name: n });
+                      setDirty(true);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                    if (e.key === "Escape") {
+                      setTitelDraft(def.name);
+                      setTitelEdit(false);
+                    }
+                  }}
+                />
+              ) : (
+                <strong
+                  className="wf-title"
+                  title="Klicken zum Umbenennen"
+                  onClick={() => {
+                    setTitelDraft(def.name);
+                    setTitelEdit(true);
+                  }}
+                >
+                  {def.name}
+                </strong>
+              )}
+              {!def.enabled && <span className="pill pill--cancelled">pausiert</span>}
+              {dirty && <span className="pill pill--paused">ungespeichert</span>}
+            </div>
+            <div className="wf-editor__meta">
+              <span>v{def.version}</span>
+              <span>Trigger: {triggerText(def.trigger)}</span>
+            </div>
+          </div>
         </div>
         <div className="wf-editor__actions">
-          <button type="button" className="proc-toggle" onClick={() => void run(true)} disabled={running || historisch}>
+          <div className="wf-btngroup">
+            <button type="button" className="wf-iconbtn" onClick={undo} disabled={history.length === 0} title="Rückgängig (Cmd/Strg+Z)" aria-label="Rückgängig">
+              <UndoIcon size={15} />
+            </button>
+            <button type="button" className="wf-iconbtn" onClick={redo} disabled={future.length === 0} title="Wiederholen (Shift+Cmd/Strg+Z)" aria-label="Wiederholen">
+              <RedoIcon size={15} />
+            </button>
+          </div>
+          <button type="button" className="proc-toggle wf-btn" onClick={() => navigate("/chat")} title="Größere Umbauten im Chat: „ändere im Workflow X …“">
+            Im Chat ändern
+          </button>
+          <button type="button" className="proc-toggle wf-btn" onClick={() => void run(true)} disabled={running || historisch}>
             Testen (Trockenlauf)
           </button>
-          <button type="button" className="proc-toggle" onClick={() => void run(false)} disabled={running || historisch}>
-            Ausführen
-          </button>
-          {running && shownExecution && (
+          {running && shownExecution ? (
             <button
               type="button"
-              className="proc-toggle"
+              className="proc-toggle wf-btn wf-btn--gefahr"
               disabled={cancelling}
               onClick={() => {
                 setCancelling(true);
@@ -848,38 +926,46 @@ export function WorkflowEditor(): JSX.Element {
             >
               {cancelling ? "Wird abgebrochen …" : "Abbrechen"}
             </button>
+          ) : (
+            <button type="button" className={`wf-btn ${dirty ? "proc-toggle" : "primary"}`} onClick={() => void run(false)} disabled={historisch}>
+              <PlayIcon size={12} />
+              Ausführen
+            </button>
           )}
-          <button type="button" className="proc-toggle" onClick={undo} disabled={history.length === 0} title="Rückgängig (Cmd/Strg+Z)">
-            ↶
-          </button>
-          <button type="button" className="proc-toggle" onClick={redo} disabled={future.length === 0} title="Wiederholen (Shift+Cmd/Strg+Z)">
-            ↷
-          </button>
-          <button type="button" className="primary" onClick={() => void save()} disabled={!dirty || historisch} title={historisch ? "Historische Ansicht — nicht speicherbar" : undefined}>
+          <button type="button" className={`wf-btn ${dirty ? "primary" : "proc-toggle"}`} onClick={() => void save()} disabled={!dirty || historisch} title={historisch ? "Historische Ansicht — nicht speicherbar" : dirty ? undefined : "Keine ungespeicherten Änderungen"}>
             Speichern
           </button>
-          <button type="button" className="proc-toggle" onClick={() => navigate("/chat")} title="Größere Umbauten im Chat: „ändere im Workflow X …“">
-            Im Chat ändern
-          </button>
         </div>
+        {kosten && (
+          <div className="wf-editor__kosten" title="Grobe Kostenübersicht je Lauf">
+            {kosten.hinweis}
+          </div>
+        )}
       </div>
       {notice && <div className="radar-notice wf-editor__notice">{notice}</div>}
       {shownExecution && (
-        <div className="wf-runhead">
-          <span>
-            <strong>Lauf</strong> vom {new Date(shownExecution.startedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
-          </span>
-          <span className="muted">Auslöser: {shownExecution.trigger === "test" ? "Trockenlauf" : shownExecution.trigger}</span>
-          <span className="muted">Firma: {firmaText(shownExecution)}</span>
-          <span className="muted">Dauer: {dauerText(shownExecution)}</span>
+        <div className={`wf-runhead wf-runhead--${shownExecution.status}`}>
           {statusPill(shownExecution.status)}
-          {shownExecution.waiting && (
-            <span className="muted">
-              {shownExecution.waiting.fertig ?? shownExecution.waiting.weitergegeben.length} Firmen weitergegeben, {shownExecution.waiting.offen ?? "?"} offen · wartet seit{" "}
-              {new Date(shownExecution.waiting.seit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+          <span className="wf-runhead__titel">
+            <strong>{shownExecution.dryRun ? "Trockenlauf" : "Lauf"}</strong> {zeitpunktText(shownExecution.startedAt)}
+          </span>
+          <span className="wf-fakt">
+            <span>Auslöser</span> {ausloeserText(shownExecution.trigger)}
+          </span>
+          {firmaText(shownExecution) !== "–" && (
+            <span className="wf-fakt">
+              <span>Firma</span> {firmaText(shownExecution)}
             </span>
           )}
-          {shownExecution.error && <span className="warn small">{shownExecution.error}</span>}
+          <span className="wf-fakt">
+            <span>Dauer</span> {dauerText(shownExecution)}
+          </span>
+          {shownExecution.waiting && (
+            <span className="wf-fakt">
+              <span>Wartet</span> {shownExecution.waiting.fertig ?? shownExecution.waiting.weitergegeben.length} Firmen weitergegeben, {shownExecution.waiting.offen ?? "?"} offen · seit{" "}
+              {zeitpunktText(shownExecution.waiting.seit)}
+            </span>
+          )}
           {historisch && (
             <span className="pill pill--paused" title="Der Workflow wurde nach diesem Lauf geändert. Gezeigt wird der damalige Stand.">
               historischer Stand (v{shownExecution.workflowVersion})
@@ -889,7 +975,7 @@ export function WorkflowEditor(): JSX.Element {
             {historisch && (
               <button
                 type="button"
-                className="proc-toggle"
+                className="proc-toggle wf-btn"
                 onClick={() => {
                   const aktuell = executions.find((e) => e.workflowVersion === def.version && e.id !== shownExecution.id) ?? null;
                   setShownExecution(aktuell);
@@ -898,15 +984,10 @@ export function WorkflowEditor(): JSX.Element {
                 Zur aktuellen Version
               </button>
             )}
-            {(shownExecution.status === "running" || shownExecution.status === "waiting" || shownExecution.status === "paused") && (
-              <button type="button" className="proc-toggle" onClick={() => void window.api.workflows.cancel(shownExecution.id).then(() => load())}>
-                Lauf abbrechen
-              </button>
-            )}
             {shownExecution.status !== "running" && (
               <button
                 type="button"
-                className="proc-toggle"
+                className="proc-toggle wf-btn"
                 title="Denselben Lauf mit denselben Eingaben (Firma, Start-Items) erneut starten"
                 onClick={() =>
                   void window.api.workflows.rerun(id, shownExecution.id).then((r) => {
@@ -917,10 +998,16 @@ export function WorkflowEditor(): JSX.Element {
                 Lauf wiederholen
               </button>
             )}
-            <Link to="/workflows/laeufe" className="link">
+            <Link to="/workflows/laeufe" className="wf-btn wf-btn--leise">
               Alle Läufe
             </Link>
           </span>
+          {shownExecution.error && (
+            <span className="wf-runhead__fehler">
+              <AlertIcon size={14} />
+              <span>{shownExecution.error}</span>
+            </span>
+          )}
         </div>
       )}
       {firmaFuer && (
@@ -939,8 +1026,9 @@ export function WorkflowEditor(): JSX.Element {
         </div>
       )}
       <div className="wf-editor__body">
-        <div className="wf-canvas">
+        <div className="wf-canvas" ref={canvasRef}>
           <SelbststaendigContext.Provider value={def.settings.autonomous === true}>
+          {startAnsicht && (
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -953,14 +1041,17 @@ export function WorkflowEditor(): JSX.Element {
               setTab("node");
             }}
             onPaneClick={() => setSelected(null)}
-            fitView
+            defaultViewport={startAnsicht}
+            minZoom={0.25}
             deleteKeyCode={["Backspace", "Delete"]}
             proOptions={{ hideAttribution: true }}
           >
-            <Background gap={16} />
-            <Controls showInteractive={false} />
-            <MiniMap pannable zoomable />
+            <Background gap={20} size={1.5} />
+            <Controls showInteractive={false} fitViewOptions={{ padding: 0.12, maxZoom: 1 }} />
+            {/* Uebersichtskarte erst bei grossen Ablaeufen: bei einer Handvoll Schritte verdeckt sie nur Flaeche. */}
+            {nodes.length > 12 && <MiniMap pannable zoomable nodeBorderRadius={8} nodeStrokeWidth={0} style={{ width: 168, height: 104 }} nodeClassName={(n) => `wf-mini wf-mini--${String((n.data as WfNodeData).run?.status ?? "offen")}`} />}
           </ReactFlow>
+          )}
           </SelbststaendigContext.Provider>
         </div>
         <aside className="wf-panel">
@@ -972,7 +1063,15 @@ export function WorkflowEditor(): JSX.Element {
             ))}
           </div>
 
-          {tab === "node" && !selectedNode && <p className="muted small">Klick auf einen Schritt im Canvas, um Parameter, Modus und Freigabe zu sehen.</p>}
+          {tab === "node" && !selectedNode && (
+            <div className="wf-leer">
+              <span className="wf-leer__icon">
+                <CursorIcon size={18} />
+              </span>
+              <strong>Kein Schritt ausgewählt</strong>
+              <span>Klick auf einen Schritt im Canvas, um Parameter, Modus und Freigabe zu sehen.</span>
+            </div>
+          )}
           {tab === "node" && selectedNode && (
             <div className="wf-panel__section">
               <label className="field">
@@ -1357,8 +1456,7 @@ export function WorkflowEditor(): JSX.Element {
                   <button key={ex.id} type="button" className={`org-row wf-run${shownExecution?.id === ex.id ? " wf-run--active" : ""}`} onClick={() => setShownExecution(ex)}>
                     <div className="org-row__main">
                       <span className="org-row__title">
-                        {new Date(ex.startedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · {ex.trigger}
-                        {ex.dryRun ? " · Trockenlauf" : ""}
+                        {zeitpunktText(ex.startedAt)} · {ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger)}
                         {ex.scope?.companyName ? ` · ${ex.scope.companyName}` : ""}
                       </span>
                       <span className="org-row__meta">{ex.summary ?? ex.error ?? ""}</span>

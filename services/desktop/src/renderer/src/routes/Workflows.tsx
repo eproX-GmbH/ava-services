@@ -5,19 +5,68 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { OrgWorkflowRow, WorkflowApproval, WorkflowListEntry, WorkflowProgressFrame, WorkflowTrigger } from "../../../shared/workflow-types";
+import type { OrgWorkflowRow, WorkflowApproval, WorkflowExecution, WorkflowListEntry, WorkflowProgressFrame, WorkflowTrigger } from "../../../shared/workflow-types";
+import { ArrowRightIcon, PlayIcon, TriggerIcon } from "../components/workflow-icons";
 
+const TAGE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+
+/** Ereignis-Ausloeser in Nutzersprache statt als Schluessel ("radar.newHot"). */
+const EREIGNIS_TEXT: Record<string, string> = {
+  "radar.newHot": "bei neuem heißen Radar-Treffer",
+  "radar.erstlauf": "nach dem ersten Radar-Lauf",
+  "mail.inbound": "bei eingehender Mail",
+  "alert.created": "bei neuer Meldung",
+  "import.finished": "nach abgeschlossenem Import",
+  "linkedin.lead": "bei neuem LinkedIn-Lead",
+  "dienst.ereignis": "wenn ein verbundener Dienst etwas meldet",
+};
+
+/** Wochentage kompakt: zusammenhaengende Folgen ab drei Tagen als Spanne ("Mo–Fr"). */
+function tageText(weekdays: number[]): string {
+  const reihenfolge = [1, 2, 3, 4, 5, 6, 0];
+  const an = reihenfolge.map((d) => weekdays.includes(d));
+  const teile: string[] = [];
+  for (let i = 0; i < 7; ) {
+    if (!an[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < 7 && an[j + 1]) j++;
+    if (j - i >= 2) teile.push(`${TAGE[reihenfolge[i]!]}–${TAGE[reihenfolge[j]!]}`);
+    else for (let k = i; k <= j; k++) teile.push(TAGE[reihenfolge[k]!]!);
+    i = j + 1;
+  }
+  return teile.join(", ");
+}
 
 export function triggerText(t: WorkflowTrigger): string {
   if (t.kind === "manual") return "manuell";
   if (t.kind === "chat") return "per Chat";
-  if (t.kind === "event") return `Ereignis: ${t.event}`;
+  if (t.kind === "event") return EREIGNIS_TEXT[t.event] ?? `Ereignis: ${t.event}`;
   if (t.intervalMinutes) return t.intervalMinutes % 1440 === 0 ? `alle ${t.intervalMinutes / 1440} Tag(e)` : t.intervalMinutes % 60 === 0 ? `alle ${t.intervalMinutes / 60} Std.` : `alle ${t.intervalMinutes} Min.`;
   if (t.at) {
-    const tage = t.weekdays && t.weekdays.length > 0 && t.weekdays.length < 7 ? ` (${t.weekdays.map((d) => ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d]).join(", ")})` : "";
-    return `täglich ${t.at}${tage}`;
+    const teilweise = t.weekdays && t.weekdays.length > 0 && t.weekdays.length < 7;
+    return teilweise ? `${tageText(t.weekdays!)} ${t.at} Uhr` : `täglich ${t.at} Uhr`;
   }
   return "Zeitplan";
+}
+
+/** Womit ein Lauf gestartet wurde, in Nutzersprache (statt "schedule", "manual" …). */
+export function ausloeserText(trigger: WorkflowExecution["trigger"]): string {
+  return trigger === "test" ? "Trockenlauf" : trigger === "schedule" ? "Zeitplan" : trigger === "event" ? "Ereignis" : trigger === "chat" ? "Chat" : "manuell";
+}
+
+/** Zeitpunkt nah am Heute lesbar: "heute, 10:02", "morgen, 10:00", sonst Datum. */
+export function zeitpunktText(iso: string): string {
+  const d = new Date(iso);
+  const tag = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((tag(d) - tag(new Date())) / 86_400_000);
+  const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  if (diff === 0) return `heute, ${uhr}`;
+  if (diff === 1) return `morgen, ${uhr}`;
+  if (diff === -1) return `gestern, ${uhr}`;
+  return d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
 }
 
 export function statusPill(status: string): JSX.Element {
@@ -127,6 +176,9 @@ export function Workflows(): JSX.Element {
   const [orgRows, setOrgRows] = useState<Array<OrgWorkflowRow & { vonMir: boolean }>>([]);
   const [vorlagen, setVorlagen] = useState<Array<{ id: string; name: string; description: string; verfuegbar: boolean; fehlendeTools: string[]; trigger: string }>>([]);
   const [vorlagenOffen, setVorlagenOffen] = useState(false);
+  // Erst nach dem ersten Laden entscheiden, ob die Vorlagen aufgeklappt starten:
+  // vorher ist die Liste immer leer, und das Aufklappen blieb dann fuer immer stehen.
+  const [geladen, setGeladen] = useState(false);
   // Organisation vorhanden? → Liste der geteilten Workflows laedt ohne Fehler.
   const [inOrg, setInOrg] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -142,6 +194,7 @@ export function Workflows(): JSX.Element {
       setInOrg(!o.error);
       setOrgRows(o.items ?? []);
       setVorlagen(await window.api.workflows.templates());
+      setGeladen(true);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     }
@@ -331,7 +384,7 @@ export function Workflows(): JSX.Element {
         </section>
       )}
 
-      <details className="settings-collapse" open={vorlagenOffen || rows.length === 0} onToggle={(e) => setVorlagenOffen((e.target as HTMLDetailsElement).open)}>
+      <details className="settings-collapse" open={vorlagenOffen || (geladen && rows.length === 0)} onToggle={(e) => setVorlagenOffen((e.target as HTMLDetailsElement).open)}>
         <summary>Vorlagen ({vorlagen.length})</summary>
         <div className="org-list">
           {vorlagen.map((v) => (
@@ -373,57 +426,89 @@ export function Workflows(): JSX.Element {
       ) : (
         <div className="wf-grid">
           {rows.map((w) => (
-            <div key={w.id} className={`ct-card ct-card-lift wf-card${w.enabled ? "" : " wf-card--aus"}`}>
-              <div className="wf-card__head">
-                <button type="button" className="wf-card__title" onClick={() => navigate(`/workflows/${w.id}`)}>
-                  {w.name}
-                </button>
-                <label className="field-inline" title={w.enabled ? "Aktiv — Trigger greifen" : "Pausiert — läuft nur manuell"}>
-                  <input type="checkbox" checked={w.enabled} onChange={() => void toggle(w)} />
+            <article key={w.id} className={`ct-card ct-card-lift wf-card${w.enabled ? "" : " wf-card--aus"}`}>
+              <header className="wf-card__head">
+                <span className={`wf-card__icon wf-card__icon--${w.trigger.kind}`}>
+                  <TriggerIcon kind={w.trigger.kind} size={18} />
+                </span>
+                <div className="wf-card__titel">
+                  <button type="button" className="wf-card__title" onClick={() => navigate(`/workflows/${w.id}`)}>
+                    {w.name}
+                  </button>
+                  <div className="wf-card__sub">
+                    <span>{triggerText(w.trigger)}</span>
+                    <span>{w.nodeCount} Schritte</span>
+                    {w.autonomous && <span title="Alle Schritte laufen ohne Rückfrage">selbstständig</span>}
+                  </div>
+                </div>
+                <label className="wf-switch" title={w.enabled ? "Aktiv — Trigger greifen" : "Pausiert — läuft nur manuell"}>
+                  <input type="checkbox" role="switch" checked={w.enabled} onChange={() => void toggle(w)} />
                   <span>aktiv</span>
                 </label>
-              </div>
-              {w.description && <p className="muted small">{w.description}</p>}
-              <div className="wf-card__meta">
-                <span>{w.nodeCount} Schritte</span>
-                <span>Trigger: {triggerText(w.trigger)}</span>
-                {w.nextRunAt && <span>Nächster Lauf: {new Date(w.nextRunAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</span>}
-              </div>
-              <div className="wf-card__meta">
-                {w.lastRun ? (
-                  <>
-                    {statusPill(w.lastRun.status)}
-                    <span className="muted">
-                      {new Date(w.lastRun.startedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
-                      {w.lastRun.summary ? ` — ${w.lastRun.summary}` : ""}
-                    </span>
-                  </>
-                ) : (
-                  <span className="muted">Noch nicht gelaufen.</span>
+              </header>
+              {w.description && (
+                <p className="wf-card__desc" title={w.description}>
+                  {w.description}
+                </p>
+              )}
+              <dl className="wf-card__lauf">
+                <div>
+                  <dt>Letzter Lauf</dt>
+                  <dd>
+                    {w.lastRun ? (
+                      <>
+                        {statusPill(w.lastRun.status)}
+                        <span>{zeitpunktText(w.lastRun.startedAt)}</span>
+                      </>
+                    ) : (
+                      <span className="wf-card__leer">noch nicht gelaufen</span>
+                    )}
+                  </dd>
+                </div>
+                {w.nextRunAt && w.enabled && (
+                  <div>
+                    <dt>Nächster Lauf</dt>
+                    <dd>
+                      <span>{zeitpunktText(w.nextRunAt)}</span>
+                    </dd>
+                  </div>
                 )}
-                {w.openApprovals > 0 && <span className="pill pill--paused">{w.openApprovals} Freigabe(n) offen</span>}
-              </div>
-              {w.blocked && <p className="muted small warn">{w.blocked}</p>}
-              <div className="wf-card__actions">
-                <button type="button" className="proc-toggle" disabled={busy === w.id || Boolean(w.blocked)} onClick={() => void run(w.id, true)}>
-                  Trockenlauf
-                </button>
-                <button type="button" className="primary" disabled={busy === w.id || Boolean(w.blocked)} onClick={() => void run(w.id, false)}>
+                {w.lastRun?.summary && (
+                  <div className="wf-card__ergebnis" title={w.lastRun.summary}>
+                    {w.lastRun.summary}
+                  </div>
+                )}
+              </dl>
+              {w.openApprovals > 0 && (
+                <p className="wf-card__hinweis wf-card__hinweis--freigabe">
+                  {w.openApprovals === 1 ? "1 Freigabe offen" : `${w.openApprovals} Freigaben offen`} — der Lauf wartet auf deine Entscheidung.
+                </p>
+              )}
+              {w.blocked && <p className="wf-card__hinweis">{w.blocked}</p>}
+              <footer className="wf-card__actions">
+                <button type="button" className="primary wf-btn" disabled={busy === w.id || Boolean(w.blocked)} onClick={() => void run(w.id, false)}>
+                  <PlayIcon size={12} />
                   Jetzt ausführen
                 </button>
-                <Link to={`/workflows/${w.id}`} className="proc-toggle">
+                <button type="button" className="proc-toggle wf-btn" disabled={busy === w.id || Boolean(w.blocked)} onClick={() => void run(w.id, true)}>
+                  Trockenlauf
+                </button>
+                <Link to={`/workflows/${w.id}`} className="wf-btn wf-btn--leise wf-card__oeffnen">
                   Öffnen
+                  <ArrowRightIcon size={14} />
                 </Link>
+              </footer>
+              <div className="wf-card__fuss">
                 {inOrg && (
-                  <button type="button" className="proc-toggle" disabled={busy === w.id} onClick={() => void teilen(w)} title="Kopie der Definition für alle Mitglieder deiner Organisation">
+                  <button type="button" className="wf-textknopf" disabled={busy === w.id} onClick={() => void teilen(w)} title="Kopie der Definition für alle Mitglieder deiner Organisation">
                     Mit Organisation teilen
                   </button>
                 )}
-                <button type="button" className="link" onClick={() => void remove(w)}>
+                <button type="button" className="wf-textknopf wf-textknopf--gefahr" onClick={() => void remove(w)}>
                   Löschen
                 </button>
               </div>
-            </div>
+            </article>
           ))}
         </div>
       )}

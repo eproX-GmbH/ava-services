@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { WorkflowExecution, WorkflowListEntry, WorkflowProgressFrame } from "../../../shared/workflow-types";
-import { statusPill, triggerText } from "./Workflows";
+import { ausloeserText, statusPill } from "./Workflows";
 
 export function dauerText(ex: WorkflowExecution): string {
   const ende = ex.finishedAt ? Date.parse(ex.finishedAt) : Date.now();
@@ -146,7 +146,7 @@ export function WorkflowRuns(): JSX.Element {
                     <td>{new Date(ex.startedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</td>
                     <td>{dauerText(ex)}</td>
                     <td>{ex.workflowName}</td>
-                    <td>{ex.trigger === "test" ? "Trockenlauf" : triggerText({ kind: ex.trigger === "manual" ? "manual" : ex.trigger === "schedule" ? "schedule" : ex.trigger === "event" ? "event" : "chat" } as never)}</td>
+                    <td>{ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger)}</td>
                     <td>{firmaText(ex)}</td>
                     <td>
                       {schritte}
