@@ -147,6 +147,38 @@ console.log("Alle Logik-Nodes");
   check(runs["Ende"]?.outputItems?.[0] === 3, `Ende erhaelt alle 3 Items (2 ueber Schleife, 1 ueber sonst-Zweig): ${JSON.stringify(runs["Ende"]?.outputItems)}`);
 }
 
+console.log("Umformen einmal fuer alle Items (Auswahl aus der ganzen Liste)");
+{
+  // Nachbau des Workflows „Tägliche Vertriebschancen“: Kandidaten lesen, EINMAL die besten
+  // auswaehlen, pruefen, aufnehmen. Der Aufnahme-Schritt darf genau einmal laufen.
+  const auswahl = "{{ $input.all().map(i => i.json).filter(k => k.discoveryId && !k.bereitsInAva && (k.matchScore ?? 0) >= 70).sort((a,b) => b.matchScore-a.matchScore).filter((k, index, liste) => liste[0].matchScore < 90 || k.matchScore >= 90).slice(0,4).map(k => ({ discoveryId: k.discoveryId, name: k.name, score: k.matchScore })) }}";
+  const nodes = [
+    { name: "Start", type: "trigger", parameters: {} },
+    { name: "Kandidaten", type: "tool", mode: "allItems", parameters: { tool: "discovery_candidates", args: {} } },
+    { name: "Auswahl", type: "transform", mode: "allItems", parameters: { fields: { kandidaten: auswahl }, keepOnly: true } },
+    { name: "Gibt es welche", type: "filter", parameters: { condition: "{{ ($json.kandidaten ?? []).length > 0 }}" } },
+    { name: "Aufnehmen", type: "tool", confirmed: true, parameters: { tool: "discovery_decide", args: { decisions: "{{ $json.kandidaten.map(k => ({ discoveryId: k.discoveryId, decision: 'imported' })) }}" } } },
+  ];
+  const connections = { Start: { main: [[{ node: "Kandidaten", index: 0 }]] }, Kandidaten: { main: [[{ node: "Auswahl", index: 0 }]] }, Auswahl: { main: [[{ node: "Gibt es welche", index: 0 }]] }, "Gibt es welche": { main: [[{ node: "Aufnehmen", index: 0 }]] } };
+  const def = mkDef("wf_auswahl", { name: "Auswahl", description: "", nodes: nodes.map((n, i) => ({ id: `n${i}`, position: [i * 200, 0], ...n })), connections, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  const vorher = calls.filter((c) => c.name === "discovery_decide").length;
+  const ex = await runner.run(def, { trigger: "manual" });
+  const runs = Object.fromEntries(Object.entries(ex.nodeRuns).map(([k, v]) => [k, v.at(-1)]));
+  check(ex.status === "success", `Status: ${ex.status} ${ex.error ?? ""}`);
+  check(runs["Kandidaten"]?.outputItems?.[0] === 3 && runs["Auswahl"]?.outputItems?.[0] === 1, `Auswahl liefert EIN Item aus 3 Kandidaten: ${JSON.stringify(runs["Auswahl"]?.outputItems)}`);
+  const aufrufe = calls.filter((c) => c.name === "discovery_decide").slice(vorher);
+  check(aufrufe.length === 1, `Aufnahme laeuft genau einmal: ${aufrufe.length}`);
+  check(JSON.stringify(aufrufe[0]?.args.decisions) === JSON.stringify([{ discoveryId: "disc_aaaa", decision: "imported" }]), `nur der Kandidat ab 90, der noch nicht im Bestand ist: ${JSON.stringify(aufrufe[0]?.args.decisions)}`);
+  // Ohne den Modus bleibt es beim Umformen je Item (bestehendes Verhalten).
+  const jeItem = structuredClone(def);
+  jeItem.id = "wf_auswahl_je_item";
+  delete jeItem.nodes[2].mode;
+  jeItem.nodes[2].parameters = { fields: { hoch: "{{ $json.matchScore >= 80 }}" } };
+  jeItem.connections = { Start: connections.Start, Kandidaten: connections.Kandidaten };
+  const ex2 = await runner.run(jeItem, { trigger: "manual" });
+  check(ex2.nodeRuns["Auswahl"]?.at(-1)?.outputItems?.[0] === 3, `ohne Modus weiter je Item: ${JSON.stringify(ex2.nodeRuns["Auswahl"]?.at(-1)?.outputItems)}`);
+}
+
 console.log("Stop-Node und Fehlerpfad");
 {
   const def = mkDef("wf_stop", { name: "Stop", description: "", nodes: [
@@ -318,6 +350,43 @@ console.log("Passives Warten: Firmen einzeln weiterreichen, Lauf pausiert");
   const ex3 = await runner.run({ ...def, id: "wf_stream2" }, { trigger: "manual" });
   const c3 = runner.cancelWaiting(executions.get(ex3.id));
   check(ex3.status === "waiting" && c3.status === "cancelled", `Wartenden Lauf abbrechen: ${c3.status}`);
+}
+
+console.log("Warten mit „alle abwarten“: erst weiter, wenn alle Firmen fertig sind");
+{
+  calls.length = 0;
+  const cell = (state) => ({ state, errorCount: 0 });
+  const rowFor = (id, prof) => ({ companyId: id, cells: { masterData: cell("completed"), structuredContent: cell("completed"), companyPublication: cell("completed"), website: cell("completed"), companyProfile: cell(prof), companyContact: cell("completed"), companyEmail: cell("completed") } });
+  globalThis.__streamPipeline = { transactionId: "tx_stream", totalCompanies: 3, stages: [], unavailableStages: [], rows: [rowFor("s1", "completed"), rowFor("s2", "pending"), rowFor("s3", "pending")] };
+  const nodes = [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Importieren", type: "transform", parameters: { fields: { transactionId: "{{ 'tx_stream' }}" } } },
+    { id: "n2", position: [400, 0], name: "Warten", type: "wait", parameters: { transactionId: "{{ $json.transactionId }}", sammeln: true } },
+    { id: "n3", position: [600, 0], name: "Sammeln", type: "transform", mode: "allItems", parameters: { keepOnly: true, fields: { liste: "{{ $input.all().filter(i => i.json.state === 'completed').map(i => i.json.companyId).join(', ') }}" } } },
+    { id: "n4", position: [800, 0], name: "Senden", type: "tool", confirmed: true, parameters: { tool: "telegram_send_message", args: { text: "Sammelbericht: {{ $json.liste }}" } } },
+  ];
+  const conn = { Start: { main: [[{ node: "Importieren", index: 0 }]] }, Importieren: { main: [[{ node: "Warten", index: 0 }]] }, Warten: { main: [[{ node: "Sammeln", index: 0 }]] }, Sammeln: { main: [[{ node: "Senden", index: 0 }]] } };
+  const def = mkDef("wf_sammeln", { name: "Sammeln", description: "", nodes, connections: conn, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  const ex1 = await runner.run(def, { trigger: "manual" });
+  const gesendet = () => calls.filter((c) => c.name === "telegram_send_message").map((c) => c.args.text);
+  check(ex1.status === "waiting", `Lauf wartet: ${ex1.status} ${ex1.error ?? ""}`);
+  check(ex1.waiting?.weitergegeben?.length === 0 && ex1.waiting.fertig === 1 && ex1.waiting.offen === 2, `nichts weitergegeben, Anzeige 1 fertig / 2 offen: ${JSON.stringify(ex1.waiting)}`);
+  check(gesendet().length === 0, `noch kein Bericht, obwohl s1 fertig ist: ${JSON.stringify(gesendet())}`);
+  // eine weitere Firma fertig, eine offen → weiter warten, Anzeige zaehlt mit
+  globalThis.__streamPipeline.rows = [rowFor("s1", "completed"), rowFor("s2", "completed"), rowFor("s3", "pending")];
+  const zwischen = await runner.continueWaiting(def, executions.get(ex1.id));
+  check(zwischen === null && gesendet().length === 0, "solange eine Firma offen ist, laeuft nichts weiter");
+  check(executions.get(ex1.id).waiting?.fertig === 2 && executions.get(ex1.id).waiting?.offen === 1, `Anzeige 2 fertig / 1 offen: ${JSON.stringify(executions.get(ex1.id).waiting)}`);
+  // alle im Endzustand (s3 gescheitert) → alle auf einmal, EIN Bericht
+  globalThis.__streamPipeline.rows = [rowFor("s1", "completed"), rowFor("s2", "completed"), rowFor("s3", "failed")];
+  const ex2 = await runner.continueWaiting(def, executions.get(ex1.id));
+  check(ex2 && ex2.status === "success" && !ex2.waiting, `abgeschlossen: ${ex2?.status} ${ex2?.error ?? ""}`);
+  check(ex2?.nodeRuns["Warten"]?.at(-1)?.outputItems?.[0] === 3, `alle drei Firmen auf einmal: ${JSON.stringify(ex2?.nodeRuns["Warten"]?.at(-1)?.outputItems)}`);
+  check(gesendet().length === 1 && gesendet()[0] === "Sammelbericht: s1, s2", `genau EIN Sammelbericht ueber die fertigen Firmen: ${JSON.stringify(gesendet())}`);
+  // Vorgang schon beim ersten Durchgang fertig → kein Warten, sofort alle
+  calls.length = 0;
+  const ex3 = await runner.run({ ...def, id: "wf_sammeln2" }, { trigger: "manual" });
+  check(ex3.status === "success" && gesendet().length === 1, `fertiger Vorgang laeuft ohne Pause durch: ${ex3.status} ${JSON.stringify(gesendet())}`);
 }
 
 console.log("Leere Eingabe: Tool-/KI-/Warten-Node ueberspringen statt Fehler");

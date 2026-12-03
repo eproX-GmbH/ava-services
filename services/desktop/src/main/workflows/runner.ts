@@ -172,12 +172,16 @@ export class WorkflowRunner {
       return null; // Gateway gerade nicht erreichbar — naechster Tick
     }
     const bereits = new Set(w.weitergegeben);
-    const neu = befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
     const fristAbgelaufen = Date.now() > Date.parse(w.bis);
+    // „Alle abwarten“ (sammeln): bis zum Abschluss oder zur Frist geht KEINE Firma weiter,
+    // danach alle auf einmal: die Folge-Schritte laufen genau einmal ueber die ganze Liste.
+    const sammeln = node.parameters.sammeln === true;
+    const neu = sammeln && !befund.abgeschlossen && !fristAbgelaufen ? [] : befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
     const offenFirmen = befund.firmen.filter((f) => !f.stufenFertig).length + Math.max(0, befund.gesamt - befund.firmen.length);
+    const fertigAnzeige = sammeln ? befund.firmen.filter((f) => f.stufenFertig).length : w.weitergegeben.length;
     if (neu.length === 0 && !befund.abgeschlossen && !fristAbgelaufen) {
-      if (w.offen !== offenFirmen) {
-        stored.waiting = { ...w, offen: offenFirmen, fertig: w.weitergegeben.length };
+      if (w.offen !== offenFirmen || w.fertig !== fertigAnzeige) {
+        stored.waiting = { ...w, offen: offenFirmen, fertig: fertigAnzeige };
         this.deps.store.saveExecution(stored);
       }
       return null;
@@ -812,14 +816,18 @@ export class WorkflowRunner {
       case "transform": {
         const fields = (node.parameters.fields as Record<string, unknown> | undefined) ?? {};
         const keepOnly = node.parameters.keepOnly === true;
-        return [
-          items.map((it, i) => {
-            const ectx = this.exprContext(ctx, node, items, i);
-            const neu: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(fields)) neu[k] = resolveValue(v, ectx);
-            return { json: keepOnly ? neu : { ...it.json, ...neu }, pairedItem: { item: i } };
-          }),
-        ];
+        const umformen = (it: WorkflowItem, i: number): WorkflowItem => {
+          const ectx = this.exprContext(ctx, node, items, i);
+          const neu: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(fields)) neu[k] = resolveValue(v, ectx);
+          return { json: keepOnly ? neu : { ...it.json, ...neu }, pairedItem: { item: i } };
+        };
+        // Modus „einmal für alle Items“: EIN Ergebnis aus der ganzen Eingabe (typisch mit
+        // $input.all()). Vorher ignorierte der Schritt den Modus und lieferte dieselbe Rechnung je
+        // Eingabe-Item: aus 60 Kandidaten wurden 60 gleiche Auswahl-Items, und jeder Folgeschritt
+        // waere 60-mal gelaufen (Befund Joyce 2026-12-03, Workflow „Tägliche Vertriebschancen“).
+        if (node.mode === "allItems") return [items.length > 0 ? [umformen(items[0]!, 0)] : []];
+        return [items.map(umformen)];
       }
       case "loop":
         return this.executeLoop(ctx, node, items, allowed);
@@ -907,7 +915,9 @@ export class WorkflowRunner {
           const seit = ctx.warten?.node === node.name ? ctx.warten.seit : new Date().toISOString();
           const bis = ctx.warten?.node === node.name ? ctx.warten.bis : new Date(Date.parse(seit) + maxDays * 86_400_000).toISOString();
           const fristAbgelaufen = Date.now() > Date.parse(bis);
-          const neu = befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
+          // „Alle abwarten“: nichts weitergeben, bis der Vorgang abgeschlossen oder die Frist um ist.
+          const sammeln = node.parameters.sammeln === true;
+          const neu = sammeln && !befund.abgeschlossen && !fristAbgelaufen ? [] : befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
           const weitergegeben = [...bereits, ...neu.map((f) => f.companyId)];
           const offenFirmen = befund.firmen.filter((f) => !f.stufenFertig).length + Math.max(0, befund.gesamt - befund.firmen.length);
           if (befund.abgeschlossen || fristAbgelaufen) {
@@ -915,8 +925,15 @@ export class WorkflowRunner {
             if (run) (run.hinweise ??= []).push(gewartet, fristAbgelaufen && !befund.abgeschlossen ? `Frist von ${maxDays} Tagen abgelaufen: ${offenFirmen} Firmen offen — Lauf endet mit den fertigen Firmen.` : `Alle ${befund.gesamt} Firmen verarbeitet.`);
             return [zuItems(neu, befund, false)];
           }
-          ctx.warten = { node: node.name, transactionId: txId, stufen: w.stufen, weitergegeben, seit, bis, fertig: weitergegeben.length, offen: offenFirmen };
-          if (run) (run.hinweise ??= []).push(gewartet, `${neu.length} Firmen jetzt weitergegeben, ${offenFirmen} warten noch${offene.length ? ` (${offene.join(", ")})` : ""} — Lauf pausiert und wird automatisch fortgesetzt.`);
+          const fertigBisher = sammeln ? befund.firmen.filter((f) => f.stufenFertig).length : weitergegeben.length;
+          ctx.warten = { node: node.name, transactionId: txId, stufen: w.stufen, weitergegeben, seit, bis, fertig: fertigBisher, offen: offenFirmen };
+          if (run)
+            (run.hinweise ??= []).push(
+              gewartet,
+              sammeln
+                ? `Alle abwarten: ${fertigBisher} Firmen fertig, ${offenFirmen} warten noch${offene.length ? ` (${offene.join(", ")})` : ""} — es geht erst weiter, wenn alle fertig sind; der Lauf pausiert und wird automatisch fortgesetzt.`
+                : `${neu.length} Firmen jetzt weitergegeben, ${offenFirmen} warten noch${offene.length ? ` (${offene.join(", ")})` : ""} — Lauf pausiert und wird automatisch fortgesetzt.`,
+            );
           return [zuItems(neu, befund, false)];
         }
         const minutes = Math.min(10080, Math.max(0, Number(resolveValue(node.parameters.minutes, wctx) ?? 0)));

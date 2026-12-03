@@ -1205,6 +1205,15 @@ export function WorkflowEditor(): JSX.Element {
                               </label>
                             ))}
                           </div>
+                          <label className="org-check">
+                            <input type="checkbox" checked={selectedNode.parameters.sammeln === true} onChange={(e) => updateNode(selectedNode.name, { parameters: { ...selectedNode.parameters, sammeln: e.target.checked } })} />
+                            <span>Erst weiter, wenn alle Firmen fertig sind</span>
+                          </label>
+                          <div className="muted small">
+                            {selectedNode.parameters.sammeln === true
+                              ? "Alle Firmen gehen gemeinsam weiter; die folgenden Schritte laufen einmal über die ganze Liste. Das brauchst du für eine Sammelmail oder eine Rangliste."
+                              : "Jede Firma geht weiter, sobald sie fertig ist; die folgenden Schritte laufen dann je Firma erneut."}
+                          </div>
                           <div className="muted small">Keine Auswahl = automatisch. Gewartet wird auf den Endzustand (fertig oder fehlgeschlagen), damit eine ausgefallene Quelle den Lauf nicht ewig blockiert; fehlende Werte nutzen den Fallback des Platzhalters.</div>
                         </div>
                       );
