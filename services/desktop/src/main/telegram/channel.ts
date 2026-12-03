@@ -18,6 +18,7 @@
 import type { Alert, AlertSeverity } from "../../shared/types";
 import { escapeHtml, redactToken, sendMessage } from "./client";
 import { markdownZuText } from "./text";
+import { freigabeBefehle } from "./freigabe-befehle";
 import type { TelegramStore } from "./store";
 
 /** Mindestabstand zwischen zwei Nachrichten an denselben Chat. */
@@ -218,6 +219,7 @@ export class TelegramChannel {
                 : `Telegram-Sammelmeldung zugestellt (${batch.length} Meldungen)`,
             metadata: { count: batch.length },
           });
+          await this.sendeFreigabeBefehle(token, cfg.chatId, batch.map((b) => b.alert));
         } catch (err) {
           const msg =
             err instanceof Error ? redactToken(err.message) : String(err);
@@ -267,6 +269,24 @@ export class TelegramChannel {
       }
     } finally {
       this.draining = false;
+    }
+  }
+
+  /**
+   * Nach einer Freigabe-Meldung jeden Befehl als eigene Nachricht nachreichen: Auf dem Handy
+   * laesst sich nur eine ganze Nachricht kopieren. Als Code gesetzt, kopiert ein Tipp den Befehl.
+   * Die Meldung selbst ist da schon zugestellt; ein Fehler hier darf sie nicht erneut senden.
+   */
+  private async sendeFreigabeBefehle(token: string, chatId: string, alerts: Alert[]): Promise<void> {
+    for (const befehl of alerts.flatMap((a) => freigabeBefehle(a))) {
+      if (this.stopped) return;
+      try {
+        await sleep(SEND_SPACING_MS);
+        await sendMessage(token, chatId, `<code>${escapeHtml(befehl)}</code>`, { silent: true });
+      } catch (err) {
+        console.warn(`[telegram] Freigabe-Befehl nicht zugestellt: ${err instanceof Error ? redactToken(err.message) : String(err)}`);
+        return;
+      }
     }
   }
 

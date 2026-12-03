@@ -9,7 +9,7 @@ fragen:
   - offene freigaben anzeigen
   - schritt dauerhaft per telegram freigeben
 schlagworte: [telegram, workflow, freigabe, freigaben, freigeben, ablehnen, genehmigung, /freigaben, /ja, /nein, /immer, approval, immer freigeben]
-stand: 2026-11-09
+stand: 2026-12-03
 ---
 Wartet ein Workflow auf deine Freigabe, kannst du sie auch in Telegram erteilen. Schick /freigaben, dann zeige ich dir bis zu zehn offene Freigaben mit Workflow, Schritt und Frage. Darunter steht jeweils, was du antwortest:
 
@@ -18,5 +18,7 @@ Wartet ein Workflow auf deine Freigabe, kannst du sie auch in Telegram erteilen.
 - /nein mit der Kennung lehnt ab, der Lauf wird abgebrochen.
 
 Hinter die Kennung kannst du noch eine kurze Begründung schreiben.
+
+Meldet sich ein Workflow von selbst mit einer Freigabe, schicke ich die Antworten gleich hinterher, jede als eigene Nachricht. Tipp sie an, dann ist sie kopiert, oder kopier die ganze Nachricht; einfügen, senden, fertig.
 
 Telegram muss dafür verbunden und die Gegenrichtung eingeschaltet sein. Dieselben Freigaben findest du auch in der App bei den Workflows.
