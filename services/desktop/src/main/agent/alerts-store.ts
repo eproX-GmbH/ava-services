@@ -54,6 +54,8 @@ export interface AlertCreateInput {
   url?: string | null;
   /** Konkrete Fundstellen (Seite, Anzeige, Referenzen-Seite); max. 10, nur http(s). */
   quellen?: Array<{ url: string; titel: string }> | null;
+  /** Personenbezug fuer die Heute-Liste (siehe Alert.bezug). */
+  bezug?: Alert["bezug"] | null;
 }
 
 export class AlertsStore {
@@ -156,6 +158,7 @@ export class AlertsStore {
       dismissedAt: null,
       ...(input.url ? { url: input.url } : {}),
       ...(input.quellen && input.quellen.length > 0 ? { quellen: input.quellen.slice(0, 10) } : {}),
+      ...(input.bezug && input.bezug.personen.length > 0 ? { bezug: input.bezug } : {}),
     };
     if (this.writable) {
       try {

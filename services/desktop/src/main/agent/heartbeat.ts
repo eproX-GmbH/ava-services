@@ -6,6 +6,7 @@ import { alarmweg, wegBegruendung } from "../relevanz/alarmweg";
 import * as sammlung from "../relevanz/sammlung";
 import { JudgeProviderUnavailable } from "./alert-judge";
 import type { HeartbeatUrteile } from "./heartbeat-urteile";
+import { bezugAusKandidat } from "../heute/bezug";
 import type {
   Alert,
   AlertCandidateDecision,
@@ -479,6 +480,8 @@ export class Heartbeat extends EventEmitter {
                 : null,
           // Fundstellen aus dem Kandidaten (Gateway-Neuheiten): nur http(s), dedupliziert.
           quellen: quellenAusPayload(c.payload),
+          // Heute-Liste: wen das Signal meint (neu, Rollenwechsel, gegangen).
+          bezug: bezugAusKandidat(c.payload ?? {}),
         });
         if (row) {
           alertsCreated += 1;

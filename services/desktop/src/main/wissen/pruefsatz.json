@@ -1452,5 +1452,21 @@
   {
     "frage": "der abruf beim handelsregister ist fehlgeschlagen",
     "erwartet": "schritt-wiederholen"
+  },
+  {
+    "frage": "wen soll ich heute anrufen",
+    "erwartet": "heute-liste"
+  },
+  {
+    "frage": "was steht heute bei mir an",
+    "erwartet": "heute-liste"
+  },
+  {
+    "frage": "warum zeigt ava beim start eine liste mit anrufen",
+    "erwartet": "heute-liste"
+  },
+  {
+    "frage": "bei dem anruf steht nur die zentrale und keine durchwahl",
+    "erwartet": "heute-liste"
   }
 ]

@@ -1865,6 +1865,17 @@ const api = {
     setSettings: (patch: { startseite?: boolean; gespraech?: boolean; arbeitsschritte?: boolean }): Promise<{ startseite: boolean; gespraech: boolean; arbeitsschritte: boolean; orgErlaubt: boolean }> =>
       ipcRenderer.invoke("suggestions:setSettings", patch),
   },
+  // Heute-Liste (docs/PLAN_DASHBOARD.md): was jetzt dran ist, mit Live-Ereignis.
+  heute: {
+    liste: (): Promise<import("../shared/heute-types").HeuteListe> => ipcRenderer.invoke("heute:liste"),
+    rueckmeldung: (id: string, r: import("../shared/heute-types").HeuteRueckmeldung): Promise<import("../shared/heute-types").HeuteListe> =>
+      ipcRenderer.invoke("heute:rueckmeldung", id, r),
+    onChanged: (cb: () => void): (() => void) => {
+      const handler = (): void => cb();
+      ipcRenderer.on("heute:changed", handler);
+      return () => ipcRenderer.removeListener("heute:changed", handler);
+    },
+  },
   // Website-Themen (docs/PLAN_THEMEN.md).
   themen: {
     list: (): Promise<import("../shared/themen-types").Thema[]> => ipcRenderer.invoke("themen:list"),

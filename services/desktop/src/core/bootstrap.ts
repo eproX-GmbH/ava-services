@@ -30,6 +30,8 @@ import { meldeAbgeleiteteAdressen } from "../main/contacts/email-muster/rueckmel
 import { radarActivity } from "../main/discovery/activity";
 import { NutzerstandService } from "../main/suggestions/nutzerstand";
 import { ChipErzeugung } from "../main/suggestions/erzeugung";
+import { HeuteDienst } from "../main/heute/dienst";
+import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
 import { VorschlaegeSettingsStore } from "../main/suggestions/settings";
 import { ThemenStore } from "../main/themen/store";
 import { MithelfenSettingsStore, MithelfenSupervisor } from "../main/register-delta/supervisor";
@@ -1300,6 +1302,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // v0.1.646 — Nutzerstand fuer Chat-Vorschlaege (PLAN_CHAT_VORSCHLAEGE V1).
   let nutzerstand: NutzerstandService | null = null;
   let chipErzeugung: ChipErzeugung | null = null;
+  // Heute-Liste (docs/PLAN_DASHBOARD.md): entsteht nach dem Meldungen-Speicher.
+  let heuteDienst: HeuteDienst | null = null;
   let vorschlaegeSettings: VorschlaegeSettingsStore | null = null;
   // Register-Delta S6 — Mithelfen (Desktop-Worker).
   let mithelfen: MithelfenSupervisor | null = null;
@@ -1832,6 +1836,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     getPersonenAbgleich: () => personenAbgleich,
     getNutzerstand: () => nutzerstand,
     getVorschlaegeSettings: () => vorschlaegeSettings,
+    getHeute: () => heuteDienst,
     getThemen: () => themenStore,
     getMithelfen: () => mithelfen,
     browserStand: () => eigenerBrowser?.aktuellerStand() ?? { zustand: "aus" },
@@ -3265,7 +3270,30 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // der Ersteller (z. B. Watches) nicht selbst benachrichtigt. Idempotent.
     broadcastAlertsChanged();
     notifications.notifyForAlert(a);
+    // Heute-Liste: ein neues Signal kann sofort ein Eintrag werden (Live-Weg).
+    heuteDienst?.anstossen();
   };
+  // Heute-Liste (docs/PLAN_DASHBOARD.md): hoechstens fuenf Handlungen aus Meldungen,
+  // Kontakten und Relevanz. Kein Modellaufruf; Aenderungen gehen als Ereignis an die Fenster.
+  heuteDienst = new HeuteDienst({
+    dir: join(paths().get("userData"), "heute"),
+    alerts: () => alerts.list(),
+    kontakte: async (companyId) => {
+      try {
+        const roh = await gatewayClient.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(companyId)}/contacts`);
+        const k = kompakteKontakte(roh, 500);
+        // Sind Kontakte in der Organisation gesperrt, zeigt die Liste keine Personen, nur die Zentrale.
+        return { firmenkontakt: k.firmenkontakt, personen: featureEnabled("kontakte") ? k.personen : [] };
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        return /Nicht gefunden|\b404\b/.test(text) ? "nicht_im_bestand" : null;
+      }
+    },
+    relevanz: async (ids) => new Map([...(await relevanz.werte("firma", ids)).entries()].map(([id, w]) => [id, w.rang])),
+    angemeldet: () => auth.getStatus().signedIn === true,
+    geaendert: () => windows().broadcast("heute:changed"),
+    log: (m) => console.log(m),
+  });
   // Firmenstatus-Waechter: Insolvenz, Loeschung, Loeschungsankuendigung, Liquidation bei "Meine Firmen".
   const statusWatcher = new StatusWatcher({
     gatewayRequest: (path) => gatewayClient.request(path),
@@ -4837,6 +4865,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     workerModusMerkerLoeschen,
     workerModusMerkerSetzen,
     chipErzeugung: { get current() { return chipErzeugung; } },
+    heuteDienst: { get current() { return heuteDienst; } },
     eigenerBrowser: { get current() { return eigenerBrowser; } },
     emailMuster: { get current() { return emailMuster; } },
     icpAnalysisRunning: { get current() { return icpAnalysisRunning; }, set current(v: boolean) { icpAnalysisRunning = v; } },

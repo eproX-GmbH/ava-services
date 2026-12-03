@@ -4,8 +4,8 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-01
-Anzahl Tools: 323
+Stand: 2026-12-03
+Anzahl Tools: 324
 
 ## Firmen (33)
 
@@ -1653,6 +1653,17 @@ _Datei:_ `services/desktop/src/main/agent/tools/geo.ts`
 Deutsche Orte im Umkreis eines Ortsnamens finden (Luftlinie ab Orts-Zentroid). Liefert Nachbarorte mit Distanz, Kreis, Bundesland und PLZ-Liste — z. B. fuer die Frage, welche Region eine Firmen-Discovery um einen Standort abdecken wuerde. Bei mehrdeutigen Ortsnamen gewinnt die groesste Stadt; Alternativen werden mitgeliefert.
 
 _Parameter:_ keine.
+
+## heute (1)
+
+### `heute_liste`
+
+_Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
+
+Liefert die Heute-Liste des Nutzers: hoechstens fuenf Anlaesse, bei denen sich JETZT ein Anruf lohnt, nach Rang. Je Eintrag: Firma (companyId), Person mit Rolle (falls bekannt), bester Weg (durchwahl, zentrale, mail, linkedin oder keiner) mit Nummer bzw. Adresse, der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. `wartend` nennt, wie viele offene Anlaesse es insgesamt gibt. Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. Ist die Liste leer, liegt heute kein Anlass vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.
+
+_Parameter:_
+- `frisch: boolean` — Erst mit den Meldungen abgleichen, dann antworten
 
 ## icp-abgleich (1)
 

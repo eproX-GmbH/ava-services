@@ -1369,6 +1369,12 @@ export interface Alert {
    * Jede Meldung soll nachvollziehbar sein; die Links stehen unter dem Text.
    */
   quellen?: Array<{ url: string; titel: string }>;
+  /**
+   * Heute-Liste (docs/PLAN_DASHBOARD.md): wen das Signal meint und ob die Person
+   * neu ist, die Rolle gewechselt hat oder gegangen ist. Nur gesetzt, wo der
+   * Heartbeat-Kandidat es strukturiert kennt; aeltere Meldungen haben es nicht.
+   */
+  bezug?: import("./heute-types").AlertBezug;
 }
 
 /**

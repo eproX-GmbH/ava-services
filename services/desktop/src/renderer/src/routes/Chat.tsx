@@ -2,6 +2,7 @@ import { useFeature } from "../store/policy";
 import { LaufStatus, VerbrauchZeile } from "../components/Verbrauch";
 import { GenUiAktionenContext, GenUiBlock } from "../components/chat/gen-ui/GenUiBlock";
 import { VorschlagChips, auftragMitKontext } from "../components/chat/VorschlagChips";
+import { HeuteListe, useHeute } from "../components/chat/HeuteListe";
 import { KartenKnoepfe } from "../components/chat/KartenKnoepfe";
 import { schrittText } from "../components/chat/schritt-text";
 import { ZugangKarte } from "../components/chat/ZugangKarte";
@@ -227,6 +228,9 @@ function formatArgsFull(args: unknown): string {
     return "";
   }
 }
+
+/** Heute-Liste: true bis zum ersten Oeffnen des Chats in dieser Sitzung der App. */
+let erstesChatOeffnen = true;
 
 export function Chat() {
   const [status, setStatus] = useState<AgentStatus | null>(null);
@@ -618,9 +622,18 @@ export function Chat() {
       // direkt überschreiben.
       const state = location.state as { prefill?: string } | null;
       if (typeof state?.prefill === "string") return;
-      const list = await refreshConversations();
+      // Heute-Liste (docs/PLAN_DASHBOARD.md): Wartet beim Start der App etwas, beginnt
+      // AVA im leeren Chat mit der Liste statt in der letzten Unterhaltung. Nur beim
+      // ersten Oeffnen des Chats, nicht bei jedem Wechsel dorthin.
+      const erstesOeffnen = erstesChatOeffnen;
+      erstesChatOeffnen = false;
+      const [list, heuteStart] = await Promise.all([refreshConversations(), erstesOeffnen ? window.api.heute.liste().catch(() => null) : Promise.resolve(null)]);
       if (!mounted) return;
-      if (list.length > 0) {
+      if (heuteStart && heuteStart.eintraege.length > 0) {
+        const id = newConversationId();
+        setConversationId(id);
+        conversationIdRef.current = id;
+      } else if (list.length > 0) {
         await switchConversation(list[0]!.conversationId);
       } else {
         const id = newConversationId();
@@ -1504,6 +1517,8 @@ export function Chat() {
   // long-form reading than chat shorthand). Tool activity rows and choice
   // cards keep their existing styling.
   const isEmpty = messages.length === 0 && !error && !thinking;
+  // Heute-Liste (docs/PLAN_DASHBOARD.md): im leeren Chat ueber dem Eingabefeld, live.
+  const heute = useHeute();
   // v0.1.648 (V3) — Vorschlags-Chips fuer die Startseite und die Willkommensnachricht.
   const [startChips, setStartChips] = useState<StartseitenChips | null>(null);
   // v0.1.649 (V4) — Chips aus dem Turn-Urteil, haengen unter einer Assistenten-Nachricht.
@@ -1969,6 +1984,7 @@ export function Chat() {
         activeId={conversationId}
         onSelect={(id) => void switchConversation(id)}
         onNew={() => startNewConversation()}
+        heuteAnzahl={heute.wartend}
         onDelete={(id) => void handleDeleteConversation(id)}
         onProblemMelden={() =>
           problemMeldenOeffnen({
@@ -1981,7 +1997,7 @@ export function Chat() {
         }
       />
       <div
-        className={`chat-route__main ${isEmpty ? "chat-route__main--empty" : "chat-route__main--active"}`}
+        className={`chat-route__main ${isEmpty ? `chat-route__main--empty${heute.eintraege.length > 0 ? " chat-route__main--heute" : ""}` : "chat-route__main--active"}`}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -2023,6 +2039,8 @@ export function Chat() {
                 </li>
               </ul>
             </div>
+          ) : heute.eintraege.length > 0 ? (
+            <HeuteListe eintraege={heute.eintraege} wartend={heute.wartend} neu={heute.neu} melde={heute.melde} onAuftrag={(text) => void sendKartenAuftrag(text)} />
           ) : (
             <div className="chat-welcome-block">
               <h1 className="chat-welcome">
@@ -3097,6 +3115,8 @@ function ChatSidebar(props: {
   activeId: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  /** Offene Anlaesse der Heute-Liste; ab 1 zeigt die Leiste den Eintrag „Heute“. */
+  heuteAnzahl?: number;
   onDelete: (id: string) => void;
   /** docs/PLAN_PROBLEM_MELDEN.md — Knopf unten links (ersetzt die Modellzeile). */
   onProblemMelden?: () => void;
@@ -3159,6 +3179,12 @@ function ChatSidebar(props: {
       </div>
       {!props.collapsed && (
         <>
+          {(props.heuteAnzahl ?? 0) > 0 && (
+            <button type="button" className="chat-sidebar__heute" onClick={props.onNew} title="Was heute dran ist, in einer neuen Unterhaltung">
+              <span>Heute</span>
+              <span className="chat-sidebar__heute-zahl">{props.heuteAnzahl}</span>
+            </button>
+          )}
           <div className="chat-sidebar__search">
             <SearchIcon size={14} className="chat-sidebar__search-icon" />
             <input

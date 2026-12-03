@@ -69,6 +69,7 @@ import { buildWorkflowTools } from "./workflows";
 import { buildEmailMusterTools } from "./email-muster";
 import { buildPersonenZusammenfuehrenTools } from "./personen-zusammenfuehren";
 import { buildVorschlaegeTools } from "./vorschlaege";
+import { buildHeuteTools } from "./heute";
 import { buildErlaubnisseTools } from "./erlaubnisse";
 import { buildThemenTools } from "./themen";
 import { buildRegisterDeltaTools } from "./register-delta";
@@ -210,6 +211,8 @@ export function buildReadOnlyRegistry(deps: {
   /** v0.1.646 — Nutzerstand fuer Chat-Vorschlaege (lazy, entsteht im Boot). */
   getNutzerstand?: () => import("../../suggestions/nutzerstand").NutzerstandService | null;
   getVorschlaegeSettings?: () => import("../../suggestions/settings").VorschlaegeSettingsStore | null;
+  /** Heute-Liste (docs/PLAN_DASHBOARD.md), entsteht spaet im Boot. */
+  getHeute?: () => import("../../heute/dienst").HeuteDienst | null;
   /** Website-Themen (docs/PLAN_THEMEN.md). */
   getThemen?: () => import("../../themen/store").ThemenStore | null;
   /** Register-Delta S6 — Mithelfen (lazy, entsteht im Boot). */
@@ -475,6 +478,7 @@ export function buildReadOnlyRegistry(deps: {
   for (const t of buildThemenTools({ get: () => deps.getThemen?.() ?? null })) registry.register(t);
   for (const t of buildErlaubnisseTools({ getWorkflows: () => deps.getWorkflows?.() ?? null })) registry.register(t);
   for (const t of buildVorschlaegeTools({ get: () => deps.getNutzerstand?.() ?? null, toolNamen: () => registry.list().map((x) => x.name), settings: () => deps.getVorschlaegeSettings?.() ?? null })) registry.register(t);
+  for (const t of buildHeuteTools({ get: () => deps.getHeute?.() ?? null })) registry.register(t);
   for (const t of buildSkillsTools({
     getSkillStore: deps.getSkillStore,
     getTrustStore: deps.getSkillsTrust,

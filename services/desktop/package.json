@@ -57,6 +57,7 @@
     "test:telegram-sprachantwort": "node scripts/test-telegram-sprachantwort.mjs",
     "test:relevanz": "node scripts/test-relevanz.mjs",
     "test:ansprache": "node scripts/test-ansprache.mjs",
+    "test:heute": "node scripts/test-heute.mjs",
     "test:firmen-id": "node scripts/test-firmen-id.mjs",
     "test:post-nachladen": "node scripts/test-post-nachladen.mjs",
     "test:post-lauf": "node scripts/test-post-lauf.mjs",

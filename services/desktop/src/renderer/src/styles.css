@@ -10074,3 +10074,58 @@ button.link.zeitachse__quelle { padding: 0; }
 .zeitachse__laedt { display: flex; align-items: center; gap: 6px; margin: 0; }
 .zeitachse__mehr-laden { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .zeitachse__ende { text-align: center; margin: 0; }
+
+
+/* ---- Heute-Liste im leeren Chat (docs/PLAN_DASHBOARD.md) --------------------
+ * Hoechstens fuenf Eintraege ueber dem Eingabefeld. Die Liste rollt fuer sich,
+ * das Eingabefeld bleibt unten stehen. Farben nur ueber Token und color-mix. */
+.chat-route__main--heute { justify-content: flex-start; }
+.chat-route__main--heute .chat-welcome-stack { height: 100%; min-height: 0; gap: 16px; padding: 0 16px; }
+.chat-route__main--heute .heute { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start; padding: 0.5rem 4px 4.5rem; margin: 0 -4px; }
+.heute { display: grid; gap: 1rem; }
+.heute__titel { display: grid; gap: 0.35rem; }
+.heute__h { margin: 0; font-size: clamp(22px, 2.6vw, 30px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.heute__unter { margin: 0; font-size: 14px; line-height: 1.5; color: var(--color-fg-muted); }
+.heute__liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.heute__eintrag { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.85rem; padding: 0.9rem 1rem; background: var(--color-bg-1); border: 1px solid var(--color-border); border-radius: 14px; box-shadow: var(--shadow-soft); transition: border-color 600ms ease-out, box-shadow 600ms ease-out; }
+.heute__eintrag--neu { border-color: var(--color-indigo-500); box-shadow: 0 0 0 3px rgba(0, 192, 167, 0.18); animation: heute-neu 450ms ease-out; }
+@keyframes heute-neu { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.heute__inhalt { min-width: 0; display: grid; gap: 0.3rem; }
+.heute__kopf { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.heute__wer { min-width: 0; font-weight: 700; font-size: 15px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heute__wer--firma { color: inherit; text-decoration: none; }
+.heute__wer--firma:hover { color: var(--accent); }
+.heute__rolle { flex: 0 1 auto; min-width: 0; font-size: 12.5px; line-height: 1.3; color: var(--color-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heute__alter { flex: none; margin-left: auto; font-size: 12px; line-height: 1.3; color: var(--color-fg-muted); }
+.heute__firma { justify-self: start; font-size: 13px; line-height: 1.3; color: var(--color-fg-muted); text-decoration: none; }
+.heute__firma:hover { color: var(--accent); }
+.heute__wege { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin-top: 0.15rem; }
+.heute__weg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.55rem; font-size: 13px; }
+.heute__weg--leer { font-size: 12.5px; color: var(--color-fg-muted); }
+.heute__nummer { display: inline-flex; align-items: center; gap: 0.4rem; padding: 4px 11px; border-radius: 999px; background: color-mix(in oklab, var(--color-indigo-500) 12%, transparent); color: var(--color-indigo-700); font-size: 13.5px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; text-decoration: none; transition: background 160ms ease-out; }
+.heute__nummer:hover { background: color-mix(in oklab, var(--color-indigo-500) 20%, transparent); }
+.heute__nummer svg { display: block; flex: none; }
+.heute__zentrale { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 12.5px; line-height: 1.3; color: var(--color-fg-muted); }
+.heute__marke { padding: 1px 7px; border: 1px solid var(--color-border-strong); border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.heute__nebenweg { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--color-border); border-radius: 50%; color: var(--color-fg-muted); transition: var(--ctrl-transition); }
+.heute__nebenweg:hover { color: var(--accent); border-color: var(--color-border-strong); }
+.heute__nebenweg svg { display: block; }
+.heute__grund { margin: 0.15rem 0 0; font-size: 13.5px; line-height: 1.5; color: var(--fg); }
+.heute__quelle { display: inline-flex; align-items: center; gap: 3px; margin-left: 0.5rem; font-size: 12px; color: var(--color-fg-muted); text-decoration: none; white-space: nowrap; }
+.heute__quelle:hover { color: var(--accent); }
+.heute__quelle svg { display: block; }
+.heute__aktionen { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
+.heute__knopf { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 30px; padding: 5px 11px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-1); box-shadow: none; font-size: 12.5px; line-height: 1.2; color: var(--fg); }
+.heute__knopf svg { display: block; flex: none; }
+.heute__knopf:hover:not(:disabled) { background: var(--color-bg-0); border-color: var(--color-border-strong); transform: none; box-shadow: none; }
+.heute__knopf--haupt { border-color: color-mix(in oklab, var(--color-indigo-500) 55%, var(--color-border)); color: var(--color-indigo-700); font-weight: 600; }
+.heute__knopf--haupt:hover:not(:disabled) { background: color-mix(in oklab, var(--color-indigo-500) 10%, transparent); border-color: var(--color-indigo-500); }
+.heute__knopf--leise { margin-left: auto; border-color: transparent; background: transparent; color: var(--color-fg-muted); }
+.heute__knopf--leise:hover:not(:disabled) { background: color-mix(in oklab, var(--color-indigo-500) 9%, transparent); border-color: transparent; color: var(--accent); }
+.heute__mit-menue { position: relative; display: inline-flex; }
+.heute__menue { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: grid; min-width: 190px; padding: 4px; background: var(--color-bg-3); border: 1px solid var(--color-border); border-radius: 10px; box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.3); }
+.heute__menue button { justify-content: flex-start; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; font-size: 13px; line-height: 1.3; text-align: left; }
+.heute__menue button:hover:not(:disabled) { background: color-mix(in oklab, var(--color-fg) 7%, transparent); transform: none; box-shadow: none; }
+.chat-sidebar__heute { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 4px 8px 2px; padding: 7px 10px; border: 1px solid color-mix(in oklab, var(--color-indigo-500) 35%, var(--color-border)); border-radius: 8px; background: color-mix(in oklab, var(--color-indigo-500) 8%, transparent); box-shadow: none; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--fg); }
+.chat-sidebar__heute:hover:not(:disabled) { background: color-mix(in oklab, var(--color-indigo-500) 14%, transparent); border-color: var(--color-indigo-500); transform: none; box-shadow: none; }
+.chat-sidebar__heute-zahl { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--color-indigo-500); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 1; }
