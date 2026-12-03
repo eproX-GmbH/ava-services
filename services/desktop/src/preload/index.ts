@@ -1870,6 +1870,13 @@ const api = {
     liste: (): Promise<import("../shared/heute-types").HeuteListe> => ipcRenderer.invoke("heute:liste"),
     rueckmeldung: (id: string, r: import("../shared/heute-types").HeuteRueckmeldung): Promise<import("../shared/heute-types").HeuteListe> =>
       ipcRenderer.invoke("heute:rueckmeldung", id, r),
+    getSettings: (): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean }> => ipcRenderer.invoke("heute:getSettings"),
+    setSettings: (patch: {
+      an?: boolean;
+      startansicht?: boolean;
+      hoechstens?: number;
+      arten?: Partial<Record<import("../shared/heute-types").HeuteArt, boolean>>;
+    }): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean }> => ipcRenderer.invoke("heute:setSettings", patch),
     onChanged: (cb: () => void): (() => void) => {
       const handler = (): void => cb();
       ipcRenderer.on("heute:changed", handler);

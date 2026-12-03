@@ -4,6 +4,7 @@
 import { AlertsSection } from "../Settings";
 import { RelevanzSection } from "./RelevanzSection";
 import { VorschlaegeSection } from "./VorschlaegeSection";
+import { HeuteSection } from "./HeuteSection";
 import { useFeature } from "../../store/policy";
 
 export function MeldungenTab() {
@@ -12,6 +13,7 @@ export function MeldungenTab() {
     <>
       <AlertsSection />
       {relevanz && <RelevanzSection />}
+      <HeuteSection />
       <VorschlaegeSection />
     </>
   );

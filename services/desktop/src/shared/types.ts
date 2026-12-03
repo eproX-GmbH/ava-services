@@ -68,6 +68,7 @@ export const ORG_FEATURES = [
   { key: "mail", label: "Mail-Anbindung", hinweis: "IMAP-Konto, Mail-Triage, Mail-Tools" },
   { key: "telegram", label: "Telegram", hinweis: "Benachrichtigungen und Rueckfragen per Telegram" },
   { key: "workflows", label: "Workflows", hinweis: "Gespeicherte Ablaeufe (Tool-Ketten) mit Zeitplan, Ereignis-Trigger und Freigaben" },
+  { key: "heute", label: "Heute-Liste", hinweis: "Startansicht im Chat mit hoechstens fuenf Handlungen (Anrufe mit Person und Nummer, wartende Entscheidungen), dazu der Eintrag in der Chat-Seitenleiste und die Chat-Werkzeuge" },
   { key: "vorschlaege", label: "Vorschlaege im Chat", hinweis: "KI-erzeugte naechste Schritte auf der Chat-Startseite und im Gespraech (aus = nur feste Liste, keine KI-Aufrufe)" },
   { key: "stammdaten.mithelfen", label: "Stammdaten mitpflegen", hinweis: "Rechner der Mitglieder duerfen Register-Jobs abarbeiten (Handelsregister-Abfragen mit eigener IP, 60 je Stunde)" },
   { key: "relevanz", label: "Relevanz", hinweis: "Naehe-Wert je Firma und Person aus dem eigenen Verhalten des Mitglieds (Ansichten, Chat, Uebernahmen). Aus = keine Erfassung, keine Anzeige, keine Chat-Tools" },

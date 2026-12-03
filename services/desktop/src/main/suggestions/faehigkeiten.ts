@@ -13,7 +13,7 @@ import type { Faehigkeit } from "../../shared/nutzerstand-types";
 export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "firmen", text: "Firmen suchen; Profil, Website, Register, Publikationen, Kennzahlen, Tech-Stack, Stellen, Arbeitgeberleistungen, Referenzen, Datenqualitaet; eine Webseite als Text lesen", tools: ["company_*", "kunden_*", "seite_lesen"] },
   { id: "sprachmodus", text: "Sprachmodus (mit AVA sprechen) ein-/ausschalten, Stimme und Ruhezeit einstellen", tools: ["sprachmodus_*"], feature: "sprachmodus" },
-  { id: "heute", text: "Heute-Liste: wen heute anrufen, mit Durchwahl oder Zentrale, Anlass und Quelle", tools: ["heute_*"] },
+  { id: "heute", text: "Heute-Liste: wen heute anrufen, mit Durchwahl oder Zentrale, Anlass und Quelle", tools: ["heute_*"], feature: "heute" },
   { id: "themen", text: "Fokus-Themen festlegen: wonach AVA auf jeder Firmen-Website zusaetzlich sucht (mit Zitat und Quelle)", tools: ["themen_*"] },
   { id: "recherche_lauf", text: "Stellenanzeigen, Ausschreibungen/Expansion oder Fokus-Themen fuer EINE Firma jetzt gezielt suchen", tools: ["research_run"] },
   { id: "verflechtungen", text: "Verflechtungen (DE): Gesellschafter, Beteiligungen, Netz", tools: ["company_shareholders", "company_network", "company_network_deepen", "verflechtungen_*"], feature: "verflechtungen" },

@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
-import { HEUTE_TAGE, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
+import { HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_HOECHSTENS, HEUTE_TAGE, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
 import { ANRUF_ARTEN, bezugAusText, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
 
 const TAG_MS = 86_400_000;
@@ -29,6 +29,77 @@ const AUFBEWAHREN_TAGE = 120;
 const FIRMEN_RUHE_TAGE = 90;
 /** Eine Statuswarnung (Insolvenz, Loeschung) sperrt die Firma so lange fuer Anrufe. */
 const STATUS_SPERRE_TAGE = 180;
+/** „Anlass uninteressant“: dieselbe Meldungsart ruht bei dieser Firma so lange. */
+const ANLASS_RUHE_TAGE = 30;
+/** Wartende Entscheidungen werden hoechstens so oft neu abgefragt (ausser nach einem Ereignis). */
+const ENTSCHEIDUNGEN_ALT_MS = 10 * 60_000;
+
+/**
+ * Eine Entscheidung, die schon auf den Nutzer wartet (H4): offene Workflow-Freigabe,
+ * LinkedIn-Leads, heisse Radar-Treffer. Kommt aus dem Kern, wird hier nur eingeordnet.
+ */
+export interface HeuteEntscheidung {
+  /** Stabil je Sache: `freigabe:<id>`, `lead`, `radar`. */
+  schluessel: string;
+  art: Exclude<HeuteArt, "anruf">;
+  titel: string;
+  text: string;
+  /** Seite, auf der entschieden wird, z. B. `/workflows`. */
+  ziel: string;
+  anzahl: number;
+  /** ISO: seit wann die Sache wartet (fuer „heute“, „gestern“). */
+  seit: string;
+}
+
+/** Fester Rang der Entscheidungen: Freigaben halten einen Lauf auf und verfallen, darum oben. */
+const ENTSCHEIDUNG_RANG: Record<HeuteEntscheidung["art"], number> = { freigabe: 95, lead: 50, radar: 40 };
+
+/** Persoenliche Einstellung der Liste; fehlende oder kaputte Werte fallen auf den Standard. */
+export class HeuteEinstellungenStore {
+  private readonly path: string;
+  private cache: HeuteEinstellungen | null = null;
+
+  constructor(dir: string) {
+    this.path = join(dir, "settings.json");
+  }
+
+  get(): HeuteEinstellungen {
+    if (this.cache) return this.cache;
+    const std = HEUTE_EINSTELLUNGEN_STANDARD;
+    try {
+      const roh = existsSync(this.path) ? (JSON.parse(readFileSync(this.path, "utf8")) as Partial<HeuteEinstellungen>) : {};
+      const n = Number(roh.hoechstens);
+      this.cache = {
+        an: roh.an !== false,
+        startansicht: roh.startansicht !== false,
+        hoechstens: Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : std.hoechstens,
+        arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false },
+      };
+    } catch {
+      this.cache = { ...std, arten: { ...std.arten } };
+    }
+    return this.cache;
+  }
+
+  set(patch: { an?: boolean; startansicht?: boolean; hoechstens?: number; arten?: Partial<Record<HeuteArt, boolean>> }): HeuteEinstellungen {
+    const alt = this.get();
+    const n = Number(patch.hoechstens);
+    const next: HeuteEinstellungen = {
+      an: patch.an ?? alt.an,
+      startansicht: patch.startansicht ?? alt.startansicht,
+      hoechstens: patch.hoechstens !== undefined && Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : alt.hoechstens,
+      arten: { ...alt.arten, ...(patch.arten ?? {}) },
+    };
+    this.cache = next;
+    try {
+      mkdirSync(join(this.path, ".."), { recursive: true });
+      writeFileSync(this.path, JSON.stringify(next, null, 2), "utf8");
+    } catch {
+      /* best-effort */
+    }
+    return next;
+  }
+}
 
 interface Datei {
   version: 1;
@@ -37,6 +108,10 @@ interface Datei {
   personenAusschluss: Record<string, string[]>;
   /** companyId → ISO, bis wann die Firma nach einer Ablehnung ruht. */
   firmenRuhe: Record<string, string>;
+  /** `companyId|Meldungsart` → ISO, bis wann diese Art von Anlass bei der Firma ruht. */
+  artRuhe: Record<string, string>;
+  /** Schluessel einer Entscheidung → bis wann sie zurueckgestellt ist und wie viele es da waren. */
+  entscheidungSpaeter: Record<string, { bis: string; anzahl: number }>;
   stand: string | null;
 }
 
@@ -49,13 +124,22 @@ export interface HeuteDeps {
   /** RelevanzWert.rang je Firma (1 bis 10); fehlende Firmen bleiben unbewertet. */
   relevanz: (companyIds: string[]) => Promise<Map<string, number>>;
   angemeldet: () => boolean;
+  /** Wartende Entscheidungen (H4); fehlt die Angabe, gibt es nur Anrufe. */
+  entscheidungen?: () => Promise<HeuteEntscheidung[]>;
+  /** Persoenliche Einstellung; fehlt sie, gilt der Standard. */
+  einstellungen?: () => HeuteEinstellungen;
+  /** Organisations-Vorgabe: false blendet die Liste ganz aus. */
+  erlaubt?: () => boolean;
+  /** Rueckmeldung an die Relevanz der Firma (H5), z. B. `firma.heute.erledigt`. */
+  signal?: (art: string, companyId: string) => void;
   /** Wird gerufen, wenn sich die sichtbare Liste geaendert hat (Live-Ereignis). */
   geaendert: () => void;
   jetzt?: () => number;
   log?: (m: string) => void;
 }
 
-const leer = (): Datei => ({ version: 1, eintraege: [], personenAusschluss: {}, firmenRuhe: {}, stand: null });
+const leer = (): Datei => ({ version: 1, eintraege: [], personenAusschluss: {}, firmenRuhe: {}, artRuhe: {}, entscheidungSpaeter: {}, stand: null });
+const objekt = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 export class HeuteDienst {
   private readonly path: string;
@@ -63,6 +147,11 @@ export class HeuteDienst {
   private lauf: Promise<void> | null = null;
   private nochmal = false;
   private statusGesperrt = new Set<string>();
+  private entscheidungen: HeuteEntscheidung[] = [];
+  private entscheidungenAt = 0;
+  private entscheidungenFrisch = true;
+  /** Hat dieser Prozess schon einmal abgeglichen? Die Entscheidungen leben nur im Speicher. */
+  private abgeglichen = false;
 
   constructor(private readonly deps: HeuteDeps) {
     this.path = join(deps.dir, "eintraege.json");
@@ -80,8 +169,10 @@ export class HeuteDienst {
         this.daten = {
           version: 1,
           eintraege: Array.isArray(roh.eintraege) ? roh.eintraege.filter((e) => e && typeof e.id === "string" && typeof e.sourceRef === "string") : [],
-          personenAusschluss: roh.personenAusschluss && typeof roh.personenAusschluss === "object" ? roh.personenAusschluss : {},
-          firmenRuhe: roh.firmenRuhe && typeof roh.firmenRuhe === "object" ? roh.firmenRuhe : {},
+          personenAusschluss: objekt<string[]>(roh.personenAusschluss),
+          firmenRuhe: objekt<string>(roh.firmenRuhe),
+          artRuhe: objekt<string>(roh.artRuhe),
+          entscheidungSpaeter: objekt<{ bis: string; anzahl: number }>(roh.entscheidungSpaeter),
           stand: typeof roh.stand === "string" ? roh.stand : null,
         };
         return this.daten;
@@ -111,17 +202,50 @@ export class HeuteDienst {
     return s;
   }
 
+  private einstellung(): HeuteEinstellungen {
+    return this.deps.einstellungen?.() ?? HEUTE_EINSTELLUNGEN_STANDARD;
+  }
+
+  private gesperrteArt(jetzt: number): Set<string> {
+    return new Set(Object.entries(this.lade().artRuhe).filter(([, bis]) => Date.parse(bis) > jetzt).map(([k]) => k));
+  }
+
+  /** Anrufe und wartende Entscheidungen zusammen, nach Rang, mit der Obergrenze des Nutzers. */
+  private zusammen(jetzt: number): { eintraege: HeuteEintrag[]; wartend: number } {
+    const e = this.einstellung();
+    if (this.deps.erlaubt?.() === false || !e.an) return { eintraege: [], wartend: 0 };
+    const d = this.lade();
+    const anrufe = e.arten.anruf ? waehle(d.eintraege, jetzt, this.gesperrt(jetzt), this.gesperrteArt(jetzt)).oben.map((x) => fuerOberflaeche(x, x.rangWert)) : [];
+    const entscheidungen = this.entscheidungen
+      .filter((x) => e.arten[x.art] && x.anzahl > 0)
+      .filter((x) => {
+        // Zurueckgestellt bis zum Termin, ausser es sind inzwischen mehr geworden.
+        const sp = d.entscheidungSpaeter[x.schluessel];
+        return !sp || Date.parse(sp.bis) <= jetzt || x.anzahl > sp.anzahl;
+      })
+      .map(entscheidungFuerOberflaeche);
+    const alle = [...anrufe, ...entscheidungen].sort((a, b) => b.rang - a.rang);
+    return { eintraege: alle.slice(0, e.hoechstens), wartend: alle.length };
+  }
+
   /** Die Liste, wie sie jetzt gilt. Stoesst einen Abgleich an, wenn der letzte alt ist. */
   liste(): HeuteListe {
     const d = this.lade();
     const jetzt = this.jetzt();
-    if (!d.stand || jetzt - Date.parse(d.stand) > ABGLEICH_ALT_MS) this.anstossen();
-    const { oben, wartend } = waehle(d.eintraege, jetzt, this.gesperrt(jetzt));
-    return { eintraege: oben.map((e) => fuerOberflaeche(e, e.rangWert)), wartend, stand: d.stand };
+    // Nach jedem Start einmal abgleichen, auch wenn der gespeicherte Stand frisch ist:
+    // Sonst fehlten die wartenden Entscheidungen bis zum naechsten Ereignis (Befund aus
+    // der Probe in der echten App: 15 heisse Radar-Treffer, kein Eintrag).
+    if (!this.abgeglichen || !d.stand || jetzt - Date.parse(d.stand) > ABGLEICH_ALT_MS) this.anstossen();
+    return { ...this.zusammen(jetzt), stand: d.stand, startansicht: this.einstellung().startansicht };
   }
 
-  /** Abgleich im Hintergrund; mehrere Anstoesse waehrend eines Laufs ergeben genau einen weiteren. */
-  anstossen(): void {
+  /**
+   * Abgleich im Hintergrund; mehrere Anstoesse waehrend eines Laufs ergeben genau einen
+   * weiteren. `entscheidungen` verlangt, die wartenden Entscheidungen frisch abzufragen
+   * (nach einer Freigabe, einer Lead- oder Radar-Entscheidung).
+   */
+  anstossen(opt: { entscheidungen?: boolean } = {}): void {
+    if (opt.entscheidungen) this.entscheidungenFrisch = true;
     if (this.lauf) {
       this.nochmal = true;
       return;
@@ -143,10 +267,8 @@ export class HeuteDienst {
   }
 
   private fingerabdruck(): string {
-    const d = this.lade();
-    const jetzt = this.jetzt();
-    const { oben, wartend } = waehle(d.eintraege, jetzt, this.gesperrt(jetzt));
-    return JSON.stringify([wartend, oben.map((e) => [e.id, e.person?.name ?? null, e.kanal.art, e.kanal.wert])]);
+    const { eintraege, wartend } = this.zusammen(this.jetzt());
+    return JSON.stringify([wartend, eintraege.map((e) => [e.id, e.person?.name ?? null, e.kanal.art, e.kanal.wert, e.anzahl ?? null, e.grund])]);
   }
 
   async abgleichen(): Promise<void> {
@@ -238,10 +360,27 @@ export class HeuteDienst {
       }
     }
 
-    // 3. Aufraeumen und speichern.
+    // 3. Wartende Entscheidungen: nach einem Ereignis sofort, sonst alle zehn Minuten.
+    if (this.deps.entscheidungen && (this.entscheidungenFrisch || jetzt - this.entscheidungenAt > ENTSCHEIDUNGEN_ALT_MS)) {
+      this.entscheidungenFrisch = false;
+      try {
+        this.entscheidungen = await this.deps.entscheidungen();
+        this.entscheidungenAt = jetzt;
+      } catch (err) {
+        // Nicht abrufbar: der letzte bekannte Stand bleibt stehen.
+        this.deps.log?.(`[heute] Entscheidungen nicht abrufbar: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      // Erledigte Sachen brauchen keinen Zurueckstell-Vermerk mehr.
+      const da = new Set(this.entscheidungen.map((x) => x.schluessel));
+      for (const k of Object.keys(d.entscheidungSpaeter)) if (!da.has(k)) delete d.entscheidungSpaeter[k];
+    }
+
+    // 4. Aufraeumen und speichern.
     d.eintraege = d.eintraege.filter((e) => jetzt - Date.parse(e.erstelltAt) < AUFBEWAHREN_TAGE * TAG_MS);
     for (const [companyId, bis] of Object.entries(d.firmenRuhe)) if (Date.parse(bis) <= jetzt) delete d.firmenRuhe[companyId];
+    for (const [k, bis] of Object.entries(d.artRuhe)) if (Date.parse(bis) <= jetzt) delete d.artRuhe[k];
     d.stand = new Date(jetzt).toISOString();
+    this.abgeglichen = true;
     this.schreibe();
     if (this.fingerabdruck() !== vorher) this.deps.geaendert();
     // Blieben Firmen wegen der Obergrenze je Lauf uebrig, gleich weitermachen; aber nur,
@@ -251,19 +390,42 @@ export class HeuteDienst {
 
   rueckmeldung(id: string, r: HeuteRueckmeldung): HeuteListe {
     const d = this.lade();
-    const e = d.eintraege.find((x) => x.id === id);
-    if (!e) return this.liste();
     const jetzt = this.jetzt();
     const iso = new Date(jetzt).toISOString();
+    // Unlesbares oder vergangenes Datum heisst „morgen“; mehr als 60 Tage gibt es nicht.
+    const spaeterBis = (bis: string): string => {
+      const t = Date.parse(bis);
+      return new Date(Number.isFinite(t) && t > jetzt ? Math.min(t, jetzt + 60 * TAG_MS) : jetzt + TAG_MS).toISOString();
+    };
+
+    // Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen;
+    // erledigt sind sie, wenn dort entschieden wurde, wo sie hingehoeren.
+    const entscheidung = this.entscheidungen.find((x) => x.schluessel === id);
+    if (entscheidung) {
+      if (r.art === "spaeter") {
+        d.entscheidungSpaeter[id] = { bis: spaeterBis(r.bis), anzahl: entscheidung.anzahl };
+        this.schreibe();
+        this.deps.geaendert();
+      }
+      return this.liste();
+    }
+
+    const e = d.eintraege.find((x) => x.id === id);
+    if (!e) return this.liste();
     e.geaendertAt = iso;
-    if (r.art === "erledigt") {
-      e.zustand = "erledigt";
-    } else if (r.art === "spaeter") {
-      const bis = Date.parse(r.bis);
-      // Unlesbares oder vergangenes Datum heisst „morgen“; mehr als 60 Tage gibt es nicht.
-      const ziel = Number.isFinite(bis) && bis > jetzt ? Math.min(bis, jetzt + 60 * TAG_MS) : jetzt + TAG_MS;
+    if (r.art === "erledigt" && r.ergebnis === "nicht_erreicht") {
+      // Nicht erreicht: morgen noch einmal, der Anlass bleibt derselbe.
       e.zustand = "spaeter";
-      e.faelligAb = new Date(ziel).toISOString();
+      e.faelligAb = new Date(jetzt + TAG_MS).toISOString();
+      e.ergebnis = "nicht_erreicht";
+      e.versuche = (e.versuche ?? 0) + 1;
+    } else if (r.art === "erledigt") {
+      e.zustand = "erledigt";
+      e.ergebnis = r.ergebnis ?? null;
+      this.deps.signal?.("firma.heute.erledigt", e.companyId);
+    } else if (r.art === "spaeter") {
+      e.zustand = "spaeter";
+      e.faelligAb = spaeterBis(r.bis);
     } else if (r.grund === "person" && e.person) {
       // Falsche Person: Anlass bleibt, beim naechsten Abgleich kommt die naechste Person.
       const liste = (d.personenAusschluss[e.companyId] ??= []);
@@ -278,11 +440,40 @@ export class HeuteDienst {
       e.zustand = "verworfen";
       e.ablehnGrund = r.grund ?? null;
       if (r.grund === "firma" || r.grund === "kontakt") d.firmenRuhe[e.companyId] = new Date(jetzt + FIRMEN_RUHE_TAGE * TAG_MS).toISOString();
+      if (r.grund === "anlass") d.artRuhe[`${e.companyId}|${e.signalArt}`] = new Date(jetzt + ANLASS_RUHE_TAGE * TAG_MS).toISOString();
+      // Nur „Firma passt nicht“ sagt etwas ueber die Firma; die anderen Gruende nicht.
+      if (r.grund === "firma") this.deps.signal?.("firma.heute.abgelehnt", e.companyId);
     }
     this.schreibe();
     this.deps.geaendert();
     return this.liste();
   }
+
+  /** Einstellung oder Organisations-Vorgabe hat sich geaendert: Fenster neu zeichnen lassen. */
+  einstellungGeaendert(): void {
+    this.deps.geaendert();
+  }
+}
+
+function entscheidungFuerOberflaeche(x: HeuteEntscheidung): HeuteEintrag {
+  return {
+    id: x.schluessel,
+    art: x.art,
+    ziel: x.ziel,
+    anzahl: x.anzahl,
+    companyId: "",
+    companyName: "",
+    person: null,
+    kanal: { art: "keiner", wert: null },
+    weitereKanaele: [],
+    grund: x.titel,
+    einordnung: x.text,
+    signalArt: x.art === "freigabe" ? "workflow" : x.art === "radar" ? "radar-match" : "linkedin-signal",
+    signalAm: x.seit,
+    quellen: [],
+    alertId: "",
+    rang: ENTSCHEIDUNG_RANG[x.art],
+  };
 }
 
 function fuerOberflaeche(e: GespeicherterEintrag, rangWert: number): HeuteEintrag {

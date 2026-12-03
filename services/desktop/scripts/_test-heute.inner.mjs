@@ -28,6 +28,7 @@ const kontakte = {
 };
 const dienst = (alerts, opt = {}) => {
   let geaendert = 0;
+  const signale = [];
   const zeit = { jetzt: JETZT };
   const d = new D.HeuteDienst({
     dir: mkdtempSync(join(tmpdir(), "heute-test-")),
@@ -37,8 +38,12 @@ const dienst = (alerts, opt = {}) => {
     angemeldet: () => true,
     geaendert: () => { geaendert++; },
     jetzt: () => zeit.jetzt,
+    ...(opt.entscheidungen ? { entscheidungen: opt.entscheidungen } : {}),
+    ...(opt.einstellungen ? { einstellungen: opt.einstellungen } : {}),
+    ...(opt.erlaubt ? { erlaubt: opt.erlaubt } : {}),
+    signal: (art, companyId) => { signale.push(`${art}:${companyId}`); },
   });
-  return { d, zeit, geaendert: () => geaendert };
+  return { d, zeit, geaendert: () => geaendert, signale };
 };
 
 console.log("Staerke und Frische");
@@ -157,11 +162,12 @@ await pruefe("Passt nicht (Anlass) kommt nicht wieder; Firma passt nicht sperrt 
   zeit.jetzt = JETZT + TAG;
   await d.abgleichen();
   assert.equal(d.liste().eintraege.length, 0);
-  alerts.push(meldung({ headline: "Zweiter Anlass", createdAt: new Date(zeit.jetzt).toISOString() }));
+  // Dieselbe Art von Anlass ruht jetzt 30 Tage; ein Anlass anderer Art kommt durch.
+  alerts.push(meldung({ kind: "job-posting", headline: "Zweiter Anlass", createdAt: new Date(zeit.jetzt).toISOString() }));
   await d.abgleichen();
   assert.equal(d.liste().eintraege.length, 1);
   d.rueckmeldung(d.liste().eintraege[0].id, { art: "passt_nicht", grund: "firma" });
-  alerts.push(meldung({ headline: "Dritter Anlass", createdAt: new Date(zeit.jetzt + 1000).toISOString() }));
+  alerts.push(meldung({ kind: "fokus-thema", headline: "Dritter Anlass", createdAt: new Date(zeit.jetzt + 1000).toISOString() }));
   zeit.jetzt += 2000;
   await d.abgleichen();
   assert.equal(d.liste().eintraege.length, 0);
@@ -188,6 +194,103 @@ await pruefe("Relevanz der Firma hebt den Rang", async () => {
   const { d } = dienst(alerts, { relevanz: async () => new Map([["B", 10], ["A", 1]]) });
   await d.abgleichen();
   assert.equal(d.liste().eintraege[0].companyId, "B");
+});
+
+console.log("Entscheidungen, Ergebnis, Einstellungen (H4 bis H6)");
+const STD = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true } };
+const entscheidungen = (leads = 3) => async () => [
+  { schluessel: "freigabe:a1", art: "freigabe", titel: "Workflow „X“ wartet auf deine Freigabe", text: "Schritt „Mail“", ziel: "/workflows", anzahl: 1, seit: vor(0) },
+  { schluessel: "lead", art: "lead", titel: `${leads} LinkedIn-Leads warten`, text: "", ziel: "/linkedin", anzahl: leads, seit: vor(1) },
+  { schluessel: "radar", art: "radar", titel: "2 heiße Radar-Treffer warten", text: "", ziel: "/radar", anzahl: 2, seit: vor(2) },
+];
+await pruefe("Freigabe steht oben, Leads und Radar ordnen sich nach Rang zwischen die Anrufe", async () => {
+  const { d } = dienst([meldung({})], { entscheidungen: entscheidungen() });
+  await d.abgleichen();
+  const l = d.liste();
+  assert.deepEqual(l.eintraege.map((e) => e.art), ["freigabe", "anruf", "lead", "radar"]);
+  assert.equal(l.eintraege[0].ziel, "/workflows");
+  assert.equal(l.eintraege[2].anzahl, 3);
+  assert.equal(l.wartend, 4);
+});
+await pruefe("Entscheidung laesst sich zurueckstellen und kommt wieder, wenn es mehr werden", async () => {
+  let leads = 3;
+  const { d } = dienst([], { entscheidungen: async () => (await entscheidungen(leads)()).filter((x) => x.art === "lead") });
+  await d.abgleichen();
+  assert.equal(d.liste().eintraege.length, 1);
+  assert.equal(d.rueckmeldung("lead", { art: "spaeter", bis: new Date(JETZT + TAG).toISOString() }).eintraege.length, 0);
+  assert.equal(d.rueckmeldung("lead", { art: "erledigt" }).eintraege.length, 0); // nur Zurueckstellen wirkt
+  leads = 5;
+  d.anstossen({ entscheidungen: true });
+  await d.fertig();
+  assert.equal(d.liste().eintraege[0].anzahl, 5);
+});
+await pruefe("Obergrenze und Arten aus der Einstellung; aus oder gesperrt heisst leere Liste", async () => {
+  let e = { ...STD, hoechstens: 2 };
+  let erlaubt = true;
+  const { d } = dienst([meldung({})], { entscheidungen: entscheidungen(), einstellungen: () => e, erlaubt: () => erlaubt });
+  await d.abgleichen();
+  assert.equal(d.liste().eintraege.length, 2);
+  assert.equal(d.liste().wartend, 4);
+  e = { ...STD, arten: { ...STD.arten, anruf: false, radar: false } };
+  assert.deepEqual(d.liste().eintraege.map((x) => x.art), ["freigabe", "lead"]);
+  e = { ...STD, startansicht: false };
+  assert.equal(d.liste().startansicht, false);
+  e = { ...STD, an: false };
+  assert.equal(d.liste().eintraege.length, 0);
+  e = STD;
+  erlaubt = false;
+  assert.equal(d.liste().wartend, 0);
+});
+await pruefe("Ergebnis: erreicht meldet an die Relevanz; nicht erreicht kommt morgen wieder", async () => {
+  const { d, zeit, signale } = dienst([meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH" })]);
+  await d.abgleichen();
+  const [a, b] = d.liste().eintraege;
+  d.rueckmeldung(a.id, { art: "erledigt", ergebnis: "erreicht" });
+  assert.deepEqual(signale, [`firma.heute.erledigt:${a.companyId}`]);
+  d.rueckmeldung(b.id, { art: "erledigt", ergebnis: "nicht_erreicht" });
+  assert.equal(signale.length, 1);
+  assert.equal(d.liste().eintraege.length, 0);
+  zeit.jetzt = JETZT + TAG + 1000;
+  assert.equal(d.liste().eintraege[0].id, b.id);
+});
+await pruefe("Anlass uninteressant laesst dieselbe Meldungsart der Firma ruhen, andere Arten nicht", async () => {
+  const alerts = [meldung({})];
+  const { d, zeit, signale } = dienst(alerts);
+  await d.abgleichen();
+  d.rueckmeldung(d.liste().eintraege[0].id, { art: "passt_nicht", grund: "anlass" });
+  zeit.jetzt = JETZT + TAG;
+  alerts.push(meldung({ headline: "Noch ein Kontaktwechsel", createdAt: new Date(zeit.jetzt).toISOString() }));
+  alerts.push(meldung({ kind: "job-posting", headline: "Musterwerk sucht Vertrieb", createdAt: new Date(zeit.jetzt).toISOString() }));
+  await d.abgleichen();
+  assert.deepEqual(d.liste().eintraege.map((e) => e.signalArt), ["job-posting"]);
+  assert.equal(signale.length, 0);
+});
+await pruefe("Firma passt nicht meldet die Ablehnung an die Relevanz", async () => {
+  const { d, signale } = dienst([meldung({})]);
+  await d.abgleichen();
+  d.rueckmeldung(d.liste().eintraege[0].id, { art: "passt_nicht", grund: "firma" });
+  assert.deepEqual(signale, ["firma.heute.abgelehnt:F1"]);
+});
+await pruefe("nach einem Neustart mit frischem Stand erscheinen die Entscheidungen trotzdem", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "heute-neustart-"));
+  const bau = () => new D.HeuteDienst({ dir, alerts: () => [meldung({ sourceRef: "contact-change:neustart" })], kontakte: async () => kontakte, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => undefined, jetzt: () => JETZT, entscheidungen: entscheidungen() });
+  const erster = bau();
+  await erster.abgleichen();
+  assert.equal(erster.liste().eintraege.length, 4);
+  // Neuer Prozess, derselbe Speicher, Stand ist frisch: liste() muss selbst abgleichen.
+  const zweiter = bau();
+  assert.deepEqual(zweiter.liste().eintraege.map((e) => e.art), ["anruf"]);
+  await zweiter.fertig();
+  assert.deepEqual(zweiter.liste().eintraege.map((e) => e.art), ["freigabe", "anruf", "lead", "radar"]);
+});
+await pruefe("Einstellungs-Speicher: Standard, Grenzen, Teilaenderung der Arten", () => {
+  const store = new D.HeuteEinstellungenStore(mkdtempSync(join(tmpdir(), "heute-einst-")));
+  assert.deepEqual(store.get(), STD);
+  assert.equal(store.set({ hoechstens: 9 }).hoechstens, 5);
+  assert.equal(store.set({ hoechstens: 0 }).hoechstens, 1);
+  const n = store.set({ arten: { radar: false }, startansicht: false });
+  assert.deepEqual(n.arten, { ...STD.arten, radar: false });
+  assert.equal(n.startansicht, false);
 });
 
 console.log(fehler ? `\n${fehler} Fehler.` : "\nAlles gruen.");

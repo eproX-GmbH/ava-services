@@ -8,8 +8,9 @@ ohne Neuladen. Vorlage war ein Entwurf „AVA-Tagesbericht“ mit Zähler-Kachel
 „Deine Entscheidungen für heute“.
 
 Status: **Abgenommen am 2026-12-03 (Joyce: „Ja, H1–H3 bauen“, mit den Empfehlungen aus
-Abschnitt 5). H0 gemessen, H1 bis H3 gebaut und lokal gegen die Produktivsysteme geprüft,
-als Kandidat v0.1.995 auf Staging. Stand im Einzelnen in Abschnitt 7.**
+Abschnitt 5). H0 gemessen; H1 bis H3 gebaut, lokal gegen die Produktivsysteme geprüft und
+als Kandidat v0.1.995 auf Staging; H4 bis H6 gebaut, ebenfalls lokal geprüft und als
+Kandidat v0.1.997 auf Staging. Offen ist H7 (PWA und Telegram). Stand in Abschnitt 7.**
 
 ## 0. Ergebnis in drei Sätzen
 
@@ -277,7 +278,7 @@ nicht wieder. Ohne Modell lädt die Liste trotzdem.
 5. **Speicherort.** Empfehlung: lokal je Nutzer. Alternative: im Gateway, dann auch für die
    serverseitige Neuigkeiten-Mail nutzbar, aber Personendaten des Nutzers lägen zentral.
 6. **Ergebnis nach „Erledigt“.** Empfehlung: ein überspringbarer Klick (erreicht, nicht
-   erreicht, Termin). Alternative: nur abhaken.
+   erreicht, Termin). Alternative: nur abhaken. **Gebaut wie empfohlen (H5).**
 7. **Statuswarnungen.** Empfehlung: nicht auf der Liste, sie bleiben Meldung; die Firma wird
    aber nie als Anruf empfohlen. Alternative: eigener Warn-Eintrag.
 8. **Name in der App.** Empfehlung: „Heute“. Alternative: „Tagesbericht“.
@@ -315,6 +316,49 @@ nicht wieder. Ohne Modell lädt die Liste trotzdem.
 
 - 2026-12-03: Plan vorgelegt. Bestand gesichtet (Meldungen, Relevanz, Kontakte, Chat-Start,
   App-Kanal). Offen: Abnahme und die Entscheidungen 1 bis 11. Nichts gebaut.
+- 2026-12-03, **H4 bis H6 gebaut**, Kandidat v0.1.997.
+  - **H4, wartende Entscheidungen:** Offene Workflow-Freigaben (je Freigabe ein Eintrag,
+    ganz oben, weil sie einen Lauf aufhalten), LinkedIn-Leads ohne Entscheidung und heiße
+    Radar-Treffer ohne Entscheidung (je ein gebündelter Eintrag mit Anzahl). Sie ordnen sich
+    mit festem Rang zwischen die Anrufe ein und zählen zur Obergrenze. Entschieden wird auf
+    der jeweiligen Seite; auf der Liste lassen sie sich nur auf morgen legen und kommen
+    früher wieder, wenn es mehr geworden sind. Radar zählt die offenen Kandidaten des
+    Gateways mit lokalem Treffer-Wert ab 70.
+  - **H4, Live-Lücken:** Eine verfallene Freigabe meldet sich jetzt ab
+    (`approvals-changed` in `main/workflows/runner.ts`). Freigabe-Ereignisse, Lead- und
+    Radar-Entscheidungen sowie Radar- und Personen-Radar-Läufe stoßen die Liste an (über
+    die Workflow-Ereignisse und die Protokoll-Funktion in `core/bootstrap.ts`).
+  - **H5:** Nach „Erledigt“ fragt der Eintrag einmal, wie es lief (erreicht, Termin
+    vereinbart, nicht erreicht, überspringen). „Nicht erreicht“ legt den Anruf auf morgen;
+    ohne Antwort gilt er nach 20 Sekunden oder beim Verlassen der Seite als erledigt.
+    „Erledigt“ und „Firma passt nicht“ gehen als neue Signale `firma.heute.erledigt` und
+    `firma.heute.abgelehnt` an die Relevanz. „Anlass uninteressant“ lässt dieselbe Art von
+    Meldung bei dieser Firma 30 Tage ruhen.
+  - **H6:** Einstellung unter Einstellungen → Meldungen → „Heute-Liste“ (an/aus,
+    Startansicht, Höchstzahl 1 bis 5, vier Arten von Einträgen), gespeichert in
+    `userData/heute/settings.json`. Chat-Werkzeuge `heute_einstellen` und
+    `heute_rueckmeldung`, beide mit Bestätigung. Organisations-Schalter „Heute-Liste“
+    (`ORG_FEATURES`, Schlüssel `heute`): abgeschaltet verschwinden Liste, Eintrag in der
+    Seitenleiste, Abschnitt in den Einstellungen und die Werkzeuge antworten mit einem
+    Hinweis. Lösungskarten `heute-liste` (erweitert) und `heute-liste-einstellen` (neu).
+  - **Kleinigkeit aus der Probe:** Ist die Firmennummer ein Handy, steht „Firmennummer“
+    statt „Zentrale“ da.
+  - **Geprüft:** `test:heute` (29 Prüfungen), Vorschau im Browser (gemischte Liste,
+    Ergebnisfrage, Zurückstellen, Einstellungs-Abschnitt, gesperrter Fall), Typprüfung,
+    Desktop- und Server-Build, Wissenssuche (Trefferquote unverändert: 324 von 329 im
+    Volltext, 319 von 329 mit Vektoren).
+  - **In der echten App geprüft** (`start:lokal`, Konto Joyce): Liste mit vier Anrufen
+    und dem Radar-Eintrag („15 heiße Radar-Treffer warten“), der ohne Neuladen dazukam;
+    Start im leeren Chat mit der Liste; Abschnitt „Heute-Liste“ in den Einstellungen;
+    keine Fehler in der Konsole. Leads und Freigaben standen zu Recht nicht da (0 offene
+    Leads, 0 offene Freigaben), diese beiden Eintragsarten sind also nur über Tests und
+    Vorschau geprüft. Knöpfe und Chat-Werkzeuge wurden in der echten App nicht ausgelöst.
+  - **Zwei Fehler, die erst die Probe gezeigt hat, behoben:** Nach einem Start mit frischem
+    gespeichertem Stand lief kein Abgleich, deshalb fehlten die wartenden Entscheidungen
+    bis zum nächsten Ereignis (jetzt einmal je Start, mit Test). Und die Radar-Zählung
+    nutzt jetzt dieselbe Liste wie die Radar-Seite statt eines eigenen Abrufs.
+  - **Offen:** Ob die Web-Konsole den Organisations-Schalter eigens anzeigen muss, ist
+    nicht geprüft; im Desktop ist er bekannt.
 - 2026-12-03, **H1 bis H3 gebaut**, Kandidat v0.1.995.
   - **H1:** `main/heute/auswahl.ts` (Stärke, Frische, Person und Weg, Auswahl),
     `main/heute/dienst.ts` (Abgleich mit den Meldungen, Anreicherung, Rückmeldungen,

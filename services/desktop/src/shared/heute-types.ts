@@ -25,14 +25,37 @@ export interface HeutePerson {
 /** Warum der Nutzer einen Eintrag ablehnt; steuert, was danach passiert. */
 export type HeuteAblehnGrund = "person" | "firma" | "anlass" | "kontakt";
 
+/** Wie ein Anruf ausging; „nicht erreicht“ legt den Eintrag auf morgen. */
+export type HeuteErgebnis = "erreicht" | "nicht_erreicht" | "termin";
+
 export type HeuteRueckmeldung =
-  | { art: "erledigt" }
+  | { art: "erledigt"; ergebnis?: HeuteErgebnis }
   | { art: "spaeter"; bis: string }
   | { art: "passt_nicht"; grund?: HeuteAblehnGrund };
 
+/** Was auf der Liste stehen kann: ein Anruf oder eine Entscheidung, die schon wartet. */
+export type HeuteArt = "anruf" | "freigabe" | "lead" | "radar";
+
+/** Persoenliche Einstellung der Liste (userData/heute/settings.json). */
+export interface HeuteEinstellungen {
+  /** Liste insgesamt zeigen. */
+  an: boolean;
+  /** Beim Start der App mit der Liste beginnen, wenn etwas wartet. */
+  startansicht: boolean;
+  /** Obergrenze der Eintraege, 1 bis 5. */
+  hoechstens: number;
+  arten: Record<HeuteArt, boolean>;
+}
+
+export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true } };
+
 export interface HeuteEintrag {
   id: string;
-  art: "anruf";
+  art: HeuteArt;
+  /** Bei Entscheidungen (Freigabe, Leads, Radar): die Seite, auf der man entscheidet. */
+  ziel?: string;
+  /** Bei gebuendelten Entscheidungen: wie viele warten. */
+  anzahl?: number;
   companyId: string;
   companyName: string;
   person: HeutePerson | null;
@@ -59,6 +82,8 @@ export interface HeuteListe {
   wartend: number;
   /** ISO: wann die Liste zuletzt mit den Meldungen abgeglichen wurde. */
   stand: string | null;
+  /** Darf der Start der App mit der Liste beginnen (Einstellung des Nutzers)? */
+  startansicht: boolean;
 }
 
 /** Personenbezug einer Meldung, wo das Signal ihn kennt (Heartbeat-Kandidat). */

@@ -5,7 +5,7 @@ NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/ma
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
 Stand: 2026-12-03
-Anzahl Tools: 324
+Anzahl Tools: 326
 
 ## Firmen (33)
 
@@ -1654,16 +1654,45 @@ Deutsche Orte im Umkreis eines Ortsnamens finden (Luftlinie ab Orts-Zentroid). L
 
 _Parameter:_ keine.
 
-## heute (1)
+## heute (3)
+
+### `heute_einstellen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
+
+Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); hoechstens = Obergrenze der Eintraege (1 bis 5); anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.
+
+_Parameter:_
+- `an: boolean`
+- `startansicht: boolean`
+- `hoechstens: integer`
+- `anrufe: boolean`
+- `freigaben: boolean`
+- `leads: boolean`
+- `radar: boolean`
 
 ### `heute_liste`
 
 _Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
 
-Liefert die Heute-Liste des Nutzers: hoechstens fuenf Anlaesse, bei denen sich JETZT ein Anruf lohnt, nach Rang. Je Eintrag: Firma (companyId), Person mit Rolle (falls bekannt), bester Weg (durchwahl, zentrale, mail, linkedin oder keiner) mit Nummer bzw. Adresse, der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. `wartend` nennt, wie viele offene Anlaesse es insgesamt gibt. Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. Ist die Liste leer, liegt heute kein Anlass vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.
+Liefert die Heute-Liste des Nutzers: hoechstens fuenf Handlungen, die JETZT dran sind, nach Rang. art 'anruf': Firma (companyId), Person mit Rolle (falls bekannt), bester Weg (durchwahl, zentrale, mail, linkedin oder keiner) mit Nummer bzw. Adresse, der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. art 'freigabe', 'lead', 'radar': eine Entscheidung, die schon wartet (offene Workflow-Freigabe, LinkedIn-Leads, heisse Radar-Treffer) mit Anzahl und der Seite, auf der entschieden wird (ziel). `wartend` nennt, wie viele offene Handlungen es insgesamt gibt; `einstellungen` zeigt, was der Nutzer eingestellt hat. Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. Ist die Liste leer, liegt heute nichts vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.
 
 _Parameter:_
 - `frisch: boolean` — Erst mit den Meldungen abgleichen, dann antworten
+
+### `heute_rueckmeldung`
+
+_Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
+
+Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf morgen), spaeter (tage: in wie vielen Tagen wieder, Standard 1), passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite.
+
+_Parameter:_
+- `nummer: integer` — Platz in der Liste, 1 = oben
+- `id: string`
+- `art: string (enum: erledigt, spaeter, passt_nicht)` (required)
+- `ergebnis: string (enum: erreicht, nicht_erreicht, termin)`
+- `grund: string (enum: person, anlass, kontakt, firma)`
+- `tage: integer`
 
 ## icp-abgleich (1)
 

@@ -10,9 +10,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Link } from "react-router-dom";
-import { Check, ChevronDown, Clock, Mail, Phone, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Clock, Mail, Phone, Radar, UserPlus, Workflow, X } from "lucide-react";
 import { ExternalLinkIcon as ExternIcon, LinkedInIcon as Linkedin } from "../icons";
-import type { HeuteAblehnGrund, HeuteEintrag, HeuteKanal, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
+import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteKanal, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
 import { FirmenLogoVon } from "../FirmenLogo";
 
 const TAG_MS = 86_400_000;
@@ -100,6 +100,21 @@ function spaeterBis(wahl: "morgen" | "woche"): string {
   return d.toISOString();
 }
 
+/** „Drei Anrufe und eine Entscheidung, die jetzt dran sind.“ */
+function zusammenfassung(eintraege: HeuteEintrag[]): string {
+  const wort = (n: number, eins: string): string => (n === 1 ? eins : (["", "", "Zwei", "Drei", "Vier", "Fünf"][n] ?? String(n)));
+  const anrufe = eintraege.filter((e) => e.art === "anruf").length;
+  const sonst = eintraege.length - anrufe;
+  const teile: string[] = [];
+  if (anrufe > 0) teile.push(`${wort(anrufe, "Ein")} ${anrufe === 1 ? "Anruf" : "Anrufe"}`);
+  if (sonst > 0) {
+    const t = `${wort(sonst, "Eine")} ${sonst === 1 ? "Entscheidung" : "Entscheidungen"}`;
+    teile.push(teile.length > 0 ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+  }
+  const nebensatz = eintraege.length > 1 ? "die jetzt dran sind" : anrufe === 1 ? "der jetzt dran ist" : "die jetzt dran ist";
+  return `${teile.join(" und ")}, ${nebensatz}.`;
+}
+
 const GRUENDE: Array<{ grund: HeuteAblehnGrund; text: string; nurMitPerson?: boolean }> = [
   { grund: "person", text: "Falsche Person", nurMitPerson: true },
   { grund: "anlass", text: "Anlass uninteressant" },
@@ -117,7 +132,8 @@ function Weg({ kanal, person }: { kanal: HeuteKanal; person: string | null }): J
         </a>
         {kanal.art === "zentrale" && (
           <span className="heute__zentrale">
-            <span className="heute__marke">Zentrale</span>
+            {/* Bei kleinen Firmen ist die Firmennummer oft ein Handy; „Zentrale“ waere dann falsch. */}
+            <span className="heute__marke">{/^(\+49|0049|0)\s?1[5-7]/.test(kanal.wert) ? "Firmennummer" : "Zentrale"}</span>
             {person && <span>nach {person} fragen</span>}
           </span>
         )}
@@ -164,6 +180,33 @@ function Eintrag({
   melde: (id: string, r: HeuteRueckmeldung) => void;
   onAuftrag: (text: string) => void;
 }): JSX.Element {
+  // Nach „Erledigt“ fragt der Eintrag einmal, wie es lief (H5). Ohne Antwort gilt er
+  // nach 20 Sekunden oder beim Verlassen der Seite als erledigt, nie als offen.
+  const [fragtErgebnis, setFragtErgebnis] = useState(false);
+  const offen = useRef(false);
+  // `melde` kommt bei jedem Zeichnen als neue Funktion; ueber die Referenz bleibt
+  // `abschliessen` stabil, sonst wuerde der Effekt unten bei jedem Zeichnen abschliessen.
+  const meldeRef = useRef(melde);
+  meldeRef.current = melde;
+  const abschliessen = useCallback(
+    (ergebnis?: HeuteErgebnis) => {
+      if (!offen.current) return;
+      offen.current = false;
+      meldeRef.current(e.id, { art: "erledigt", ...(ergebnis ? { ergebnis } : {}) });
+    },
+    [e.id],
+  );
+  useEffect(() => {
+    if (!fragtErgebnis) return;
+    offen.current = true;
+    const t = window.setTimeout(() => abschliessen(), 20_000);
+    return () => {
+      window.clearTimeout(t);
+      abschliessen();
+    };
+  }, [fragtErgebnis, abschliessen]);
+
+  if (e.art !== "anruf") return <Entscheidung e={e} neu={neu} melde={melde} />;
   const wer = e.person?.name ?? e.companyName;
   const quelle = e.quellen[0] ?? null;
   return (
@@ -205,8 +248,25 @@ function Eintrag({
             </a>
           )}
         </p>
+        {fragtErgebnis ? (
+          <div className="heute__aktionen heute__aktionen--ergebnis">
+            <span className="heute__frage">Wie lief es?</span>
+            <button type="button" className="heute__knopf heute__knopf--haupt" onClick={() => abschliessen("erreicht")}>
+              Erreicht
+            </button>
+            <button type="button" className="heute__knopf" onClick={() => abschliessen("termin")}>
+              Termin vereinbart
+            </button>
+            <button type="button" className="heute__knopf" onClick={() => abschliessen("nicht_erreicht")} title="Der Anruf steht morgen wieder auf der Liste">
+              Nicht erreicht
+            </button>
+            <button type="button" className="heute__knopf heute__knopf--leise" onClick={() => abschliessen()}>
+              Überspringen
+            </button>
+          </div>
+        ) : (
         <div className="heute__aktionen">
-          <button type="button" className="heute__knopf heute__knopf--haupt" onClick={() => melde(e.id, { art: "erledigt" })}>
+          <button type="button" className="heute__knopf heute__knopf--haupt" onClick={() => setFragtErgebnis(true)}>
             <Check size={14} />
             Erledigt
           </button>
@@ -249,6 +309,35 @@ function Eintrag({
             onClick={() => onAuftrag(`Erzähl mir mehr zum Anlass bei ${e.companyName} („${e.grund}“) und bereite das Gespräch${e.person ? ` mit ${e.person.name}` : ""} vor.`)}
           >
             Mehr dazu
+          </button>
+        </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+const ENTSCHEIDUNG_KNOPF: Record<string, string> = { freigabe: "Freigabe ansehen", lead: "Leads ansehen", radar: "Radar öffnen" };
+
+/** Eine Entscheidung, die schon wartet (H4): entschieden wird auf ihrer eigenen Seite. */
+function Entscheidung({ e, neu, melde }: { e: HeuteEintrag; neu: boolean; melde: (id: string, r: HeuteRueckmeldung) => void }): JSX.Element {
+  return (
+    <li className={`heute__eintrag heute__eintrag--entscheidung${neu ? " heute__eintrag--neu" : ""}`}>
+      <span className={`heute__symbol heute__symbol--${e.art}`}>{e.art === "freigabe" ? <Workflow size={18} /> : e.art === "lead" ? <UserPlus size={18} /> : <Radar size={18} />}</span>
+      <div className="heute__inhalt">
+        <div className="heute__kopf">
+          <span className="heute__wer heute__wer--frei">{e.grund}</span>
+          <span className="heute__alter">{alterText(e.signalAm)}</span>
+        </div>
+        <p className="heute__grund heute__grund--leise">{e.einordnung}</p>
+        <div className="heute__aktionen">
+          <Link className="heute__knopf heute__knopf--haupt" to={e.ziel ?? "/"}>
+            {ENTSCHEIDUNG_KNOPF[e.art] ?? "Ansehen"}
+            <ArrowRight size={14} />
+          </Link>
+          <button type="button" className="heute__knopf" onClick={() => melde(e.id, { art: "spaeter", bis: spaeterBis("morgen") })} title="Bis morgen von der Liste nehmen">
+            <Clock size={14} />
+            Morgen wieder
           </button>
         </div>
       </div>
@@ -295,8 +384,8 @@ export function HeuteListe({
           Das ist <span className="ct-gradient-text">heute</span> dran
         </h1>
         <p className="heute__unter">
-          {eintraege.length === 1 ? "Ein Anlass, bei dem" : `${eintraege.length} Anlässe, bei denen`} sich jetzt ein Anruf lohnt.
-          {mehr > 0 && ` ${mehr === 1 ? "Ein weiterer wartet" : `${mehr} weitere warten`} dahinter.`}
+          {zusammenfassung(eintraege)}
+          {mehr > 0 && ` ${mehr === 1 ? "Ein weiterer Eintrag wartet" : `${mehr} weitere warten`} dahinter.`}
         </p>
       </div>
       <ul className="heute__liste">

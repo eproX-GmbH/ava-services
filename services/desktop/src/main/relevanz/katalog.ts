@@ -46,6 +46,10 @@ export const SIGNALE: SignalArt[] = [
   // heisst meist "gesehen, erledigt"; dreimal heisst "lass mich damit in
   // Ruhe". Ein System, das nur addiert, kann sich nicht korrigieren.
   F("firma.alarm.weggewischt", -3, 30, "Alarm wiederholt weggewischt"),
+  // Heute-Liste (docs/PLAN_DASHBOARD.md, H5): ausdrueckliche Rueckmeldung des Nutzers,
+  // deshalb staerker als das blosse Oeffnen oder Wegwischen einer Meldung.
+  F("firma.heute.erledigt", 10, 60, "Anlass der Heute-Liste bearbeitet"),
+  F("firma.heute.abgelehnt", -8, 90, "auf der Heute-Liste als unpassend abgelehnt"),
 
   // ---- Person -------------------------------------------------------------
   P("person.profil", 6, 60, "Profil geoeffnet"),

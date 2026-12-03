@@ -629,7 +629,7 @@ export function Chat() {
       erstesChatOeffnen = false;
       const [list, heuteStart] = await Promise.all([refreshConversations(), erstesOeffnen ? window.api.heute.liste().catch(() => null) : Promise.resolve(null)]);
       if (!mounted) return;
-      if (heuteStart && heuteStart.eintraege.length > 0) {
+      if (heuteStart && heuteStart.startansicht && heuteStart.eintraege.length > 0) {
         const id = newConversationId();
         setConversationId(id);
         conversationIdRef.current = id;

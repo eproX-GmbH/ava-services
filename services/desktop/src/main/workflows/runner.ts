@@ -1069,6 +1069,9 @@ export class WorkflowRunner {
           l[i] = { ...l[i]!, status: "expired", decidedAt: new Date().toISOString() };
           this.deps.store.saveApprovals(l);
         }
+        // Eine verfallene Freigabe meldete sich bisher nicht ab: Zaehler und Heute-Liste
+        // zeigten sie weiter als offen (docs/PLAN_DASHBOARD.md, H4).
+        this.deps.emit({ kind: "approvals-changed" });
         reject(new Error("Freigabe abgelehnt: keine Entscheidung innerhalb von 48 Stunden"));
       }, APPROVAL_TIMEOUT_MS);
       const onAbort = (): void => {

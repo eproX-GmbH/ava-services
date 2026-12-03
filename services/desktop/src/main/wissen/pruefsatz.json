@@ -1468,5 +1468,21 @@
   {
     "frage": "bei dem anruf steht nur die zentrale und keine durchwahl",
     "erwartet": "heute-liste"
+  },
+  {
+    "frage": "ava soll wieder mit dem letzten chat starten statt mit der liste",
+    "erwartet": "heute-liste-einstellen"
+  },
+  {
+    "frage": "ich will höchstens drei einträge auf der heute liste",
+    "erwartet": "heute-liste-einstellen"
+  },
+  {
+    "frage": "wie schalte ich die heute liste ab",
+    "erwartet": "heute-liste-einstellen"
+  },
+  {
+    "frage": "ich habe den ansprechpartner nicht erreicht, was mache ich mit dem eintrag",
+    "erwartet": "heute-liste"
   }
 ]

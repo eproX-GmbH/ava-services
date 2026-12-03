@@ -4,7 +4,7 @@
 // laden, nichts kosten und sich erklaeren lassen.
 
 import type { Alert, AlertKind } from "../../shared/types";
-import { HEUTE_HOECHSTENS, HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteKanal, type HeutePerson, type HeuteZustand } from "../../shared/heute-types";
+import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteKanal, type HeutePerson, type HeuteZustand } from "../../shared/heute-types";
 
 /** Meldungsarten, aus denen ein Anruf folgen kann. */
 export const ANRUF_ARTEN: ReadonlySet<AlertKind> = new Set<AlertKind>([
@@ -48,6 +48,9 @@ export interface GespeicherterEintrag {
   zustand: HeuteZustand;
   faelligAb: string | null;
   ablehnGrund: HeuteAblehnGrund | null;
+  /** Wie der Anruf ausging (H5); „nicht erreicht“ zaehlt die Versuche hoch. */
+  ergebnis?: HeuteErgebnis | null;
+  versuche?: number;
   erstelltAt: string;
   geaendertAt: string;
 }
@@ -244,14 +247,16 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
 export const personSchluessel = (name: string): string => klein(name);
 
 /**
- * Welche Eintraege jetzt auf die Liste gehoeren: offen oder faellig, bereit,
- * frisch genug, stark genug, hoechstens einer je Firma, hoechstens fuenf.
+ * Welche Anrufe jetzt dran sind: offen oder faellig, bereit, frisch genug,
+ * stark genug, hoechstens einer je Firma. Nach Rang, ohne Obergrenze.
  * `gesperrt` sind Firmen mit Statuswarnung oder abgelehnter Firma.
  */
 export function waehle(
   alle: GespeicherterEintrag[],
   jetzt: number,
   gesperrt: ReadonlySet<string> = new Set(),
+  /** „Anlass uninteressant“: Schluessel `companyId|Meldungsart`, die gerade ruhen. */
+  gesperrteArt: ReadonlySet<string> = new Set(),
 ): { oben: Array<GespeicherterEintrag & { rangWert: number }>; wartend: number } {
   // Nach „Erledigt“ ruht die Firma fuer aeltere Anlaesse: Wer gerade dort
   // angerufen hat, soll nicht den naechsten Eintrag derselben Firma sehen.
@@ -263,7 +268,7 @@ export function waehle(
   }
   const jeFirma = new Map<string, GespeicherterEintrag & { rangWert: number }>();
   for (const e of alle) {
-    if (!e.bereit || gesperrt.has(e.companyId)) continue;
+    if (!e.bereit || gesperrt.has(e.companyId) || gesperrteArt.has(`${e.companyId}|${e.signalArt}`)) continue;
     const faellig = e.zustand === "offen" || (e.zustand === "spaeter" && e.faelligAb != null && Date.parse(e.faelligAb) <= jetzt);
     if (!faellig) continue;
     const ab = wirksamAb(e);
@@ -274,6 +279,8 @@ export function waehle(
     const bisher = jeFirma.get(e.companyId);
     if (!bisher || rangWert > bisher.rangWert) jeFirma.set(e.companyId, { ...e, rangWert });
   }
+  // Alle faelligen Anlaesse nach Rang; die Obergrenze setzt der Dienst, weil
+  // dort noch die wartenden Entscheidungen dazukommen.
   const sortiert = [...jeFirma.values()].sort((a, b) => b.rangWert - a.rangWert);
-  return { oben: sortiert.slice(0, HEUTE_HOECHSTENS), wartend: sortiert.length };
+  return { oben: sortiert, wartend: sortiert.length };
 }

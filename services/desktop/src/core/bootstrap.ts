@@ -30,7 +30,8 @@ import { meldeAbgeleiteteAdressen } from "../main/contacts/email-muster/rueckmel
 import { radarActivity } from "../main/discovery/activity";
 import { NutzerstandService } from "../main/suggestions/nutzerstand";
 import { ChipErzeugung } from "../main/suggestions/erzeugung";
-import { HeuteDienst } from "../main/heute/dienst";
+import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
+import { listCandidatesWithMatches } from "../main/discovery/list";
 import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
 import { VorschlaegeSettingsStore } from "../main/suggestions/settings";
 import { ThemenStore } from "../main/themen/store";
@@ -1315,6 +1316,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   let chipErzeugung: ChipErzeugung | null = null;
   // Heute-Liste (docs/PLAN_DASHBOARD.md): entsteht nach dem Meldungen-Speicher.
   let heuteDienst: HeuteDienst | null = null;
+  let heuteEinstellungen: HeuteEinstellungenStore | null = null;
   let vorschlaegeSettings: VorschlaegeSettingsStore | null = null;
   // Register-Delta S6 — Mithelfen (Desktop-Worker).
   let mithelfen: MithelfenSupervisor | null = null;
@@ -1469,6 +1471,9 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     void auditStore.append(input).catch((err) => {
       console.warn("[audit] append failed:", err);
     });
+    // Heute-Liste: Nach einer Lead- oder Radar-Entscheidung und nach einem Radar- oder
+    // Personen-Radar-Lauf die wartenden Entscheidungen neu zaehlen (Live-Weg, H4).
+    if (/^(linkedin\.lead\.|linkedin\.personenRadar\.run|discovery\.(decide|radar-run|scan))/.test(input.action)) heuteDienst?.anstossen({ entscheidungen: true });
   }
   auditStore.on("inserted", (event) => {
     // Live-broadcast to every open BrowserWindow so the Verlauf-Tab's
@@ -1848,6 +1853,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     getNutzerstand: () => nutzerstand,
     getVorschlaegeSettings: () => vorschlaegeSettings,
     getHeute: () => heuteDienst,
+    getHeuteEinstellungen: () => heuteEinstellungen,
     getThemen: () => themenStore,
     getMithelfen: () => mithelfen,
     browserStand: () => eigenerBrowser?.aktuellerStand() ?? { zustand: "aus" },
@@ -3148,6 +3154,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     featureEnabled: () => featureEnabled("workflows"),
     emit: (frame: WorkflowProgressFrame) => {
       windows().broadcast("workflows:progress", frame);
+      // Heute-Liste: offene, entschiedene und verfallene Freigaben sofort nachziehen.
+      if (frame.kind === "approval-open" || frame.kind === "approvals-changed" || frame.kind === "execution-finished") heuteDienst?.anstossen({ entscheidungen: true });
     },
     audit: (entry) =>
       audit({
@@ -3286,6 +3294,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   };
   // Heute-Liste (docs/PLAN_DASHBOARD.md): hoechstens fuenf Handlungen aus Meldungen,
   // Kontakten und Relevanz. Kein Modellaufruf; Aenderungen gehen als Ereignis an die Fenster.
+  heuteEinstellungen = new HeuteEinstellungenStore(join(paths().get("userData"), "heute"));
   heuteDienst = new HeuteDienst({
     dir: join(paths().get("userData"), "heute"),
     alerts: () => alerts.list(),
@@ -3302,6 +3311,69 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     },
     relevanz: async (ids) => new Map([...(await relevanz.werte("firma", ids)).entries()].map(([id, w]) => [id, w.rang])),
     angemeldet: () => auth.getStatus().signedIn === true,
+    entscheidungen: async () => {
+      const liste: HeuteEntscheidung[] = [];
+      const jetzt = new Date().toISOString();
+      // Offene Workflow-Freigaben: je Freigabe ein Eintrag, sie halten einen Lauf auf.
+      if (featureEnabled("workflows")) {
+        for (const a of workflowService?.approvals("open") ?? []) {
+          liste.push({
+            schluessel: `freigabe:${a.id}`,
+            art: "freigabe",
+            titel: `Workflow „${a.workflowName}“ wartet auf deine Freigabe`,
+            text: `Schritt „${a.nodeName}“: ${a.prompt}`.slice(0, 280),
+            ziel: "/workflows",
+            anzahl: 1,
+            seit: a.createdAt,
+          });
+        }
+      }
+      // LinkedIn-Leads ohne Entscheidung (Standard der Liste: offen und ungeklaert).
+      if (featureEnabled("linkedin.leads")) {
+        try {
+          const r = await gatewayClient.request<{ gesamt?: number; items?: Array<{ createdAt?: string }> }>("/v1/linkedin-leads?seite=1&groesse=1");
+          const n = r.gesamt ?? 0;
+          if (n > 0) {
+            liste.push({
+              schluessel: "lead",
+              art: "lead",
+              titel: n === 1 ? "Ein LinkedIn-Lead wartet auf deine Entscheidung" : `${n} LinkedIn-Leads warten auf deine Entscheidung`,
+              text: "Personen, die auf beobachtete Beiträge reagiert haben. Übernimm sie als Kontakt oder ignoriere sie.",
+              ziel: "/linkedin",
+              anzahl: n,
+              seit: r.items?.[0]?.createdAt ?? jetzt,
+            });
+          }
+        } catch (err) {
+          console.warn("[heute] LinkedIn-Leads nicht abrufbar:", err instanceof Error ? err.message : err);
+        }
+      }
+      // Heisse Radar-Treffer ohne Entscheidung: dieselbe Liste wie auf der Radar-Seite
+      // (offene Kandidaten mit lokalem Treffer-Wert), damit die Zahl dort wiederzufinden ist.
+      // Ein eigener Abruf mit kleinerer Obergrenze fand die bewerteten Kandidaten nicht.
+      try {
+        const zeilen = await listCandidatesWithMatches(gatewayClient, discoveryMatches, { limit: 300 });
+        const heiss = zeilen.filter((k) => (k.matchScore ?? 0) >= 70);
+        if (heiss.length > 0) {
+          const treffer = discoveryMatches.getAll();
+          liste.push({
+            schluessel: "radar",
+            art: "radar",
+            titel: heiss.length === 1 ? `Ein heißer Radar-Treffer wartet: ${heiss[0]!.name}` : `${heiss.length} heiße Radar-Treffer warten, vorn ${heiss[0]!.name}`,
+            text: "Firmen aus dem Radar, die gut zu deinem Idealkundenprofil passen und noch ohne Entscheidung sind. Übernimm sie in Meine Firmen oder ignoriere sie.",
+            ziel: "/radar",
+            anzahl: heiss.length,
+            seit: heiss.map((k) => treffer[k.discoveryId]?.matchedAt ?? jetzt).sort().at(-1) ?? jetzt,
+          });
+        }
+      } catch (err) {
+        console.warn("[heute] Radar-Treffer nicht abrufbar:", err instanceof Error ? err.message : err);
+      }
+      return liste;
+    },
+    einstellungen: () => heuteEinstellungen!.get(),
+    erlaubt: () => featureEnabled("heute"),
+    signal: (art, companyId) => relevanz.erfasse(art, companyId),
     geaendert: () => windows().broadcast("heute:changed"),
     log: (m) => console.log(m),
   });
@@ -4877,6 +4949,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     workerModusMerkerSetzen,
     chipErzeugung: { get current() { return chipErzeugung; } },
     heuteDienst: { get current() { return heuteDienst; } },
+    heuteEinstellungen: { get current() { return heuteEinstellungen; } },
     eigenerBrowser: { get current() { return eigenerBrowser; } },
     emailMuster: { get current() { return emailMuster; } },
     icpAnalysisRunning: { get current() { return icpAnalysisRunning; }, set current(v: boolean) { icpAnalysisRunning = v; } },

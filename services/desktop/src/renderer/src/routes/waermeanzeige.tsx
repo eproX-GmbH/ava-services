@@ -27,6 +27,8 @@ const TEXTE: Record<string, string> = {
   "firma.crm": "Kontakt ins CRM uebernommen",
   "firma.alarm.geoeffnet": "Meldung geoeffnet",
   "firma.alarm.weggewischt": "Meldungen weggewischt",
+  "firma.heute.erledigt": "Anlass der Heute-Liste bearbeitet",
+  "firma.heute.abgelehnt": "auf der Heute-Liste abgelehnt",
   "person.profil": "Profil geoeffnet",
   "person.hinweis": "DSGVO-Hinweis kopiert",
   "person.crm": "ins CRM uebernommen",

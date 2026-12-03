@@ -57,6 +57,7 @@ const ZIELE: Record<string, Ziel> = {
   link_ueberwachung: { pfad: "/settings/recherche#link-monitor-section", text: "Einstellungen → Recherche → Link-Überwachung" },
   email_adressen: { pfad: "/settings/recherche#email-muster-section", text: "Einstellungen → Recherche → E-Mail-Adressen" },
   naehe_vorrang: { pfad: "/settings/meldungen#relevanz-section", text: "Einstellungen → Meldungen → Nähe & Vorrang", feature: "relevanz" },
+  heute_liste: { pfad: "/settings/meldungen#heute-section", text: "Einstellungen → Meldungen → Heute-Liste", feature: "heute" },
   skills: { pfad: "/settings/erweitert#skills-list", text: "Einstellungen → Erweitert → Skills" },
   wiederkehrende_aufgaben: { pfad: "/settings/erweitert#scheduler-section", text: "Einstellungen → Erweitert → Wiederkehrende Aufgaben", feature: "mail" },
   verlauf: { pfad: "/settings/erweitert#audit-trail", text: "Einstellungen → Erweitert → Verlauf" },
