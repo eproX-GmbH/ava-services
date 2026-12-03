@@ -182,8 +182,11 @@ export class WorkflowService {
   save(input: Parameters<WorkflowStore["save"]>[0], opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[] } {
     const isNew = !input.id || !this.store.get(input.id);
     if (isNew) {
-      const tier = (this.deps.getTier() ?? "free").toLowerCase();
-      const limit = WORKFLOW_LIMITS[tier]?.maxWorkflows ?? null;
+      // Unbekannter Plan (noch nicht geladen, offline) begrenzt nicht. Frueher galt er hier als
+      // "free": Enterprise-Konten bekamen kurz nach dem Start "Dein Plan (free) erlaubt 1 Workflow"
+      // (Befund Joyce 2026-12-03). Der Plan-Cache sagt selbst: null heisst nie kuenstliche Verknappung.
+      const tier = this.deps.getTier()?.toLowerCase() ?? null;
+      const limit = tier ? (WORKFLOW_LIMITS[tier]?.maxWorkflows ?? null) : null;
       if (limit !== null && this.store.list().length >= limit) {
         throw new Error(`Dein Plan (${tier}) erlaubt ${limit} Workflow${limit === 1 ? "" : "s"}. Mehr im Starter-Plan (Einstellungen → Abo).`);
       }

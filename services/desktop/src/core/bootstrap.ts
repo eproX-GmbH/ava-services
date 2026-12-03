@@ -968,29 +968,40 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // Burggraben 4: bezahlter Sitz? (Sitz-Modell: kontingent.plan, sonst tier). null = unbekannt.
   let cachedSitzBezahlt: boolean | null = null;
   let tierFetchStartedAt = 0;
+  const TIER_ABSTAND_MS = 30 * 60_000;
+  // Scheitert der Abruf (kein Token direkt nach dem Start, offline, Gateway-Client noch nicht
+  // angelegt), in einer Minute erneut versuchen. Frueher blieb der Plan dann 30 Minuten unbekannt.
+  const tierBaldNeu = (): void => {
+    tierFetchStartedAt = Date.now() - TIER_ABSTAND_MS + 60_000;
+  };
   function getTenantTierCached(): typeof cachedTenantTier {
-    if (Date.now() - tierFetchStartedAt > 30 * 60_000) {
+    if (Date.now() - tierFetchStartedAt > TIER_ABSTAND_MS) {
       tierFetchStartedAt = Date.now();
-      void gatewayClient
-        .request<{ tier?: string; kontingent?: { plan?: string } | null }>("/v1/usage")
-        .then((u) => {
-          if (
-            u.tier === "free" ||
-            u.tier === "starter" ||
-            u.tier === "pro" ||
-            u.tier === "enterprise"
-          ) {
-            cachedTenantTier = u.tier;
-          }
-          const plan = u.kontingent?.plan ?? u.tier;
-          const vorher = cachedSitzBezahlt;
-          cachedSitzBezahlt = typeof plan === "string" ? plan !== "free" : null;
-          // Der Standard fuers Mithelfen haengt am Sitz: sobald er bekannt ist, Soll-Zustand pruefen.
-          if (vorher !== cachedSitzBezahlt) void mithelfen?.abgleichen("plan");
-        })
-        .catch(() => {
-          /* offline/ausgeloggt — letzter bekannter Wert bleibt */
-        });
+      try {
+        void gatewayClient
+          .request<{ tier?: string; kontingent?: { plan?: string } | null }>("/v1/usage")
+          .then((u) => {
+            if (
+              u.tier === "free" ||
+              u.tier === "starter" ||
+              u.tier === "pro" ||
+              u.tier === "enterprise"
+            ) {
+              cachedTenantTier = u.tier;
+            }
+            const plan = u.kontingent?.plan ?? u.tier;
+            const vorher = cachedSitzBezahlt;
+            cachedSitzBezahlt = typeof plan === "string" ? plan !== "free" : null;
+            // Der Standard fuers Mithelfen haengt am Sitz: sobald er bekannt ist, Soll-Zustand pruefen.
+            if (vorher !== cachedSitzBezahlt) void mithelfen?.abgleichen("plan");
+          })
+          .catch(() => {
+            /* offline/ausgeloggt — letzter bekannter Wert bleibt */
+            tierBaldNeu();
+          });
+      } catch {
+        tierBaldNeu();
+      }
     }
     return cachedTenantTier;
   }
