@@ -24,14 +24,54 @@ export interface CandidateListRow {
   matchBegruendung: string | null;
 }
 
-export async function listCandidatesWithMatches(
+/**
+ * So viele offene Kandidaten holt die Rangliste hoechstens vom Gateway. Der Gateway sortiert nach
+ * Aenderungsdatum, nicht nach Score: der Score ist nutzerlokal (das ICP ist privat).
+ */
+export const RANGLISTE_ABRUF_MAX = 500;
+
+export interface KandidatenRangliste {
+  /** Die besten Kandidaten nach ICP-Match-Score, hoechstens `limit`. */
+  rows: CandidateListRow[];
+  /** Alle offenen Kandidaten, aus denen die Rangliste gebildet wurde. */
+  gesamtOffen: number;
+  /** Davon mit ICP-Match-Score. */
+  bewertet: number;
+  /** Hoechster Score ueber ALLE offenen Kandidaten (nicht nur die gelieferten). */
+  hoechsterScore: number | null;
+  /** true: der Gateway hat seine Obergrenze geliefert, es kann weitere offene Kandidaten geben. */
+  unvollstaendig: boolean;
+}
+
+/** Rangfolge: Score absteigend, Kandidaten ohne Score zuletzt. Reine Funktion (Test). */
+export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RANGLISTE_ABRUF_MAX): KandidatenRangliste {
+  const sortiert = [...rows].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
+  const bewertet = sortiert.filter((r) => r.matchScore !== null).length;
+  return {
+    rows: sortiert.slice(0, Math.max(1, limit)),
+    gesamtOffen: sortiert.length,
+    bewertet,
+    hoechsterScore: bewertet > 0 ? sortiert[0]!.matchScore : null,
+    unvollstaendig: sortiert.length >= abrufMax,
+  };
+}
+
+/**
+ * Offene Kandidaten als Rangliste. ERST alle holen und nach Score ordnen, DANN kuerzen.
+ *
+ * Befund 2026-12-03 (Patrick): Frueher ging `limit` an den Gateway, der die zuletzt GEAENDERTEN
+ * Kandidaten liefert. Mit limit 5 kamen fuenf beliebige Kandidaten zurueck, untereinander nach
+ * Score sortiert und als "heisseste zuerst" ausgewiesen. AVA meldete "hoechster Score 86", ein
+ * Workflow mit limit 60 "kein Kandidat ab 90 Punkten", obwohl es welche gab.
+ */
+export async function kandidatenRangliste(
   gateway: GatewayClient,
   matchStore: MatchStore,
   opts: { limit?: number } = {},
-): Promise<CandidateListRow[]> {
+): Promise<KandidatenRangliste> {
   // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
   // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
-  const qs = new URLSearchParams({ limit: String(opts.limit ?? 200), ohneQuelle: "personen-radar" });
+  const qs = new URLSearchParams({ limit: String(RANGLISTE_ABRUF_MAX), ohneQuelle: "personen-radar" });
   const r = await gateway.request<{
     candidates: Array<{
       discoveryId: string;
@@ -68,8 +108,16 @@ export async function listCandidatesWithMatches(
       matchBegruendung: m?.begruendung ?? null,
     };
   });
-  rows.sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
-  return rows;
+  return rangliste(rows, opts.limit ?? 200);
+}
+
+/** Die besten offenen Kandidaten nach Score (Kandidaten-Tabelle, Zaehler, Workflows). */
+export async function listCandidatesWithMatches(
+  gateway: GatewayClient,
+  matchStore: MatchStore,
+  opts: { limit?: number } = {},
+): Promise<CandidateListRow[]> {
+  return (await kandidatenRangliste(gateway, matchStore, opts)).rows;
 }
 
 /** Free-Plan: so viele echte Radar-Treffer verlassen den Hauptprozess (Tabelle und Chat). */

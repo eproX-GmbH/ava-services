@@ -17,7 +17,7 @@ import { FREE_PROFIL_HINWEIS, profilBudget } from "../../discovery/profil-budget
 import { runMatch } from "../../discovery/matcher";
 import { radarActivity } from "../../discovery/activity";
 import { decideCandidates } from "../../discovery/decide";
-import { aktuellerTier, freePlanAusschnitt, istVollzugriff, listCandidatesWithMatches } from "../../discovery/list";
+import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches } from "../../discovery/list";
 import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
@@ -182,15 +182,17 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Discovery-Kandidaten aus dem zentralen Bestand lesen (optional Geo-Radius) — inkl. bereits-bekannt-Markierung.",
     category: "discovery neue firmen kandidaten",
     description:
-      "Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand, " +
-      "sortiert nach ICP-Match-Score (heisseste zuerst, inkl. Warum-" +
-      "Begruendung, falls discovery_match_run gelaufen ist). " +
-      "bereitsInAva = Firma ist schon im Bestand; profiliert = " +
-      "Mini-Profil vorhanden.",
+      "Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als " +
+      "Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-" +
+      "Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt " +
+      "NACH dem Ordnen: geliefert werden die besten N von allen offenen. " +
+      "gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen " +
+      "Kandidaten, auch die nicht gelieferten. bereitsInAva = Firma ist " +
+      "schon im Bestand; profiliert = Mini-Profil vorhanden.",
     parameters: {
       type: "object",
       properties: {
-        limit: { type: "integer", description: "Max Ergebnisse (Default 50, max 200)." },
+        limit: { type: "integer", description: "Wie viele der besten Kandidaten geliefert werden (Default 50, max 200)." },
       },
     },
     schema: yup.object({
@@ -201,16 +203,20 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       return `${res.candidates?.length ?? 0} Kandidaten`;
     },
     run: async (args) => {
-      const rows = await listCandidatesWithMatches(
-        deps.gateway,
-        deps.matchStore,
-        { limit: args.limit ?? 50 },
-      );
-      const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), rows);
+      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50 });
+      const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), liste.rows);
+      const gekuerzt = liste.gesamtOffen > liste.rows.length;
       return {
         hinweis:
-          "Nur offene Kandidaten (importierte/verworfene ausgeblendet), sortiert nach ICP-Match-Score." +
+          "Nur offene Kandidaten (importierte/verworfene ausgeblendet), Rangliste nach ICP-Match-Score ueber alle offenen." +
+          (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
+          (liste.bewertet < liste.gesamtOffen ? ` ${liste.gesamtOffen - liste.bewertet} haben noch keinen Score (discovery_profile_run, dann discovery_match_run).` : "") +
+          (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; aeltere fehlen in dieser Rangliste.` : "") +
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
+        gesamtOffen: liste.gesamtOffen,
+        bewertet: liste.bewertet,
+        // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
+        hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,
         candidates: gated.rows,
       };
     },
