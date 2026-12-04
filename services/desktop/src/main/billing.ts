@@ -76,9 +76,8 @@ export function initBilling(d: BillingDeps): void {
     handleAvaUrl(url);
   });
 
-  // Single-instance lock so a second launch (Windows / Linux protocol
-  // delivery) routes back into this process. main/index.ts may also
-  // request this lock; calling it here is idempotent.
+  // Zweiter Start (Windows / Linux liefern ava://-Links so aus): Die Sperre
+  // fordert main/einzelinstanz-init.ts an; hier kommt nur der Link an.
   app.on("second-instance", (_e, argv) => {
     const protoArg = argv.find((a) => a.startsWith("ava://"));
     if (protoArg) handleAvaUrl(protoArg);

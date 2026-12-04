@@ -6,6 +6,8 @@
 // ist für den headless Server dieselbe.
 
 // Plattform-Schicht zuerst: Stores lesen ihre Pfade schon beim Laden.
+// Einzelinstanz-Sperre: muss vor ALLEN anderen Importen stehen (siehe einzelinstanz-init.ts).
+import "./einzelinstanz-init";
 import { startKanalWaechter } from "./kanal-waechter";
 import { registerProblemIpc } from "./ipc/problem";
 import { startKontingentWaechter } from "./billing/kontingent-waechter";
@@ -492,6 +494,20 @@ app.whenReady().then(async () => {
     // Fenster hält die Fensterzahl IMMER > 0, sodass der Klick ins Leere lief
     // und AVA sich nicht aus dem Hintergrund holen ließ. Jetzt suchen wir
     // gezielt das Nicht-Scraper-Fenster, stellen es wieder her und fokussieren.
+    const main = getMainAppWindow();
+    if (!main) {
+      createMainWindow();
+      return;
+    }
+    if (main.isMinimized()) main.restore();
+    main.show();
+    main.focus();
+  });
+
+  // Zweiter Start (Doppelklick, Dev-Build neben der installierten App): Die
+  // zweite Instanz hat sich schon beendet (einzelinstanz-init.ts); hier nur
+  // das vorhandene Fenster nach vorn holen.
+  app.on("second-instance", () => {
     const main = getMainAppWindow();
     if (!main) {
       createMainWindow();

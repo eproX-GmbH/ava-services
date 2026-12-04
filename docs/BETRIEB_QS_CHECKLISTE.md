@@ -65,6 +65,13 @@ letzten rund 100 Zeilen).
   Gateway neu starten nach Okay. Das Staging-Gateway hat absichtlich keine Bindungen.
 - **Neuigkeiten-Mail sendet nichts**: erst `ohneFirmen` und Zustimmung (`MailEinstellung`)
   prüfen, dann Mailgun.
+- **Desktop-Log voller `[audit]`- oder `[usage]`-Zeilen mit `RuntimeError: Aborted()`**: Der lokale
+  Speicher (`<Konto-Ordner>/pglite/audit` bzw. `usage`) lässt sich nicht mehr öffnen. Ursache am
+  2026-11-27: zwei AVA-Prozesse gleichzeitig auf demselben Datenordner (Dev-Build neben der
+  installierten App). Die echte Meldung zeigt eine KOPIE des Ordners, geöffnet mit
+  `new PGlite(kopie, { debug: 1 })` („could not locate a valid checkpoint record“). Seit
+  2026-12-04 verhindert `main/einzelinstanz-init.ts` den Doppelstart; ein defekter Ordner heilt
+  nicht von selbst, er wird bei geschlossener AVA umbenannt und beim nächsten Start neu angelegt.
 
 ## Automatisieren (nächster Schritt)
 
