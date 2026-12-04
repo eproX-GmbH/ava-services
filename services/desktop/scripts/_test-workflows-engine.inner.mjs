@@ -214,6 +214,22 @@ console.log("KI-Node, Platzhalter und Firmen-Kontext");
   check(tg && /KI-Text/.test(tg.args.text), `KI-Ausgabe erreicht den naechsten Node: ${tg?.args.text}`);
 }
 
+console.log("PM-2026-0067: Firmenkennung je Item, KI-Schritt einmal fuer alle");
+{
+  calls.length = 0;
+  const def = mkDef("wf_pm67", { name: "PM67", description: "", nodes: [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Belege lesen", type: "tool", parameters: { tool: "company_get", args: { companyId: "{{ $json.companyId }}" } } },
+    { id: "n2", position: [400, 0], name: "Tagesbericht", type: "ai", mode: "allItems", parameters: { prompt: "Bericht zu {{ $input.all().map(i => i.json.companyId).join(', ') }}", outputSchema: { type: "object", required: ["text"], properties: { text: { type: "string" } } } } },
+  ], connections: { Start: { main: [[{ node: "Belege lesen", index: 0 }]] }, "Belege lesen": { main: [[{ node: "Tagesbericht", index: 0 }]] } }, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  const ex = await runner.run(def, { trigger: "manual", inputItems: [{ json: { companyId: "c1" } }, { json: { companyId: "c2" } }, { json: { companyId: "c3" } }] });
+  const belege = ex.nodeRuns["Belege lesen"]?.at(-1)?.output?.[0] ?? [];
+  check(ex.status === "success", `Status: ${ex.status} ${ex.error ?? ""}`);
+  check(belege.length === 3 && belege.every((b, i) => b.json.companyId === `c${i + 1}`), `Firmenkennung bleibt am Ergebnis: ${JSON.stringify(belege.map((b) => b.json.companyId))}`);
+  check(ex.nodeRuns["Tagesbericht"]?.at(-1)?.outputItems?.[0] === 1, `KI-Schritt „einmal für alle“ liefert genau einen Bericht: ${JSON.stringify(ex.nodeRuns["Tagesbericht"]?.at(-1)?.outputItems)}`);
+  check(llmPrompts.some((p) => /Bericht zu c1, c2, c3/.test(p)), "der eine Aufruf sieht alle drei Firmen");
+}
+
 console.log("Fehlerpfade: kein Import, Tool-Fehler, Freigabe im Trockenlauf");
 {
   tools.set("discovery_decide_leer", tool("discovery_decide_leer", () => ({ entschieden: 1, importiert: 0, ignoriert: 0, transactionId: null, ohneOrt: ["Alpha GmbH"], unbekannt: [] })));

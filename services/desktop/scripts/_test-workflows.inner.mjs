@@ -91,6 +91,30 @@ assert(resultToItems({ data: { rows: [{ a: 1 }] } }, "data.rows", 0).length === 
   console.log("  ok  outputPath-Fallback + Diagnose");
 }
 
+{
+  // PM-2026-0067: Ein Datensatz mit Unterobjekten und genau einer Liste (Firma mit sicCodes)
+  // bleibt EIN Item; eine Huelle aus Liste und Angaben wird weiter entfaltet.
+  const h = [];
+  const firma = resultToItems({ companyId: "c1", name: "Beta AG", steckbrief: { ort: "Herford" }, sicCodes: [{ code: "28" }, { code: "29" }] }, undefined, 0, h);
+  if (firma.length !== 1 || firma[0].json.companyId !== "c1" || h.some((x) => /sicCodes/.test(x))) throw new Error("Datensatz entfaltet: " + JSON.stringify({ n: firma.length, h }));
+  const huelle = resultToItems({ total: 2, hinweis: "x", daten: [{ a: 1 }, { a: 2 }] }, undefined, 0, []);
+  if (huelle.length !== 2) throw new Error("Huelle nicht entfaltet: " + huelle.length);
+  console.log("  ok  Datensatz bleibt ein Item, Huelle wird entfaltet");
+}
+
+{
+  // PM-2026-0067: typeof wird ausgewertet; was die Auswertung nicht kann, meldet schon das Speichern.
+  const ctx = { json: { name: " Beta " }, itemIndex: 0, inputItems: [], nodeOutput: () => undefined, pairedIndex: () => undefined, vars: {}, run: { index: 0, executionId: "x", workflowName: "x", dryRun: false } };
+  if (evaluate('typeof $json.name === "string" && $json.name.trim() !== ""', ctx) !== true) throw new Error("typeof mit && und trim");
+  const { ausdrucksProbleme } = await load("../src/main/workflows/expressions.ts");
+  if (ausdrucksProbleme({ condition: '{{ typeof $json.name === "string" && $json.name.trim() !== "" }}' }).length !== 0) throw new Error("typeof faelschlich gemeldet");
+  const p = ausdrucksProbleme({ condition: "{{ $json.a; $json.b }}" });
+  if (p.length !== 1 || !/mehrere Ausdrücke/.test(p[0])) throw new Error("Compound nicht gemeldet: " + JSON.stringify(p));
+  const def = { nodes: [{ id: "n0", name: "Start", type: "trigger", position: [0, 0], parameters: {} }, { id: "n1", name: "F", type: "filter", position: [1, 0], parameters: { condition: "{{ $json.a; $json.b }}" } }], connections: { Start: { main: [[{ node: "F", index: 0 }]] } } };
+  if (!validateDefinition(def, () => true).some((x) => x.node === "F" && /nicht unterstützt/.test(x.message))) throw new Error("Speichern meldet Compound nicht");
+  console.log("  ok  typeof erlaubt, unzulaessige Syntax beim Speichern gemeldet");
+}
+
 console.log("Compiler");
 const messages = [
   { id: "m1", role: "user", content: "welche ansprechpartner bei aumann?", createdAt: 1 },

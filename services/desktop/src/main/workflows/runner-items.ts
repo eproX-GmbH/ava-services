@@ -31,7 +31,11 @@ export function resultToItems(result: unknown, outputPath: string | undefined, p
     }
   }
   const einzige = Object.entries(obj).filter(([, v]) => Array.isArray(v));
-  if (einzige.length === 1) {
+  // Nur eine Huelle (Liste plus Angaben wie total/hinweis) wird entfaltet. Ein Objekt mit
+  // eigenen Unterobjekten ist ein Datensatz (z. B. eine Firma mit sicCodes): bleibt EIN Item
+  // (PM-2026-0067: company_get wurde an seinen Branchencodes aufgefaechert).
+  const istDatensatz = Object.values(obj).some((v) => v && typeof v === "object" && !Array.isArray(v));
+  if (einzige.length === 1 && !istDatensatz) {
     hinweise?.push(`Liste unter „${einzige[0]![0]}“ verwendet (kein bekannter Listen-Schluessel).`);
     return wrap(einzige[0]![1] as unknown[]);
   }

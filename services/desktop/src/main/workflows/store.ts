@@ -14,7 +14,7 @@ import type {
   WorkflowNode,
 } from "../../shared/workflow-types";
 import { DEFAULT_WORKFLOW_SETTINGS } from "../../shared/workflow-types";
-import { referencedNodeNames } from "./expressions";
+import { ausdrucksProbleme, referencedNodeNames } from "./expressions";
 import { dependencyProblems } from "../../shared/workflow-dependencies";
 
 const NODE_TYPES = ["trigger", "tool", "filter", "transform", "if", "switch", "loop", "merge", "ai", "wait", "human", "stop", "subworkflow", "note"] as const;
@@ -225,6 +225,7 @@ export function validateDefinition(def: WorkflowDefinition, toolExists: (name: s
     for (const ref of referencedNodeNames(n.parameters)) {
       if (!names.has(ref)) problems.push({ node: n.name, message: `Expression verweist auf unbekannten Node „${ref}“` });
     }
+    for (const p of ausdrucksProbleme(n.parameters)) problems.push({ node: n.name, message: `Expression ${p}` });
   }
   for (const [from, conn] of Object.entries(def.connections)) {
     if (!names.has(from)) {

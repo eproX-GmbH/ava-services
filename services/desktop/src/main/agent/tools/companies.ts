@@ -131,7 +131,10 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         signal: c.signal,
       });
       // Statuswarnung je Treffer (Insolvenz, Loeschung, Liquidation) an erster Stelle.
-      const items = (data.items ?? []).map((it) => {
+      // Treffer ueber die Website setzt das Gateway vorn an, auch ueber `limit` hinaus. Das
+      // verlangte Limit gilt trotzdem: Ein Workflow mit limit 1 bekam sonst bis zu 23 Firmen
+      // je Kandidat (PM-2026-0067).
+      const items = (data.items ?? []).slice(0, args.limit).map((it) => {
         const w = statusWarnungText(it as never);
         const l = (it as { country?: string }).country && (it as { country?: string }).country !== "DE" ? landText(it as never) : null;
         // K2: Suchscore und Normalwerte (keine Insolvenz, Land DE) tragen
@@ -1246,6 +1249,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         const steckbrief: Record<string, unknown> = {};
         for (const k of STECKBRIEF_FELDER) if (r[k] !== undefined) steckbrief[k] = r[k];
         return {
+          companyId: args.companyId,
           ...(warnung ? { statusWarnung: warnung } : {}),
           ...(l ? { land: l } : {}),
           zustand: zust.zustand,
@@ -1254,7 +1258,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           hinweis: zust.hinweis,
         };
       }
-      const stamm = { ...(warnung ? { statusWarnung: warnung } : {}), ...(l ? { land: l } : {}), verarbeitung, ...r };
+      const stamm = { companyId: args.companyId, ...(warnung ? { statusWarnung: warnung } : {}), ...(l ? { land: l } : {}), verarbeitung, ...r };
       const gewuenscht = [...new Set(args.bereiche ?? [])] as Bereich[];
       if (gewuenscht.length === 0) return stamm;
       const ergebnisse = await Promise.all(

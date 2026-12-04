@@ -17,6 +17,9 @@ import jsepTemplate from "@jsep-plugin/template";
 // Pfeilfunktionen (map/filter), Objekt-Literale, Template-Strings, ??, in.
 jsep.plugins.register(jsepArrow, jsepObject, jsepTemplate);
 jsep.addBinaryOp("??", 1);
+// typeof wertet evalNode aus, der Parser kannte es aber nicht: "typeof x" wurde zu einem
+// "Compound" und scheiterte erst im Lauf (PM-2026-0067).
+jsep.addUnaryOp("typeof");
 jsep.addBinaryOp("in", 7);
 // Bitweise Operatoren sind nicht sinnvoll und werden entfernt.
 for (const op of ["|", "&", "^", "<<", ">>", ">>>"]) jsep.removeBinaryOp(op);
@@ -374,6 +377,47 @@ function callGlobal(name: string, args: unknown[]): unknown {
     default:
       throw new Error(`Funktion nicht erlaubt: ${name}`);
   }
+}
+
+const ERLAUBTE_KNOTEN = new Set([
+  "Literal", "Identifier", "ThisExpression", "ArrayExpression", "ObjectExpression", "Property",
+  "TemplateLiteral", "TemplateElement", "UnaryExpression", "BinaryExpression", "ConditionalExpression",
+  "MemberExpression", "CallExpression", "ArrowFunctionExpression",
+]);
+
+/**
+ * Prueft alle Expressions eines Werts auf Syntax, die die Auswertung nicht kann (z. B. mehrere
+ * Ausdruecke mit Semikolon). Beim Speichern statt erst im Lauf (PM-2026-0067).
+ */
+export function ausdrucksProbleme(value: unknown): string[] {
+  const out: string[] = [];
+  const pruefe = (quelle: string): void => {
+    let ast: jsep.Expression;
+    try {
+      ast = jsep(quelle.trim());
+    } catch (err) {
+      out.push(`„${quelle.trim().slice(0, 80)}“: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const fremd = new Set<string>();
+    const lauf = (n: unknown): void => {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(lauf);
+      const t = (n as { type?: unknown }).type;
+      if (typeof t === "string" && !ERLAUBTE_KNOTEN.has(t)) fremd.add(t === "Compound" ? "mehrere Ausdrücke hintereinander" : t);
+      for (const v of Object.values(n as Record<string, unknown>)) if (v && typeof v === "object") lauf(v);
+    };
+    lauf(ast);
+    if (fremd.size > 0) out.push(`„${quelle.trim().slice(0, 80)}“: nicht unterstützt (${[...fremd].join(", ")})`);
+  };
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(EXPR_RE)) pruefe(m[1]!);
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v as Record<string, unknown>).forEach(walk);
+  };
+  walk(value);
+  return out;
 }
 
 /** Findet alle Node-Namen, auf die eine Definition per $('Name') verweist. */

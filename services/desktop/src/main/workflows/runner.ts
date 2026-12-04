@@ -1209,6 +1209,23 @@ export class WorkflowRunner {
     const out: WorkflowItem[] = [];
     const modelOverride = this.deps.providers.getProducerModelOverride();
     let ohneKontext = 0;
+    // Modus „einmal für alle Items“: EIN Aufruf ueber die ganze Eingabe ($input.all()), EIN
+    // Ergebnis. Vorher lief der Schritt je Item (PM-2026-0067: drei Tagesberichte statt einem).
+    if (node.mode === "allItems") {
+      const kontext = ctx.company ?? null;
+      const prompt = String(resolveValue(String(node.parameters.prompt ?? ""), this.exprContext(ctx, node, items, 0, kontext)));
+      let parsed: Record<string, unknown> | null = null;
+      let lastRaw = "";
+      for (let versuch = 0; versuch < 3 && !parsed; versuch++) {
+        const reparatur = versuch > 0 ? `\n\nDeine vorige Antwort war kein gueltiges JSON nach Schema (fehlend: ${required.join(", ") || "Struktur"}). Antworte NUR mit JSON.` : "";
+        const raw = await streamToText(this.deps.providers, buildMessages(`${systemFuer(kontext)}\n\nSchema: ${JSON.stringify(schema)}`, prompt + reparatur, "wf-ai"), { timeoutMs: 120_000, signal: ctx.signal, ...(modelOverride ? { modelOverride } : {}) });
+        lastRaw = raw;
+        const obj = parseJsonObject(raw);
+        if (obj && typeof obj === "object" && required.every((k) => (obj as Record<string, unknown>)[k] !== undefined)) parsed = obj as Record<string, unknown>;
+      }
+      if (!parsed) throw new Error(`KI-Schritt lieferte kein gueltiges JSON: ${lastRaw.slice(0, 200)}`);
+      return [{ json: parsed, pairedItem: { item: 0 } }];
+    }
     for (let i = 0; i < items.length; i++) {
       if (ctx.signal.aborted) throw new Error("aborted");
       // v0.1.625 — Kontext je Item (Firma aus dem Item), wenn der Lauf keine feste Firma hat.
@@ -1319,7 +1336,15 @@ export class WorkflowRunner {
         // v0.1.625 — je Item: Firmen-Kontext aus dem Item ($company, Platzhalter), wenn der Lauf keine feste Firma hat.
         const kontext = ctx.company ? ctx.company : await this.itemKontext(ctx, items[i]);
         const argsJeItem = ctx.company || !kontext ? argsTemplate : await this.fillPlaceholdersForItem(ctx, node, argsTemplate, kontext);
-        out.push(...(await runOnce(this.exprContext(ctx, node, items, i, kontext), i, key, argsJeItem)));
+        const ergebnis = await runOnce(this.exprContext(ctx, node, items, i, kontext), i, key, argsJeItem);
+        // Firmen-Kennung des Eingabe-Items weitertragen, wenn das Ergebnis selbst keine hat:
+        // sonst laufen die Folge-Schritte ohne Firmenkontext (PM-2026-0067).
+        const vonItem = items[i]!.json;
+        for (const e of ergebnis) {
+          if (e.json.companyId === undefined && typeof vonItem.companyId === "string") e.json = { ...e.json, companyId: vonItem.companyId };
+          if (e.json.companyId === undefined && e.json.discoveryId === undefined && typeof vonItem.discoveryId === "string") e.json = { ...e.json, discoveryId: vonItem.discoveryId };
+        }
+        out.push(...ergebnis);
       }
       if (uebersprungen > 0) {
         const run = ctx.execution.nodeRuns[node.name]?.at(-1);
