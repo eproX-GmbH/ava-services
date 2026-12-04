@@ -319,6 +319,25 @@ nicht wieder. Ohne Modell lädt die Liste trotzdem.
 
 - 2026-12-03: Plan vorgelegt. Bestand gesichtet (Meldungen, Relevanz, Kontakte, Chat-Start,
   App-Kanal). Offen: Abnahme und die Entscheidungen 1 bis 11. Nichts gebaut.
+- 2026-12-04, **Keine Obergrenze mehr, Abgänge ohne Ansprechpartner sind kein Anruf**
+  (Vorgaben Joyce). Nicht getaggt.
+  - **Alle Einträge:** Die Liste zeigt alles, was dran ist, nach Rang, und scrollt. Die
+    Einstellung „Höchstens so viele Einträge“ und der Parameter `hoechstens` von
+    `heute_einstellen` sind entfernt (ein gespeicherter Wert bleibt ohne Wirkung). Damit
+    ersetzt das die Entscheidung „höchstens fünf“ aus Abschnitt 2 und 5. Der Morgentext
+    per Telegram nennt weiter die wichtigsten fünf und die Zahl der übrigen.
+  - **Abgang einer Person** (Befund am Eintrag KP2): Nennt der Anlass nur Personen, die
+    gegangen sind, und findet sich an der Firma niemand aus der Leitung, steht er nicht
+    auf der Liste (`ohneZiel`); die Meldung bleibt unter Meldungen. Eine Firmennummer, die
+    bei der gegangenen Person selbst hinterlegt ist (kleine Firmen: Handy der Person als
+    Firmennummer), gilt nicht als Zentrale. Bestehende Kontaktwechsel-Einträge werden
+    einmal neu beurteilt.
+  - **Offen (nicht gebaut):** dem Kontakt zur NEUEN Firma folgen; der Plan dazu steht in
+    `docs/PLAN_KONTAKT_FOLGEN.md` (2026-12-04, zur Abnahme). Dafür müsste AVA den
+    neuen Arbeitgeber einer Firma zuordnen, gegen das Idealkundenprofil prüfen und die
+    Aufnahme vorschlagen; das ist eine eigene Art von Eintrag und eine Vertragsfrage
+    (Aufnahme zählt). Außerdem: Ob „jetzt bei …“ laut LinkedIn überhaupt ein Abgang ist
+    (Nebenrolle, eigene Beratung), entscheidet die Meldung, nicht die Liste.
 - 2026-12-03, **Abläufe an der Heute-Liste** (Wunsch Joyce), Kandidat v0.1.1000 (in der
   statischen Vorschau geprüft, nicht in der echten App).
   - **Was gezeigt wird:** ein Block „Abläufe“ zwischen Überschrift und Handlungen (im

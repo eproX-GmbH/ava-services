@@ -41,18 +41,6 @@ export function HeuteSection(): JSX.Element | null {
             </label>
             <p className="muted small">Ausgeschaltet öffnet AVA wie früher die letzte Unterhaltung; die Liste erreichst du über „Heute“ in der Seitenleiste des Chats.</p>
           </div>
-          <div className="alerts-prefs__row">
-            <label className="field heute-einst__zahl">
-              <span>Höchstens so viele Einträge</span>
-              <select value={s.hoechstens} onChange={(e) => setze({ hoechstens: Number(e.target.value) })}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
           <h4 className="vs-anzeige__titel">Was auf der Liste stehen darf</h4>
           {ARTEN.map((a) => (
             <div key={a.art} className="alerts-prefs__row">

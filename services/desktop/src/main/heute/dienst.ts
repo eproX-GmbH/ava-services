@@ -1,7 +1,7 @@
 // Heute-Liste: Dienst im Hauptprozess (docs/PLAN_DASHBOARD.md §3.1, §3.4, §3.5).
 //
 // Gleicht die Meldungen mit dem eigenen Speicher ab, reichert neue Anlaesse mit
-// Kontakten und Relevanz an und liefert die hoechstens fuenf Eintraege, die
+// Kontakten und Relevanz an und liefert die Eintraege, die
 // jetzt dran sind. Kein Modellaufruf: Der Satz zum Anlass ist die Ueberschrift
 // der Meldung, die der Heartbeat bereits beurteilt und formuliert hat.
 //
@@ -14,10 +14,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
-import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_HOECHSTENS, HEUTE_TAGE, type HeuteAblaeufe, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
+import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_TAGE, type HeuteAblaeufe, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
 import { uhrzeitMinuten } from "./eingabe";
 import { morgentext } from "./text";
-import { ANRUF_ARTEN, bezugAusText, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
+import { ANRUF_ARTEN, bezugAusText, nurAbgang, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
 
 const TAG_MS = 86_400_000;
 /** Aelter als das gilt der Abgleich als veraltet; die naechste Abfrage stoesst ihn an. */
@@ -70,11 +70,9 @@ export class HeuteEinstellungenStore {
     const std = HEUTE_EINSTELLUNGEN_STANDARD;
     try {
       const roh = existsSync(this.path) ? (JSON.parse(readFileSync(this.path, "utf8")) as Partial<HeuteEinstellungen>) : {};
-      const n = Number(roh.hoechstens);
       this.cache = {
         an: roh.an !== false,
         startansicht: roh.startansicht !== false,
-        hoechstens: Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : std.hoechstens,
         arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false },
         telegram: { an: roh.telegram?.an === true, uhrzeit: uhrzeitMinuten(roh.telegram?.uhrzeit) !== null ? String(roh.telegram!.uhrzeit).trim() : std.telegram.uhrzeit },
       };
@@ -84,13 +82,11 @@ export class HeuteEinstellungenStore {
     return this.cache;
   }
 
-  set(patch: { an?: boolean; startansicht?: boolean; hoechstens?: number; arten?: Partial<Record<HeuteArt, boolean>>; telegram?: { an?: boolean; uhrzeit?: string } }): HeuteEinstellungen {
+  set(patch: { an?: boolean; startansicht?: boolean; arten?: Partial<Record<HeuteArt, boolean>>; telegram?: { an?: boolean; uhrzeit?: string } }): HeuteEinstellungen {
     const alt = this.get();
-    const n = Number(patch.hoechstens);
     const next: HeuteEinstellungen = {
       an: patch.an ?? alt.an,
       startansicht: patch.startansicht ?? alt.startansicht,
-      hoechstens: patch.hoechstens !== undefined && Number.isFinite(n) ? Math.min(HEUTE_HOECHSTENS, Math.max(1, Math.round(n))) : alt.hoechstens,
       arten: { ...alt.arten, ...(patch.arten ?? {}) },
       telegram: {
         an: patch.telegram?.an ?? alt.telegram.an,
@@ -225,7 +221,7 @@ export class HeuteDienst {
     return new Set(Object.entries(this.lade().artRuhe).filter(([, bis]) => Date.parse(bis) > jetzt).map(([k]) => k));
   }
 
-  /** Anrufe und wartende Entscheidungen zusammen, nach Rang, mit der Obergrenze des Nutzers. */
+  /** Anrufe und wartende Entscheidungen zusammen, nach Rang. Keine Obergrenze: die Liste zeigt alles und scrollt. */
   private zusammen(jetzt: number): { eintraege: HeuteEintrag[]; wartend: number } {
     const e = this.einstellung();
     if (this.deps.erlaubt?.() === false || !e.an) return { eintraege: [], wartend: 0 };
@@ -240,7 +236,7 @@ export class HeuteDienst {
       })
       .map(entscheidungFuerOberflaeche);
     const alle = [...anrufe, ...entscheidungen].sort((a, b) => b.rang - a.rang);
-    return { eintraege: alle.slice(0, e.hoechstens), wartend: alle.length };
+    return { eintraege: alle, wartend: alle.length };
   }
 
   /** Die Liste, wie sie jetzt gilt. Stoesst einen Abgleich an, wenn der letzte alt ist. */
@@ -338,7 +334,8 @@ export class HeuteDienst {
         (e.zustand === "offen" || e.zustand === "spaeter") &&
         !gesperrt.has(e.companyId) &&
         jetzt - wirksamAb(e) <= HEUTE_TAGE * TAG_MS &&
-        (!e.bereit || !e.angereichertAt || jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS),
+        // Kontaktwechsel aus aelteren Versionen einmal neu beurteilen (reiner Abgang ohne Ansprechpartner).
+        (!e.bereit || !e.angereichertAt || jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS || (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
     );
     // Neueste Signale zuerst, damit ein frischer Anlass nicht hinter alten wartet.
     offen.sort((a, b) => Date.parse(b.signalAm) - Date.parse(a.signalAm));
@@ -367,6 +364,8 @@ export class HeuteDienst {
           e.person = w.person;
           e.kanal = w.kanal;
           e.weitereKanaele = w.weitereKanaele;
+          // Ist nur jemand gegangen und bleibt niemand, den man anrufen koennte, ist das kein Anruf.
+          e.ohneZiel = nurAbgang(bezug) && !w.person;
           e.relevanz = relevanz.get(companyId) ?? e.relevanz;
           e.bereit = true;
           e.angereichertAt = new Date(jetzt).toISOString();

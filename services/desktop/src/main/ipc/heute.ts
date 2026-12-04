@@ -38,7 +38,6 @@ export function registerHeuteIpc(deps: { heuteDienst: { readonly current: HeuteD
     store.set({
       ...(typeof p["an"] === "boolean" ? { an: p["an"] } : {}),
       ...(typeof p["startansicht"] === "boolean" ? { startansicht: p["startansicht"] } : {}),
-      ...(typeof p["hoechstens"] === "number" ? { hoechstens: p["hoechstens"] } : {}),
       arten: Object.fromEntries(ARTEN.filter((a) => typeof arten[a] === "boolean").map((a) => [a, arten[a] as boolean])),
       telegram: { ...(typeof telegram["an"] === "boolean" ? { an: telegram["an"] } : {}), ...(typeof telegram["uhrzeit"] === "string" ? { uhrzeit: telegram["uhrzeit"] } : {}) },
     });

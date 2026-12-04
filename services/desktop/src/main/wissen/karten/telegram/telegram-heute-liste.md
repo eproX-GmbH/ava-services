@@ -13,9 +13,9 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Schick mir die Heute-Liste werktags morgens per Telegram.", label: "Morgens per Telegram" }
   - { art: app_oeffnen, ziel: heute_liste, label: "Einstellungen öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-12-03
+stand: 2026-12-04
 ---
-Ja. Ist Telegram verbunden, schicke ich dir die Heute-Liste werktags morgens als kurze Textnachricht: wen du anrufen solltest, unter welcher Nummer oder über die Zentrale, und in einem Satz warum. Dazu kommen Entscheidungen, die auf dich warten, etwa eine offene Freigabe.
+Ja. Ist Telegram verbunden, schicke ich dir die Heute-Liste werktags morgens als kurze Textnachricht: wen du anrufen solltest, unter welcher Nummer oder über die Zentrale, und in einem Satz warum. Dazu kommen Entscheidungen, die auf dich warten, etwa eine offene Freigabe. Aufs Handy gehen die wichtigsten fünf Einträge; stehen mehr auf der Liste, nenne ich dir die Zahl, und in AVA siehst du alle.
 
 Einschalten kannst du das unter Einstellungen → Meldungen → „Heute-Liste“ bei „Morgens aufs Handy“, oder du sagst es mir. Die Uhrzeit wählst du selbst, Standard ist 07:30 Uhr. Die Nachricht kommt nur, wenn AVA zu dieser Zeit läuft, und höchstens einmal am Tag.
 

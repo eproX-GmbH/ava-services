@@ -3294,7 +3294,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // Heute-Liste: ein neues Signal kann sofort ein Eintrag werden (Live-Weg).
     heuteDienst?.anstossen();
   };
-  // Heute-Liste (docs/PLAN_DASHBOARD.md): hoechstens fuenf Handlungen aus Meldungen,
+  // Heute-Liste (docs/PLAN_DASHBOARD.md): alle Handlungen aus Meldungen,
   // Kontakten und Relevanz. Kein Modellaufruf; Aenderungen gehen als Ereignis an die Fenster.
   heuteEinstellungen = new HeuteEinstellungenStore(join(paths().get("userData"), "heute"));
   heuteDienst = new HeuteDienst({

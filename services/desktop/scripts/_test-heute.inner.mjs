@@ -109,17 +109,47 @@ await pruefe("Bezug aus dem Heartbeat-Kandidaten", () => {
   assert.equal(B.bezugAusKandidat({ typ: "thema-gefunden" }), null);
 });
 
+console.log("Abgang einer Person");
+await pruefe("die Nummer der gegangenen Person gilt nicht als Zentrale", () => {
+  const k = { firmenkontakt: { telefon: ["+49 171 555 01 01", "+49 941 100 0"] }, personen: [{ personId: "g", name: "Gerd Gegangen", rolle: "Geschäftsführer", telefon: "+49 171 5550101" }] };
+  const w = A.personUndWeg({ personen: [{ name: "Gerd Gegangen", rolle: "Geschäftsführer", richtung: "weg" }] }, k);
+  assert.equal(w.person, null);
+  assert.deepEqual(w.kanal, { art: "zentrale", wert: "+49 941 100 0" });
+  const nurHandy = A.personUndWeg({ personen: [{ name: "Gerd Gegangen", richtung: "weg" }] }, { ...k, firmenkontakt: { telefon: ["+49 171 555 01 01"] } });
+  assert.equal(nurHandy.kanal.art, "keiner");
+  // Ohne Abgang bleibt die Firmennummer die Zentrale, auch wenn sie ein Handy ist.
+  assert.equal(A.personUndWeg(null, { ...k, firmenkontakt: { telefon: ["+49 171 555 01 01"] } }).kanal.art, "zentrale");
+});
+await pruefe("reiner Abgang ohne verbleibenden Ansprechpartner ist kein Anruf; mit Ansprechpartner schon", async () => {
+  const wechsel = meldung({ companyId: "K1", companyName: "Klein GmbH", headline: "Gerd Gegangen wechselt von Klein zu Anderswo", bezug: { personen: [{ name: "Gerd Gegangen", rolle: "Geschäftsführer", richtung: "weg" }] } });
+  const allein = { firmenkontakt: { telefon: ["+49 171 555 01 01"] }, personen: [{ personId: "g", name: "Gerd Gegangen", rolle: "Geschäftsführer", telefon: "+49 171 5550101" }] };
+  const ohne = dienst([wechsel], { kontakte: async () => allein });
+  await ohne.d.abgleichen();
+  assert.equal(ohne.d.liste().eintraege.length, 0);
+  assert.equal(ohne.d.liste().wartend, 0);
+  const mitNachfolge = { firmenkontakt: { telefon: ["+49 941 100 0"] }, personen: [...allein.personen, { personId: "n", name: "Nora Nachfolge", rolle: "Geschäftsführerin", telefon: "+49 941 100 22" }] };
+  const mit = dienst([wechsel], { kontakte: async () => mitNachfolge });
+  await mit.d.abgleichen();
+  const e = mit.d.liste().eintraege[0];
+  assert.equal(e.person.name, "Nora Nachfolge");
+  assert.deepEqual(e.kanal, { art: "durchwahl", wert: "+49 941 100 22" });
+  // Ein Zugang bleibt ein Anruf, auch ohne weitere Kontakte.
+  const neuDa = dienst([meldung({ companyId: "K2", companyName: "Zugang GmbH", bezug: { personen: [{ name: "Paula Neu", rolle: "Vertriebsleiterin", richtung: "neu" }] } })], { kontakte: async () => ({ firmenkontakt: { telefon: ["+49 30 1 0"] }, personen: [] }) });
+  await neuDa.d.abgleichen();
+  assert.equal(neuDa.d.liste().eintraege.length, 1);
+});
+
 console.log("Dienst");
-await pruefe("hoechstens fuenf, einer je Firma, nach Rang; Rest zaehlt als wartend", async () => {
+await pruefe("alle Eintraege ohne Obergrenze, einer je Firma, nach Rang", async () => {
   const alerts = [];
   for (let i = 0; i < 8; i++) alerts.push(meldung({ companyId: `F${i}`, companyName: `Firma ${i}`, createdAt: vor(i) }));
   alerts.push(meldung({ companyId: "F0", companyName: "Firma 0", kind: "job-posting", headline: "Firma 0 sucht Vertrieb", createdAt: vor(0) }));
   const { d } = dienst(alerts);
   await d.abgleichen();
   const l = d.liste();
-  assert.equal(l.eintraege.length, 5);
+  assert.equal(l.eintraege.length, 8);
   assert.equal(l.wartend, 8);
-  assert.equal(new Set(l.eintraege.map((e) => e.companyId)).size, 5);
+  assert.equal(new Set(l.eintraege.map((e) => e.companyId)).size, 8);
   assert.deepEqual(l.eintraege.map((e) => e.rang), [...l.eintraege.map((e) => e.rang)].sort((a, b) => b - a));
   assert.equal(l.eintraege[0].companyId, "F0");
 });
@@ -204,7 +234,7 @@ await pruefe("Relevanz der Firma hebt den Rang", async () => {
 });
 
 console.log("Entscheidungen, Ergebnis, Einstellungen (H4 bis H6)");
-const STD = { an: true, startansicht: true, hoechstens: 5, arten: { anruf: true, freigabe: true, lead: true, radar: true }, telegram: { an: false, uhrzeit: "07:30" } };
+const STD = { an: true, startansicht: true, arten: { anruf: true, freigabe: true, lead: true, radar: true }, telegram: { an: false, uhrzeit: "07:30" } };
 const entscheidungen = (leads = 3) => async () => [
   { schluessel: "freigabe:a1", art: "freigabe", titel: "Workflow „X“ wartet auf deine Freigabe", text: "Schritt „Mail“", ziel: "/workflows", anzahl: 1, seit: vor(0) },
   { schluessel: "lead", art: "lead", titel: `${leads} LinkedIn-Leads warten`, text: "", ziel: "/linkedin", anzahl: leads, seit: vor(1) },
@@ -231,12 +261,13 @@ await pruefe("Entscheidung laesst sich zurueckstellen und kommt wieder, wenn es 
   await d.fertig();
   assert.equal(d.liste().eintraege[0].anzahl, 5);
 });
-await pruefe("Obergrenze und Arten aus der Einstellung; aus oder gesperrt heisst leere Liste", async () => {
+await pruefe("keine Obergrenze, Arten aus der Einstellung; aus oder gesperrt heisst leere Liste", async () => {
+  // Ein alter Wert „hoechstens“ aus einer gespeicherten Einstellung bleibt ohne Wirkung.
   let e = { ...STD, hoechstens: 2 };
   let erlaubt = true;
   const { d } = dienst([meldung({})], { entscheidungen: entscheidungen(), einstellungen: () => e, erlaubt: () => erlaubt });
   await d.abgleichen();
-  assert.equal(d.liste().eintraege.length, 2);
+  assert.equal(d.liste().eintraege.length, 4);
   assert.equal(d.liste().wartend, 4);
   e = { ...STD, arten: { ...STD.arten, anruf: false, radar: false } };
   assert.deepEqual(d.liste().eintraege.map((x) => x.art), ["freigabe", "lead"]);
@@ -293,8 +324,7 @@ await pruefe("nach einem Neustart mit frischem Stand erscheinen die Entscheidung
 await pruefe("Einstellungs-Speicher: Standard, Grenzen, Teilaenderung der Arten", () => {
   const store = new D.HeuteEinstellungenStore(mkdtempSync(join(tmpdir(), "heute-einst-")));
   assert.deepEqual(store.get(), STD);
-  assert.equal(store.set({ hoechstens: 9 }).hoechstens, 5);
-  assert.equal(store.set({ hoechstens: 0 }).hoechstens, 1);
+  assert.equal("hoechstens" in store.set({ hoechstens: 2 }), false);
   const n = store.set({ arten: { radar: false }, startansicht: false });
   assert.deepEqual(n.arten, { ...STD.arten, radar: false });
   assert.equal(n.startansicht, false);
@@ -314,6 +344,12 @@ await pruefe("Morgentext: reiner Text mit Nummer, Zentrale-Hinweis und Entscheid
   assert.match(text, /3\. 2 heiße Radar-Treffer warten/);
   assert.ok(!/[*_#`]/.test(text), "kein Markdown");
   assert.equal(T.morgentext({ eintraege: [], wartend: 0, stand: null, startansicht: true }), null);
+  // Die Liste in der App zeigt alle; aufs Handy gehen die wichtigsten fuenf, der Rest als Zahl.
+  const viele = Array.from({ length: 8 }, (_, i) => ({ ...d.liste().eintraege[0], id: `v${i}` }));
+  const lang = T.morgentext({ eintraege: viele, wartend: 8, stand: null, startansicht: true });
+  assert.match(lang, /^Guten Morgen\. Heute sind 8 Dinge dran, die wichtigsten 5:/);
+  assert.ok(/\n\n5\. /.test(lang) && !/\n\n6\. /.test(lang), "nur fuenf Eintraege im Text");
+  assert.match(lang, /Die übrigen 3 stehen in der Heute-Liste in AVA\./);
 });
 await pruefe("Morgentext: einmal je Werktag im Zeitfenster, nicht am Wochenende, nicht ohne Wunsch", async () => {
   const gesendet = [];
@@ -428,7 +464,7 @@ console.log("Ablaeufe rund um jetzt");
     const mit = (extra) => new D.HeuteDienst({ dir: mkdtempSync(join(tmpdir(), "heute-abl-")), alerts: () => [], kontakte: async () => null, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => {}, ablaeufe: () => voll, ...extra });
     assert.equal(mit({}).ablaeufe().anstehend.length, 1);
     assert.equal(mit({ erlaubt: () => false }).ablaeufe().anstehend.length, 0);
-    assert.equal(mit({ einstellungen: () => ({ ...D0.HEUTE_EINSTELLUNGEN_STANDARD, an: false, arten: {}, telegram: { an: false, uhrzeit: "07:30" }, startansicht: true, hoechstens: 5 }) }).ablaeufe().anstehend.length, 0);
+    assert.equal(mit({ einstellungen: () => ({ ...D0.HEUTE_EINSTELLUNGEN_STANDARD, an: false, arten: {}, telegram: { an: false, uhrzeit: "07:30" }, startansicht: true }) }).ablaeufe().anstehend.length, 0);
     assert.equal(mit({ ablaeufe: () => { throw new Error("kaputt"); } }).ablaeufe().laufend.length, 0);
   });
 }

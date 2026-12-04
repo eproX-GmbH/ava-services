@@ -51,6 +51,12 @@ export interface GespeicherterEintrag {
   /** Wie der Anruf ausging (H5); „nicht erreicht“ zaehlt die Versuche hoch. */
   ergebnis?: HeuteErgebnis | null;
   versuche?: number;
+  /**
+   * Reiner Abgang (die Person hat die Firma verlassen) und niemand sonst, den man anrufen
+   * koennte: kein Anruf. Die Meldung bleibt unter Meldungen stehen. undefined = noch nicht
+   * beurteilt (Eintraege aus aelteren Versionen).
+   */
+  ohneZiel?: boolean;
   erstelltAt: string;
   geaendertAt: string;
 }
@@ -179,6 +185,9 @@ export function bezugAusText(alertText: string, k: KontakteFuerHeute): AlertBezu
   return { personen };
 }
 
+/** Nennt der Anlass nur Personen, die gegangen sind? Dann gibt es an dieser Firma zunaechst niemanden, den er betrifft. */
+export const nurAbgang = (bezug: AlertBezug | null): boolean => !!bezug && bezug.personen.length > 0 && bezug.personen.every((p) => p.richtung === "weg");
+
 export interface PersonUndWeg {
   person: HeutePerson | null;
   kanal: HeuteKanal;
@@ -192,8 +201,18 @@ export interface PersonUndWeg {
  */
 export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, ausgeschlossen: ReadonlySet<string> = new Set()): PersonUndWeg {
   const zentral = zentralNummern(k);
-  const zentrale = (k.firmenkontakt["telefon"] ?? [])[0] ?? null;
   const gegangen = (bezug?.personen ?? []).filter((p) => p.richtung === "weg").map((p) => p.name);
+  // Bei kleinen Firmen ist die Firmennummer oft das Handy einer Person. Ist genau diese
+  // Person gegangen, fuehrt die Nummer zu ihr und nicht mehr in die Firma (Befund Joyce
+  // 2026-12-04, KP2): solche Nummern gelten nicht als Zentrale.
+  const nummernGegangener = new Set(
+    k.personen
+      .filter((p) => text(p, "name") && gegangen.some((g) => nameTrifft(text(p, "name")!, g)))
+      .flatMap((p) => ["telefon", "mobil"].map((feld) => text(p, feld)))
+      .filter((n): n is string => n !== null)
+      .map(ziffern),
+  );
+  const zentrale = (k.firmenkontakt["telefon"] ?? []).find((n) => !nummernGegangener.has(ziffern(n))) ?? null;
   const darf = (name: string): boolean => !ausgeschlossen.has(klein(name)) && !gegangen.some((g) => nameTrifft(name, g));
 
   const eigeneNummer = (p: Record<string, string | string[]>): string | null => {
@@ -268,7 +287,7 @@ export function waehle(
   }
   const jeFirma = new Map<string, GespeicherterEintrag & { rangWert: number }>();
   for (const e of alle) {
-    if (!e.bereit || gesperrt.has(e.companyId) || gesperrteArt.has(`${e.companyId}|${e.signalArt}`)) continue;
+    if (!e.bereit || e.ohneZiel === true || gesperrt.has(e.companyId) || gesperrteArt.has(`${e.companyId}|${e.signalArt}`)) continue;
     const faellig = e.zustand === "offen" || (e.zustand === "spaeter" && e.faelligAb != null && Date.parse(e.faelligAb) <= jetzt);
     if (!faellig) continue;
     const ab = wirksamAb(e);

@@ -1,5 +1,5 @@
-// Heute-Liste (docs/PLAN_DASHBOARD.md): hoechstens fuenf Handlungen, die jetzt
-// dran sind. Typen, die Hauptprozess, Vorschau und Oberflaeche teilen.
+// Heute-Liste (docs/PLAN_DASHBOARD.md): alle Handlungen, die jetzt dran sind,
+// nach Rang (Joyce 2026-12-04: keine Obergrenze, die Liste scrollt). Typen, die Hauptprozess, Vorschau und Oberflaeche teilen.
 
 import type { AlertKind } from "./types";
 
@@ -42,8 +42,6 @@ export interface HeuteEinstellungen {
   an: boolean;
   /** Beim Start der App mit der Liste beginnen, wenn etwas wartet. */
   startansicht: boolean;
-  /** Obergrenze der Eintraege, 1 bis 5. */
-  hoechstens: number;
   arten: Record<HeuteArt, boolean>;
   /** Morgentext per Telegram (H7): nur auf Wunsch, werktags zur gewaehlten Uhrzeit ("HH:MM"). */
   telegram: { an: boolean; uhrzeit: string };
@@ -52,7 +50,6 @@ export interface HeuteEinstellungen {
 export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = {
   an: true,
   startansicht: true,
-  hoechstens: 5,
   arten: { anruf: true, freigabe: true, lead: true, radar: true },
   telegram: { an: false, uhrzeit: "07:30" },
 };
@@ -84,9 +81,9 @@ export interface HeuteEintrag {
 }
 
 export interface HeuteListe {
-  /** Hoechstens fuenf, nach Rang. Die Oberflaeche haelt die Reihenfolge stabil. */
+  /** Alle Eintraege nach Rang, ohne Obergrenze. Die Oberflaeche haelt die Reihenfolge stabil. */
   eintraege: HeuteEintrag[];
-  /** Wie viele offene Anlaesse es insgesamt gibt (auch jenseits der fuenf). */
+  /** Wie viele offene Anlaesse es insgesamt gibt (seit dem Wegfall der Obergrenze gleich der Zahl der Eintraege). */
   wartend: number;
   /** ISO: wann die Liste zuletzt mit den Meldungen abgeglichen wurde. */
   stand: string | null;
@@ -99,7 +96,6 @@ export interface AlertBezug {
   personen: Array<{ name: string; rolle?: string | null; richtung: "neu" | "weg" | "wechsel" }>;
 }
 
-export const HEUTE_HOECHSTENS = 5;
 /** So lange bleibt ein unbearbeiteter Anlass auf der Liste (Messung H0). */
 export const HEUTE_TAGE = 14;
 

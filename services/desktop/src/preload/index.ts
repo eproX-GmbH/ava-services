@@ -1875,7 +1875,6 @@ const api = {
     setSettings: (patch: {
       an?: boolean;
       startansicht?: boolean;
-      hoechstens?: number;
       arten?: Partial<Record<import("../shared/heute-types").HeuteArt, boolean>>;
       telegram?: { an?: boolean; uhrzeit?: string };
     }): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean }> => ipcRenderer.invoke("heute:setSettings", patch),

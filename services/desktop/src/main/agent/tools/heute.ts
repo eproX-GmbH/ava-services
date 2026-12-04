@@ -16,10 +16,10 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
 
   const liste = defineTool({
     name: "heute_liste",
-    summary: "Was heute dran ist: höchstens fünf Handlungen, Anrufe mit Person, Nummer oder Zentrale, Anlass und Quelle, dazu wartende Entscheidungen.",
+    summary: "Was heute dran ist: alle Handlungen nach Rang, Anrufe mit Person, Nummer oder Zentrale, Anlass und Quelle, dazu wartende Entscheidungen.",
     category: "heute liste dashboard naechste handlung anrufen wen anrufen was steht an tagesliste prioritaet anlass telefon freigabe leads radar",
     description:
-      "Liefert die Heute-Liste des Nutzers: hoechstens fuenf Handlungen, die JETZT dran sind, nach Rang. " +
+      "Liefert die Heute-Liste des Nutzers: ALLE Handlungen, die JETZT dran sind, nach Rang (das Wichtigste zuerst, keine Obergrenze). Sind es viele, nenne im Gespraech zuerst die obersten und sag, wie viele es insgesamt sind. " +
       "art 'anruf': Firma (companyId), Person mit Rolle (falls bekannt), bester Weg (durchwahl, zentrale, mail, linkedin oder keiner) mit Nummer bzw. Adresse, " +
       "der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. " +
       "art 'freigabe', 'lead', 'radar': eine Entscheidung, die schon wartet (offene Workflow-Freigabe, LinkedIn-Leads, heisse Radar-Treffer) mit Anzahl und der Seite, auf der entschieden wird (ziel). " +
@@ -109,12 +109,12 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
 
   const einstellen = defineTool({
     name: "heute_einstellen",
-    summary: "Heute-Liste ein- oder ausschalten, Startansicht, Höchstzahl und Arten der Einträge einstellen (mit Bestätigung).",
-    category: "heute liste einstellung startansicht start chat letzte unterhaltung hoechstzahl anzahl arten anrufe freigaben leads radar ausschalten",
+    summary: "Heute-Liste ein- oder ausschalten, Startansicht und Arten der Einträge einstellen (mit Bestätigung).",
+    category: "heute liste einstellung startansicht start chat letzte unterhaltung arten anrufe freigaben leads radar ausschalten",
     description:
       "Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. " +
       "an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); " +
-      "hoechstens = Obergrenze der Eintraege (1 bis 5); anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. " +
+      "anrufe, freigaben, leads, radar = welche Arten von Eintraegen erscheinen. Eine Obergrenze gibt es nicht: die Liste zeigt immer alle Eintraege. " +
       "telegram = die Liste werktags morgens als Textnachricht per Telegram schicken (nur wenn Telegram verbunden ist), uhrzeit = wann, im Format HH:MM (Standard 07:30); an Tagen ohne Eintrag kommt keine Nachricht. " +
       "Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.",
     parameters: {
@@ -122,7 +122,6 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       properties: {
         an: { type: "boolean" },
         startansicht: { type: "boolean" },
-        hoechstens: { type: "integer", minimum: 1, maximum: 5 },
         anrufe: { type: "boolean" },
         freigaben: { type: "boolean" },
         leads: { type: "boolean" },
@@ -135,7 +134,6 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       .object({
         an: yup.boolean().optional(),
         startansicht: yup.boolean().optional(),
-        hoechstens: yup.number().integer().min(1).max(5).optional(),
         anrufe: yup.boolean().optional(),
         freigaben: yup.boolean().optional(),
         leads: yup.boolean().optional(),
@@ -157,7 +155,6 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       const anAus = (v: boolean): string => (v ? "an" : "aus");
       if (args.an !== undefined) teile.push(`Heute-Liste → ${anAus(args.an)}`);
       if (args.startansicht !== undefined) teile.push(`mit der Liste starten → ${anAus(args.startansicht)}`);
-      if (args.hoechstens !== undefined) teile.push(`höchstens ${args.hoechstens} ${args.hoechstens === 1 ? "Eintrag" : "Einträge"}`);
       if (args.anrufe !== undefined) teile.push(`Anrufe → ${anAus(args.anrufe)}`);
       if (args.freigaben !== undefined) teile.push(`Freigaben → ${anAus(args.freigaben)}`);
       if (args.leads !== undefined) teile.push(`LinkedIn-Leads → ${anAus(args.leads)}`);
@@ -173,7 +170,6 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       const next = store.set({
         ...(args.an !== undefined ? { an: args.an } : {}),
         ...(args.startansicht !== undefined ? { startansicht: args.startansicht } : {}),
-        ...(args.hoechstens !== undefined ? { hoechstens: args.hoechstens } : {}),
         arten: {
           ...(args.anrufe !== undefined ? { anruf: args.anrufe } : {}),
           ...(args.freigaben !== undefined ? { freigabe: args.freigaben } : {}),

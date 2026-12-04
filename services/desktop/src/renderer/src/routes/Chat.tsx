@@ -2042,7 +2042,7 @@ export function Chat() {
               </ul>
             </div>
           ) : heute.eintraege.length > 0 ? (
-            <HeuteListe eintraege={heute.eintraege} wartend={heute.wartend} neu={heute.neu} melde={heute.melde} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
+            <HeuteListe eintraege={heute.eintraege} neu={heute.neu} melde={heute.melde} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
           ) : (
             <div className="chat-welcome-block">
               <h1 className="chat-welcome">

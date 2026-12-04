@@ -1,11 +1,10 @@
-// Heute-Liste im leeren Chat (docs/PLAN_DASHBOARD.md, H2/H3): hoechstens fuenf
-// Handlungen, die jetzt dran sind, mit drei Rueckmeldungen. Feste Komponente
+// Heute-Liste im leeren Chat (docs/PLAN_DASHBOARD.md, H2/H3): alle
+// Handlungen, die jetzt dran sind (ohne Obergrenze, die Liste scrollt), mit drei Rueckmeldungen. Feste Komponente
 // statt Chat-Baustein, weil die Knoepfe direkt wirken muessen.
 //
 // Anzeige-Regeln fuer die laufende Aktualisierung:
 //   - Nichts springt: Vorhandene Eintraege behalten ihren Platz, neue kommen oben dazu.
 //   - Ein neuer Eintrag ist ein paar Sekunden hervorgehoben.
-//   - Die Obergrenze setzt der Hauptprozess; verdraengte Eintraege verschwinden.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX, ReactNode } from "react";
@@ -347,18 +346,16 @@ function Entscheidung({ e, neu, melde }: { e: HeuteEintrag; neu: boolean; melde:
 
 export function HeuteListe({
   eintraege,
-  wartend,
   neu,
   melde,
   onAuftrag,
   ablaeufe,
 }: {
   eintraege: HeuteEintrag[];
-  wartend: number;
   neu: ReadonlySet<string>;
   melde: (id: string, r: HeuteRueckmeldung) => void;
   onAuftrag: (text: string) => void;
-  /** Zwischen Titel und Handlungen: was AVA gerade selbst tut (Abläufe). Oben, weil es sonst unter fünf Einträgen verschwindet. */
+  /** Zwischen Titel und Handlungen: was AVA gerade selbst tut (Abläufe). Oben, weil es sonst unter einer langen Liste verschwindet. */
   ablaeufe?: ReactNode;
 }): JSX.Element {
   const [menue, setMenue] = useState<{ id: string; art: "spaeter" | "passt_nicht" } | null>(null);
@@ -379,7 +376,6 @@ export function HeuteListe({
       document.removeEventListener("keydown", taste);
     };
   }, [menue]);
-  const mehr = wartend - eintraege.length;
   return (
     <div className="heute" ref={ref}>
       <div className="heute__titel">
@@ -388,7 +384,6 @@ export function HeuteListe({
         </h1>
         <p className="heute__unter">
           {zusammenfassung(eintraege)}
-          {mehr > 0 && ` ${mehr === 1 ? "Ein weiterer Eintrag wartet" : `${mehr} weitere warten`} dahinter.`}
         </p>
       </div>
       {ablaeufe}
