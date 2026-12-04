@@ -43,35 +43,39 @@ TypeScript enforces this on `CatalogEntry`; CI fails if you forget.
 
 ### Tier S — premium
 
-- `gpt-6-astra`, `gpt-6.1-sol` (neu 2026-10-07), `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5-pro`, `gpt-5.5`, `gpt-5.4-pro`, `gpt-5.4`, `gpt-5-pro`, `gpt-5`, `o3` (OpenAI)
-- `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5` (Empfehlung seit 2026-10-07), `claude-sonnet-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-opus-4-5`, `claude-opus-4-1` (Anthropic)
-- `gemini-3.1-pro-preview`, `gemini-3-pro-preview`, `gemini-2.5-pro` (Google)
-- `grok-4.6` (xAI), `qwen3.8-max` (Qwen)
+- `gpt-6.2-astra`, `gpt-6.2-sol` (beide neu 2026-12-04), `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5-pro`, `gpt-5.5`, `gpt-5.4-pro`, `gpt-5.4` (OpenAI)
+- `claude-fable-5-2` (neu 2026-12-04), `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5` (Empfehlung seit 2026-10-07), `claude-sonnet-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-opus-4-5` (endet 2027-01-22) (Anthropic)
+- `gemini-4-carbon` (neu 2026-12-04), `gemini-3.1-pro-preview` (Google)
+- `grok-4.7` (Empfehlung seit 2026-12-04), `grok-4.6` (xAI), `qwen4-max` (Empfehlung seit 2026-12-04), `qwen3.8-max` (Qwen)
 
 ### Tier A — high
 
-- `gpt-6-luna` (Empfehlung seit 2026-09-25), `gpt-5.6-luna`, `gpt-4.1`, `gpt-4o`, `o3-mini`, `o4-mini` (OpenAI)
-- `claude-sonnet-4-6`, `claude-sonnet-4-5` (Anthropic)
-- `gemini-3.8-flash` (Empfehlung seit 2026-09-25), `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3-flash-preview`, `gemini-2.5-flash` (Google)
+- `gpt-6-luna` (Empfehlung seit 2026-09-25), `gpt-6.1-terra` (neu 2026-12-04), `gpt-5.6-luna`, `gpt-4.1`, `gpt-4o` (beide laufen aus) (OpenAI)
+- `claude-sonnet-4-6` (Anthropic)
+- `gemini-4-hydrogen` (Empfehlung seit 2026-12-04), `gemini-4-neon` (neu 2026-12-04), `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3-flash-preview` (Google)
 - `deepseek-v4-pro` (DeepSeek), `grok-4.5` (xAI)
-- `mistral-large-latest` (= Mistral Large 4 seit 2026-10), `mistral-medium-latest`, `devstral-medium-latest`, `pixtral-large-latest` (Mistral)
-- `gemma4:31b`, `gemma4:26b`, `qwen2.5:14b` (Ollama, local)
+- `mistral-large-latest` (= Mistral Large 4 seit 2026-10), `mistral-medium-latest` (laeuft aus, Ende 2027-04-30) (Mistral)
+- `gemma4:26b`, `gemma4:12b`, `qwen3:30b`, `qwen3:14b` (Ollama, local; `gemma4:31b` und `llama3.3:70b` stehen im Katalog auf S)
 
 ### Tier B — mid
 
-- `gpt-5.4-mini`, `gpt-5-mini`, `gpt-4.1-mini`, `gpt-4o-mini` (OpenAI)
-- `claude-haiku-4-5` (Anthropic)
-- `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`, `gemini-2.0-flash` (Google)
-- `mistral-small-latest`, `ministral-14b-latest`, `codestral-latest` (Mistral)
-- `deepseek-v4-flash` (DeepSeek), `qwen3.8-flash` (Qwen)
-- `gemma4:e4b` (Ollama, local — current default)
-- `qwen2.5:7b`, `mistral-nemo:12b`, `llama3.1:8b` (Ollama, local)
+- `gpt-5.4-mini`, `gpt-4.1-mini`, `gpt-4o-mini` (beide laufen aus) (OpenAI)
+- `claude-haiku-5-5` (neu 2026-12-04), `claude-haiku-4-5` (Anthropic)
+- `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite` (Google)
+- `mistral-small-latest`, `ministral-14b-latest` (Mistral)
+- `deepseek-flash` (Empfehlung seit 2026-12-04; alter Name `deepseek-v4-flash`) (DeepSeek), `qwen3.8-flash` (Qwen)
+- `gemma4:e4b`, `qwen3:8b` (Ollama, local)
 
 ### Tier C — small / local-default
 
-- `gpt-5.4-nano`, `gpt-5-nano`, `gpt-4.1-nano` (OpenAI)
+- `gpt-5.4-nano` (laeuft aus, Ende 2027-04-01) (OpenAI)
 - `ministral-8b-latest`, `ministral-3b-latest` (Mistral)
-- `gemma4:e2b`, `gemma3:4b`, `llama3.2:3b`, `qwen2.5:3b` (Ollama, local)
+- `gemma4:e2b` (Ollama, local)
+
+Stand der Listen: Rundumschlag 2026-12-04. Abgeschaltete Modelle sind aus
+Katalog und Listen entfernt (OpenAI gpt-5-Reihe, o3, o3-mini, o4-mini,
+gpt-4.1-nano; Claude Sonnet 4.5, Opus 4.1; Gemini 2.0 Flash, 2.5 Pro/Flash,
+3 Pro Preview, 3.5 Flash, 3.7 Flash; Pixtral Large, Devstral, Codestral).
 
 ## Rubric for adding a new model
 

@@ -141,7 +141,7 @@ Neue Nachrichten im Relais (beide Seiten):
 
 App nimmt per Web Audio auf und erzeugt WAV 16 kHz (wie `recordVoice.ts`) → `transkribieren` → AVA: lokales Whisper,
 wenn bereit; sonst **neu** OpenAI-Transkription über `openaiZugang()` (`/audio/transcriptions`, z. B.
-`gpt-4o-transcribe`), damit es auch auf Servern ohne Whisper-Modell geht (E6).
+`gpt-transcribe`, Rueckfall `gpt-4o-transcribe` bis 2027-02-26), damit es auch auf Servern ohne Whisper-Modell geht (E6).
 
 ## 4. Besonderheiten und Entscheidungen im Detail
 

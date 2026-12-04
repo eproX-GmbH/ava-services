@@ -64,18 +64,18 @@ const OPENAI_KOMPATIBEL: Record<
   deepseek: {
     baseURL: "https://api.deepseek.com/v1",
     envKey: "DEEPSEEK_API_KEY",
-    defaultModel: "deepseek-v4-flash",
+    defaultModel: "deepseek-flash",
   },
   xai: {
     baseURL: "https://api.x.ai/v1",
     envKey: "XAI_API_KEY",
-    defaultModel: "grok-4.6",
+    defaultModel: "grok-4.7",
   },
   qwen: {
     // Internationaler Model-Studio-Endpunkt (nicht die Peking-Region).
     baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     envKey: "DASHSCOPE_API_KEY",
-    defaultModel: "qwen3.8-max",
+    defaultModel: "qwen4-max",
   },
 };
 export type EmbedProvider = "openai" | "google" | "ollama";
@@ -148,7 +148,7 @@ export function getLLM(): LanguageModel {
         headers: px?.headers,
         fetch: px?.fetch,
       });
-      return client(model ?? "gpt-4o-mini");
+      return client(model ?? "gpt-6-luna");
     }
     case "anthropic": {
       // v0.1.145 — Anthropic-Subscription-OAuth path for producers.
@@ -186,7 +186,7 @@ export function getLLM(): LanguageModel {
         headers: px?.headers,
         fetch: px?.fetch,
       });
-      return client(model ?? "gemini-2.5-pro");
+      return client(model ?? "gemini-4-hydrogen");
     }
     case "mistral": {
       const px = proxyOpts("mistral");
@@ -278,7 +278,7 @@ export function getEmbedder(): EmbeddingModel<string> | null {
       const apiKey = process.env.GOOGLE_API_KEY;
       if (!apiKey || apiKey.length === 0) return null;
       const client = createGoogleGenerativeAI({ apiKey });
-      return client.textEmbeddingModel(model ?? "text-embedding-004");
+      return client.textEmbeddingModel(model ?? "gemini-embedding-001");
     }
     case "ollama": {
       const client = createOllama({
@@ -373,9 +373,11 @@ import { CATALOG, type ModelTier } from "./catalog";
  * Keep entries in sync with the `model ?? "..."` fallbacks in `getLLM()`.
  */
 const DEFAULT_LLM_MODEL: Record<string, string> = {
-  openai: "gpt-4o-mini",
+  // 2026-12-04: gpt-4o-mini laeuft aus (2027-01-14), gemini-2.5-pro ist seit
+  // 2026-12-01 abgeschaltet → Katalog-Empfehlungen als Rueckfall.
+  openai: "gpt-6-luna",
   anthropic: "claude-sonnet-4-6",
-  google: "gemini-2.5-pro",
+  google: "gemini-4-hydrogen",
   mistral: "mistral-large-latest",
   // v0.1.219 — qwen3:8b ersetzt das alte qwen2.5:3b. Siehe Kommentar
   // in getLLM() für die Begründung (3B war für Tool-Calls zu schwach).
@@ -580,10 +582,12 @@ export function getDeepResearchClient(): DeepResearchClient | null {
         process.env.DEEP_RESEARCH_OPENAI_ORGANIZATION_KEY ||
         process.env.OPENAI_ORGANIZATION_KEY,
     }),
-    scoutModel: process.env.DEEP_RESEARCH_SCOUT_MODEL || "gpt-5-mini",
+    scoutModel: process.env.DEEP_RESEARCH_SCOUT_MODEL || "gpt-6-luna",
+    // 2026-12-04: o4-mini-deep-research ist seit 2026-07-23 abgeschaltet;
+    // Nachfolger wie im Website-Producer (deepModellAufloesen).
     deepModel:
       process.env.DEEP_RESEARCH_DEEP_MODEL ||
-      "o4-mini-deep-research-2025-06-26",
+      "gpt-6.2-sol",
   };
 }
 

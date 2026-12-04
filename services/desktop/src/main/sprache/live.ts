@@ -1,4 +1,10 @@
-// Sprachmodus — GPT Live (gpt-live-1) statt Realtime API (2026-09-25).
+// Sprachmodus — GPT Live statt Realtime API (2026-09-25).
+//
+// 2026-12-04: gpt-live-1.1 (seit 2026-11-19; bessere mehrsprachige
+// Aussprache, stabilerer Akzent, genauere Transkription) ist das
+// Standardmodell. Endpunkt, Sitzungsformat, Ereignisse und Preis sind
+// gleich. gpt-live-1 ist abgekuendigt (Abschaltung 2027-06-01) und bleibt
+// bis dahin Rueckfall, falls ein Konto 1.1 noch nicht annimmt.
 //
 // GPT Live ist OpenAIs aktuelles Sprachmodell: eine Stimme, die Denken und
 // Werkzeuge an ein Backend delegiert — bei uns an den Chat-Orchestrator
@@ -13,7 +19,9 @@ import type { LlmProviderManager } from "../agent/providers/manager";
 import type { SpracheStimme } from "../../shared/types";
 import { liveInstruktionen } from "./instruktionen";
 
-export const LIVE_MODELL = "gpt-live-1";
+export const LIVE_MODELL = "gpt-live-1.1";
+/** Vorgaenger, nur als Rueckfall bei HTTP 400/404 (Abschaltung 2027-06-01). */
+export const LIVE_MODELL_RUECKFALL = "gpt-live-1";
 
 export interface LiveSitzung {
   sessionId: string;
@@ -36,21 +44,34 @@ export async function liveSitzungStarten(opts: {
     "x-ava-llm-channel": "sprache",
   };
   if (opts.actorId) headers["OpenAI-Safety-Identifier"] = createHash("sha256").update(opts.actorId).digest("hex").slice(0, 32);
-  const body = {
-    session: {
-      model: LIVE_MODELL,
-      instructions: liveInstruktionen({ nutzerName: opts.nutzerName ?? null }),
-      audio: { output: { voice: opts.stimme } },
-      delegation: { type: "client" },
-    },
-    transport: { type: "webrtc", sdp: opts.sdpOffer },
-  };
-  const res = await fetch(`${zugang.baseURL.replace(/\/+$/, "")}/live/sessions`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Live-Sitzung konnte nicht angelegt werden (HTTP ${res.status})${text ? `: ${text.slice(0, 200)}` : ""}`);
+  const url = `${zugang.baseURL.replace(/\/+$/, "")}/live/sessions`;
+  const instructions = liveInstruktionen({ nutzerName: opts.nutzerName ?? null });
+  let letzterFehler = "";
+  // Eine abgelehnte Anfrage legt keine Sitzung an; dasselbe SDP-Angebot darf
+  // deshalb fuer den Rueckfall noch einmal geschickt werden.
+  for (const model of [LIVE_MODELL, LIVE_MODELL_RUECKFALL]) {
+    const body = {
+      session: {
+        model,
+        instructions,
+        audio: { output: { voice: opts.stimme } },
+        delegation: { type: "client" },
+      },
+      transport: { type: "webrtc", sdp: opts.sdpOffer },
+    };
+    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      letzterFehler = `Live-Sitzung konnte nicht angelegt werden (HTTP ${res.status})${text ? `: ${text.slice(0, 200)}` : ""}`;
+      if ((res.status === 400 || res.status === 404) && model !== LIVE_MODELL_RUECKFALL) {
+        console.warn(`[sprache] ${model} abgelehnt, versuche ${LIVE_MODELL_RUECKFALL}: ${letzterFehler}`);
+        continue;
+      }
+      throw new Error(letzterFehler);
+    }
+    const json = (await res.json()) as { session?: { id?: string }; transport?: { sdp?: string } };
+    if (!json.transport?.sdp) throw new Error("Live-Sitzung ohne SDP-Antwort — Antwort von OpenAI unvollständig.");
+    return { sessionId: json.session?.id ?? "", sdpAnswer: json.transport.sdp, model };
   }
-  const json = (await res.json()) as { session?: { id?: string }; transport?: { sdp?: string } };
-  if (!json.transport?.sdp) throw new Error("Live-Sitzung ohne SDP-Antwort — Antwort von OpenAI unvollständig.");
-  return { sessionId: json.session?.id ?? "", sdpAnswer: json.transport.sdp, model: LIVE_MODELL };
+  throw new Error(letzterFehler || "Live-Sitzung konnte nicht angelegt werden.");
 }

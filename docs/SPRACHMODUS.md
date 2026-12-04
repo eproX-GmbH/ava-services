@@ -30,7 +30,7 @@ Stand 2026-09-24 (v0.1.728). Plan und Entscheidungen: docs/PLAN_SPRACHMODUS.md.
   sprechen (Push-to-Talk).
 - **Beenden:** X unten rechts oder Esc. Sonst gibt es im Sprachmodus keine
   Navigation und keine Links.
-- **Kosten:** Die Stimme (GPT Live, `gpt-live-1`) wird je Sekunde abgerechnet:
+- **Kosten:** Die Stimme (GPT Live, `gpt-live-1.1`) wird je Sekunde abgerechnet:
   0,05 $ je Gespraechsminute (so auch im Gateway, `routes/v1/llm-proxy.ts`).
   Dazu kommen wie bisher die Chat-Zuege, die der Relay fuer Denken und
   Werkzeuge ausfuehrt. Nur im Rueckfall auf die Realtime-Modelle
@@ -51,7 +51,8 @@ Stand 2026-09-24 (v0.1.728). Plan und Entscheidungen: docs/PLAN_SPRACHMODUS.md.
 
 ## Technik (kurz)
 
-- Sprachmodell `gpt-live-1` (GPT Live, 0,05 $/Min, Abrechnung je Sekunde),
+- Sprachmodell `gpt-live-1.1` (GPT Live, 0,05 $/Min, Abrechnung je Sekunde;
+  seit 2026-12-04, Rueckfall `gpt-live-1` bis zu dessen Abschaltung am 2027-06-01),
   Stimme fest `marin`, WebRTC zwischen Desktop und OpenAI; Ereignisse ueber
   den Datenkanal. Der Standardschluessel bleibt im Hauptprozess: er legt die
   Live-Sitzung mit dem SDP-Angebot des Renderers an (`POST /v1/live/

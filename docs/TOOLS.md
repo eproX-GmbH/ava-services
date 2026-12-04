@@ -2472,7 +2472,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/organisation.ts`
 
-Setzt providerLock (Mitglieder duerfen Anbieter/Schluessel/Modell nicht lokal ueberschreiben), chatModel, producerModel (null = frei), researchModel (Deep-Research-Modell, nur OpenAI: o4-mini-deep-research-2025-06-26 oder o3-deep-research-2025-06-26; null = Standard) und promptAudit (Opt-in). Schluessel selbst werden NIE ueber den Chat gesetzt. Nur genannte Felder aendern sich. Fragt vorher nach.
+Setzt providerLock (Mitglieder duerfen Anbieter/Schluessel/Modell nicht lokal ueberschreiben), chatModel, producerModel (null = frei), researchModel (Deep-Research-Modell, nur OpenAI: gpt-6.2-sol oder gpt-6.2-astra; null = Standard gpt-6.2-sol) und promptAudit (Opt-in). Schluessel selbst werden NIE ueber den Chat gesetzt. Nur genannte Felder aendern sich. Fragt vorher nach.
 
 _Parameter:_
 - `providerLock: boolean`

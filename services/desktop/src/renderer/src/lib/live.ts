@@ -1,4 +1,4 @@
-// Sprachmodus — WebRTC-Verbindung zu GPT Live (gpt-live-1), 2026-09-25.
+// Sprachmodus — WebRTC-Verbindung zu GPT Live (gpt-live-1.1 seit 2026-12-04), 2026-09-25.
 //
 // Anders als bei der Realtime API entsteht die Sitzung serverseitig: Der
 // Renderer erzeugt das SDP-Angebot, der Hauptprozess legt die Sitzung mit
@@ -21,7 +21,7 @@ export class LiveVerbindung {
   private wartend: string[] = [];
   private zaehler = 0;
   sessionId = "";
-  model = "gpt-live-1";
+  model = "gpt-live-1.1";
 
   constructor(private readonly cb: RealtimeCallbacks) {}
 

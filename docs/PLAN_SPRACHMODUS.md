@@ -415,3 +415,44 @@ also exakt die Architektur aus Abschnitt 0.1.
   bisherige Realtime-Fassung (`gpt-realtime-2.1-mini`, dann `-2.1`) weiter.
 - Instruktionen nach OpenAIs Live-Leitfaden (`liveInstruktionen`):
   Persona, Rueckmeldelaute, Unterbrechung, Delegationsregeln.
+
+### Nachtrag 2026-12-04: GPT Live 1.1
+
+Stand der OpenAI-Dokumentation vom 2026-12-04 (Modellseite `gpt-live-1.1`,
+Leitfaeden Live / WebRTC / Sitzungen / Delegation, Abkuendigungen, Preise).
+
+- `gpt-live-1.1` (seit 2026-11-19): bessere mehrsprachige Aussprache,
+  stabilerer Akzent, genauere Transkription. Endpunkt `POST /v1/live/sessions`,
+  Sitzungsformat, Ereignisse und Preis (0,05 $/Min) sind unveraendert.
+  `gpt-live-1` ist seit 2026-12-01 abgekuendigt, Abschaltung 2027-06-01;
+  eigene Grenzen fuer parallele Sitzungen je Modell.
+- Umgesetzt: `LIVE_MODELL = "gpt-live-1.1"` (`main/sprache/live.ts`), bei
+  HTTP 400/404 einmal `gpt-live-1`, danach wie bisher die Realtime-Fassung
+  (`gpt-realtime-2.1-mini`, dann `-2.1`; beide aktuell). Startwert in
+  `renderer/src/lib/live.ts` und in der AVA-App (`src/lib/stimme/live.ts`).
+- Gateway: erkennt `gpt-live-1.1` am Praefix `gpt-live`, Minutenpreis gleich.
+  Korrigiert: `gpt-realtime-2.1` kostet 24 $ statt 16 $ je 1 M Text-Ausgabe.
+- Ueberholt: "Kein Function Calling bei GPT Live" (Nachtrag 2026-09-25).
+  GPT Live kann Funktionswerkzeuge, aber nur ueber die Responses-Delegation
+  (`delegation.type: "responses"`, Werkzeuge unter
+  `delegation.responses.tools`). AVA bleibt bei der Client-Delegation.
+- Nicht umgesetzt, moeglich:
+  - Standby (0,02 $/Min statt 0,05 $): `session.wake_policy.type: "speech"`,
+    `session.idle_timeout_s` 5–60, Ereignisse `session.paused` /
+    `session.resumed`, nur WebRTC. Offen: ob `usage.seconds` Standby-Zeit
+    getrennt ausweist (noetig fuer die Abrechnung im Gateway).
+  - Stimmen: GPT Live fuehrt eine eigene Liste (u. a. pearl, quartz, willow,
+    seit 2026-10-16 nuri, juni, flitz, brise, sillage, nira, harema, shida,
+    noeul), Standard `marin`. Offen: ob `coral`, `sage`, `shimmer` bei GPT
+    Live angenommen werden; eine Ablehnung (HTTP 400) fiele heute still auf
+    die Realtime-Fassung zurueck. Echtlauf je Stimme steht aus.
+- Fristen ausserhalb des Sprachmodus:
+  - `gpt-4o-mini-tts` (Telegram-Sprachantwort) wird am 2027-01-06
+    abgeschaltet; auf `/v1/audio/speech` gibt es keinen Nachfolger, OpenAI
+    verweist auf die Realtime API mit `gpt-realtime-2.1-mini`. Umgebaut am
+    2026-12-04, siehe `docs/PLAN_TELEGRAM_SPRACHANTWORT.md`.
+  - `gpt-4o-transcribe` (Diktat ohne lokales Whisper) wird am 2027-02-26
+    abgeschaltet. Umgesetzt: `gpt-transcribe` zuerst (Sprache als
+    `languages[]`), `gpt-4o-transcribe` als Rueckfall bei HTTP 400/404
+    (`main/app/transkription.ts`). Die Feldschreibweise `languages[]` folgt
+    den anderen Listenfeldern der API-Referenz und ist nicht live geprueft.

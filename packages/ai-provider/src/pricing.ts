@@ -6,7 +6,7 @@
 //   - Ollama steht im Katalog mit `costClass: "free"` — hier braucht
 //     es gar keinen Eintrag.
 //
-// **Disclaimer**: Die Preise sind Schätzungen (Stand 2026-05). Tatsächliche
+// **Disclaimer**: Die Preise sind Schätzungen (Stand 2026-12-04). Tatsächliche
 // Abrechnung beim Anbieter kann abweichen (Volumen-Rabatte, Tier-spezifische
 // Preise, neu eingeführte Caching-Pfade …). Im UI wird das mit einem
 // Hinweistext klargestellt.
@@ -36,7 +36,7 @@ export interface ModelPricing {
   cacheWritePerMTok?: number;
 }
 
-// Hand-curated. Stand 2026-05. Quellen:
+// Hand-curated. Stand 2026-12-04. Quellen:
 //   - https://www.anthropic.com/pricing
 //   - https://openai.com/api/pricing/
 //   - https://ai.google.dev/pricing
@@ -112,14 +112,14 @@ export const PRICING: readonly ModelPricing[] = Object.freeze([
     modelIdPrefix: "gpt-5-mini",
     inputPerMTok: 0.25,
     outputPerMTok: 2,
-    cacheReadPerMTok: 0.125,
+    cacheReadPerMTok: 0.025,
   },
   {
     provider: "openai",
     modelIdPrefix: "gpt-5",
     inputPerMTok: 1.25,
     outputPerMTok: 10,
-    cacheReadPerMTok: 0.625,
+    cacheReadPerMTok: 0.125,
   },
   {
     provider: "openai",
@@ -157,9 +157,11 @@ export const PRICING: readonly ModelPricing[] = Object.freeze([
   // ---- Mistral ----
   {
     provider: "mistral",
+    // Large 4 (mistral-large-latest / mistral-large-4-0), Stand 2026-12-04.
     modelIdPrefix: "mistral-large",
-    inputPerMTok: 0.5,
-    outputPerMTok: 1.5,
+    inputPerMTok: 0.7,
+    outputPerMTok: 2.1,
+    cacheReadPerMTok: 0.07,
   },
   {
     provider: "mistral",
@@ -177,10 +179,10 @@ export const PRICING: readonly ModelPricing[] = Object.freeze([
   { provider: "openai", modelIdPrefix: "gpt-6-astra", inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 1 },
   // Rundumschlag 2026-10-07: GPT-6.1 Sol, Claude Sonnet 5.5.
   { provider: "openai", modelIdPrefix: "gpt-6.1-sol", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
-  { provider: "anthropic", modelIdPrefix: "claude-sonnet-5-5", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.2, cacheWritePerMTok: 2.5 },
+  { provider: "anthropic", modelIdPrefix: "claude-sonnet-5-5", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: 2.5 },
   { provider: "openai", modelIdPrefix: "gpt-6-sol", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.2 },
   { provider: "openai", modelIdPrefix: "gpt-6-luna", inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01 },
-  { provider: "openai", modelIdPrefix: "gpt-5.6-sol", inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.4 },
+  { provider: "openai", modelIdPrefix: "gpt-5.6-sol", inputPerMTok: 5, outputPerMTok: 30, cacheReadPerMTok: 0.5 },
   { provider: "openai", modelIdPrefix: "gpt-5.6-terra", inputPerMTok: 2, outputPerMTok: 12, cacheReadPerMTok: 0.2 },
   { provider: "openai", modelIdPrefix: "gpt-5.6-luna", inputPerMTok: 0.2, outputPerMTok: 1.2, cacheReadPerMTok: 0.02 },
   { provider: "openai", modelIdPrefix: "gpt-5.5", inputPerMTok: 5, outputPerMTok: 30, cacheReadPerMTok: 0.5 },
@@ -216,6 +218,38 @@ export const PRICING: readonly ModelPricing[] = Object.freeze([
   { provider: "mistral", modelIdPrefix: "ministral-8b", inputPerMTok: 0.15, outputPerMTok: 0.15 },
   { provider: "mistral", modelIdPrefix: "ministral-3b", inputPerMTok: 0.1, outputPerMTok: 0.1 },
   { provider: "mistral", modelIdPrefix: "codestral", inputPerMTok: 0.3, outputPerMTok: 0.9 },
+  // ---- Rundumschlag 2026-12-04 (Listenpreise der Anbieter, abgerufen am 2026-12-04)
+  // OpenAI GPT-6.2 / 6.1 Terra, Pro-Stufen (bisher faelschlich wie die
+  // Normalstufe gerechnet), Claude Fable 5.2 / Haiku 5.5 (Haiku: Preis bis
+  // 100 k Prompt, darueber 0,50 / 2,50), Gemini 4, xAI, DeepSeek (Spitzen-
+  // tarif, ausserhalb halbiert) und Qwen (international). Gemini 3.8 / 3.6
+  // Flash kosten ab 2027-01-01 1,50 / 7,50 — dann hier anheben.
+  { provider: "openai", modelIdPrefix: "gpt-6.2-astra", inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4 },
+  { provider: "openai", modelIdPrefix: "gpt-6.2-sol", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
+  { provider: "openai", modelIdPrefix: "gpt-6.1-terra", inputPerMTok: 1, outputPerMTok: 5, cacheReadPerMTok: 0.05 },
+  { provider: "openai", modelIdPrefix: "gpt-5.5-pro", inputPerMTok: 30, outputPerMTok: 180 },
+  { provider: "openai", modelIdPrefix: "gpt-5.4-pro", inputPerMTok: 30, outputPerMTok: 180 },
+  { provider: "openai", modelIdPrefix: "gpt-5.2", inputPerMTok: 1.75, outputPerMTok: 14, cacheReadPerMTok: 0.175 },
+  { provider: "openai", modelIdPrefix: "gpt-5-pro", inputPerMTok: 15, outputPerMTok: 120 },
+  { provider: "anthropic", modelIdPrefix: "claude-fable-5-2", inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2, cacheWritePerMTok: 10 },
+  { provider: "anthropic", modelIdPrefix: "claude-haiku-5-5", inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01, cacheWritePerMTok: 0.125 },
+  { provider: "google", modelIdPrefix: "gemini-4-carbon", inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
+  { provider: "google", modelIdPrefix: "gemini-4-neon", inputPerMTok: 3, outputPerMTok: 15, cacheReadPerMTok: 0.15 },
+  { provider: "google", modelIdPrefix: "gemini-4-hydrogen", inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.075 },
+  { provider: "google", modelIdPrefix: "gemini-4-argon", inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
+  { provider: "mistral", modelIdPrefix: "mistral-large-2512", inputPerMTok: 0.5, outputPerMTok: 1.5 },
+  { provider: "xai", modelIdPrefix: "grok-4.7", inputPerMTok: 2, outputPerMTok: 6, cacheReadPerMTok: 0.5 },
+  { provider: "xai", modelIdPrefix: "grok-4.6", inputPerMTok: 2, outputPerMTok: 6, cacheReadPerMTok: 0.5 },
+  { provider: "xai", modelIdPrefix: "grok-4.5", inputPerMTok: 2, outputPerMTok: 6, cacheReadPerMTok: 0.3 },
+  { provider: "xai", modelIdPrefix: "grok-4.3", inputPerMTok: 1.25, outputPerMTok: 2.5, cacheReadPerMTok: 0.2 },
+  { provider: "xai", modelIdPrefix: "grok-4.20", inputPerMTok: 1.25, outputPerMTok: 2.5, cacheReadPerMTok: 0.2 },
+  { provider: "deepseek", modelIdPrefix: "deepseek-flash", inputPerMTok: 0.3, outputPerMTok: 1.2, cacheReadPerMTok: 0.006 },
+  { provider: "deepseek", modelIdPrefix: "deepseek-v4-flash", inputPerMTok: 0.3, outputPerMTok: 1.2, cacheReadPerMTok: 0.006 },
+  { provider: "deepseek", modelIdPrefix: "deepseek-v4-pro", inputPerMTok: 1.32, outputPerMTok: 3.96, cacheReadPerMTok: 0.044 },
+  { provider: "qwen", modelIdPrefix: "qwen4-max", inputPerMTok: 1.5, outputPerMTok: 4.5 },
+  { provider: "qwen", modelIdPrefix: "qwen3.8-max", inputPerMTok: 2, outputPerMTok: 6 },
+  { provider: "qwen", modelIdPrefix: "qwen3.7-plus", inputPerMTok: 0.4, outputPerMTok: 1.6 },
+  { provider: "qwen", modelIdPrefix: "qwen3.8-flash", inputPerMTok: 0.15, outputPerMTok: 0.47 },
 ]);
 
 /** Längsten passenden Preis-Eintrag für ein Modell finden. Ergibt

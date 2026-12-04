@@ -1,9 +1,13 @@
-// Deep-Research-faehige OpenAI-Modelle (Responses-API mit web_search).
-// Bewusst fester Satz statt Katalog: Deep Research ist OpenAI-exklusiv,
-// und nur diese Modelle beherrschen den mehrstufigen Recherchelauf.
+// Modelle fuer die gruendliche Recherche (Responses-API mit web_search im
+// Hintergrundmodus). Bewusst fester Satz statt Katalog: Die Recherche laeuft
+// nur ueber OpenAI.
+// 2026-12-04: o4-mini-deep-research und o3-deep-research sind seit dem
+// 2026-07-23 abgeschaltet. OpenAI empfiehlt ein Denkmodell mit Websuche; der
+// Website-Producer schreibt gespeicherte alte Vorgaben auf diese Nachfolger um
+// (deepModellAufloesen).
 export const DEEP_RESEARCH_MODELS: ReadonlyArray<{ id: string; label: string; hinweis: string }> = [
-  { id: "o4-mini-deep-research-2025-06-26", label: "o4-mini Deep Research", hinweis: "Standard — schneller, guenstiger (ca. 1–5 € je Firma)" },
-  { id: "o3-deep-research-2025-06-26", label: "o3 Deep Research", hinweis: "gruendlicher, deutlich teurer und langsamer" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol mit Websuche", hinweis: "Standard — schneller, günstiger (ca. 1–5 € je Firma)" },
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra mit Websuche", hinweis: "gründlicher, deutlich teurer und langsamer" },
 ];
 export const DEFAULT_DEEP_RESEARCH_MODEL = DEEP_RESEARCH_MODELS[0]!.id;
 /** Pseudo-Schluessel-ID: Research laeuft ueber den OpenAI-Schluessel der Organisation (Gateway-Proxy). */
