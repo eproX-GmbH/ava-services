@@ -13,8 +13,9 @@ import * as yup from "yup";
 import { defineTool, userDeclined } from "../define-tool";
 import type { Tool } from "../types";
 import type { AgentMessage } from "../../../shared/types";
-import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "../../../shared/workflow-types";
+import type { WorkflowDefinition, WorkflowExecution, WorkflowNode, WorkflowTrigger } from "../../../shared/workflow-types";
 import type { WorkflowService } from "../../workflows";
+import { engstelleText, ersteEngstelle } from "../../workflows/engstelle";
 import { compileConversation } from "../../workflows/compiler";
 import { toolActionKind } from "../../workflows/catalog";
 import { freiesObjekt, normalizeNodeInput, normalizeTrigger, normalizeVariables } from "../../workflows/store";
@@ -425,7 +426,15 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         const n = w!.nodes.find((x) => x.name === p.name);
         return { name: p.name, parameters: n?.parameters, confirmed: n?.confirmed, disabled: n?.disabled };
       });
-      return { workflow: kompakt(w), problems: svc().validate(w), ...(geaendert.length > 0 ? { geaenderteNodes: geaendert } : {}) };
+      // Pausieren stoppt nur kuenftige Starts. Laeufe, die schon unterwegs sind, laufen weiter:
+      // das dem Modell sagen, sonst haelt es „pausiert“ fuer „gestoppt“ (Befund Patrick 2026-12-04).
+      const nochUnterwegs = args.enabled === false ? svc().unterwegs(w.id).length : 0;
+      return {
+        workflow: kompakt(w),
+        problems: svc().validate(w),
+        ...(geaendert.length > 0 ? { geaenderteNodes: geaendert } : {}),
+        ...(nochUnterwegs > 0 ? { nochUnterwegs, hinweis: `Der Workflow startet keine neuen Läufe mehr, aber ${nochUnterwegs === 1 ? "ein Lauf ist" : `${nochUnterwegs} Läufe sind`} noch unterwegs. Mit workflow_cancel brichst du sie ab.` } : {}),
+      };
     },
   });
 
@@ -435,6 +444,10 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     category: "workflow workflows starten ausfuehren testen trockenlauf",
     description:
       "Startet einen Workflow fuer EINE Firma (firma = Name oder companyId; Pflicht, ausser settings.scope = 'none'). dryRun=true fuehrt Lese-Schritte echt aus, zeigt Schreib-Schritte (CRM, Mail, Import) aber nur als Vorschau — ideal zum Testen. " +
+      "Der Trockenlauf testet den GANZEN Ablauf, auch hinter einem Import: Da der Import nur vorgeschaut wird, laufen die Schritte nach einem Warten-Schritt mit bis zu zwei schon verarbeiteten Firmen aus der Liste des Nutzers als Stellvertreter weiter (Ergebnisfeld stellvertreter, Hinweis am Warten-Schritt). " +
+      "Lies danach die vorschau der letzten Schritte: Steht dort der fertige Mail- oder Nachrichtentext, stimmt das Ergebnis des KI-Schritts, greifen die Filter? Sag dem Nutzer, mit welchen Firmen getestet wurde und dass der echte Lauf die Firmen nimmt, die er selbst aufnimmt; zeig ihm die Vorschau der Nachricht. " +
+      "Gibt es keine fertig verarbeitete Firma, endet der Trockenlauf am Warten-Schritt; sag dann klar, dass der Rest ungetestet ist. " +
+      "Feld engstelle (auch im echten Lauf): der erste Schritt, der Eintraege bekam und keinen weitergab, bei Filtern mit der Bedingung. Ein Lauf mit engstelle ist technisch durchgelaufen, hat aber sein Ziel moeglicherweise nicht erreicht (z. B. keine Mail): nenne dem Nutzer Schritt und Grund, statt „erfolgreich“ zu melden. " +
       "Laeuft asynchron; das Ergebnis kommt als Meldung. Mit warten=true wartet das Tool bis zu 5 Minuten auf das Ende und liefert die Zusammenfassung inkl. befuellter Platzhalter.",
     parameters: {
       type: "object",
@@ -484,6 +497,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         });
         if (args.warten) {
           const ex = await Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), 5 * 60_000))]);
+          const enge = ex && !ex.error ? ersteEngstelle(ex, def.nodes) : null;
           if (ex)
             return {
               execution: {
@@ -496,6 +510,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
                 platzhalter: Object.fromEntries(Object.entries(ex.nodeRuns).filter(([, runs]) => runs.at(-1)?.platzhalter).map(([n, runs]) => [n, runs.at(-1)!.platzhalter])),
                 hinweise: Object.fromEntries(Object.entries(ex.nodeRuns).filter(([, runs]) => runs.at(-1)?.hinweise?.length).map(([n, runs]) => [n, runs.at(-1)!.hinweise])),
                 vorschau: args.dryRun ? Object.fromEntries(Object.entries(ex.nodeRuns).map(([n, runs]) => [n, (runs.at(-1)?.output?.[0] ?? []).slice(0, 5).map((i) => i.json)])) : undefined,
+                ...(stellvertreterVon(ex).length > 0 ? { stellvertreter: stellvertreterVon(ex) } : {}),
+                ...(enge ? { engstelle: { ...enge, hinweis: `${engstelleText(enge)}. Melde den Lauf nicht als gelungen, sondern sag dem Nutzer, an welchem Schritt es endete und warum.` } } : {}),
               },
             };
           return { gestartet: true, hinweis: "Laeuft noch — Ergebnis kommt als Meldung; workflow_get zeigt den Stand." };
@@ -522,6 +538,70 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       const value = await c.ui.confirmAction({ kind: "destructive", prompt: `Workflow „${def.name}“ endgueltig loeschen?`, confirmValue: "ja", options: [{ value: "ja", label: "Loeschen" }, { value: "nein", label: "Abbrechen" }] }, c.signal);
       if (value !== "ja") return { ...userDeclined(), geloescht: false };
       return { geloescht: svc().delete(def.id) };
+    },
+  });
+
+  /** Firmen, die im Trockenlauf am Warten-Schritt als Stellvertreter eingesprungen sind. */
+  const stellvertreterVon = (ex: WorkflowExecution): string[] => [
+    ...new Set(
+      Object.values(ex.nodeRuns)
+        .flatMap((runs) => runs.at(-1)?.output?.[0] ?? [])
+        .filter((i) => i.json.stellvertreter === true && typeof i.json.companyId === "string")
+        .map((i) => String(i.json.companyId)),
+    ),
+  ];
+
+  const laufKurz = (ex: WorkflowExecution): Record<string, unknown> => ({
+    executionId: ex.id,
+    workflow: ex.workflowName,
+    ...(ex.scope?.companyName ? { firma: ex.scope.companyName } : {}),
+    status: ex.status === "waiting" ? "wartet auf Firmendaten" : ex.pausedAt?.reason === "confirmation" ? "wartet auf Freigabe" : "läuft",
+    seit: ex.startedAt,
+    schritt: ex.waiting?.node ?? ex.pausedAt?.node ?? Object.entries(ex.nodeRuns).find(([, r]) => r.at(-1)?.status === "running")?.[0] ?? null,
+    ...(ex.waiting ? { firmenFertig: ex.waiting.fertig ?? ex.waiting.weitergegeben.length, firmenOffen: ex.waiting.offen ?? null } : {}),
+  });
+
+  const cancel = defineTool({
+    name: "workflow_cancel",
+    summary: "Laufende und wartende Workflow-Läufe zeigen und abbrechen (Bestätigung).",
+    category: "workflow workflows lauf laeufe abbrechen stoppen stopp anhalten beenden ausschalten haengt dauerschleife laeuft noch",
+    description:
+      "Zeigt, welche Workflow-Laeufe gerade unterwegs sind (arbeiten, warten auf Firmendaten, warten auf eine Freigabe), und bricht sie ab. " +
+      "Ohne Argumente: nur die Liste. Mit workflow (Name oder id): alle Laeufe dieses Workflows abbrechen; mit executionId: genau diesen Lauf; mit alle=true: alles, was unterwegs ist. " +
+      "Nutze es, wenn der Nutzer einen Workflow stoppen, anhalten oder ausschalten will, wenn ein Lauf haengt oder der Rechner unter Last steht. " +
+      "Wichtig zur Abgrenzung: workflow_update mit enabled=false verhindert nur NEUE Starts; workflow_delete loescht den Workflow samt Historie. Was schon laeuft, endet nur hiermit. " +
+      "Firmen, die ein Lauf bereits aufgenommen hat, werden unabhaengig vom Workflow weiter verarbeitet: Das haelt verarbeitung_steuern an (aktion 'pausieren'). Steht der Rechner unter Last, biete beides an.",
+    parameters: { type: "object", properties: { workflow: { type: "string", description: "Name oder id, bricht alle Laeufe dieses Workflows ab" }, executionId: { type: "string", description: "Genau dieser Lauf (aus der Liste)" }, alle: { type: "boolean", description: "true = alle Laeufe, die unterwegs sind" } } },
+    schema: yup.object({ workflow: yup.string().trim().min(1).optional(), executionId: yup.string().trim().min(1).optional(), alle: yup.boolean().optional() }).noUnknown(true),
+    preview: (r: Record<string, any>) => (r.error as string | undefined) ?? (r.abgebrochen !== undefined ? `${r.abgebrochen} Läufe abgebrochen` : `${(r.unterwegs as unknown[] | undefined)?.length ?? 0} Läufe unterwegs`),
+    run: async (args, c) => {
+      const s = svc();
+      const verarbeitung = "Firmen, die ein Lauf schon aufgenommen hat, werden weiter verarbeitet. Das hält verarbeitung_steuern an.";
+      if (!args.workflow && !args.executionId && args.alle !== true) {
+        const unterwegs = s.unterwegs();
+        return { unterwegs: unterwegs.map(laufKurz), hinweis: unterwegs.length === 0 ? `Kein Workflow-Lauf ist unterwegs. ${verarbeitung}` : "Zum Abbrechen: workflow, executionId oder alle=true angeben." };
+      }
+      let ziele: WorkflowExecution[];
+      if (args.executionId) {
+        ziele = s.unterwegs().filter((e) => e.id === args.executionId);
+        if (ziele.length === 0) return { error: "Diesen Lauf gibt es nicht (mehr) oder er ist schon beendet. Rufe workflow_cancel ohne Argumente auf und nimm die executionId von dort." };
+      } else if (args.workflow) {
+        const def = s.resolve(args.workflow);
+        if (!def) return { error: `Workflow nicht gefunden: ${args.workflow}` };
+        ziele = s.unterwegs(def.id);
+        if (ziele.length === 0) return { abgebrochen: 0, hinweis: `Von „${def.name}“ ist kein Lauf unterwegs. ${verarbeitung}` };
+      } else {
+        ziele = s.unterwegs();
+        if (ziele.length === 0) return { abgebrochen: 0, hinweis: `Kein Workflow-Lauf ist unterwegs. ${verarbeitung}` };
+      }
+      const namen = [...new Set(ziele.map((e) => e.workflowName))];
+      const value = await c.ui.confirmAction(
+        { kind: "mutating", prompt: `${ziele.length === 1 ? "Einen Lauf" : `${ziele.length} Läufe`} abbrechen (${namen.slice(0, 3).map((n) => `„${n}“`).join(", ")}${namen.length > 3 ? " und weitere" : ""})? Schritte, die schon ausgeführt wurden, bleiben bestehen.`, confirmValue: "ja", options: [{ value: "ja", label: "Abbrechen" }, { value: "nein", label: "Weiterlaufen lassen" }] },
+        c.signal,
+      );
+      if (value !== "ja") return { ...userDeclined(), abgebrochen: 0 };
+      const abgebrochen = s.abbrechen(ziele);
+      return { abgebrochen: abgebrochen.length, laeufe: abgebrochen.map(laufKurz), nochUnterwegs: s.unterwegs().length, hinweis: verarbeitung };
     },
   });
 
@@ -664,5 +744,5 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     },
   });
 
-  return [list, get, catalog, save, update, run, del, approvals, approve, fromConversation, share, orgList, adopt, templates];
+  return [list, get, catalog, save, update, run, del, cancel, approvals, approve, fromConversation, share, orgList, adopt, templates];
 }

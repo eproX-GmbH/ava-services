@@ -69,6 +69,10 @@ const runner = new WorkflowRunner({
       ],
     };
     if (path.includes(`/transactions/tx_stream/pipeline`)) return globalThis.__streamPipeline;
+    // Trockenlauf bis zum Ende: Liste der eigenen Vorgaenge und deren Stand (nur wenn ein Test sie setzt).
+    if (path.startsWith("/v1/transactions?") && globalThis.__vorgaenge) return { items: globalThis.__vorgaenge.map((v) => ({ id: v.transactionId })) };
+    const probe = (globalThis.__vorgaenge ?? []).find((v) => path.includes(`/transactions/${v.transactionId}/pipeline`));
+    if (probe) return probe;
     if (path.includes(`/transactions/tx_publikation_offen/pipeline`)) return {
       transactionId: "tx_publikation_offen", totalCompanies: 1, stages: [], unavailableStages: [],
       rows: [{ companyId: "c1", cells: { masterData: cell("completed"), structuredContent: cell("completed"), companyPublication: cell("pending"), website: cell("completed"), companyProfile: cell("completed"), companyContact: cell("completed"), companyEvaluation: cell("pending") } }],
@@ -229,6 +233,61 @@ console.log("Fehlerpfade: kein Import, Tool-Fehler, Freigabe im Trockenlauf");
   const h = { id: "n2", position: [400, 0], name: "Freigabe", type: "human", parameters: { prompt: "{{ $input.count }} Items freigeben?" } };
   const ex3 = await runner.run(mk("wf_human", "discovery_candidates", [h]), { trigger: "test", dryRun: true });
   check(ex3.status === "success" && ex3.nodeRuns["Freigabe"]?.at(-1)?.outputItems?.[0] === 3, `Freigabe-Node im Trockenlauf reicht Items durch: ${ex3.status} ${JSON.stringify(ex3.nodeRuns["Freigabe"]?.at(-1)?.outputItems)}`);
+}
+
+console.log("Trockenlauf bis zum Ende: Stellvertreter-Firmen am Warten-Schritt");
+{
+  const cell = (state) => ({ state, errorCount: 0 });
+  const zeile = (id, profil, kontakt = "completed") => ({ companyId: id, cells: { masterData: cell("completed"), structuredContent: cell("completed"), companyPublication: cell("completed"), website: cell("completed"), companyProfile: cell(profil), companyContact: cell(kontakt), companyEmail: cell("completed") } });
+  const nodes = (decideTool, schwelle) => [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Kandidaten", type: "tool", mode: "allItems", parameters: { tool: "discovery_candidates", args: {} } },
+    { id: "n2", position: [400, 0], name: "Auswahl", type: "filter", parameters: { condition: `{{ $json.matchScore >= ${schwelle} }}` } },
+    { id: "n3", position: [600, 0], name: "Aufnehmen", type: "tool", mode: "allItems", confirmed: true, parameters: { tool: decideTool, args: { decisions: "{{ $input.all().map(i => ({ discoveryId: i.json.discoveryId, decision: 'imported' })) }}" } } },
+    { id: "n4", position: [800, 0], name: "Warten", type: "wait", parameters: { transactionId: "{{ $json.transactionId }}", sammeln: true } },
+    { id: "n5", position: [1000, 0], name: "Firma lesen", type: "tool", parameters: { tool: "company_get", args: { companyId: "{{ $json.companyId }}" } } },
+    { id: "n6", position: [1200, 0], name: "Bericht", type: "transform", mode: "allItems", parameters: { keepOnly: true, fields: { text: "{{ $input.all().map(i => i.json.name).join(' und ') }}" } } },
+    { id: "n7", position: [1400, 0], name: "Senden", type: "tool", confirmed: true, parameters: { tool: "telegram_send_message", args: { text: "Chancen: {{ $json.text }}" } } },
+  ];
+  const conn = { Start: { main: [[{ node: "Kandidaten", index: 0 }]] }, Kandidaten: { main: [[{ node: "Auswahl", index: 0 }]] }, Auswahl: { main: [[{ node: "Aufnehmen", index: 0 }]] }, Aufnehmen: { main: [[{ node: "Warten", index: 0 }]] }, Warten: { main: [[{ node: "Firma lesen", index: 0 }]] }, "Firma lesen": { main: [[{ node: "Bericht", index: 0 }]] }, Bericht: { main: [[{ node: "Senden", index: 0 }]] } };
+  const mk = (id, schwelle) => mkDef(id, { name: id, description: "", nodes: nodes("discovery_decide", schwelle), connections: conn, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  // Juengster Vorgang noch ohne fertige Firma, der zweite hat drei (eine mit gescheitertem Profil).
+  globalThis.__vorgaenge = [
+    { transactionId: "tx_probe_neu1", totalCompanies: 1, stages: [], unavailableStages: [], rows: [zeile("n1", "pending")] },
+    { transactionId: "tx_probe_alt1", totalCompanies: 4, stages: [], unavailableStages: [], rows: [zeile("p_kaputt", "failed"), zeile("p1", "completed"), zeile("p2", "completed"), zeile("p3", "completed")] },
+  ];
+  calls.length = 0;
+  const ex = await runner.run(mk("wf_probe", 70), { trigger: "test", dryRun: true });
+  const letzter = (n) => ex.nodeRuns[n]?.at(-1);
+  check(ex.status === "success", `Trockenlauf laeuft durch: ${ex.status} ${ex.error ?? ""}`);
+  check(!calls.some((c) => c.name === "discovery_decide" || c.name === "telegram_send_message"), `nichts geschrieben: ${calls.map((c) => c.name).join(",")}`);
+  const w = letzter("Warten");
+  check(w?.outputItems?.[0] === 2 && !w.error, `Warten gibt zwei Stellvertreter weiter: ${JSON.stringify(w?.outputItems)} ${w?.error ?? ""}`);
+  check(JSON.stringify(w?.output?.[0]?.map((i) => [i.json.companyId, i.json.stellvertreter])) === JSON.stringify([["p1", true], ["p2", true]]), `fertige Firmen aus dem juengsten Vorgang, der welche hat; gescheitertes Profil nicht: ${JSON.stringify(w?.output?.[0]?.map((i) => i.json.companyId))}`);
+  check(/Stellvertreter/.test((w?.hinweise ?? []).join(" ")) && /p1, p2/.test((w?.hinweise ?? []).join(" ")), `Hinweis nennt die Stellvertreter: ${JSON.stringify(w?.hinweise)}`);
+  check([...new Set(calls.filter((c) => c.name === "company_get").map((c) => c.args.companyId))].join(",") === "p1,p2", `Lese-Schritt danach lief echt, nur fuer die Stellvertreter: ${calls.filter((c) => c.name === "company_get").map((c) => c.args.companyId)}`);
+  const senden = letzter("Senden")?.output?.[0]?.[0]?.json;
+  check(senden?.dryRun === true && senden.args?.text === "Chancen: Firma p1 und Firma p2", `Versand nur als Vorschau, mit dem fertigen Text: ${JSON.stringify(senden)}`);
+  check(/Stellvertreter-Firmen \(p1, p2\)/.test(ex.summary ?? ""), `Zusammenfassung weist den Stellvertreter-Lauf aus: ${ex.summary}`);
+  // Die vorigen Schritte liefern nichts (Schwelle zu hoch): der Rest wird trotzdem getestet.
+  calls.length = 0;
+  const leer = await runner.run(mk("wf_probe_leer", 999), { trigger: "test", dryRun: true });
+  const wl = leer.nodeRuns["Warten"]?.at(-1);
+  check(leer.nodeRuns["Auswahl"]?.at(-1)?.outputItems?.[0] === 0 && wl?.outputItems?.[0] === 2, `ohne Kandidaten geht der Test trotzdem weiter: ${JSON.stringify(wl?.outputItems)}`);
+  check(/nichts geliefert/.test((wl?.hinweise ?? []).join(" ")), `Hinweis sagt, dass der echte Lauf hier geendet haette: ${JSON.stringify(wl?.hinweise)}`);
+  check(leer.nodeRuns["Senden"]?.at(-1)?.output?.[0]?.[0]?.json?.dryRun === true, "Versand-Vorschau auch dann");
+  // Im ECHTEN Lauf gibt es keine Stellvertreter: ohne Kandidaten endet er still, wie bisher.
+  calls.length = 0;
+  const echt = await runner.run(mk("wf_probe_echt", 999), { trigger: "manual" });
+  check(echt.status === "success" && echt.nodeRuns["Warten"]?.at(-1)?.outputItems?.[0] === 0 && !calls.some((c) => c.name === "company_get"), `echter Lauf ohne Kandidaten nimmt keine Stellvertreter: ${JSON.stringify(echt.nodeRuns["Warten"]?.at(-1)?.outputItems)}`);
+  // „Durchgelaufen“, aber nichts erreicht: die Zusammenfassung nennt den Schritt, an dem alles haengen blieb.
+  check(/Schritt „Auswahl“ hat alle 3 Einträge aussortiert/.test(echt.summary ?? ""), `Zusammenfassung nennt die Engstelle: ${echt.summary}`);
+  check(!/aussortiert|nichts geliefert/.test(ex.summary ?? ""), `ein Lauf, der bis zum Ende Eintraege hat, bekommt keinen solchen Hinweis: ${ex.summary}`);
+  // Keine fertig verarbeitete Firma in der Liste: der Trockenlauf endet am Warten-Schritt und sagt es.
+  globalThis.__vorgaenge = [{ transactionId: "tx_probe_neu1", totalCompanies: 1, stages: [], unavailableStages: [], rows: [zeile("n1", "pending")] }];
+  const ohne = await runner.run(mk("wf_probe_ohne", 70), { trigger: "test", dryRun: true });
+  check(ohne.status === "success" && /Trockenlauf endet hier/.test(ohne.nodeRuns["Warten"]?.at(-1)?.error ?? "") && !ohne.nodeRuns["Firma lesen"], `ohne Stellvertreter endet der Test am Warten-Schritt: ${ohne.nodeRuns["Warten"]?.at(-1)?.error}`);
+  globalThis.__vorgaenge = undefined;
 }
 
 console.log("Vorgangs-Bewertung (Pipeline-Matrix)");

@@ -555,8 +555,9 @@ const KNOWN_BUNDLES: readonly ToolBundle[] = [
       "import_companies_from_crm",
       "resolve_import_matches",
       "import_status",
+      "verarbeitung_steuern",
     ],
-    queryHints: ["import", "excel", "csv", "bulk"],
+    queryHints: ["import", "excel", "csv", "bulk", "verarbeitung", "pausieren", "anhalten"],
   },
   {
     label: "Watches",

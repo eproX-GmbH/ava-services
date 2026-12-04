@@ -34,6 +34,7 @@ import type {
 import type { WorkflowStore, WorkflowState } from "./store";
 import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
 import { resultToItems } from "./runner-items";
+import { engstelleText, ersteEngstelle } from "./engstelle";
 import { buildCompanyContext, type CompanyContext, type CompanyScope } from "./context";
 import { applyPlaceholders, findPlaceholders, resolvePlaceholdersWithLlm } from "./placeholders";
 import { evaluate, resolveValue, type ExpressionContext } from "./expressions";
@@ -44,6 +45,8 @@ const MAX_STORED_ITEM_BYTES = 64 * 1024;
 const DEPENDENCY_WAIT_MS = 6 * 3600_000;
 /** Passives Warten auf einen Vorgang: spaetestens danach geht es mit den fertigen Firmen weiter. */
 const WAIT_MAX_DAYS_DEFAULT = 14;
+/** Probelauf: so viele schon verarbeitete Firmen springen am Warten-Schritt als Stellvertreter ein. */
+const PROBE_FIRMEN = 2;
 const MAX_SUBWORKFLOW_DEPTH = 3;
 const APPROVAL_TIMEOUT_MS = 48 * 3600_000;
 /** Beginn des Fehlertexts, wenn die Mail-Obergrenze je Tag erreicht ist (Meldung nur einmal je Tag). */
@@ -846,6 +849,44 @@ export class WorkflowRunner {
             ? String(items[0]!.json.transactionId)
             : "";
         const txGefordert = typeof node.parameters.transactionId === "string" && node.parameters.transactionId.trim().length > 0;
+        // Probelauf bis zum Ende (Joyce 2026-12-04): Der Import wird im Probelauf nur vorgeschaut,
+        // es entsteht kein Vorgang. Frueher endete der Test hier, und alles NACH dem Warten (Firmen
+        // lesen, bewerten, Mail schreiben) lief zum ersten Mal im Echtlauf. Jetzt geht es mit
+        // schon verarbeiteten Firmen aus der eigenen Liste als Stellvertretern weiter, auch wenn
+        // die vorigen Schritte gerade nichts geliefert haben.
+        if (txGefordert && !txId && ctx.execution.dryRun) {
+          const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+          const stufen = waitStages(ctx.def, node, (id) => this.deps.getDefinition(id)).stufen;
+          const probe = await this.probeFirmen(stufen).catch(() => null);
+          if (probe) {
+            ctx.probeFirmen = probe.firmen.map((f) => f.companyId);
+            if (run)
+              (run.hinweise ??= []).push(
+                `Trockenlauf: Der Import wird nur vorgeschaut, es gibt also keinen Vorgang, auf den gewartet werden könnte.${items.length === 0 ? " Die vorigen Schritte haben diesmal nichts geliefert; der echte Lauf wäre hier zu Ende." : ""} Damit auch die folgenden Schritte getestet werden, geht es mit ${probe.firmen.length === 1 ? "einer schon verarbeiteten Firma" : `${probe.firmen.length} schon verarbeiteten Firmen`} aus deiner Liste als Stellvertreter weiter (${probe.firmen.map((f) => f.companyId).join(", ")}). Der echte Lauf arbeitet mit den Firmen, die er selbst aufnimmt.`,
+              );
+            return [
+              probe.firmen.map((f, i) => ({
+                json: {
+                  companyId: f.companyId,
+                  state: f.state,
+                  vollstaendig: f.vollstaendig,
+                  fehlgeschlageneStufen: f.fehlgeschlageneStufen,
+                  fehler: f.fehler,
+                  gewarteteStufen: stufen,
+                  transactionId: probe.transactionId,
+                  stellvertreter: true,
+                  verarbeitung: { gesamt: probe.firmen.length, fertig: probe.firmen.length, fehler: 0, offen: 0, teilfehler: {}, dryRun: true },
+                },
+                pairedItem: { item: Math.min(i, Math.max(0, items.length - 1)) },
+              })),
+            ];
+          }
+          if (run && items.length > 0) run.error = "Trockenlauf endet hier: Der Vorgang entsteht erst beim echten Import, und in deiner Liste gibt es noch keine fertig verarbeitete Firma, die als Stellvertreter dienen könnte. Die folgenden Schritte wurden nicht getestet.";
+          if (items.length > 0) {
+            ctx.gestoppt = true;
+            return [items];
+          }
+        }
         if (txGefordert && items.length === 0) {
           // Nichts importiert (z. B. Filter ohne Treffer) → nichts, worauf zu warten waere.
           const run0 = ctx.execution.nodeRuns[node.name]?.at(-1);
@@ -854,13 +895,6 @@ export class WorkflowRunner {
         }
         if (!txId && txGefordert) {
           const j = items[0]?.json ?? {};
-          if (ctx.execution.dryRun) {
-            // Im Trockenlauf gibt es keinen echten Import → hier endet der Test sauber.
-            const run = ctx.execution.nodeRuns[node.name]?.at(-1);
-            if (run) run.error = "Trockenlauf endet hier: Der Vorgang entsteht erst beim echten Import (Schreib-Schritt). Nachfolgende Schritte wurden nicht getestet.";
-            ctx.gestoppt = true;
-            return [items];
-          }
           const details = [
             typeof j.importiert === "number" ? `importiert: ${j.importiert}` : null,
             Array.isArray(j.ohneOrt) && j.ohneOrt.length > 0 ? `ohne Ort (nicht importierbar): ${(j.ohneOrt as unknown[]).slice(0, 5).join(", ")}` : null,
@@ -1035,6 +1069,26 @@ export class WorkflowRunner {
     }
     // Ausgang 0 (loop) wurde intern bedient; nach aussen nur „done“.
     return [[], doneItems];
+  }
+
+  /**
+   * Stellvertreter fuer den Probelauf: bis zu zwei Firmen aus den juengsten eigenen Vorgaengen,
+   * deren geforderte Stufen fertig sind und deren Profil gelungen ist. Nur lesend.
+   */
+  private async probeFirmen(stufen: PipelineStage[]): Promise<{ transactionId: string; firmen: VorgangsBefund["firmen"] } | null> {
+    const liste = await this.deps.gatewayRequest<{ items?: Array<{ id?: string; transactionId?: string }> }>("/v1/transactions?page=1&pageSize=6");
+    for (const t of liste?.items ?? []) {
+      const id = t.id ?? t.transactionId;
+      if (!id) continue;
+      try {
+        const befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, id), stufen);
+        const fertig = befund.firmen.filter((f) => f.stufenFertig && f.state === "completed");
+        if (fertig.length > 0) return { transactionId: id, firmen: fertig.slice(0, PROBE_FIRMEN) };
+      } catch {
+        // Vorgang nicht lesbar: den naechsten versuchen
+      }
+    }
+    return null;
   }
 
   private async executeHuman(ctx: RunContext, node: WorkflowNode, items: WorkflowItem[]): Promise<WorkflowItem[]> {
@@ -1323,6 +1377,12 @@ export class WorkflowRunner {
     parts.push(`${runs.length} Schritte`);
     if (last) parts.push(`zuletzt „${last[0]}“ (${last[1].at(-1)?.outputItems.reduce((a, b) => a + b, 0) ?? 0} Items)`);
     if (ctx.mailsSent > 0) parts.push(`${ctx.mailsSent} Mails`);
+    // Erfolgreich, aber ein Schritt hat alles verworfen: beim Namen nennen statt nur „Erfolg“.
+    if (!ctx.execution.error) {
+      const enge = ersteEngstelle(ctx.execution, ctx.def.nodes);
+      if (enge) parts.push(engstelleText(enge));
+    }
+    if (ctx.probeFirmen && ctx.probeFirmen.length > 0) parts.push(`Trockenlauf mit Stellvertreter-Firmen (${ctx.probeFirmen.join(", ")})`);
     if (ctx.execution.error) parts.push(ctx.execution.error);
     return parts.join(" · ");
   }
@@ -1342,6 +1402,8 @@ interface RunContext {
   placeholderCache: Map<string, unknown>;
   untilNode: string | null;
   gestoppt: boolean;
+  /** Probelauf: Firmen, die am Warten-Schritt als Stellvertreter eingesprungen sind. */
+  probeFirmen?: string[];
   /** Stufen, die fuer die Firma des Laufs bereits im Endzustand sind (Abhaengigkeiten). */
   stufenFertig: Set<PipelineStage>;
   /** Gesetzt vom Warten-Node: Lauf pausiert nach diesem Durchgang passiv. */

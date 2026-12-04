@@ -524,20 +524,9 @@ export class WorkflowService {
   lage(jetzt = Date.now()): HeuteAblaeufe {
     if (!this.deps.featureEnabled()) return HEUTE_ABLAEUFE_LEER;
     const definitionen = this.store.list();
-    if (!this.wartende) {
-      this.wartende = new Map();
-      for (const w of definitionen) for (const ex of this.store.listExecutions(w.id, 30)) if (ex.status === "waiting") this.wartende.set(ex.id, w.id);
-    }
     const running = this.runner.runningExecutions();
     const laeuft = new Set(running.map((r) => r.id));
-    const wartend: WorkflowExecution[] = [];
-    for (const [id, workflowId] of [...this.wartende]) {
-      if (laeuft.has(id)) continue;
-      // Frisch lesen: Fortschritt (Firmen fertig/offen) schreibt der Zeitplaner ohne Ereignis.
-      const ex = this.store.getExecution(workflowId, id);
-      if (ex?.status === "waiting") wartend.push(ex);
-      else this.wartende.delete(id);
-    }
+    const wartend = this.wartendeLaeufe(laeuft);
     const seit = jetzt - HEUTE_ABLAUF_MINUTEN * 60_000;
     const beendet = definitionen.flatMap((w) => this.store.executionsSince(w.id, seit)).filter((ex) => !laeuft.has(ex.id));
     return ablaufLage({
@@ -550,6 +539,35 @@ export class WorkflowService {
       },
       jetzt,
     });
+  }
+
+  /** Laeufe mit Status „wartet“, frisch von der Platte (ohne die, die gerade im Prozess laufen). */
+  private wartendeLaeufe(laeuft: ReadonlySet<string> = new Set()): WorkflowExecution[] {
+    if (!this.wartende) {
+      this.wartende = new Map();
+      for (const w of this.store.list()) for (const ex of this.store.listExecutions(w.id, 30)) if (ex.status === "waiting") this.wartende.set(ex.id, w.id);
+    }
+    const out: WorkflowExecution[] = [];
+    for (const [id, workflowId] of [...this.wartende]) {
+      if (laeuft.has(id)) continue;
+      // Frisch lesen: Fortschritt (Firmen fertig/offen) schreibt der Zeitplaner ohne Ereignis.
+      const ex = this.store.getExecution(workflowId, id);
+      if (ex?.status === "waiting") out.push(ex);
+      else this.wartende.delete(id);
+    }
+    return out;
+  }
+
+  /** Alles, was gerade unterwegs ist: arbeitende, auf Freigabe wartende und auf einen Vorgang wartende Laeufe. */
+  unterwegs(workflowId?: string): WorkflowExecution[] {
+    const running = this.runner.runningExecutions();
+    const alle = [...running, ...this.wartendeLaeufe(new Set(running.map((r) => r.id)))];
+    return workflowId ? alle.filter((e) => e.workflowId === workflowId) : alle;
+  }
+
+  /** Laeufe abbrechen (Chat-Werkzeug workflow_cancel); liefert die tatsaechlich abgebrochenen. */
+  abbrechen(laeufe: WorkflowExecution[]): WorkflowExecution[] {
+    return laeufe.filter((ex) => this.cancel(ex.id));
   }
 
   /** v0.1.612 — Historie ueber alle Workflows (Laeufe-Seite). */

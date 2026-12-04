@@ -452,6 +452,15 @@ console.log("Ablaeufe rund um jetzt");
     assert.equal(l.kuerzlich[0].schritt, "Tagesmail senden");
     assert.equal(l.kuerzlich[0].text, "Tagesgrenze für Mails erreicht (1 je Tag).");
   });
+  await pruefe("kuerzlich: erfolgreicher Lauf, der an einem Filter endete, sagt das dazu", () => {
+    const gefiltert = lauf({ id: "g", status: "success", finishedAt: um(-3), nodeRuns: { Start: schritt("success"), Lesen: schritt("success"), Pruefen: [{ startedAt: um(-3), status: "success", inputItems: 2, outputItems: [0] }], Mail: [{ startedAt: um(-3), status: "success", inputItems: 0, outputItems: [0] }] } });
+    const l = L.ablaufLage({ definitionen: [def("w1", "Tagesbericht", { nodes: [{ name: "Start", type: "trigger", parameters: {} }, { name: "Lesen", type: "tool", parameters: {} }, { name: "Pruefen", type: "filter", parameters: { condition: "{{ $json.anzahl > 0 }}" } }, { name: "Mail", type: "tool", parameters: {} }] })], unterwegs: [], beendet: [gefiltert], naechsterStart: () => null, jetzt: JETZT });
+    assert.equal(l.kuerzlich[0].ergebnis, "erfolg");
+    assert.equal(l.kuerzlich[0].text, "Schritt „Pruefen“ hat alle 2 Einträge aussortiert; die folgenden Schritte hatten nichts zu tun.");
+    // Laeuft alles durch, bleibt der Text leer.
+    const durch = lauf({ id: "d", status: "success", finishedAt: um(-3), nodeRuns: { Lesen: schritt("success"), Mail: schritt("success") } });
+    assert.equal(L.ablaufLage({ definitionen: [def("w1", "Tagesbericht")], unterwegs: [], beendet: [durch], naechsterStart: () => null, jetzt: JETZT }).kuerzlich[0].text, null);
+  });
   await pruefe("lesbarer Fehler: Schritt getrennt, technische Meldungen uebersetzt", () => {
     assert.deepEqual(L.lesbarerLaufFehler("Node „Sub“: Node „Firma lesen“: fetch failed"), { schritt: "Firma lesen", text: "Die Verbindung zum Dienst ist fehlgeschlagen. Beim nächsten Lauf versuche ich es erneut." });
     assert.equal(L.lesbarerLaufFehler("Node „Warten“: Warten-Node: kein Vorgang vorhanden").text, "Warten-Schritt: kein Vorgang vorhanden");

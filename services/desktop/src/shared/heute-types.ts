@@ -142,8 +142,9 @@ export interface HeuteAblaufFertig {
   anzahl: number;
   /** ISO: Ende des juengsten Laufs. */
   beendetAm: string;
-  /** Bei Fehlern: Schritt und Ursache in einem lesbaren Satz. */
+  /** Bei Fehlern: der betroffene Schritt. */
   schritt: string | null;
+  /** Bei Fehlern die Ursache; bei Erfolg der Hinweis, dass ein Schritt alles verworfen hat. */
   text: string | null;
 }
 

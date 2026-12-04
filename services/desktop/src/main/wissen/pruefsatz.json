@@ -1523,5 +1523,23 @@
       "heute-liste-ablaeufe",
       "workflow-zeitplan"
     ]
+  },
+  {
+    "frage": "mein workflow hängt, wie stoppe ich den laufenden lauf",
+    "erwartet": "workflow-lauf-stoppen"
+  },
+  {
+    "frage": "ich habe den workflow gelöscht aber der laptop ist immer noch heiß und laut",
+    "erwartet": [
+      "workflow-lauf-stoppen",
+      "rechner-ausgelastet"
+    ]
+  },
+  {
+    "frage": "kann ava die verarbeitung im chat pausieren",
+    "erwartet": [
+      "verarbeitung-pausieren",
+      "rechner-ausgelastet"
+    ]
   }
 ]

@@ -70,6 +70,8 @@ import { buildEmailMusterTools } from "./email-muster";
 import { buildPersonenZusammenfuehrenTools } from "./personen-zusammenfuehren";
 import { buildVorschlaegeTools } from "./vorschlaege";
 import { buildHeuteTools } from "./heute";
+import { buildVerarbeitungTools } from "./verarbeitung";
+import { processingControl } from "../../processing-control";
 import { buildErlaubnisseTools } from "./erlaubnisse";
 import { buildThemenTools } from "./themen";
 import { buildRegisterDeltaTools } from "./register-delta";
@@ -479,6 +481,7 @@ export function buildReadOnlyRegistry(deps: {
   for (const t of buildThemenTools({ get: () => deps.getThemen?.() ?? null })) registry.register(t);
   for (const t of buildErlaubnisseTools({ getWorkflows: () => deps.getWorkflows?.() ?? null })) registry.register(t);
   for (const t of buildVorschlaegeTools({ get: () => deps.getNutzerstand?.() ?? null, toolNamen: () => registry.list().map((x) => x.name), settings: () => deps.getVorschlaegeSettings?.() ?? null })) registry.register(t);
+  for (const t of buildVerarbeitungTools({ istPausiert: () => processingControl.isPaused(), setze: (p) => processingControl.setPaused(p) })) registry.register(t);
   for (const t of buildHeuteTools({ get: () => deps.getHeute?.() ?? null, settings: () => deps.getHeuteEinstellungen?.() ?? null, erlaubt: () => featureEnabled("heute") })) registry.register(t);
   for (const t of buildSkillsTools({
     getSkillStore: deps.getSkillStore,

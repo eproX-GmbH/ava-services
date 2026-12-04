@@ -118,6 +118,7 @@ function Fertig({ k }: { k: HeuteAblaufFertig }): JSX.Element {
         <span className="heute-abl__text">
           {erfolg ? (k.anzahl > 1 ? `${k.anzahl} Läufe erfolgreich abgeschlossen` : "Erfolgreich abgeschlossen") : k.anzahl > 1 ? `${k.anzahl} Läufe mit Fehler beendet, zuletzt:` : "Mit Fehler beendet"}
         </span>
+        {erfolg && k.text && <span className="heute-abl__text">{k.text}</span>}
         {!erfolg && k.text && (
           <span className="heute-abl__fehler">
             {k.schritt && <strong>Schritt „{k.schritt}“: </strong>}

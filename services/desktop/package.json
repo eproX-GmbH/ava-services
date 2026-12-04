@@ -71,6 +71,7 @@
     "test:skills:import": "node scripts/test-skills-import.mjs",
     "test:chart": "node scripts/test-chart-spec.mjs",
     "test:workflows": "node scripts/test-workflows.mjs",
+    "test:ablauf-steuerung": "node scripts/test-ablauf-steuerung.mjs",
     "test:ava-fragen": "node scripts/test-ava-fragen.mjs",
     "test:umzug": "node scripts/test-umzug.mjs",
     "test:azure": "node scripts/test-azure-bruecke.mjs",

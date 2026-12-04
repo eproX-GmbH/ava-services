@@ -5,7 +5,7 @@ NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/ma
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
 Stand: 2026-12-04
-Anzahl Tools: 326
+Anzahl Tools: 328
 
 ## Firmen (33)
 
@@ -3011,6 +3011,17 @@ Liefert den Status des Auto-Updaters: aktuelle Version, neueste bekannte Version
 
 _Parameter:_ keine.
 
+## verarbeitung (1)
+
+### `verarbeitung_steuern`
+
+_Datei:_ `services/desktop/src/main/agent/tools/verarbeitung.ts`
+
+Liest oder schaltet die lokale Pause der Firmen-Verarbeitung (Register, Jahresabschluesse, Website, Profil, Kontakte, E-Mail-Adressen). aktion 'status': ist gerade pausiert? aktion 'pausieren': die Dienste auf diesem Rechner nehmen keine neue Arbeit mehr an; ein Schritt, der gerade laeuft, laeuft noch zu Ende, das kann einige Minuten dauern. Nichts geht verloren: Nach 'fortsetzen' geht es dort weiter, wo es stand. Solange pausiert ist, sind Importe und Neuverarbeitung gesperrt, und Workflows, die auf Firmendaten warten, warten weiter. Die Pause gilt nur fuer diesen Rechner und bleibt ueber einen Neustart von AVA bestehen. Nutze es, wenn der Rechner unter Last steht (heiss, laut, langsam), wenn der Nutzer 'stell das aus', 'halt das an' oder 'mach Pause' sagt und damit die Verarbeitung meint, oder vor Akku-Betrieb und Besprechungen. Workflow-Laeufe selbst beendet workflow_cancel; bei 'stell alles aus' beides anbieten. Erinnere nach dem Pausieren daran, dass die Verarbeitung erst nach 'fortsetzen' weiterlaeuft.
+
+_Parameter:_
+- `aktion: string (enum: status, pausieren, fortsetzen)` — Standard: status
+
 ## Spracherkennung (4)
 
 ### `voice_delete_model`
@@ -3128,7 +3139,7 @@ _Parameter:_
 - `profileUrl: string` (required)
 - `fokus: boolean` (required)
 
-## workflows (14)
+## workflows (15)
 
 ### `workflow_adopt`
 
@@ -3158,6 +3169,17 @@ _Parameter:_
 - `approved: boolean` (required)
 - `immer: boolean`
 - `note: string`
+
+### `workflow_cancel`
+
+_Datei:_ `services/desktop/src/main/agent/tools/workflows.ts`
+
+Zeigt, welche Workflow-Laeufe gerade unterwegs sind (arbeiten, warten auf Firmendaten, warten auf eine Freigabe), und bricht sie ab. Ohne Argumente: nur die Liste. Mit workflow (Name oder id): alle Laeufe dieses Workflows abbrechen; mit executionId: genau diesen Lauf; mit alle=true: alles, was unterwegs ist. Nutze es, wenn der Nutzer einen Workflow stoppen, anhalten oder ausschalten will, wenn ein Lauf haengt oder der Rechner unter Last steht. Wichtig zur Abgrenzung: workflow_update mit enabled=false verhindert nur NEUE Starts; workflow_delete loescht den Workflow samt Historie. Was schon laeuft, endet nur hiermit. Firmen, die ein Lauf bereits aufgenommen hat, werden unabhaengig vom Workflow weiter verarbeitet: Das haelt verarbeitung_steuern an (aktion 'pausieren'). Steht der Rechner unter Last, biete beides an.
+
+_Parameter:_
+- `workflow: string` — Name oder id, bricht alle Laeufe dieses Workflows ab
+- `executionId: string` — Genau dieser Lauf (aus der Liste)
+- `alle: boolean` — true = alle Laeufe, die unterwegs sind
 
 ### `workflow_catalog`
 
@@ -3217,7 +3239,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/workflows.ts`
 
-Startet einen Workflow fuer EINE Firma (firma = Name oder companyId; Pflicht, ausser settings.scope = 'none'). dryRun=true fuehrt Lese-Schritte echt aus, zeigt Schreib-Schritte (CRM, Mail, Import) aber nur als Vorschau — ideal zum Testen. Laeuft asynchron; das Ergebnis kommt als Meldung. Mit warten=true wartet das Tool bis zu 5 Minuten auf das Ende und liefert die Zusammenfassung inkl. befuellter Platzhalter.
+Startet einen Workflow fuer EINE Firma (firma = Name oder companyId; Pflicht, ausser settings.scope = 'none'). dryRun=true fuehrt Lese-Schritte echt aus, zeigt Schreib-Schritte (CRM, Mail, Import) aber nur als Vorschau — ideal zum Testen. Der Trockenlauf testet den GANZEN Ablauf, auch hinter einem Import: Da der Import nur vorgeschaut wird, laufen die Schritte nach einem Warten-Schritt mit bis zu zwei schon verarbeiteten Firmen aus der Liste des Nutzers als Stellvertreter weiter (Ergebnisfeld stellvertreter, Hinweis am Warten-Schritt). Lies danach die vorschau der letzten Schritte: Steht dort der fertige Mail- oder Nachrichtentext, stimmt das Ergebnis des KI-Schritts, greifen die Filter? Sag dem Nutzer, mit welchen Firmen getestet wurde und dass der echte Lauf die Firmen nimmt, die er selbst aufnimmt; zeig ihm die Vorschau der Nachricht. Gibt es keine fertig verarbeitete Firma, endet der Trockenlauf am Warten-Schritt; sag dann klar, dass der Rest ungetestet ist. Feld engstelle (auch im echten Lauf): der erste Schritt, der Eintraege bekam und keinen weitergab, bei Filtern mit der Bedingung. Ein Lauf mit engstelle ist technisch durchgelaufen, hat aber sein Ziel moeglicherweise nicht erreicht (z. B. keine Mail): nenne dem Nutzer Schritt und Grund, statt „erfolgreich“ zu melden. Laeuft asynchron; das Ergebnis kommt als Meldung. Mit warten=true wartet das Tool bis zu 5 Minuten auf das Ende und liefert die Zusammenfassung inkl. befuellter Platzhalter.
 
 _Parameter:_
 - `workflow: string` (required)
