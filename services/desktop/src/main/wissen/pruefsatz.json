@@ -36,7 +36,10 @@
   },
   {
     "frage": "Wie bekomme ich ein neues Update von AVA?",
-    "erwartet": "ava-installieren"
+    "erwartet": [
+      "ava-installieren",
+      "updates"
+    ]
   },
   {
     "frage": "Ich will mich neu registrieren, wo geht das?",
@@ -1541,5 +1544,49 @@
       "verarbeitung-pausieren",
       "rechner-ausgelastet"
     ]
+  },
+  {
+    "frage": "mein workflow wurde nach einer stunde abgebrochen, warum",
+    "erwartet": "workflow-fehler-zeitlimit"
+  },
+  {
+    "frage": "wie stelle ich ein dass der workflow bei einem fehler trotzdem weitermacht",
+    "erwartet": "workflow-fehler-zeitlimit"
+  },
+  {
+    "frage": "ava geht nicht auf und schließt sich gleich wieder, es kam was von aktualisierung",
+    "erwartet": "update-startsperre"
+  },
+  {
+    "frage": "warum ist ava plötzlich neu gestartet nachdem der laptop aufgewacht ist",
+    "erwartet": "ava-neu-gestartet"
+  },
+  {
+    "frage": "kann ava in hubspot auch einen kontakt löschen",
+    "erwartet": "hubspot-nutzen"
+  },
+  {
+    "frage": "wie schreibe ich eine notiz zu einem gespräch mit einer firma",
+    "erwartet": "firma-notiz-zeitachse"
+  },
+  {
+    "frage": "wo finde ich auf der firmenseite welche systeme die firma einsetzt",
+    "erwartet": "tech-stack"
+  },
+  {
+    "frage": "kann ich auch die linkedin leads meiner kollegen sehen",
+    "erwartet": "linkedin-leads"
+  },
+  {
+    "frage": "wie trenne ich telegram wieder von ava",
+    "erwartet": "telegram-trennen"
+  },
+  {
+    "frage": "mein ava server soll sofort die neue version bekommen",
+    "erwartet": "ava-server-aktualisieren"
+  },
+  {
+    "frage": "ich bin admin, kannst du das ki budget unserer organisation erhöhen",
+    "erwartet": "ki-organisation-budget"
   }
 ]

@@ -537,6 +537,24 @@ console.log("Freigaben: einmal je Schritt und Lauf, selbststaendig ohne Rueckfra
   const ex3 = await fRunner.run(mk("wf_deckel", { autonomous: false, maxItemsPerRun: 5 }), { trigger: "manual" });
   check(ex3.status === "error" && /Item-Grenze/.test(ex3.error ?? ""), `ohne selbstständig greift die Item-Grenze weiter: ${ex3.error}`);
 
+  // Waehrend eine Freigabe wartet, steht das Zeitlimit des Laufs (vorher brach es jede Freigabe
+  // nach einer Stunde ab). Zeitlimit hier 60 ms, Entscheidung nach 150 ms.
+  const sRunner = new WorkflowRunner({
+    registry: { get: (n) => fTools.get(n), list: () => [...fTools.values()] },
+    store: fStore, providers,
+    getAutonomyLevel: () => "none",
+    emit: (f) => { if (f.kind === "approval-open") setTimeout(() => sRunner.resolveApproval(f.approval.id, true), 150); },
+    audit: () => {},
+    getDefinition: () => null,
+    gatewayRequest: async () => { throw new Error("kein Gateway"); },
+    notify: () => {},
+  });
+  const langsam = mk("wf_freigabe_lang", { timeoutMinutes: 0.001 });
+  langsam.nodes = langsam.nodes.slice(0, 3);
+  langsam.connections = { Start: langsam.connections.Start, Liste: langsam.connections.Liste };
+  const exLang = await sRunner.run(langsam, { trigger: "manual" });
+  check(exLang.status === "success", `Freigabe länger als das Zeitlimit: Lauf läuft nach der Entscheidung weiter: ${exLang.status} ${exLang.error ?? ""}`);
+
   // „Immer freigeben“: erster Schritt dauerhaft, zweiter (Löschen) nur für den Lauf.
   const gespeichert = new Map();
   const iStore = { ...fStore, get: (id) => gespeichert.get(id) ?? null, save: (d) => { gespeichert.set(d.id, structuredClone(d)); return d; } };

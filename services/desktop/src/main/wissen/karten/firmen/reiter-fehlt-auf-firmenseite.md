@@ -11,9 +11,9 @@ schlagworte: [reiter fehlt, tab fehlt, finanzen, verflechtungen, kontakte, buyin
 aktionen:
   - { art: chat_vorschlag, ziel: "Prüf bitte, ob diese Firma vollständig verarbeitet ist, und hol fehlende Schritte nach.", label: "Verarbeitung prüfen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
-Die Firmenseite zeigt nur Reiter, für die es Daten gibt. Typische Gründe, wenn einer fehlt:
+Die Firmenseite zeigt die meisten Reiter nur, wenn es dafür Daten gibt; Zeitachse und Verflechtungen stehen immer da. Typische Gründe, wenn einer fehlt:
 
 - Die Verarbeitung ist noch nicht durch oder ein Schritt ist fehlgeschlagen. Sag mir die Firma, dann prüfe ich das und hole fehlende Schritte nach.
 - Das Land: Finanzen gibt es für Firmen aus Österreich, der Schweiz, Norwegen und Finnland nicht, Verflechtungen nur für deutsche Firmen mit Handelsregistereintrag.

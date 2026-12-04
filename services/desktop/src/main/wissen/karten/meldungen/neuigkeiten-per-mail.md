@@ -13,9 +13,9 @@ schlagworte: [e-mail, mail, newsletter, neuigkeiten, zusammenfassung, täglich, 
 aktionen:
   - { art: chat_vorschlag, ziel: "Schick mir Neuigkeiten zu meinen Firmen per E-Mail", label: "Per Mail bekommen" }
   - { art: chat_vorschlag, ziel: "Bestelle die Neuigkeiten-Mails ab", label: "Mails abbestellen" }
-stand: 2026-11-12
+stand: 2026-12-05
 ---
-Neue Meldungen zu deinen Firmen schicke ich dir auf Wunsch auch per E-Mail, an die Adresse, mit der du dich registriert hast. Das ist höchstens eine Mail am Tag mit allen neuen Meldungen, die du in AVA noch nicht gelesen hast, dringende zuerst. Ein Klick auf eine Meldung öffnet die Firma in der AVA-App.
+Neue Meldungen zu deinen Firmen schicke ich dir auf Wunsch auch per E-Mail, an die Adresse, mit der du dich registriert hast. Das ist höchstens eine Mail am Tag mit den wichtigsten neuen Meldungen zu deinen Firmen, die du in AVA noch nicht gelesen hast, dringende zuerst. Sind es sehr viele, nenne ich die wichtigsten. Erinnerungen, Radar-Treffer und Meldungen zu Workflows und Importen gehen nicht mit. Ein Klick auf eine Meldung öffnet die Firma in der AVA-App.
 
 Einschalten kannst du das über den Link „Ja, Neuigkeiten per E-Mail erhalten“ in deiner Willkommensmail oder hier im Chat. Ich schicke dir dann eine Bestätigungsmail; erst nach dem Klick darin kommen Neuigkeiten. Ohne Bestätigung schicke ich keine Neuigkeiten.
 

@@ -11,8 +11,8 @@ schlagworte: [organisation, budget, limit, monatsbudget, tagesbudget, organisati
 aktionen:
   - { art: app_oeffnen, ziel: modell, label: "Eigenen Schlüssel nutzen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
 Läuft deine KI über den Schlüssel deiner Organisation, kann die Organisation ein Budget setzen: je Mitglied pro Tag oder für alle zusammen pro Monat, manchmal getrennt für Chat und Hintergrund. Ist es aufgebraucht, siehst du oben in der App einen Hinweis, zum Beispiel „Der Chat über den Organisationsschlüssel ist pausiert, die Hintergrund-Verarbeitung läuft weiter“. In der Meldung steht auch, wann das Budget zurückgesetzt wird.
 
-Das Budget erhöhen kann nur ein Admin deiner Organisation in der Konsole unter admin.ava.bi bei „Limits & Verbrauch“. Bis dahin geht es mit einem eigenen Schlüssel weiter, falls deine Organisation eigene Schlüssel erlaubt: Einstellungen → KI & Kosten → Anbieter & Modell, beim Anbieter „Eigener Schlüssel / Abo“ wählen.
+Das Budget erhöht ein Admin deiner Organisation in der Konsole unter admin.ava.bi bei „Limits & Verbrauch“. Bist du selbst Admin, stelle ich es dir nach einer Rückfrage auch direkt hier im Chat um. Bis dahin geht es mit einem eigenen Schlüssel weiter, falls deine Organisation eigene Schlüssel erlaubt: Einstellungen → KI & Kosten → Anbieter & Modell, beim Anbieter „Eigener Schlüssel / Abo“ wählen.

@@ -9,7 +9,7 @@ fragen:
   - company detail page tabs
 schlagworte: [firmenseite, firmenansicht, reiter, tabs, übersicht, zeitachse, finanzen, geschäftsführung, kontakte, erkenntnisse, stellenanzeigen, expansion, verflechtungen, buying center, referenzen, mein fokus]
 gilt_fuer: [desktop]
-stand: 2026-11-19
+stand: 2026-12-05
 ---
 Oben auf der Firmenseite stehen Name, Landeschip, Statuschips (etwa gelöscht oder insolvent), Registerzeile, Schlagworte und Kacheln wie Standort, Register, Gegründet, Mitarbeiter, Website und Social Media. Rechts der Knopf „Übernehmen und verarbeiten“ bzw. „Neu verarbeiten“.
 
@@ -23,4 +23,4 @@ Die Reiter:
 - Verflechtungen: Gesellschafter, Firmengeflecht, Konzern
 - Buying Center, Referenzen & Partner, Mein Fokus
 
-Ein Reiter erscheint nur, wenn es dafür Daten gibt. Alles davon kann ich dir auch im Chat zusammenfassen; frag einfach nach der Firma.
+Die meisten Reiter erscheinen nur, wenn es dafür Daten gibt. Zeitachse und Verflechtungen sind immer da, Mein Fokus, sobald du Fokus-Themen hast. Alles davon kann ich dir auch im Chat zusammenfassen; frag einfach nach der Firma.

@@ -9,10 +9,10 @@ fragen:
   - speicher freigeben
 schlagworte: [speicherplatz, speicher, festplatte, disk, platz, modelle, sprachmodelle, ollama, cache, löschen, aufräumen, gb]
 aktionen:
-  - { art: app_oeffnen, ziel: modell, label: "Modelle ansehen" }
+  - { art: app_oeffnen, ziel: lokale_modelle, label: "Modelle ansehen" }
   - { art: app_oeffnen, ziel: speicherplatz, label: "Speicherplatz öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
 Unter Einstellungen → Erweitert → Speicherplatz siehst du, was AVA auf der Festplatte belegt, aufgeteilt in Sprachmodelle, Spracherkennung, Programm & Cache und deine Daten. Oben steht die Summe.
 

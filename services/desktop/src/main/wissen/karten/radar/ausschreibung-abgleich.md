@@ -11,8 +11,8 @@ schlagworte: [ausschreibung, angebot, anfrage, rfq, tender, abgleich, bestand, r
 aktionen:
   - { art: chat_vorschlag, ziel: "Welche meiner Firmen passen am besten zu diesem Angebot? Ich füge dir den Text ein.", label: "Angebot abgleichen" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
 Füge mir den Text des Angebots, der Anfrage oder der Ausschreibung einfach in den Chat, gern mit „Angebot:“ oder „Wir suchen:“ davor. Ich bewerte deine Firmenliste dann zusätzlich gegen genau diesen Text und gebe dir eine Rangliste mit Score und Begründung je Firma, ohne Rückfragen und ohne Hintergrundauftrag.
 
-Grundlage bleibt dein Idealkundenprofil; fehlt es, legen wir es zuerst an. Ich bewerte nur Firmen aus deiner Firmenliste. Neue Firmen außerhalb davon findet der Radar.
+Hast du ein Idealkundenprofil, fließt es mit ein; dein Angebotstext hat Vorrang. Ohne Profil bewerte ich allein gegen den Text. Ich bewerte nur Firmen aus deiner Firmenliste. Neue Firmen außerhalb davon findet der Radar.

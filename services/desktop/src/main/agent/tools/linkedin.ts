@@ -17,7 +17,7 @@
 
 import * as yup from "yup";
 import { BrowserWindow } from "electron";
-import { defineTool } from "../define-tool";
+import { defineTool, userDeclined } from "../define-tool";
 import type { Tool } from "../types";
 import {
   clearStoredSession,
@@ -171,12 +171,23 @@ export function buildLinkedInTools(): Tool[] {
       properties: {},
     },
     schema: yup.object({}),
-    run: async () => {
+    run: async (_args, c) => {
+      // Loescht unwiderruflich: immer nachfragen (Befund Kartenpruefung 2026-12-05, vorher ohne Rueckfrage).
+      const value = await c.ui.confirmAction(
+        {
+          kind: "destructive",
+          prompt: "Alle LinkedIn-Daten auf diesem Rechner löschen? Das betrifft die Anmeldung, alle gespeicherten Beiträge, Signale und Einstellungen und lässt sich nicht rückgängig machen. Danach ist eine neue Einrichtung nötig.",
+          confirmValue: "ja",
+          options: [{ value: "ja", label: "Endgültig löschen" }, { value: "nein", label: "Abbrechen" }],
+        },
+        c.signal,
+      );
+      if (value !== "ja") return { ...userDeclined(), engaged: false };
       resetSettings();
       ensureFingerprintAfterReset();
       return { engaged: true };
     },
-    preview: () => "LinkedIn-Kill-Switch ausgelöst",
+    preview: (r: { engaged?: boolean }) => (r.engaged ? "LinkedIn-Kill-Switch ausgelöst" : "abgebrochen"),
   });
 
   return [

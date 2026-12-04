@@ -13,9 +13,9 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Ich möchte eine Excel-Liste mit Firmen importieren.", label: "Liste importieren" }
   - { art: app_oeffnen, ziel: importieren, label: "Excel hochladen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
-Zieh die Datei einfach in den Chat (Excel oder CSV). Ich erkenne, welche Spalte den Firmennamen und welche den Ort enthält, und sage dir das vor dem Start. Mehrere Spalten gehen auch, etwa Postleitzahl und Ort. Der Ort ist wichtig, weil viele Firmen gleich heißen. Vorher prüfe ich, welche Firmen ich eindeutig zuordnen kann, und starte nach deinem OK einen Vorgang für die ganze Liste. Die Datei halte ich 30 Minuten bereit, danach lädst du sie bitte neu hoch.
+Zieh die Datei einfach in den Chat (Excel oder CSV). Ich erkenne, welche Spalte den Firmennamen und welche den Ort enthält, und sage dir das vor dem Start. Mehrere Spalten gehen auch, etwa Postleitzahl und Ort. Der Ort ist wichtig, weil viele Firmen gleich heißen. Vorher prüfe ich, welche Firmen ich eindeutig zuordnen kann, und starte nach deinem OK einen Vorgang für die ganze Liste. Die Datei halte ich eine Woche lang bereit, auch über einen Neustart hinweg; danach lädst du sie bitte neu hoch.
 
 Ohne Chat: Vorgänge → Importieren. Dort lädst du eine .xlsx-Datei hoch und trägst die Überschriften der Spalten für Firmenname und Stadt selbst ein.
 

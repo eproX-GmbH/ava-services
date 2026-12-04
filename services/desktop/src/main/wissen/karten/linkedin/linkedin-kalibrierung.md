@@ -13,9 +13,9 @@ aktionen:
   - { art: app_oeffnen, ziel: linkedin_verbinden, label: "Kalibrierung ansehen" }
   - { art: app_oeffnen, ziel: linkedin_kalibrierung, label: "Kalibrierung öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
-Bewerte auf der Seite „Signale“ einzelne Karten mit Daumen hoch („Stärke passte“) oder Daumen runter („Stärke passte nicht“). Beim Daumen runter kannst du angeben, welche Stärke richtig gewesen wäre, und kurz schreiben, warum. Aus diesen Bewertungen fasse ich im Hintergrund eine kurze Notiz zusammen, die in jede neue Bewertung und damit auch in deine Meldungen einfließt.
+Bewerte auf der Seite „Signale“ einzelne Karten mit Daumen hoch („Stärke passte“) oder Daumen runter („Stärke passte nicht“). Beim Daumen runter sagst du, ob die Stärke zu hoch oder zu niedrig war, und kannst kurz schreiben, warum. Aus diesen Bewertungen fasse ich im Hintergrund eine kurze Notiz zusammen, die in jede neue Bewertung und damit auch in deine Meldungen einfließt.
 
 Die Notiz findest du unter Einstellungen → Verbindungen → LinkedIn-Kalibrierung. Dort kannst du sie lesen und selbst umschreiben (bis 800 Zeichen, dann „Kalibrierung speichern“), mit „Jetzt aus Feedback lernen“ offene Bewertungen sofort einarbeiten oder alles „Zurücksetzen“.
 

@@ -404,7 +404,10 @@ export function Workflows(): JSX.Element {
                   onClick={() => {
                     setBusy(v.id);
                     void window.api.workflows.createFromTemplate(v.id).then((r) => {
-                      setNotice(r.error ?? `Angelegt: ${(r.angelegt ?? []).join(", ")} — Trigger steht auf manuell, Schreib-Schritte sind nicht freigegeben.`);
+                      setNotice(
+                        r.error ??
+                          `Angelegt: ${(r.angelegt ?? []).join(", ")}. ${v.trigger === "event" ? "Der Workflow ist aktiv und startet beim nächsten passenden Ereignis; mit dem Schalter „aktiv“ hältst du ihn an." : "Er startet erst, wenn du ihn ausführst oder einen Zeitplan einstellst."} Schreibende Schritte fragen vorher nach, sofern dein Chat-Modus sie nicht ohnehin erlaubt.`,
+                      );
                       setBusy(null);
                       void reload();
                     });

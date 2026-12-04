@@ -15,9 +15,9 @@ fragen:
   - wann bin ich endlich in der organisation
   - join link funktioniert nicht
 schlagworte: [einladung, einladungslink, beitreten, beitritt, organisation, freigabe, admin, team, invite, join, freigabe, wartet auf freigabe, beitrittsanfrage, admin freigeben]
-stand: 2026-11-08
+stand: 2026-12-05
 ---
-Den Einladungslink bekommst du von einem Admin deiner Organisation, er beginnt mit admin.ava.bi/beitreten/. Füge ihn im ersten Schritt des Einrichtungsassistenten unter „Einladungslink einer Organisation“ ein und klick auf „Beitritt anfragen“. Du kannst den Link auch im Browser öffnen und dich dort anmelden.
+Den Einladungslink bekommst du von einem Admin deiner Organisation, er beginnt mit admin.ava.bi/beitreten/. Füge ihn im dritten Schritt des Einrichtungsassistenten (Organisation) unter „Einladungslink einer Organisation“ ein und klick auf „Beitritt anfragen“. Du kannst den Link auch im Browser öffnen und dich dort anmelden.
 
 Gibt es für deine Firma schon eine Organisation in AVA (gleiche E-Mail-Domain wie ihre Admins), ordne ich dich bei der Registrierung automatisch zu oder schlage sie dir im Einrichtungsassistenten vor. Die Admins bekommen eine Mail über deine Anfrage.
 

@@ -11,9 +11,9 @@ fragen:
 schlagworte: [stufe, stufen, klein, mittel, groß, preis, kosten, firma, bestand, monat, abrechnung, linkedin, mitarbeiter, noch ohne stufe, cent, euro, preis je firma, wie viel kostet eine firma, teurer, günstiger]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wie viele meiner Firmen zählen diesen Monat in welcher Stufe?", label: "Stufen ansehen" }
-stand: 2026-11-07
+stand: 2026-12-05
 ---
-In Pro, Max und Ultra zählt jede Firma, die in einem Monat aktiv in „Meine Firmen“ steht, nach ihrer Größe gegen dein Monatskontingent. Die Stufe steht nach der Verarbeitung fest:
+In Pro, Max und Ultra zählt jede Firma, die in einem Monat aktiv in „Meine Firmen“ steht und für die ich ein Firmenprofil erstellen konnte, nach ihrer Größe gegen dein Monatskontingent. Firmen ohne erreichbare Website zählen nicht. Die Stufe steht nach der Verarbeitung fest:
 
 - klein, 0,50 € je Monat: die Firma hat kein LinkedIn-Firmenprofil
 - mittel, 1,00 € je Monat: LinkedIn-Firmenprofil, unter 50 Personen

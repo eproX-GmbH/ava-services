@@ -12,9 +12,9 @@ fragen:
   - ava server für einen mitarbeiter einschalten
   - ist mein server erreichbar
 schlagworte: [server, cloud, buchen, kaufen, preis, kosten, abbestellen, kündigen, pausiert, bestätigen, löschen, konsole, mitglieder]
-stand: 2026-11-22
+stand: 2026-12-05
 ---
-Mit einem AVA-Server arbeite ich rund um die Uhr, auch wenn dein Rechner aus ist, und du erreichst mich überall in der AVA-App. Wenn der Server für dich angeboten wird, buchst du ihn in der AVA-App unter Mehr → Deine AVA; in einer Organisation schaltet ihn ein Admin in der AVA Konsole bei den Mitgliedern ein, und Mitglieder können ihn dort anfragen. Abgerechnet wird monatlich mit dem Abo, kündbar zum Monatsende.
+Mit einem AVA-Server arbeite ich rund um die Uhr, auch wenn dein Rechner aus ist, und du erreichst mich überall in der AVA-App. Wenn der Server für dich angeboten wird, buchst du ihn in der AVA-App unter Mehr → Deine AVA; in einer Organisation schaltet ihn ein Admin in der AVA Konsole bei den Mitgliedern ein. Als Mitglied fragst du ihn in der AVA-App unter Mehr → Deine AVA mit „Server bei meiner Organisation anfragen“ an. Abgerechnet wird monatlich mit dem Abo, kündbar zum Monatsende.
 
 Nach der Zahlung richte ich den Server in wenigen Minuten ein. Danach bestätigst du mit einem Klick, dass er für dein Konto arbeiten darf; nur dein eigenes Konto kann das. Den aktuellen Stand kann ich dir jederzeit sagen.
 

@@ -281,7 +281,25 @@ export class WorkflowRunner {
     if (laufend.length >= 3) throw new Error(`Workflow „${def.name}“: bereits 3 Laeufe aktiv — bitte warten.`);
     const abort = new AbortController();
     if (opts.signal) opts.signal.addEventListener("abort", () => abort.abort(), { once: true });
-    const timeout = setTimeout(() => abort.abort(), def.settings.timeoutMinutes * 60_000);
+    // Zeitlimit des Laufs. Waehrend eine Freigabe wartet, steht die Uhr: Die Freigabe hat ihre
+    // eigene Frist (48 Stunden). Vorher brach das Zeitlimit (Standard 60 Minuten) jede Freigabe
+    // nach einer Stunde ab (Befund Kartenpruefung 2026-12-05).
+    let restMs = def.settings.timeoutMinutes * 60_000;
+    let uhrSeit = Date.now();
+    let timeout: NodeJS.Timeout | null = setTimeout(() => abort.abort(), restMs);
+    const zeitlimit = {
+      anhalten: (): void => {
+        if (!timeout) return;
+        clearTimeout(timeout);
+        timeout = null;
+        restMs = Math.max(0, restMs - (Date.now() - uhrSeit));
+      },
+      weiter: (): void => {
+        if (timeout || abort.signal.aborted) return;
+        uhrSeit = Date.now();
+        timeout = setTimeout(() => abort.abort(), restMs);
+      },
+    };
 
     const execution: WorkflowExecution = opts.resumeFrom
       ? { ...opts.resumeFrom.execution, status: "running", finishedAt: undefined, error: undefined }
@@ -328,6 +346,7 @@ export class WorkflowRunner {
       itemKontexte: new Map(),
       itemPlatzhalter: new Map(),
       freigegebeneSchritte: new Set(),
+      zeitlimit,
     };
     try {
       const trigger = def.nodes.find((n) => n.type === "trigger");
@@ -384,7 +403,7 @@ export class WorkflowRunner {
         execution.error = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
       this.running.delete(execution.id);
       if (execution.status !== "waiting") execution.finishedAt = new Date().toISOString();
       else execution.finishedAt = undefined;
@@ -1131,6 +1150,7 @@ export class WorkflowRunner {
       approvalId: approval.id,
     });
     this.deps.audit({ action: "workflow.approval.open", severity: "info", summary: `Freigabe offen: ${prompt}`, metadata: { workflowId: ctx.def.id, executionId: ctx.execution.id, approvalId: approval.id, items: items.length } });
+    ctx.zeitlimit?.anhalten();
     const result = await new Promise<{ approved: boolean; note?: string; immer?: boolean }>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingApprovals.delete(approval.id);
@@ -1160,6 +1180,7 @@ export class WorkflowRunner {
         },
       });
     });
+    ctx.zeitlimit?.weiter();
     ctx.execution.status = "running";
     delete ctx.execution.pausedAt;
     this.deps.audit({ action: result.approved ? "workflow.approval.approved" : "workflow.approval.rejected", severity: "info", summary: `Freigabe ${result.approved ? "erteilt" : "abgelehnt"}: ${prompt}`, metadata: { workflowId: ctx.def.id, executionId: ctx.execution.id, approvalId: approval.id } });
@@ -1402,6 +1423,8 @@ interface RunContext {
   placeholderCache: Map<string, unknown>;
   untilNode: string | null;
   gestoppt: boolean;
+  /** Zeitlimit des Laufs; steht still, solange eine Freigabe wartet. */
+  zeitlimit?: { anhalten: () => void; weiter: () => void };
   /** Probelauf: Firmen, die am Warten-Schritt als Stellvertreter eingesprungen sind. */
   probeFirmen?: string[];
   /** Stufen, die fuer die Firma des Laufs bereits im Endzustand sind (Abhaengigkeiten). */

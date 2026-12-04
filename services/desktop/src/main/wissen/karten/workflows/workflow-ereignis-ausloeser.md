@@ -12,7 +12,7 @@ schlagworte: [workflow, ereignis, event, trigger, auslöser, radar, mail, eingan
 aktionen:
   - { art: chat_vorschlag, ziel: "Bau mir einen Workflow, der bei jedem neuen heißen Radar-Treffer ein Kurzprofil per Telegram schickt.", label: "Ereignis-Workflow bauen" }
   - { art: app_oeffnen, ziel: workflows, label: "Workflows öffnen" }
-stand: 2026-11-07
+stand: 2026-12-05
 ---
 Ein Workflow kann von selbst starten, sobald etwas passiert. Zur Wahl stehen:
 
@@ -23,6 +23,6 @@ Ein Workflow kann von selbst starten, sobald etwas passiert. Zur Wahl stehen:
 - LinkedIn: neuer Lead
 - Verbundener Dienst meldet etwas (zum Beispiel eine Antwort in CompLeadly)
 
-Jedes Ereignis startet genau einen Lauf, doppelt läuft nichts. Meldungen, die Workflows selbst erzeugen, lösen nie einen Workflow aus. Sag mir, worauf ich reagieren soll und was dann passieren soll, oder stell es im Editor im Reiter „Trigger“ unter Art „Ereignis“ ein.
+Jedes Ereignis startet genau einen Lauf, doppelt läuft nichts. Meldungen, die Workflows selbst erzeugen, lösen nie einen Workflow aus. Sag mir, worauf ich reagieren soll und was dann passieren soll, oder stell es im Editor im Reiter „Trigger“ unter Art „Ereignis“ ein. Im Chat brauche ich dafür ein Chat-Modell der höchsten Stufe.
 
 Gut zu wissen: Ereignisse kommen nur an, solange AVA läuft. Mail, Telegram und LinkedIn-Ereignisse gibt es nur, wenn du diese Verbindungen eingerichtet hast und deine Organisation sie freigeschaltet hat.

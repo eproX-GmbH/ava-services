@@ -12,9 +12,9 @@ schlagworte: [kündigen, kündigung, abo, abonnement, free, downgrade, zyklusend
 aktionen:
   - { art: app_oeffnen, ziel: plan, label: "Plan & Abrechnung öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-05
 ---
-Kündigen heißt bei AVA: zurück auf Free. Unter Einstellungen → Konto → Plan & Abrechnung wählst du über „Plan ändern“ den Plan „Free (ohne Sitz)“ und merkst den Wechsel vor. Er gilt zum Ende des laufenden Zyklus; bis dahin nutzt du deinen Plan samt Kontingent weiter und kannst den Wechsel rückgängig machen.
+Kündigen heißt bei AVA: zurück auf Free. Unter Einstellungen → Konto → Plan & Abrechnung wählst du über „Plan ändern“ den Plan „Free (ohne Sitz)“ und merkst den Wechsel vor. Er gilt zum Ende des laufenden Zyklus; bis dahin nutzt du deinen Plan samt Kontingent weiter und kannst den Wechsel rückgängig machen. Sag es mir auch gern im Chat, dann merke ich den Wechsel nach einer Rückfrage vor.
 
 Deine Daten bleiben erhalten. Im Free-Plan gilt dann die Grenze von 25 Firmen insgesamt; liegen mehr in „Meine Firmen“, nehme ich keine neuen auf.
 

@@ -11,10 +11,10 @@ schlagworte: [linkedin, watchlist, personen-watchlist, person, beobachten, fokus
 aktionen:
   - { art: app_oeffnen, ziel: linkedin, label: "Watchlist öffnen" }
   - { art: chat_vorschlag, ziel: "Wen beobachtest du auf meiner LinkedIn-Watchlist?", label: "Watchlist zeigen" }
-stand: 2026-11-07
+stand: 2026-12-05
 ---
 Auf die Personen-Watchlist setzt du Ansprechpartner, deren öffentliche LinkedIn-Aktivität ich verfolgen soll: Reaktionen und Kommentare. Neues melde ich dir als Meldung, Kommentare und Fokus-Personen mindestens als wichtig.
 
 Sag mir einfach „Setz Anna Meier auf die Watchlist“. Ist sie Kontakt bei einer deiner Firmen und ihr Profil noch unbekannt, suche ich es vorher. Selbst geht es unter „Signale“ im Reiter „Personen-Watchlist“ mit Profil-Adresse und Name. Mit „Fokus“ prüfe ich eine Person bei jedem Lauf. Unter „Automatik“ schaltest du „Regelmäßig prüfen“ ein, täglich oder wöchentlich, und legst „Items je Person“ fest. Das steuert die Kosten.
 
-Gut zu wissen: Beim ersten Lauf merke ich mir nur den Stand, gemeldet wird erst neue Aktivität danach. Sichtungen verfallen nach 90 Tagen und bleiben auf deinem Rechner. Nimm nur Personen mit geschäftlichem Bezug auf. Im Plan Free und ohne Freischaltung deiner Organisation fehlt die Watchlist.
+Gut zu wissen: Beim ersten Lauf merke ich mir nur den Stand, gemeldet wird erst neue Aktivität danach. Sichtungen verfallen nach 90 Tagen und bleiben auf deinem Rechner. Nimm nur Personen mit geschäftlichem Bezug auf. Im Plan Free kannst du niemanden auf die Watchlist setzen, das geht erst ab Pro. Hat deine Organisation die Watchlist abgeschaltet, fehlt der Reiter ganz.

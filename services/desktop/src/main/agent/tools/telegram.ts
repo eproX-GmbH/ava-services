@@ -1,5 +1,5 @@
 import * as yup from "yup";
-import { defineTool } from "../define-tool";
+import { defineTool, userDeclined } from "../define-tool";
 import type { Tool } from "../types";
 import type { TelegramStore } from "../../telegram/store";
 import type { TelegramChannel } from "../../telegram/channel";
@@ -256,12 +256,23 @@ export function buildTelegramTools(deps: TelegramToolDeps): Tool[] {
       "Remove the stored Telegram bot token and chat configuration. Use when the user wants to disconnect Telegram.",
     parameters: { type: "object", properties: {} },
     schema: yup.object({}),
-    run: async () => {
+    run: async (_args, c) => {
+      // Wie der Knopf in den Einstellungen: vorher nachfragen (Befund Kartenpruefung 2026-12-05).
+      const value = await c.ui.confirmAction(
+        {
+          kind: "destructive",
+          prompt: "Telegram-Verbindung trennen? Der Zugangscode des Bots wird gelöscht; danach erreichst du mich dort nicht mehr, bis du Telegram neu verbindest.",
+          confirmValue: "ja",
+          options: [{ value: "ja", label: "Trennen" }, { value: "nein", label: "Abbrechen" }],
+        },
+        c.signal,
+      );
+      if (value !== "ja") return { ...userDeclined(), ok: false };
       const store = requireStore();
       await store.clear();
       return { ok: true };
     },
-    preview: () => "Telegram-Verbindung getrennt",
+    preview: (r: { ok?: boolean }) => (r.ok ? "Telegram-Verbindung getrennt" : "abgebrochen"),
   });
 
   return [
