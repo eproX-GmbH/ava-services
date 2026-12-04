@@ -1524,7 +1524,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/discovery.ts`
 
-Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt NACH dem Ordnen: geliefert werden die besten N von allen offenen. gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen Kandidaten, auch die nicht gelieferten. bereitsInAva = Firma ist schon im Bestand; profiliert = Mini-Profil vorhanden.
+Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt NACH dem Ordnen: geliefert werden die besten N von allen offenen. gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen Kandidaten, auch die nicht gelieferten. bereitsInAva = Firma ist in den AVA-Stammdaten gefunden (Register), das heisst NICHT, dass sie in der Firmenliste des Nutzers (Meine Firmen) steht; ob sie aufgenommen ist, zeigt company_get (zustand). profiliert = Mini-Profil vorhanden.
 
 _Parameter:_
 - `limit: integer` — Wie viele der besten Kandidaten geliefert werden (Default 50, max 200).
