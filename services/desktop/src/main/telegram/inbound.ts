@@ -39,7 +39,7 @@ import {
 import { markdownZuText } from "./text";
 import { antwortSteuerungErmitteln, sprachantwortErzeugen, type AntwortModus } from "./sprachantwort";
 import type { LlmProviderManager } from "../agent/providers/manager";
-import { decodeToWav16k } from "./audio";
+import { decodeToWav16k, pcmNachOggOpus } from "./audio";
 import type { TelegramStore } from "./store";
 import type { AgentMessageImage } from "../../shared/types";
 
@@ -100,6 +100,12 @@ export interface TelegramInboundDeps {
   /** Sprachantwort (docs/PLAN_TELEGRAM_SPRACHANTWORT.md): OpenAI-Zugang fuer
    *  die Stimme; null = kein Schluessel → Text mit Hinweis. */
   openaiZugang?: () => Promise<{ apiKey: string; baseURL: string } | null>;
+  /** Laeuft OpenAI ueber Azure? Dann gibt es keine Stimme (Realtime nur direkt bei OpenAI). */
+  openaiUeberAzure?: () => boolean;
+  /** Verbrauch der Stimme ans Gateway melden (nur Organisationsschluessel). */
+  sprachVerbrauch?: (v: { model: string; latencyMs: number; usage: Record<string, number> }) => void | Promise<void>;
+  /** Gehashte Nutzerkennung fuer OpenAIs Missbrauchsschutz. */
+  sicherheitsKennung?: () => string | null;
   /** Modell des Nutzers fuer das Urteil "Text oder Sprache?" bei freien Formulierungen. */
   providers?: LlmProviderManager;
 }
@@ -110,6 +116,9 @@ export class TelegramInbound {
   private readonly onAudit?: TelegramInboundDeps["onAudit"];
   private readonly transcribe?: TelegramInboundDeps["transcribe"];
   private readonly openaiZugang?: TelegramInboundDeps["openaiZugang"];
+  private readonly openaiUeberAzure?: TelegramInboundDeps["openaiUeberAzure"];
+  private readonly sprachVerbrauch?: TelegramInboundDeps["sprachVerbrauch"];
+  private readonly sicherheitsKennung?: TelegramInboundDeps["sicherheitsKennung"];
   private readonly providers?: LlmProviderManager;
   /** Modus fuer die Antwort auf die gerade laufende Nachricht. */
   private antwortModus: AntwortModus = "text";
@@ -135,6 +144,9 @@ export class TelegramInbound {
     this.onAudit = deps.onAudit;
     this.transcribe = deps.transcribe;
     this.openaiZugang = deps.openaiZugang;
+    this.openaiUeberAzure = deps.openaiUeberAzure;
+    this.sprachVerbrauch = deps.sprachVerbrauch;
+    this.sicherheitsKennung = deps.sicherheitsKennung;
     this.providers = deps.providers;
     this.getWorkflows = deps.getWorkflows;
   }
@@ -513,15 +525,21 @@ export class TelegramInbound {
     if (!token || !cfg.chatId) return;
     const gesprochen = markdownZuText(text).replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
     try {
+      if (this.openaiUeberAzure?.()) throw new Error("Azure OpenAI");
       const zugang = (await this.openaiZugang?.()) ?? null;
       if (!zugang) throw new Error("kein OpenAI-Schlüssel");
-      const ogg = await sprachantwortErzeugen(gesprochen, zugang);
+      const ogg = await sprachantwortErzeugen(gesprochen, {
+        zugang,
+        kodieren: pcmNachOggOpus,
+        verbrauchMelden: this.sprachVerbrauch,
+        sicherheitsKennung: this.sicherheitsKennung?.() ?? null,
+      });
       await sendVoice(token, cfg.chatId, ogg);
     } catch (err) {
       const grund = err instanceof Error ? redactToken(err.message) : String(err);
       console.warn("[telegram] Sprachantwort fehlgeschlagen, sende Text:", grund);
       this.onAudit?.({ severity: "warning", summary: `Telegram-Sprachantwort fehlgeschlagen: ${grund.slice(0, 120)}`, metadata: {} });
-      await this.reply(`${text}\n\n(Sprachnachricht nicht möglich: ${grund.includes("Schlüssel") ? "kein OpenAI-Schlüssel hinterlegt" : "Stimme gerade nicht erreichbar"}.)`);
+      await this.reply(`${text}\n\n(Sprachnachricht nicht möglich: ${grund.includes("kein OpenAI-Schlüssel") ? "kein OpenAI-Schlüssel hinterlegt" : grund.includes("Azure") ? "mit Azure OpenAI gibt es keine Stimme" : "Stimme gerade nicht erreichbar"}.)`);
     }
   }
 
@@ -619,7 +637,7 @@ export class TelegramInbound {
     if (!this.transcribe) {
       await this.reply(
         "Ich kann Sprachnachrichten gerade nicht auswerten — die lokale " +
-          "Spracherkennung ist nicht bereit (Einstellungen → Modelle → Voice).",
+          "Spracherkennung ist nicht bereit (Einstellungen → KI & Kosten → Spracherkennung).",
       );
       return;
     }

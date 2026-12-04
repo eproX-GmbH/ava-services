@@ -38,7 +38,7 @@ Daraus folgt, was NICHT über das Abo gehen kann, unabhängig von AVA:
 |---|---|---|
 | Sprachmodus (GPT Live / Realtime) | Realtime nicht im Plan, vom Operator ausgenommen | Schlüssel |
 | Deep Research | eigener Endpunkt mit `background`, vom Operator ausgenommen | Schlüssel |
-| Telegram-Sprachantwort (Text zu Sprache, gpt-4o-mini-tts) | Audio-Endpunkt nicht im Plan | Schlüssel, sonst Textantwort |
+| Telegram-Sprachantwort (Realtime, gpt-realtime-2.1-mini; bis 2026-12 gpt-4o-mini-tts) | Realtime nicht im Plan | Schlüssel, sonst Textantwort |
 | Embeddings | nicht im Plan | lokal (Ollama embeddinggemma, Standard) |
 | Whisper (Telegram-Eingang, Wachwort) | läuft ohnehin lokal | lokal |
 

@@ -12,6 +12,7 @@
 //   ... Hülle registriert IPC / Fenster ...
 //   await core.startBackground();                      // Ollama, Postgres, Producer, Herzschlag, Worker-Modus
 
+import { createHash } from "node:crypto";
 import type { MithelfenBeitrag } from "../shared/register-delta-types";
 import { SuchblockEmbedder } from "../main/suchblock-embedder";
 import { DienstEreignisseWaechter } from "../main/dienst-ereignisse-waechter";
@@ -2183,6 +2184,18 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // Sprachantwort (docs/PLAN_TELEGRAM_SPRACHANTWORT.md): OpenAI-Stimme,
     // Schluessel wie im Chat (eigener zuerst, Organisation ueber den Proxy).
     openaiZugang: () => providers.openaiZugang(),
+    // Umbau 2026-12: Stimme ueber die Realtime API. Mit Azure gibt es sie
+    // nicht (wie der Sprachmodus); Verbrauch nur beim Organisationsschluessel
+    // ans Gateway, mit eigenem Schluessel zahlt der Nutzer direkt bei OpenAI.
+    openaiUeberAzure: () => providers.openaiUeberAzure(),
+    sprachVerbrauch: async (v) => {
+      if (providers.keySource("openai") !== "organisation") return;
+      await gatewayClient.request("/v1/llm-usage", { method: "POST", body: { provider: "openai", model: v.model, channel: "chat", latencyMs: v.latencyMs, usage: v.usage } });
+    },
+    sicherheitsKennung: () => {
+      const id = auth.getStatus().actorId;
+      return id ? createHash("sha256").update(id).digest("hex").slice(0, 32) : null;
+    },
     providers,
     // W4 — Freigaben per Telegram (/freigaben, /ja <id>, /nein <id>).
     getWorkflows: () => workflowService,

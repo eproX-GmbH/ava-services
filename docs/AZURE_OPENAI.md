@@ -34,6 +34,8 @@ Grundlage ist die OpenAI-kompatible v1-API von Azure: `https://<ressource>.opena
   den Grund (`SpracheStand.hinweis`).
 - Websuche/Deep Research nur, wenn die Azure-Ressource die Modelle und das Werkzeug anbietet (Microsoft nennt keine
   vollständige Liste); sonst Fehlermeldung des Laufs.
-- Telegram-Sprachantwort und -Transkription brauchen passende Deployments (`gpt-4o-mini-tts`, Transkription); sonst
-  fällt die Antwort wie bisher auf Text zurück.
+- **Telegram-Sprachantwort** läuft seit dem Umbau 2026-12 über die Realtime API (`gpt-realtime-2.1-mini`) und ist mit
+  Azure wie der Sprachmodus nicht verfügbar; die Antwort kommt dann als Text mit Hinweis.
+- Transkription (Diktat ohne lokales Whisper) braucht ein passendes Deployment (`gpt-transcribe`, Rückfall
+  `gpt-4o-transcribe`).
 - Anmeldung ohne Schlüssel (Entra ID) und der Einrichtungsassistent mit Azure sind offen.

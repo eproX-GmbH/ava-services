@@ -7,10 +7,10 @@ fragen:
   - antworte immer als sprachnachricht
   - bitte wieder als text antworten
   - kannst du mit stimme antworten
-schlagworte: [telegram, sprachantwort, sprachnachricht, vorlesen, stimme, text, textnachricht, openai, tts, antwortmodus, kosten]
+schlagworte: [telegram, sprachantwort, sprachnachricht, vorlesen, stimme, text, textnachricht, openai, tts, antwortmodus, kosten, azure]
 aktionen:
   - { art: chat_vorschlag, ziel: "Antworte mir auf Telegram ab jetzt immer per Sprachnachricht.", label: "Sprachantwort einstellen" }
-stand: 2026-11-07
+stand: 2026-12-04
 ---
 Ich kann dir auf Telegram auch mit meiner Stimme antworten. Sag es einfach in deiner Nachricht:
 
@@ -20,4 +20,4 @@ Ich kann dir auf Telegram auch mit meiner Stimme antworten. Sag es einfach in de
 
 Freier gesagt verstehe ich es meist auch, etwa „ich kann gerade nicht lesen“. Den Standard findest du außerdem unter Einstellungen → Verbindungen → Telegram: „Standardmäßig als Sprachnachricht antworten“.
 
-Die Stimme kommt von OpenAI und braucht einen OpenAI-Zugang, deinen eigenen Schlüssel oder den deiner Organisation. Die Kosten rechnet OpenAI über diesen Zugang ab. Ohne Zugang antworte ich als Text und sage dir, warum. Gesprochene Antworten halte ich kurz.
+Die Stimme kommt von OpenAI und braucht einen OpenAI-Zugang, deinen eigenen Schlüssel oder den deiner Organisation. Die Kosten rechnet OpenAI über diesen Zugang ab. Ohne Zugang antworte ich als Text und sage dir, warum; das gilt auch, wenn euer OpenAI über Azure läuft. Gesprochene Antworten halte ich kurz.

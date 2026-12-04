@@ -523,6 +523,13 @@
     "erwartet": "telegram-sprachantwort"
   },
   {
+    "frage": "warum kommt auf telegram keine sprachnachricht mehr, wir nutzen azure",
+    "erwartet": [
+      "telegram-sprachantwort",
+      "ki-azure-openai"
+    ]
+  },
+  {
     "frage": "visitenkarte fotografieren und an ava schicken",
     "erwartet": "telegram-bilder"
   },

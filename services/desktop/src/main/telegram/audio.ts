@@ -13,9 +13,12 @@
 
 import { appWirdBeendet } from "../file-logger";
 import { hardenBackgroundWindow } from "../download-guard";
-import { BrowserWindow } from "electron";
+import { app, BrowserWindow } from "electron";
 import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { platform } from "../../core/platform";
+import { oggAusKodierErgebnis, opusKodierSkript } from "./ogg-opus";
 
 /**
  * R4 (docs/PLAN_AVA_CLOUD.md §12): Ohne Fenster (Server) wandelt ffmpeg. Die
@@ -162,6 +165,106 @@ export async function decodeToWav16k(input: Buffer): Promise<Buffer | null> {
     return Buffer.from(wavB64, "base64");
   } catch (err) {
     console.warn("[telegram] Audio-Dekodierung fehlgeschlagen:", err);
+    return null;
+  } finally {
+    try {
+      if (!win.isDestroyed()) win.destroy();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+// ---- Sprachantwort: PCM → OGG/Opus (docs/PLAN_TELEGRAM_SPRACHANTWORT.md) ----
+//
+// Die Realtime API liefert rohes PCM; Telegram zeigt eine Sprachnachricht nur
+// fuer OGG/Opus (oder MP3/M4A) an. Auf dem Desktop kodiert Chromium (WebCodecs
+// im versteckten Fenster), den Behaelter baut ogg-opus.ts. Ohne Fenster
+// (Server) oder mit gesetztem AVA_FFMPEG_BIN wandelt ffmpeg.
+
+/** Fuenf Minuten bei 24 kHz, 16 Bit, mono — mehr spricht eine Antwort nie. */
+const MAX_PCM_BYTES = 5 * 60 * 24_000 * 2;
+
+async function kodiereMitFfmpeg(pcm: Buffer, rate: number): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(
+        ffmpegBin(),
+        ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", String(rate), "-ac", "1", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-f", "ogg", "pipe:1"],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+    } catch {
+      resolve(null);
+      return;
+    }
+    const out: Buffer[] = [];
+    let fehler = "";
+    child.stdout?.on("data", (d: Buffer) => out.push(d));
+    child.stderr?.on("data", (d: Buffer) => (fehler += d.toString("utf8")));
+    child.on("error", (err) => {
+      console.warn("[telegram] ffmpeg nicht startbar:", err instanceof Error ? err.message : String(err));
+      resolve(null);
+    });
+    child.on("close", (code) => {
+      if (code !== 0) {
+        console.warn("[telegram] ffmpeg (Opus) fehlgeschlagen:", code, fehler.slice(0, 300));
+        resolve(null);
+        return;
+      }
+      resolve(Buffer.concat(out));
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(pcm);
+  });
+}
+
+/**
+ * Leere Seite fuer das Kodier-Fenster. WebCodecs gibt es nur in sicherem
+ * Kontext; eine data:-Seite (wie beim Dekodieren) reicht dafuer nicht, eine
+ * lokale Datei schon.
+ */
+async function leereSeite(): Promise<string> {
+  const ordner = join(app.getPath("userData"), "hilfsseiten");
+  await mkdir(ordner, { recursive: true });
+  const pfad = join(ordner, "leer.html");
+  await writeFile(pfad, "<!doctype html><meta charset=utf-8>");
+  return pfad;
+}
+
+/**
+ * Rohes PCM (16 Bit, mono, little-endian) nach OGG/Opus wandeln. Gibt null
+ * zurueck, wenn das Kodieren scheitert — der Aufrufer faellt dann auf die
+ * Textantwort zurueck.
+ */
+export async function pcmNachOggOpus(pcm: Buffer, rate: number): Promise<Buffer | null> {
+  if (pcm.byteLength < 2 || pcm.byteLength > MAX_PCM_BYTES) return null;
+  if (appWirdBeendet()) return null;
+  if (platform().kind !== "electron" || process.env.AVA_FFMPEG_BIN) {
+    return kodiereMitFfmpeg(pcm, rate);
+  }
+
+  const win = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 240,
+    webPreferences: {
+      offscreen: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  win.excludedFromShownWindowsMenu = true;
+  hardenBackgroundWindow(win);
+
+  try {
+    await win.loadFile(await leereSeite());
+    const ergebnis = (await win.webContents.executeJavaScript(opusKodierSkript(pcm.toString("base64"), rate), false)) as unknown;
+    return oggAusKodierErgebnis(ergebnis, Math.floor(pcm.byteLength / 2), rate);
+  } catch (err) {
+    console.warn("[telegram] Opus-Kodierung fehlgeschlagen:", err instanceof Error ? err.message : String(err));
     return null;
   } finally {
     try {
