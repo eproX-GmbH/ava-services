@@ -25,7 +25,15 @@ import type { logger as Logger } from "../logger";
 export const PRUEFUNG_FELD = "linkedin:pruefung";
 export const ARBEITGEBER_FELD = "linkedin:arbeitgeber";
 
-export type ProfilPruefungErgebnis = "bestaetigt" | "gewechselt" | "gesperrt" | "nicht_gefunden";
+/**
+ * "unklar" vergibt nur das Gateway (nie der Producer): Das Profil nennt die Firma nicht
+ * mehr, aber ein frischer Gegenbeleg spricht gegen einen Abgang. Dann passiert nichts,
+ * ausser dem Vermerk; der naechste Lauf prueft erneut.
+ */
+export type ProfilPruefungErgebnis = "bestaetigt" | "gewechselt" | "gesperrt" | "nicht_gefunden" | "unklar";
+
+/** So frisch muss die Website die Person an der Firma gefuehrt haben, um als Gegenbeleg zu zaehlen. */
+export const GEGENBELEG_TAGE = 14;
 
 export interface ProfilPruefung {
   personId?: string;
@@ -36,6 +44,8 @@ export interface ProfilPruefung {
   arbeitgeber?: string;
   /** Position laut Profil, falls lesbar. */
   titel?: string;
+  /** Weitere aktuelle Arbeitgeber laut Profil (Nebenrollen); nur zur Einordnung. */
+  weitereArbeitgeber?: string[];
   evidenceUrl?: string | null;
   /** linkedin:oeffentlich | apify:profil */
   quelle?: string;
@@ -81,6 +91,34 @@ export async function pruefungVermerken(
     runId: args.runId,
     observedAt: args.am,
   });
+}
+
+/** Reine Entscheidung: Zaehlt eine Website-Sichtung als Gegenbeleg zur Pruefung vom `am`? */
+export function istFrischerGegenbeleg(gesehenAm: Date | null | undefined, am: Date): boolean {
+  if (!gesehenAm) return false;
+  return gesehenAm.getTime() >= am.getTime() - GEGENBELEG_TAGE * 86_400_000;
+}
+
+/**
+ * Gegenbeleg zum Wechsel: Fuehrt die Website der Firma die Person noch? Gesucht wird die
+ * juengste Website-Beobachtung hinter einem aktiven, firmenbezogenen Fakt der Person
+ * (Funktion, Nummer, Adresse, Beschreibung). Messung 2026-12-04: bei 8 von 17 gemeldeten
+ * Wechseln der letzten sechs Wochen stand die Person am selben Tag noch auf der Website.
+ */
+export async function websiteGegenbeleg(prisma: PrismaClient, args: { personId: string; companyId: string; am: Date }): Promise<Date | null> {
+  const fakten = await prisma.fact.findMany({
+    where: { entityType: EntityType.PERSON, entityId: args.personId, scopeCompanyId: args.companyId, status: "ACTIVE", lastObsId: { not: null } },
+    select: { lastObsId: true },
+    take: 200,
+  });
+  const ids = fakten.map((f) => f.lastObsId).filter((x): x is string => typeof x === "string");
+  if (ids.length === 0) return null;
+  const obs = await prisma.observation.findFirst({
+    where: { id: { in: ids }, source: { startsWith: "agent:website" } },
+    orderBy: { observedAt: "desc" },
+    select: { observedAt: true },
+  });
+  return obs && istFrischerGegenbeleg(obs.observedAt, args.am) ? obs.observedAt : null;
 }
 
 /**

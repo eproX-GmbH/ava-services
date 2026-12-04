@@ -11,6 +11,8 @@ interface Statistik {
   gewechselt: number;
   gesperrt: number;
   nichtGefunden: number;
+  /** Fehlt bei aelteren Gateways. */
+  unklar?: number;
   ueberApify: number;
 }
 
@@ -22,7 +24,8 @@ export function ProfilPruefungSection() {
     retry: false,
   });
   const s = q.data;
-  const gesamt = s ? s.bestaetigt + s.gewechselt + s.gesperrt + s.nichtGefunden : 0;
+  const unklar = s?.unklar ?? 0;
+  const gesamt = s ? s.bestaetigt + s.gewechselt + s.gesperrt + s.nichtGefunden + unklar : 0;
   return (
     <div id="profil-pruefung" style={{ marginTop: 16 }}>
       <h4>LinkedIn-Profile der Ansprechpartner</h4>
@@ -33,7 +36,7 @@ export function ProfilPruefungSection() {
       {q.isError && <p className="muted small">Noch keine Angaben.</p>}
       {s && (
         <p className="small">
-          Letzte {s.tage} Tage: {gesamt === 0 ? "noch keine Prüfung" : `${s.bestaetigt} bestätigt · ${s.gewechselt} ${s.gewechselt === 1 ? "Wechsel" : "Wechsel"} · ${s.gesperrt} gesperrt · ${s.nichtGefunden} nicht gefunden${s.ueberApify > 0 ? ` · ${s.ueberApify} über den LinkedIn-Datendienst` : ""}`}
+          Letzte {s.tage} Tage: {gesamt === 0 ? "noch keine Prüfung" : `${s.bestaetigt} bestätigt · ${s.gewechselt} ${s.gewechselt === 1 ? "Wechsel" : "Wechsel"} · ${s.gesperrt} gesperrt · ${s.nichtGefunden} nicht gefunden${unklar > 0 ? ` · ${unklar} unklar (weitere Rolle statt Wechsel)` : ""}${s.ueberApify > 0 ? ` · ${s.ueberApify} über den LinkedIn-Datendienst` : ""}`}
         </p>
       )}
     </div>

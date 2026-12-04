@@ -17,10 +17,10 @@ aktionen:
   - { art: app_oeffnen, ziel: meldungen, label: "Meldungen öffnen" }
   - { art: app_oeffnen, ziel: dienste_rechner, label: "Prüfstand ansehen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-04
 ---
-Ja. Bei jeder Auffrischung der Kontakte einer Firma lese ich die bekannten LinkedIn-Profile deiner Ansprechpartner direkt auf deinem Rechner, ohne Anmeldung bei LinkedIn. Steht dort ein neuer Arbeitgeber, kann daraus eine Meldung „Arbeitgeberwechsel“ werden. Reicht der Zugriff nicht, weil LinkedIn die Seite sperrt, springt der LinkedIn-Datendienst ein.
+Ja. Bei jeder Auffrischung der Kontakte einer Firma lese ich die bekannten LinkedIn-Profile deiner Ansprechpartner direkt auf deinem Rechner, ohne Anmeldung bei LinkedIn. Steht die Firma dort unter keiner aktuellen Position mehr, kann daraus eine Meldung „Arbeitgeberwechsel“ werden. Eine zusätzliche Rolle, etwa ein Beirat, ein Netzwerk oder eine eigene Beratung neben der Hauptstelle, ist kein Wechsel. Führt die Website der Firma die Person weiter, werte ich das Profil als unklar und melde nichts. Reicht der Zugriff nicht, weil LinkedIn die Seite sperrt, springt der LinkedIn-Datendienst ein.
 
-Dafür musst du nichts einrichten, und der LinkedIn-Beobachter muss nicht an sein. Den Stand der letzten Tage siehst du unter Einstellungen → Erweitert → Dienste auf diesem Rechner bei „LinkedIn-Profile der Ansprechpartner“: bestätigt, gewechselt, gesperrt, nicht gefunden.
+Dafür musst du nichts einrichten, und der LinkedIn-Beobachter muss nicht an sein. Den Stand der letzten Tage siehst du unter Einstellungen → Erweitert → Dienste auf diesem Rechner bei „LinkedIn-Profile der Ansprechpartner“: bestätigt, gewechselt, gesperrt, nicht gefunden, unklar.
 
-Gemeldet wird ein Wechsel nur, wenn er frisch ist. Ist belegt, dass die neue Stelle schon länger als etwa ein halbes Jahr besteht, ist es keine Neuigkeit mehr.
+Gemeldet wird ein Wechsel nur, wenn er frisch ist: Zwischen der letzten Bestätigung bei der alten Firma und dem neuen Stand darf höchstens etwa ein halbes Jahr liegen. Wie lange jemand vorher bei der Firma war, spielt dafür keine Rolle.

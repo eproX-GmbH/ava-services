@@ -37,6 +37,7 @@ import { gfDiffBereinigen } from "../../lib/stammdaten-vergleich";
 import { getGatewayPool } from "../../lib/producer-pools";
 import { logger } from "../../lib/logger";
 import { beginnFuerTitel, rollenwechselBeleg, schreibweise } from "../../lib/rollenwechsel-beleg";
+import { beginnFuerZeitbezug } from "../../lib/wechsel-zeitbezug";
 import { belegtDieselbeSeite } from "../../lib/contact-extraction/geteilte-seite";
 import { ErrorShape } from "./schemas";
 import { gleicherName } from "../../lib/buying-center-vorschlag";
@@ -485,14 +486,20 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
     // der alte Wert wurde zuletzt gesehen, BEVOR der neue erstmals auftauchte,
     // und beides liegt innerhalb des Fensters. Fehlt der Beleg, erscheint
     // nichts; "AVA hat es jetzt erst gelesen" ist keine Neuigkeit.
-    const beginnAktuell = s.startDate ? jetzt - new Date(s.startDate).getTime() <= ZEITBEZUG_MS : null;
+    // Beim Arbeitgeberwechsel ist `startDate` der Beginn der ALTEN Stelle und damit kein Mass
+    // fuer Aktualitaet: Wer nach Jahren geht, wurde sonst nie gemeldet (Messung 2026-12-04:
+    // 10 von 17 Wechseln fielen genau hier heraus). Dort zaehlt nur der Uebergang.
+    const beginn = beginnFuerZeitbezug(typ, s.startDate);
+    const beginnAktuell = beginn ? jetzt - new Date(beginn).getTime() <= ZEITBEZUG_MS : null;
     if (beginnAktuell === false) continue;
     if (beginnAktuell === null) {
       if (vorherGesehenAm === null || neuErstGesehen === null) continue;
       if (neuErstGesehen <= vorherGesehenAm) continue; // Varianten nebeneinander, kein Uebergang
       if (signalAm - vorherGesehenAm > ZEITBEZUG_MS) continue; // Fenster zu breit
     }
-    if (s.startDate) kontext.push(`Beginn der Position belegt: ${iso(s.startDate)?.slice(0, 10)}.`);
+    if (typ === "employer-changed") {
+      if (s.startDate) kontext.push(`Bei dieser Firma seit ${iso(s.startDate)?.slice(0, 10)}; der Beginn beim neuen Arbeitgeber ist nicht belegt.`);
+    } else if (s.startDate) kontext.push(`Beginn der Position belegt: ${iso(s.startDate)?.slice(0, 10)}.`);
     else kontext.push("Kein belegter Beginn der Position (weder Website noch LinkedIn).");
     // Fundstellen: juengste Seite mit dem neuen Wert, aelteste bekannte mit dem alten.
     const quellen: Array<{ url: string; titel: string }> = [];
@@ -510,7 +517,9 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
       before: s.before ?? null,
       after: s.after ?? null,
       occurredAt: iso(s.observedAt) ?? new Date().toISOString(),
-      seit: iso(s.startDate),
+      // Bei einem Arbeitgeberwechsel waere das der Beginn der alten Stelle; die Meldung
+      // schriebe dann „Position belegt seit …“ ueber eine Stelle, die gerade endet.
+      seit: typ === "employer-changed" ? null : iso(s.startDate),
       bekanntSeit: iso(s.bekanntSeit),
       vorherGesehenAm: vorherGesehenAm === null ? null : new Date(vorherGesehenAm).toISOString(),
       kontext,

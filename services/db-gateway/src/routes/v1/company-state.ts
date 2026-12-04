@@ -279,6 +279,8 @@ const ProfilStatistikShape = z
     gewechselt: z.number().int(),
     gesperrt: z.number().int(),
     nichtGefunden: z.number().int(),
+    /** Profil nennt die Firma nicht mehr, die Website fuehrt die Person aber noch: nicht als Wechsel gewertet. */
+    unklar: z.number().int(),
     ueberApify: z.number().int(),
   })
   .openapi("ProfilPruefungStatistik");
@@ -307,13 +309,14 @@ companyStateRouter.openapi(profilStatistikRoute, async (c) => {
       GROUP BY 1, 2`,
     [auth.actorId ?? null, String(tage)],
   );
-  const z = { tage, bestaetigt: 0, gewechselt: 0, gesperrt: 0, nichtGefunden: 0, ueberApify: 0 };
+  const z = { tage, bestaetigt: 0, gewechselt: 0, gesperrt: 0, nichtGefunden: 0, unklar: 0, ueberApify: 0 };
   for (const row of r.rows) {
     const n = Number(row.n);
     if (row.ergebnis === "bestaetigt") z.bestaetigt += n;
     else if (row.ergebnis === "gewechselt") z.gewechselt += n;
     else if (row.ergebnis === "gesperrt") z.gesperrt += n;
     else if (row.ergebnis === "nicht_gefunden") z.nichtGefunden += n;
+    else if (row.ergebnis === "unklar") z.unklar += n;
     if (row.quelle.startsWith("apify")) z.ueberApify += n;
   }
   return c.json(z, 200);

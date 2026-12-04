@@ -130,7 +130,7 @@ type Log = typeof Logger;
 /** Single-entry orchestrator the persist-bus calls. */
 import { behandleFirmenwert } from "./contact-extraction/firmenname-filter";
 import { schreibeKunden } from "./kunden";
-import { findePerson, pruefungVermerken, wechselVerbuchen, type ProfilPruefung } from "./contact-extraction/profil-pruefung";
+import { findePerson, pruefungVermerken, websiteGegenbeleg, wechselVerbuchen, type ProfilPruefung } from "./contact-extraction/profil-pruefung";
 
 export async function applyCompanyContactPersist(
   data: PersistEvent<CompanyContactPersistRequest["result"]>,
@@ -443,6 +443,15 @@ export async function applyCompanyContactPersist(
         continue;
       }
       if (p.ergebnis === "gewechselt") {
+        // Abgang oder zusaetzliche Rolle? Fuehrt die Website der Firma die Person noch, ist
+        // der Wechsel unklar: nichts deaktivieren, nichts melden, beim naechsten Lauf erneut.
+        const gegenbeleg = await websiteGegenbeleg(prisma, { personId: person.id, companyId, am });
+        if (gegenbeleg) {
+          log.info({ runId, companyId, personId: person.id, nach: p.arbeitgeber, websiteGesehenAm: gegenbeleg.toISOString() }, "profil-pruefung: Wechsel unklar (Website fuehrt die Person noch) — nicht verbucht");
+          await pruefungVermerken(prisma, { runId, personId: person.id, companyId, p: { ...p, ergebnis: "unklar" }, am });
+          personsTouched += 1;
+          continue;
+        }
         await wechselVerbuchen(prisma, log, { runId, personId: person.id, companyId, companyName: bekannterFirmenname ?? null, p, am });
       }
       await pruefungVermerken(prisma, { runId, personId: person.id, companyId, p, am });
