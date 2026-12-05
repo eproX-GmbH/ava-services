@@ -38,8 +38,8 @@ import type {
   WorkflowTrigger,
 } from "../../../shared/workflow-types";
 import { FirmenAuswahl, ausloeserText, statusPill, triggerText, zeitpunktText } from "./Workflows";
-import { AlertIcon, CheckIcon, ChevronLeftIcon, CrossIcon, CursorIcon, NODE_ART, NodeIcon, PauseIcon, PlayIcon, RedoIcon, SkipIcon, UndoIcon, nodeGruppe } from "../components/workflow-icons";
-import { PIPELINE_STAGES, STAGE_LABELS, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../../shared/workflow-dependencies";
+import { AlertIcon, CheckIcon, ChevronLeftIcon, CrossIcon, CursorIcon, HourglassIcon, NODE_ART, NodeIcon, PauseIcon, PlayIcon, RedoIcon, SkipIcon, UndoIcon, nodeGruppe } from "../components/workflow-icons";
+import { PIPELINE_STAGES, STAGE_LABELS, downstreamNodes, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../../shared/workflow-dependencies";
 
 type WfNodeData = {
   wf: WorkflowNode;
@@ -48,6 +48,11 @@ type WfNodeData = {
   gesamt?: { items: number; durchgaenge: number };
   /** Gesetzt am Warten-Node, solange der Lauf auf den Vorgang wartet. */
   warten?: { weitergegeben: number; offen: number | null };
+  /**
+   * Hinter einem wartenden Warten-Schritt und bisher ohne Eingabe: Der Schritt lief nur leer
+   * mit („übersprungen“) und kommt dran, sobald Firmen fertig sind. Kein grüner Haken.
+   */
+  nochNichtDran?: boolean;
   write: boolean;
   label: string;
 };
@@ -85,8 +90,8 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
   const n = data.wf;
   const frei = useContext(SelbststaendigContext) || n.confirmed === true;
   const outs = outputsOf(n);
-  const status = data.run?.status;
-  const cls = ["wf-node", `wf-node--${n.type}`, selected ? "wf-node--selected" : "", n.disabled ? "wf-node--aus" : "", status ? `wf-node--${status}` : ""].filter(Boolean).join(" ");
+  const status = data.nochNichtDran ? undefined : data.run?.status;
+  const cls = ["wf-node", `wf-node--${n.type}`, selected ? "wf-node--selected" : "", n.disabled ? "wf-node--aus" : "", status ? `wf-node--${status}` : "", data.nochNichtDran ? "wf-node--wartet" : ""].filter(Boolean).join(" ");
   const subtitle = n.type === "tool" ? String(n.parameters.tool ?? "") : NODE_ART[n.type];
   return (
     <div className={cls}>
@@ -102,6 +107,11 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
           <div className={`wf-node__sub${n.type === "tool" ? " wf-node__sub--mono" : ""}`}>{subtitle}</div>
         </div>
       </div>
+      {data.nochNichtDran && (
+        <span className="wf-node__status wf-node__status--wartet" title="Noch nicht dran: Der Lauf wartet auf die Verarbeitung der Firmen">
+          <HourglassIcon size={11} strokeWidth={2.5} />
+        </span>
+      )}
       {status && (
         <span className={`wf-node__status wf-node__status--${status}`} title={STATUS_TEXT[status]}>
           {status === "success" ? <CheckIcon size={11} strokeWidth={3} /> : status === "error" ? <CrossIcon size={11} strokeWidth={3} /> : status === "paused" ? <PauseIcon size={10} /> : status === "skipped" ? <SkipIcon size={11} strokeWidth={3} /> : <span className="wf-spinner" />}
@@ -118,6 +128,10 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
         {data.warten ? (
           <span className="wf-badge wf-badge--wait" title="Lauf wartet passiv auf den Vorgang; fertige Firmen gehen sofort an die Folge-Schritte">
             wartet · {data.warten.weitergegeben} weitergegeben · {data.warten.offen ?? "?"} offen
+          </span>
+        ) : data.nochNichtDran ? (
+          <span className="wf-badge wf-badge--wait" title="Der Schritt läuft, sobald Firmen fertig verarbeitet sind">
+            noch nicht dran
           </span>
         ) : (
           data.run && (
@@ -658,6 +672,12 @@ export function WorkflowEditor(): JSX.Element {
     // v0.1.624 — Beim passiven Warten laufen Folge-Schritte in mehreren
     // Durchgaengen: Badges und Kanten zeigen die SUMME, der Warten-Node den Stand.
     const summe = (name: string, out: number): number => (shownExecution?.nodeRuns[name] ?? []).reduce((a, r) => a + (r.outputItems[out] ?? 0), 0);
+    // Schritte hinter dem wartenden Warten-Schritt, die bisher nichts bekommen haben, laufen
+    // nur leer mit; sie zeigen „noch nicht dran“ statt eines Hakens (Befund Joyce 2026-12-05).
+    const wartet = shownExecution?.status === "waiting" ? shownExecution.waiting : undefined;
+    const basisDef = shownExecution?.snapshot ?? def;
+    const dahinter = new Set(wartet && basisDef ? downstreamNodes(basisDef as WorkflowDefinition, wartet.node).map((x) => x.name) : []);
+    const leer = (name: string): boolean => (shownExecution?.nodeRuns[name] ?? []).every((r) => r.inputItems === 0);
     setNodes((prev) =>
       prev.map((n) => {
         const runs = shownExecution?.nodeRuns[n.id] ?? [];
@@ -669,6 +689,7 @@ export function WorkflowEditor(): JSX.Element {
             run: runs.at(-1),
             gesamt: runs.length > 0 ? { items: runs.reduce((a, r) => a + r.outputItems.reduce((x, y) => x + y, 0), 0), durchgaenge: runs.length } : undefined,
             warten: w && w.node === n.id && shownExecution?.status === "waiting" ? { weitergegeben: w.fertig ?? w.weitergegeben.length, offen: w.offen ?? null } : undefined,
+            nochNichtDran: dahinter.has(n.id) && leer(n.id),
           },
         };
       }),
@@ -676,11 +697,16 @@ export function WorkflowEditor(): JSX.Element {
     setEdges((prev) =>
       prev.map((e) => {
         const run = shownExecution?.nodeRuns[e.source]?.at(-1);
-        const count = run ? summe(e.source, Number(e.sourceHandle ?? 0)) : undefined;
+        // Kanten aus Schritten, die noch nicht dran sind, und aus dem Warten-Schritt ohne
+        // weitergegebene Firmen: keine „0 Items“, das hiesse „nichts gekommen“.
+        const nochOffen = (dahinter.has(e.source) && leer(e.source)) || (wartet?.node === e.source && summe(e.source, 0) === 0);
+        const count = run && !nochOffen ? summe(e.source, Number(e.sourceHandle ?? 0)) : undefined;
         const basis = String((e.data as { basis?: string } | undefined)?.basis ?? "");
         return { ...e, ...EDGE_OPTIK, ...kantenAnzeige(basis, count, run?.status === "running") };
       }),
     );
+    // def nur fuer die Nachfolger des Warten-Schritts; bei jeder Bearbeitung neu zu rechnen waere unnoetig.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownExecution]);
 
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selected)?.data.wf ?? null, [nodes, selected]);
