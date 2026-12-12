@@ -201,10 +201,12 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
           type: "object",
           description:
             "{ kind: 'manual' | 'schedule' | 'event' | 'chat', intervalMinutes?, at?: 'HH:MM', weekdays?, event?, companyIds?: string[], companySource?: " +
-            "{ kind: 'list' } | { kind: 'radarHot', minScore?: number, nurNeue?: boolean } | { kind: 'transaction', transactionId } | { kind: 'allCompanies', limit? } } — Zeitplan: je Firma ein Lauf. " +
+            "{ kind: 'list' } | { kind: 'radarHot', minScore?: number, nurNeue?: boolean } | { kind: 'transaction', transactionId } | { kind: 'allCompanies', limit? } | { kind: 'strecke', streckeId, stufe?, status?, limit? } } — Zeitplan: je Firma ein Lauf. " +
+            "Quelle 'strecke' (Kontaktstrecke): mit stufe je Lead ein Lauf, fuer den diese Stufe heute vorzubereiten ist (der Lauf endet mit strecke_schritt_melden ereignis 'entwurf', dann ist der Mensch dran); mit status ('pruefung', 'pruefliste', 'bereit') die eigenen Leads in diesem Stand. Dafuer intervalMinutes statt at verwenden: faellig ist ein Zustand, nichts geht verloren, wenn AVA zwischendurch aus war. " +
             "Ereignis: event 'alert.created' (jede neue Meldung, Payload alertId/kind/severity/headline/rationale/url/companyId/companyName), 'radar.newHot', 'mail.inbound', 'import.finished', " +
             "'linkedin.lead' (neuer Lead aus einem beobachteten Post, Payload leadId/konfidenz (0.9 sicher, 0.6 mittel)/person/profileUrl/rolle/aktivitaet/reactionType/kommentar/postUrl/firma/firmaDomain/discoveryId; kein Score-Tor, filter z. B. { aktivitaet: 'comment' }, fuer „nur sichere Zuordnung“ einen Filter-Node mit {{ ($json.konfidenz ?? 0) >= 0.8 }}; Vorlage „Neuer Lead: Entwurf in mein Postfach“); optional filter: { kind: ['publication','status'] } " +
             "'dienst.ereignis' (Rueckkanal eines verbundenen Dienstes wie CompLeadly; Payload dienst/typ/name/firma/position/linkedin/personId/companyId; companyId ist gesetzt, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte, sonst laeuft ein Firmen-Workflow nicht; filter z. B. { dienst: 'compleadly', typ: 'lead_replied' }) " +
+            "'strecke.aktivitaet' (in einer Kontaktstrecke wurde etwas festgehalten; Payload leadId/companyId/companyName/person/kanal/ereignis/klasse/ergebnis/stufe/status/zeitpunkt/notiz/erfasstVon/text; filter z. B. { ereignis: 'antwort' } oder { kanal: 'brief' }; gedacht, um den Verlauf ins CRM zu spiegeln oder auf Antworten zu reagieren) " +
             "(nur passende Meldungen). Ein Ereignis = ein Lauf, also keine Duplikate; Meldungen der Workflows selbst (kind 'workflow') loesen nie aus.",
         },
         settings: {

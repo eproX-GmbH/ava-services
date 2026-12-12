@@ -29,6 +29,7 @@ import { DiscoveryRadar } from "./routes/DiscoveryRadar";
 import { Workflows } from "./routes/Workflows";
 import { WorkflowEditor } from "./routes/WorkflowEditor";
 import { WorkflowRuns } from "./routes/WorkflowRuns";
+import { Strecken } from "./routes/Strecken";
 import { IcpAssistant } from "./routes/IcpAssistant";
 import { CompanyDetail } from "./routes/CompanyDetail";
 import { PersonDetail } from "./routes/PersonDetail";
@@ -88,6 +89,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               <Route path="/workflows" element={<FeatureGate feature="workflows"><Workflows /></FeatureGate>} />
               <Route path="/workflows/laeufe" element={<FeatureGate feature="workflows"><WorkflowRuns /></FeatureGate>} />
               <Route path="/workflows/:id" element={<FeatureGate feature="workflows"><WorkflowEditor /></FeatureGate>} />
+              {/* Kontaktstrecke: hängt an derselben Organisations-Vorgabe wie die Workflows. */}
+              <Route path="/strecken" element={<FeatureGate feature="workflows"><Strecken /></FeatureGate>} />
               <Route path="/icp-assistent" element={<IcpAssistant />} />
               <Route path="/companies/:id" element={<CompanyDetail />} />
               <Route path="/personen/:id" element={<PersonDetail />} />

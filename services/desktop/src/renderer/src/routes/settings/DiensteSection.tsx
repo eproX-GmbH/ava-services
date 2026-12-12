@@ -1,13 +1,16 @@
 // Einstellungen → Verbindungen → Weitere Dienste (docs/PLAN_CLOSE_MCP.md, C2):
 // Dienste mit eigener Werkzeugschnittstelle verbinden. Zugangsdaten gehen
 // einmal hinein und werden nie wieder angezeigt.
+// docs/PLAN_KONTAKTSTRECKE.md, KS7: vorbereitete Dienste aus einer Vorlage
+// (z. B. Briefversand) erscheinen als Karte wie die anderen; nicht freigeschaltete
+// Funktionen stehen als kurzer Hinweis da, nicht als ausgegraute Schalter.
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import type { McpDienstAnzeige } from "../../../../shared/types";
 import { gatewayFetch } from "../../api/gateway";
 import { ZugangFormular } from "../../components/ZugangFormular";
-import type { ZugangAnfrage } from "../../../../shared/dienst-vorlagen";
+import { vorlageFuer, type ZugangAnfrage } from "../../../../shared/dienst-vorlagen";
 
 export function DiensteSection() {
   const qc = useQueryClient();
@@ -22,7 +25,9 @@ export function DiensteSection() {
     const v = suche.get("vorlage");
     const n = suche.get("name");
     if (!v && !n) return null;
-    return { ...(v ? { vorlage: v } : {}), ...(n ? { name: n } : {}) };
+    // Nennt der Aufruf nur den Namen eines vorbereiteten Dienstes, gilt dessen Vorlage.
+    const vorlage = v ?? vorlageFuer(n)?.id;
+    return { ...(vorlage ? { vorlage } : {}), ...(n ? { name: n } : {}) };
   }, [suche]);
   useEffect(() => {
     if (vorbelegung) setOffen(true);
@@ -32,9 +37,11 @@ export function DiensteSection() {
     <section className="provider-section" id="weitere-dienste-section">
       <h3>Weitere Dienste</h3>
       <p className="muted">
-        Dienste mit eigener Werkzeugschnittstelle, zum Beispiel Close oder CompLeadly, und fremde Agenten, denen AVA Aufträge
-        geben kann. AVA nutzt sie im Chat und in Workflows; was damit geschieht, bestimmst du mit deinen Anweisungen. Schreibende
-        Aktionen fragen vorher nach. Läuft ein Zugang ab, siehst du es hier an der Karte und als Hinweis oben in der App.
+        Dienste mit eigener Werkzeugschnittstelle, zum Beispiel Close oder CompLeadly, vorbereitete Dienste wie den
+        Briefdienst Versendio und fremde Agenten, denen AVA Aufträge geben kann. AVA nutzt sie im Chat und in Workflows; was
+        damit geschieht, bestimmst du mit deinen Anweisungen. Schreibende Aktionen fragen vorher nach. Was etwas verschickt und
+        Geld kosten kann, etwa ein Brief, gibst du jedes Mal einzeln frei. Läuft ein Zugang ab, siehst du es hier an der Karte
+        und als Hinweis oben in der App.
       </p>
       {liste.isLoading ? (
         <p className="muted small">Lädt …</p>
@@ -61,6 +68,12 @@ export function DiensteSection() {
           Der Zugang wird als Bearer-Token, als eigene Kopfzeilen, per HTTP-Basic oder als OAuth-2.0-Token (Client Credentials) mitgeschickt und verschlüsselt im Schlüsselbund dieses
           Rechners abgelegt. Werkzeuge erscheinen im Chat als <code>mcp_&lt;dienst&gt;_&lt;werkzeug&gt;</code> bzw.{" "}
           <code>a2a_&lt;agent&gt;_auftrag</code>.
+        </p>
+        <p>
+          Vorbereitete Dienste ohne eigene Werkzeugschnittstelle spricht AVA über ihre REST-Schnittstelle an. Adresse und
+          Aufrufe stehen fest in AVA und lassen sich nicht ändern; du hinterlegst nur deinen Schlüssel. Aufrufe gehen
+          ausschließlich per https an die Adresse des Dienstes, ohne Umleitung auf andere Hosts, mit Zeitlimit und begrenzter
+          Antwortgröße. Vor einem Versand reserviert AVA einen Vorgang, damit derselbe Brief nie zweimal hinausgeht.
         </p>
       </details>
     </section>
@@ -142,12 +155,22 @@ function DienstKarte({ dienst }: { dienst: McpDienstAnzeige }) {
     }
   };
   const tone = dienst.verbunden ? "ok" : "muted";
+  // Vorbereiteter Dienst (Vorlage): Funktionen statt Werkzeuge, kein Rückkanal.
+  const vorbereitet = dienst.anbindung === "rest";
+  const offen = dienst.offeneFunktionen ?? [];
+  const stand = !dienst.verbunden
+    ? "nicht verbunden"
+    : dienst.art === "a2a"
+      ? "Agent erreichbar"
+      : vorbereitet
+        ? `${dienst.werkzeuge} ${dienst.werkzeuge === 1 ? "Funktion" : "Funktionen"}`
+        : `${dienst.werkzeuge} Werkzeuge`;
   return (
     <li className="crm-card">
       <div className="crm-card-header">
         <div className="crm-card-title">
           <span>{dienst.name}</span>
-          <span className={`status-dot ${tone}`}>{dienst.verbunden ? (dienst.art === "a2a" ? "Agent erreichbar" : `${dienst.werkzeuge} Werkzeuge`) : "nicht verbunden"}</span>
+          <span className={`status-dot ${tone}`}>{stand}</span>
         </div>
         <div className="crm-card-actions">
           <button type="button" onClick={() => void pruefen()} disabled={busy}>{busy ? "Prüft…" : "Neu verbinden"}</button>
@@ -159,7 +182,18 @@ function DienstKarte({ dienst }: { dienst: McpDienstAnzeige }) {
         {dienst.zuletztVerbunden && <span>Zuletzt verbunden: {new Date(dienst.zuletztVerbunden).toLocaleString("de-DE")}</span>}
       </div>
       {(fehler ?? dienst.fehler) && <p className="crm-card-error">{fehler ?? dienst.fehler}</p>}
-      {dienst.art !== "a2a" && <Rueckkanal dienst={dienst} />}
+      {vorbereitet && dienst.verbunden && dienst.ungeprueft && !(fehler ?? dienst.fehler) && (
+        <p className="crm-card-helper">
+          Dein Schlüssel ist gespeichert, aber noch nicht geprüft: Der Anbieter nennt dafür keinen eigenen Aufruf. Ob er stimmt,
+          zeigt sich beim ersten Einsatz.
+        </p>
+      )}
+      {vorbereitet && offen.length > 0 && (
+        <p className="crm-card-helper">
+          Noch nicht freigeschaltet: {offen.map((o) => o.titel).join(", ")}. Grund: {[...new Set(offen.map((o) => o.grund))].join("; ")}.
+        </p>
+      )}
+      {dienst.art !== "a2a" && !vorbereitet && <Rueckkanal dienst={dienst} />}
     </li>
   );
 }

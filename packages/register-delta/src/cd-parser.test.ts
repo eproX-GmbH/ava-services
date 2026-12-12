@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { eintraegeBilden, parseChronologischerAbdruck, spaltenErkennen, type CdSeite, type CdText } from "./cd-parser";
+import { eintraegeBilden, gruendungBelegt, parseChronologischerAbdruck, spaltenErkennen, type CdSeite, type CdText } from "./cd-parser";
 
 /** Minimaler HRB-Abdruck wie vom Portal (Positionen aus einem echten Abdruck). */
 function hrbSeite(): CdSeite {
@@ -93,7 +93,7 @@ test("Stand: juengste Werte je Feld, Personen mit Zu- und Abgang, Rechtsform tro
   assert.equal(s.foundingYear, 2020);
   assert.equal(s.corporatePurpose, "Entwicklung von Software");
   assert.equal(s.lastRegisterEntry, "2024-01-04");
-  assert.deepEqual(s.managingDirectors, [{ bestelltAm: "2024-01-04", firstName: "Erika", lastName: "Beispiel", birthDay: "1985-04-03", city: "Bielefeld" }]);
+  assert.deepEqual(s.managingDirectors, [{ bestelltAm: "2024-01-04", bestelltSpaetestens: null, bestelltAmt: "organ", firstName: "Erika", lastName: "Beispiel", birthDay: "1985-04-03", city: "Bielefeld" }]);
 });
 
 test("erwarteter Name schuetzt gegen verwechselte Blaetter; fremde Seite ist kein Abdruck", () => {
@@ -185,6 +185,89 @@ test("Berliner Schreibweise: Marken als eigene Textstuecke, Ort in der Folgezeil
   assert.equal(s.city, "Berlin");
   assert.equal(s.shareCapital, 25000);
   assert.equal(s.lastRegisterEntry, "2025-10-02");
-  assert.deepEqual(s.managingDirectors, [{ bestelltAm: "2025-10-02", firstName: "Sviatlana", lastName: "Wainstejn", birthDay: "1975-07-10", city: "Berlin" }]);
+  assert.deepEqual(s.managingDirectors, [{ bestelltAm: "2025-10-02", bestelltSpaetestens: null, bestelltAmt: "organ", firstName: "Sviatlana", lastName: "Wainstejn", birthDay: "1975-07-10", city: "Berlin" }]);
 });
 
+
+/** HRB-Seite mit frei gesetzten Eintragungen: Kopf wie hrbSeite(), Inhalt als [y, x, Text]. */
+function seiteMit(zeilen: Array<[number, number, string]>): CdSeite {
+  const kopf = hrbSeite().texte.filter((t) => t.y <= 122);
+  return { breite: 842, hoehe: 595, texte: [...kopf, ...zeilen.map(([y, x, s]) => ({ x, y, s }))] };
+}
+/** Erste Eintragung: Firma, Rechtsform mit Vertragszeile, Tag, ein Geschaeftsfuehrer. */
+const ersteEintragung = (vertrag: string, tag: string, gf: string): Array<[number, number, string]> => [
+  [141, 29, "1"], [141, 53, "a)"], [141, 193, "25.000,00 EUR"], [141, 242, "a)"], [141, 554, "a)"], [141, 752, "a)"],
+  [152, 53, "Muster Software GmbH"], [152, 242, "Ist nur ein Geschäftsführer bestellt, so vertritt er"], [152, 554, "Gesellschaft mit beschränkter Haftung"], [152, 752, tag],
+  [163, 242, "die Gesellschaft allein."], [163, 554, vertrag],
+  [185, 53, "b)"], [196, 53, "Minden"], [207, 242, "b)"], [218, 242, "Geschäftsführer:"], [229, 242, gf],
+];
+/** Weitere Eintragung mit Zeilen in der Vertretungsspalte (x 242) und der Prokuraspalte (x 462). */
+const eintragung = (nr: number, y: number, tag: string, vertretung: string[], prokura: string[] = []): Array<[number, number, string]> => [
+  [y, 29, String(nr)], [y, 752, "a)"], [y + 11, 752, tag],
+  ...(vertretung.length ? ([[y, 242, "b)"]] as Array<[number, number, string]>) : []),
+  ...vertretung.map((t, i): [number, number, string] => [y + 11 * (i + 1), 242, t]),
+  ...prokura.map((t, i): [number, number, string] => [y + 11 * (i + 1), 462, t]),
+];
+
+test("Bestelldaten: Tag der ersten Eintragung ist nur bei belegter Gruendung das Bestelldatum", () => {
+  // Gruendung: Vertrag kurz vor der Eintragung.
+  const neu = seiteMit(ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"));
+  assert.equal(gruendungBelegt(eintraegeBilden([neu])), true);
+  assert.deepEqual(
+    parseChronologischerAbdruck([neu])?.managingDirectors.map((p) => [p.lastName, p.bestelltAm, p.bestelltSpaetestens, p.bestelltAmt]),
+    [["Mustermann", "2021-01-13", null, "organ"]],
+  );
+  // Umgeschriebenes Blatt: alter Vertrag, das Blatt beginnt 2003. Der Tag ist nur die Untergrenze;
+  // wer spaeter bestellt wird, behaelt sein Bestelldatum.
+  const alt = seiteMit([
+    ...ersteEintragung("Gesellschaftsvertrag vom 03.02.1975, zuletzt geändert am 10.10.2001", "15.05.2003", "Alt, Anton, Minden, *02.02.1950"),
+    ...eintragung(2, 300, "10.03.2022", ["Bestellt als Geschäftsführer:", "Neu, Nils, Köln, *06.06.1981"]),
+  ]);
+  assert.equal(gruendungBelegt(eintraegeBilden([alt])), false);
+  assert.deepEqual(
+    parseChronologischerAbdruck([alt])?.managingDirectors.map((p) => [p.lastName, p.bestelltAm, p.bestelltSpaetestens, p.bestelltAmt]),
+    [["Alt", null, "2003-05-15", "organ"], ["Neu", "2022-03-10", null, "organ"]],
+  );
+  // Hinweis auf Sitzverlegung in der ersten Eintragung: ebenfalls nicht belegt.
+  const verlegt = seiteMit([...ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"), [174, 554, "Sitz von Herford (bisher Amtsgericht Bad Oeynhausen HRB 1234) nach Minden verlegt."]]);
+  assert.equal(gruendungBelegt(eintraegeBilden([verlegt])), false);
+});
+
+test("Bestelldaten: wer aus der Prokura ins Organ bestellt wird, zaehlt ab der Bestellung und bleibt im Stand", () => {
+  // Prokura 2022, Bestellung zur Geschaeftsfuehrerin 2024 in einer spaeteren Eintragung.
+  const getrennt = seiteMit([
+    ...ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"),
+    ...eintragung(2, 300, "10.03.2022", [], ["Einzelprokura:", "Wechsel, Paula, Köln, *05.05.1980"]),
+    ...eintragung(3, 360, "20.06.2024", ["Bestellt als Geschäftsführerin:", "Wechsel, Paula, Köln, *05.05.1980"]),
+  ]);
+  assert.deepEqual(
+    parseChronologischerAbdruck([getrennt])?.managingDirectors.map((p) => [p.lastName, p.bestelltAm, p.bestelltAmt]),
+    [["Mustermann", "2021-01-13", "organ"], ["Wechsel", "2024-06-20", "organ"]],
+  );
+  // Dieselbe Eintragung bestellt sie und loescht die Prokura: sie bleibt Geschaeftsfuehrerin
+  // (vorher entfernte "Prokura erloschen" die Person ganz).
+  const zusammen = seiteMit([
+    ...ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"),
+    ...eintragung(2, 300, "10.03.2022", [], ["Einzelprokura:", "Wechsel, Paula, Köln, *05.05.1980"]),
+    ...eintragung(3, 360, "20.06.2024", ["Bestellt als Geschäftsführerin:", "Wechsel, Paula, Köln, *05.05.1980"], ["Prokura erloschen:", "Wechsel, Paula, Köln, *05.05.1980"]),
+  ]);
+  assert.deepEqual(
+    parseChronologischerAbdruck([zusammen])?.managingDirectors.map((p) => [p.lastName, p.bestelltAm, p.bestelltAmt]),
+    [["Mustermann", "2021-01-13", "organ"], ["Wechsel", "2024-06-20", "organ"]],
+  );
+  // Reine Prokura bleibt Prokura, mit ihrem eigenen Datum; erlischt sie, ist die Person weg.
+  const prokura = seiteMit([
+    ...ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"),
+    ...eintragung(2, 300, "10.03.2022", [], ["Einzelprokura:", "Wechsel, Paula, Köln, *05.05.1980"]),
+  ]);
+  assert.deepEqual(
+    parseChronologischerAbdruck([prokura])?.managingDirectors.map((p) => [p.lastName, p.bestelltAm, p.bestelltAmt]),
+    [["Mustermann", "2021-01-13", "organ"], ["Wechsel", "2022-03-10", "prokura"]],
+  );
+  const erloschen = seiteMit([
+    ...ersteEintragung("Gesellschaftsvertrag vom 25.11.2020", "13.01.2021", "Mustermann, Max, Minden, *01.02.1990"),
+    ...eintragung(2, 300, "10.03.2022", [], ["Einzelprokura:", "Wechsel, Paula, Köln, *05.05.1980"]),
+    ...eintragung(3, 360, "20.06.2024", [], ["Prokura erloschen:", "Wechsel, Paula, Köln, *05.05.1980"]),
+  ]);
+  assert.deepEqual(parseChronologischerAbdruck([erloschen])?.managingDirectors.map((p) => p.lastName), ["Mustermann"]);
+});

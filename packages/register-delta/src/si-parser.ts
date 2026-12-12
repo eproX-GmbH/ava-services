@@ -17,6 +17,22 @@ export type SiGeschaeftsfuehrer = {
   /** Tag der Eintragung, mit der die Person bestellt wurde (nur aus dem
    *  chronologischen Abdruck; der SI nennt kein Datum). ISO oder null. */
   bestelltAm?: string | null;
+  /**
+   * Untergrenze (nur aus dem chronologischen Abdruck): fruehester Registerbeleg, an dem die
+   * Person in diesem Amt genannt ist; die Bestellung kann frueher liegen. Nur gesetzt, wenn
+   * bestelltAm nicht belegt ist (Person der ersten Eintragung ohne belegte Gruendung).
+   */
+  bestelltSpaetestens?: string | null;
+  /** Amt, zu dem bestelltAm bzw. bestelltSpaetestens gehoeren (Spalte des Abdrucks). */
+  bestelltAmt?: "organ" | "prokura" | "sonstige" | null;
+  /**
+   * Rolle laut strukturiertem Registerinhalt, Klartext der XJustiz-Codeliste
+   * gds.rollenbezeichnung ("Geschäftsführer(in)", "Prokurist(in)"); mehrere Rollen einer
+   * Beteiligung mit "; " verbunden. null, wenn der Auszug keine nennt (oder beim Abdruck).
+   */
+  rolle?: string | null;
+  /** Code der (ersten) Rolle, nur Ziffern ("086"); sonst null. */
+  rollenCode?: string | null;
 };
 
 export type StrukturierterInhalt = {
@@ -113,6 +129,7 @@ export function parseStrukturierterInhalt(xml: string, erwarteterName?: string):
   if (erwarteterName && !namenPassen(name, erwarteterName)) return null;
 
   const managingDirectors: SiGeschaeftsfuehrer[] = [];
+  const rollenNamen = rollenKlartexte(xml);
   const beteiligungen = suche(baum, "tns:beteiligung");
   for (const b of Array.isArray(beteiligungen) ? beteiligungen : beteiligungen ? [beteiligungen] : []) {
     if (!istObjekt(b)) continue;
@@ -129,6 +146,7 @@ export function parseStrukturierterInhalt(xml: string, erwarteterName?: string):
       lastName: kappe(lastName, 200),
       birthDay: geburtstag(text(suche(person, "tns:geburtsdatum"))),
       city: kappe(text(suche(person, "tns:ort")), 120) || null,
+      ...rolleDerBeteiligung(b, rollenNamen),
     });
   }
 
@@ -183,6 +201,55 @@ function rechtsform(baum: Baum, xml: string): string {
     if (m[2].trim() === code) return mojibakeReparieren(m[1].trim());
   }
   return RECHTSFORM_CODES[code] ?? code;
+}
+
+/**
+ * Klartext je Rollen-Code: Er steht wie bei der Rechtsform nur als XML-Kommentar vor dem Code
+ * (`<tns:rollenbezeichnung …><!--Geschäftsführer(in)--> <code>086</code>`), der Parser
+ * verwirft Kommentare. Deshalb aus dem rohen XML; je Code gewinnt der erste Kommentar.
+ */
+export function rollenKlartexte(xml: string): Map<string, string> {
+  const namen = new Map<string, string>();
+  const re = /<tns:rollenbezeichnung\b[^>]*>\s*<!--([^]*?)-->\s*<code>([^<]+)<\/code>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xml)) !== null) {
+    const code = m[2].trim();
+    const name = mojibakeReparieren(m[1].replace(/\s+/g, " ").trim());
+    if (code && name && !namen.has(code)) namen.set(code, name);
+  }
+  return namen;
+}
+
+/**
+ * Klartext fuer Codes ohne Kommentar. Nur die drei Codes, die in echten Auszuegen gesehen
+ * wurden (2026-12-12); bewusst keine Codeliste aus dem Gedaechtnis.
+ */
+export const ROLLEN_CODES: Readonly<Record<string, string>> = {
+  "086": "Geschäftsführer(in)",
+  "194": "Vorstand",
+  "285": "Prokurist(in)",
+};
+
+/**
+ * Rolle einer Beteiligung. Eine Beteiligung kann mehrere `tns:rolle` tragen: die Klartexte
+ * werden mit "; " verbunden (ohne Doppelte), der Code ist der der ersten Rolle. Klartext aus
+ * dem Kommentar, sonst nur fuer die bekannten Codes; ohne beides null.
+ */
+function rolleDerBeteiligung(beteiligung: Baum, namen: Map<string, string>): { rolle: string | null; rollenCode: string | null } {
+  const roh = beteiligung["tns:rolle"];
+  const rollen = Array.isArray(roh) ? roh : roh !== undefined ? [roh] : [];
+  const codes: string[] = [];
+  const texte: string[] = [];
+  for (const r of rollen) {
+    if (!istObjekt(r)) continue;
+    const bez = r["tns:rollenbezeichnung"];
+    const code = (istObjekt(bez) ? text(bez.code) : text(bez)).replace(/\s+/g, "");
+    if (!/^\d{1,6}$/.test(code)) continue;
+    codes.push(code);
+    const name = namen.get(code) ?? ROLLEN_CODES[code];
+    if (name && !texte.includes(name)) texte.push(name);
+  }
+  return { rolle: texte.length ? kappe(texte.join("; "), 200) : null, rollenCode: codes[0] ?? null };
 }
 
 /**

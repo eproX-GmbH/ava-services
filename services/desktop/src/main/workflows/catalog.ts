@@ -23,6 +23,8 @@ const NOT_ALLOWED_RE = new RegExp(
     "^mail_allowlist_", "^mail_triage_config$", "^publication_analysis_config$",
     "^person_(delete|informed)$", "_delete(_|$)", "_remove$", "^crm_disassociate_", "^linkedin_(scan|signals)_cancel$", "^freshness_(un)?pin_",
     "^linkedin_connect$", "_freigeben$", "_get_prefs$", "^erlaubnisse$", "^erlaubnisse$",
+    // Kontaktstrecke: Einrichten, Entfernen, Einsicht und das Aufheben einer Sperre sind Sache des Menschen.
+    "^strecke_(einrichten|entfernen|einsicht|ablaeufe_anlegen|freigeben|vorgaenge)$", "^kontakt_sperre_aufheben$", "^mail_verfolgung$", "^dokument_vorlagen$",
   ].join("|"),
 );
 
@@ -36,7 +38,19 @@ const KI_RE = /^(icp_assist|deep_research|research_)/;
 
 /** 2026-11-05 (docs/PLAN_CLOSE_MCP.md C2): Werkzeuge verbundener Dienste tragen ihre
  *  Wirkungsklasse aus den Annotationen des Dienstes, nicht aus dem Namen. */
-const dynamischeArten = new Map<string, WorkflowCatalogEntry["actionKind"]>();
+const dynamischeArten = new Map<string, WorkflowCatalogEntry["actionKind"]>([
+  // Kontaktstrecke: die Namen folgen nicht dem englischen Muster, deshalb ausdruecklich.
+  ["strecke_lead_aufnehmen", "additive"],
+  ["strecke_schritt_melden", "additive"],
+  ["strecke_lead_aendern", "mutating"],
+  ["strecke_tagesfreigabe", "mutating"],
+  ["strecke_kandidaten", "additive"],
+  ["strecke_lead_pruefen", "mutating"],
+  ["kontakt_sperren", "mutating"],
+  // Bereiten nur vor bzw. halten fest; in Ablaeufen ohne Rueckfrage.
+  ["strecke_stufe_beginnen", "read"],
+  ["strecke_stufe_auslassen", "additive"],
+]);
 export function setzeWerkzeugArt(name: string, art: WorkflowCatalogEntry["actionKind"]): void {
   dynamischeArten.set(name, art);
 }

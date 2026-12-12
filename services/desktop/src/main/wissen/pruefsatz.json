@@ -1595,5 +1595,93 @@
   {
     "frage": "ich bin admin, kannst du das ki budget unserer organisation erhöhen",
     "erwartet": "ki-organisation-budget"
+  },
+  {
+    "frage": "ich möchte meine leads erst anschreiben, dann einen brief schicken und danach anrufen",
+    "erwartet": "kontaktstrecke-einrichten"
+  },
+  {
+    "frage": "bau mir eine sequenz für die neukundenakquise",
+    "erwartet": "kontaktstrecke-einrichten"
+  },
+  {
+    "frage": "was muss ich heute in der akquise machen",
+    "erwartet": "kontaktstrecke-heute"
+  },
+  {
+    "frage": "die mail an frau berg ist raus",
+    "erwartet": "kontaktstrecke-heute"
+  },
+  {
+    "frage": "was haben wir der meier gmbh schon alles geschickt",
+    "erwartet": "kontaktstrecke-lead-stand"
+  },
+  {
+    "frage": "lead bis nach ostern pausieren",
+    "erwartet": "kontaktstrecke-lead-stand"
+  },
+  {
+    "frage": "ich will nur gmbhs deren geschäftsführer auch gesellschafter ist",
+    "erwartet": "kontaktstrecke-kriterien"
+  },
+  {
+    "frage": "warum steht der lead in der prüfliste",
+    "erwartet": "kontaktstrecke-kriterien"
+  },
+  {
+    "frage": "ich brauche 20 neue leads am tag",
+    "erwartet": "kontaktstrecke-tagesziel"
+  },
+  {
+    "frage": "was passiert wenn der kunde auf meine mail antwortet",
+    "erwartet": "kontaktstrecke-antworten"
+  },
+  {
+    "frage": "der will keine werbung mehr von uns",
+    "erwartet": "kontaktsperre"
+  },
+  {
+    "frage": "firma sperren, bitte nicht mehr anschreiben",
+    "erwartet": "kontaktsperre"
+  },
+  {
+    "frage": "merkst du wenn ich den entwurf abgeschickt habe",
+    "erwartet": "mail-entwurf-verfolgen"
+  },
+  {
+    "frage": "liest du dann mein ganzes postfach mit",
+    "erwartet": "mail-entwurf-verfolgen"
+  },
+  {
+    "frage": "mach mir einen brief als pdf auf meinem briefbogen",
+    "erwartet": "dokument-erzeugen"
+  },
+  {
+    "frage": "kannst du den brief auch per post verschicken",
+    "erwartet": "brief-versenden"
+  },
+  {
+    "frage": "schreib mir eine notiz für die kontaktanfrage auf linkedin",
+    "erwartet": "linkedin-texte-kopieren"
+  },
+  {
+    "frage": "wie viele termine sind aus meiner ansprache entstanden",
+    "erwartet": "kontaktstrecke-kennzahlen"
+  },
+  {
+    "frage": "ava soll in unserer firma nie ohne freigabe etwas versenden",
+    "erwartet": "versand-einzelfreigabe"
+  },
+  {
+    "frage": "kannst du für meine akquise selbst neue firmen in der region suchen",
+    "erwartet": "kontaktstrecke-kandidaten"
+  },
+  {
+    "frage": "woher nimmst du die neuen leads für die strecke",
+    "erwartet": "kontaktstrecke-kandidaten"
+  },
+  {
+    "frage": "ich möchte nicht den geschäftsführer sondern den einkaufsleiter anschreiben",
+    "erwartet": "kontaktstrecke-kriterien"
   }
 ]

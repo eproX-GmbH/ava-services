@@ -11,6 +11,7 @@ import { getGatewayPool } from "../lib/producer-pools";
 import { ensureBillingRowForQuota, periodKeyFor, isUnlimited, resolveBillingAccountId, UNLIMITED, readBillingAccount, zugangStand, ausgabenlimitReicht } from "../lib/billing";
 import { internalAuthMiddleware } from "../middleware/internal-auth";
 import { logger } from "../lib/logger";
+import { VORPRUEFUNG_MONATSLIMIT, vorpruefungMonat } from "../lib/kontaktstrecke/store";
 
 export const internalQuotaRouter = new Hono();
 
@@ -47,7 +48,7 @@ function parseBody<T>(raw: string): T | null {
 // automatisch nachspielen (K7/K8).
 internalQuotaRouter.post("/quota/try-reserve", async (c) => {
   const raw = c.get("internalRawBody");
-  const body = parseBody<{ tenantId?: string; userId?: string | null; count?: number; companyId?: string | null }>(raw);
+  const body = parseBody<{ tenantId?: string; userId?: string | null; count?: number; companyId?: string | null; zweck?: string | null }>(raw);
   if (!body?.tenantId || typeof body.count !== "number" || body.count <= 0) {
     return c.json({ error: "bad_request" }, 400);
   }
@@ -65,6 +66,21 @@ internalQuotaRouter.post("/quota/try-reserve", async (c) => {
     if (billing.status === "suspended") {
       await client.query("COMMIT");
       return c.json({ granted: false, used: 0, limit: billing.quotaLimit, parkedCount: 0, reason: "billing_suspended" });
+    }
+
+    // Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md, E4): Die Vorpruefung eines Kandidaten laedt nur
+    // Registerdaten und zaehlt nicht als aktive Firma. Sie wird je Organisation und Monat gezaehlt
+    // und gedeckelt; dieselbe Firma zaehlt im Monat einmal. Erst wer als Lead vollstaendig
+    // aufbereitet wird, laeuft durch die gewoehnliche Reservierung weiter unten.
+    if (body.zweck === "vorpruefung") {
+      if (!body.companyId) {
+        await client.query("COMMIT");
+        return c.json({ error: "bad_request" }, 400);
+      }
+      const { reserviereVorpruefung } = await import("../lib/kontaktstrecke/store");
+      const v = await reserviereVorpruefung(client, { tenantId, monat: vorpruefungMonat(), companyId: body.companyId, actorId: body.userId ?? null, limit: VORPRUEFUNG_MONATSLIMIT });
+      await client.query("COMMIT");
+      return c.json({ granted: v.granted, used: v.used, limit: VORPRUEFUNG_MONATSLIMIT, parkedCount: 0, ...(v.granted ? {} : { reason: "vorpruefung_limit" }) });
     }
 
     // docs/PLAN_PRICING_TIERS.md P2 — Sitz-Modell: Kontingent je Nutzer bzw. Enterprise-

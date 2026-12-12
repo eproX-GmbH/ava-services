@@ -17,6 +17,8 @@
 // Alles hier ist rein (keine DB): Schreiben (Diff im Persist) und Lesen (Filter auf
 // Altbestand in der Tabelle) nutzen dieselben Regeln.
 
+import { rollenVerbinden } from "./register-rolle";
+
 /** UTF-8, das als Latin-1 gelesen wurde, zurueckdrehen: „beschrÃ¤nkter“ → „beschränkter“. */
 export function mojibakeReparieren(s: string): string {
   if (!/[ÃÂ][\u0080-¿]/.test(s) || /[^\u0000-ÿ]/.test(s)) return s;
@@ -289,7 +291,18 @@ export interface StammdatenEingang {
   zipCode: string;
   city: string;
   foundingYear?: number | null;
-  managingDirectors: Array<{ firstName: string; lastName: string; birthDay?: string | null; city?: string | null; bestelltAm?: string | null }>;
+  managingDirectors: Array<{
+    firstName: string;
+    lastName: string;
+    birthDay?: string | null;
+    city?: string | null;
+    bestelltAm?: string | null;
+    bestelltSpaetestens?: string | null;
+    bestelltAmt?: string | null;
+    /** Rolle laut strukturiertem Registerinhalt (Klartext, mehrere mit "; "). */
+    rolle?: string | null;
+    rollenCode?: string | null;
+  }>;
 }
 
 export interface StammdatenBestand {
@@ -387,7 +400,17 @@ export function stammdatenEingangBereinigen<T extends StammdatenEingang>(
     if (da) {
       k.push("managingDirectors: doppelt");
       // Fehlende Angaben aus der Dublette uebernehmen, sonst bleibt der erste Eintrag.
-      gesehen.set(schluessel, { ...da, birthDay: da.birthDay ?? p.birthDay ?? null, city: da.city ?? p.city ?? null, bestelltAm: da.bestelltAm ?? p.bestelltAm ?? null });
+      // Die Rollen werden verbunden: Wer im Auszug als Prokuristin und als Geschaeftsfuehrerin
+      // steht, ist beides ("Prokurist(in); Geschäftsführer(in)"), nicht nur das Erstgenannte.
+      const rolle = rollenVerbinden(da.rolle, p.rolle);
+      gesehen.set(schluessel, {
+        ...da,
+        birthDay: da.birthDay ?? p.birthDay ?? null,
+        city: da.city ?? p.city ?? null,
+        bestelltAm: da.bestelltAm ?? p.bestelltAm ?? null,
+        ...(rolle !== null || da.rolle !== undefined || p.rolle !== undefined ? { rolle } : {}),
+        ...(da.rollenCode != null || p.rollenCode != null ? { rollenCode: da.rollenCode ?? p.rollenCode ?? null } : {}),
+      });
       continue;
     }
     gesehen.set(schluessel, p);

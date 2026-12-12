@@ -33,6 +33,7 @@ import {
   getMailBridgeSettings,
   setMailBridgeSettings,
 } from "../../mail/bridge-settings";
+import { versandStreng } from "../versand";
 
 export interface MailToolDeps {
   /** Lazy-Getter weil der Supervisor erst nach buildReadOnlyRegistry()
@@ -245,13 +246,13 @@ export function buildMailTools(deps: MailToolDeps): Tool[] {
       const anh = anhaengeAufloesen(deps, args.anhaenge, ctx.conversationId);
       if ("error" in anh) return { sent: false, error: anh.error, ...(anh.kandidaten ? { kandidaten: anh.kandidaten } : {}) };
 
-      if (untrusted.length > 0) {
+      if (untrusted.length > 0 || versandStreng("mail_send")) {
         const value = await ctx.ui.askChoice(
           `Ich möchte folgende Mail verschicken:\n\nAn: ${args.to.join(", ")}\n${
             args.cc && args.cc.length > 0 ? `CC: ${args.cc.join(", ")}\n` : ""
           }Betreff: ${args.subject}${anh.beschreibung}\n\n${args.text.slice(0, 1500)}${
             args.text.length > 1500 ? "\n\n[…gekürzt]" : ""
-          }\n\nNicht in Allowlist: ${untrusted.join(", ")}`,
+          }${untrusted.length > 0 ? `\n\nNicht in Allowlist: ${untrusted.join(", ")}` : ""}`,
           [
             { value: "send", label: "Senden", description: "Mail wird verschickt" },
             { value: "cancel", label: "Abbrechen", description: "Nichts senden" },
@@ -339,7 +340,7 @@ export function buildMailTools(deps: MailToolDeps): Tool[] {
 
       const anh = anhaengeAufloesen(deps, args.anhaenge, ctx.conversationId);
       if ("error" in anh) return { sent: false, error: anh.error, ...(anh.kandidaten ? { kandidaten: anh.kandidaten } : {}) };
-      if (source.trustLevel !== "trusted") {
+      if (source.trustLevel !== "trusted" || versandStreng("mail_reply")) {
         const value = await ctx.ui.askChoice(
           `Antwort an ${source.from.address}${
             source.from.name ? ` (${source.from.name})` : ""
@@ -472,9 +473,9 @@ export function buildMailTools(deps: MailToolDeps): Tool[] {
           return { sent: false, error: err instanceof Error ? err.message : String(err) };
         }
       }
-      if (untrusted.length > 0) {
+      if (untrusted.length > 0 || versandStreng("mail_forward")) {
         const value = await ctx.ui.askChoice(
-          `Soll ich folgende Mail weiterleiten?\n\nAn: ${args.to.join(", ")}\nNicht in Allowlist: ${untrusted.join(", ")}${anh.beschreibung}\n\nOriginal: ${source.from.address} · ${source.subject}\n${(args.text ?? "").slice(0, 800)}`,
+          `Soll ich folgende Mail weiterleiten?\n\nAn: ${args.to.join(", ")}${untrusted.length > 0 ? `\nNicht in Allowlist: ${untrusted.join(", ")}` : ""}${anh.beschreibung}\n\nOriginal: ${source.from.address} · ${source.subject}\n${(args.text ?? "").slice(0, 800)}`,
           [
             { value: "send", label: "Weiterleiten", description: "Mail wird verschickt" },
             { value: "cancel", label: "Abbrechen" },

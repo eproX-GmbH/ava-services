@@ -14,6 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { AgentMessage, AgentMessageImage, AgentPendingPrompt, AgentSendInput, AgentStatus, AgentStreamFrame } from "../../shared/types";
+import type { StreckenAntwort } from "../../shared/kontaktstrecke-ansicht";
 
 /** Was der App-Kanal vom Orchestrator braucht (Tests geben eine Attrappe). */
 export interface AppAgent {
@@ -90,6 +91,16 @@ export interface AppKanalExtras {
     liste: () => { wartend: number };
     rueckmeldung: (id: string, eingabe: unknown) => unknown;
   };
+  /**
+   * Kontaktstrecke: Schritte, die auf den Menschen warten (mit dem Vorbereiteten),
+   * bestaetigen und auslassen. Geprueft wird in main/app/strecken.ts, mit denselben
+   * Regeln wie im Fenster; die Antwort ist `{ daten }` oder `{ error }` als Satz.
+   */
+  strecken?: {
+    faellig: (daten: unknown) => Promise<StreckenAntwort<unknown>>;
+    melden: (daten: unknown) => Promise<StreckenAntwort<unknown>>;
+    auslassen: (daten: unknown) => Promise<StreckenAntwort<unknown>>;
+  };
   /** Wo diese AVA ihre Einstellungen hat: Server → kurzlebiger Link zur Setup-Seite; Desktop → in der App. */
   einstellungen?: () => { ort: "server" | "desktop"; url: string | null; bereiche: string[] };
   push?: {
@@ -144,6 +155,13 @@ export class AppFehler extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
   }
+}
+
+/** Antwort der Kontaktstrecke auspacken; ein `{ error }` geht als Satz an die App. */
+function streckenErgebnis(a: StreckenAntwort<unknown>): unknown {
+  if (a.error === undefined) return a.daten;
+  const code = a.status === 400 ? "ungueltig" : a.status === 403 ? "kein_zugriff" : a.status === 404 ? "nicht_gefunden" : "fehler";
+  throw new AppFehler(code, a.error);
 }
 
 export class AppKanal {
@@ -401,6 +419,13 @@ export class AppKanal {
         return this.extra("heute").liste();
       case "heute_rueckmeldung":
         return this.extra("heute").rueckmeldung(String(daten.id ?? ""), daten.rueckmeldung);
+      // ---- Kontaktstrecke: was auf den Menschen wartet, bestaetigen, auslassen
+      case "strecken_faellig":
+        return streckenErgebnis(await this.extra("strecken").faellig(daten));
+      case "strecken_melden":
+        return streckenErgebnis(await this.extra("strecken").melden(daten));
+      case "strecken_auslassen":
+        return streckenErgebnis(await this.extra("strecken").auslassen(daten));
       case "push_schluessel": {
         const p = this.extra("push");
         return { schluessel: p.schluessel(), abonniert: typeof daten.endpoint === "string" ? p.hatAbo(daten.endpoint) : false };

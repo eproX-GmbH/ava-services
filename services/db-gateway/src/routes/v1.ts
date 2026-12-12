@@ -35,6 +35,7 @@ import { seatBillingRouter } from "./v1/seat-billing";
 import { companiesMatrixRouter } from "./v1/companies-matrix";
 import { bestandssucheRouter } from "./v1/bestandssuche";
 import { dienstWebhooksRouter } from "./v1/dienst-webhooks";
+import { kontaktstreckeRouter } from "./v1/kontaktstrecke";
 import { companyStateRouter } from "./v1/company-state";
 import { verflechtungenRouter } from "./v1/verflechtungen";
 import { companiesVerflechtungenRouter } from "./v1/companies-verflechtungen";
@@ -91,6 +92,8 @@ v1.route("/", companiesMatrixRouter);
 // Bestandssuche: fester Pfad /companies/bestand/suche vor den /companies/{companyId}-Routen.
 v1.route("/", bestandssucheRouter);
 v1.route("/", dienstWebhooksRouter);
+// Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md) — eigener Pfad /kontaktstrecke/…
+v1.route("/", kontaktstreckeRouter);
 // P10 — aktiv/ruhend je Nutzer (vor companiesRouter wegen /firmen/... Praefix).
 v1.route("/", firmenZustandRouter);
 // docs/PLAN_PROBLEM_MELDEN.md — Problemmeldungen (Nutzer) und Triage (Betreiber).

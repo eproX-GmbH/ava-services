@@ -1,0 +1,23 @@
+---
+id: kontaktstrecke-kandidaten
+titel: Neue Kandidaten für eine Strecke von AVA suchen lassen
+fragen:
+  - such mir neue leads für meine strecke
+  - woher kommen die leads in der strecke
+  - firmen im umkreis von bielefeld als leads aufnehmen
+  - ava soll selbst neue firmen für die akquise finden
+  - vorrat an leads automatisch auffüllen
+  - der umkreis ist durchgesehen was nun
+schlagworte: [kandidaten, neue leads, suchen, finden, zufuhr, umkreis, region, ort, radius, handelsregister, auffüllen, nachfüllen, vorrat, vorprüfung, kontingent]
+aktionen:
+  - { art: chat_vorschlag, ziel: "Such neue Kandidaten für meine Kontaktstrecke. Ich nenne dir Ort und Umkreis.", label: "Kandidaten suchen" }
+gilt_fuer: [alle]
+stand: 2026-12-12
+---
+Neue Leads musst du nicht selbst heraussuchen. Nenn mir für eine Strecke einen Ort und einen Umkreis, zum Beispiel „30 km um Bielefeld“. Dann sehe ich die Firmen aus dem Handelsregister durch, die dort ihren Sitz haben, und nehme passende als Leads auf.
+
+Aufgenommen wird nur, was im Register aktiv ist, in deiner Organisation noch kein Lead ist und keine Kontaktsperre trägt. Was schon an der Rechtsform oder einem anderen Kriterium scheitert, das sich ohne Abruf entscheiden lässt, fällt gleich heraus. Alle weiteren Kriterien prüfe ich danach je Lead.
+
+Ich fülle nur nach Bedarf auf: so viele, dass der Vorrat an geprüften Leads für etwa drei Arbeitstage reicht. Ist der Vorrat voll, kommt nichts nach. Die Suche merkt sich, wie weit sie ist. Ist der Umkreis durchgesehen, sage ich es dir; dann hilft ein größerer Umkreis oder ein anderer Ort.
+
+Die Prüfung der Registerdaten eines Kandidaten zählt nicht als aktive Firma in deinem Tarif. Erst wer alle Pflichtkriterien erfüllt und vollständig aufbereitet wird, zählt.

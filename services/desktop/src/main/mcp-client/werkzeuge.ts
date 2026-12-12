@@ -37,7 +37,7 @@ export function wirkungsklasse(w: McpWerkzeugBeschreibung): ActionKind | "read" 
   return "mutating";
 }
 
-function kurz(text: string | undefined, max: number): string {
+export function kurz(text: string | undefined, max: number): string {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "";
   return t.length > max ? t.slice(0, max - 1) + "…" : t;
@@ -46,6 +46,10 @@ function kurz(text: string | undefined, max: number): string {
 export interface WerkzeugBau {
   tool: Tool;
   klasse: ActionKind | "read";
+  /** Wirkungsklasse Versand (agent/versand.ts): braucht fuer jeden Aufruf eine eigene Freigabe. */
+  versand?: boolean;
+  /** Rolle, die das Werkzeug in Workflow-Vorlagen erfuellt (workflows/rollen.ts). */
+  rolle?: import("../../shared/dienst-vorlagen").WerkzeugRollenArt;
 }
 
 export function baueWerkzeuge(

@@ -704,7 +704,8 @@ function TopBar() {
           subItems={[
             { to: "/transactions", label: "Alle Vorgänge" },
             { to: "/ingest", label: "Importieren" },
-            ...(workflowsErlaubt ? [{ to: "/workflows", label: "Workflows" }] : []),
+            // Workflows und Strecken hängen an derselben Vorgabe; abgeschaltet verschwinden beide.
+            ...(workflowsErlaubt ? [{ to: "/workflows", label: "Workflows" }, { to: "/strecken", label: "Strecken" }] : []),
           ]}
         />
         <NavItem

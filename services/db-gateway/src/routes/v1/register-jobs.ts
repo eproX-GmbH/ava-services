@@ -74,7 +74,22 @@ const SiShape = z.object({
   lastRegisterEntry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
   lastRegisterModification: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
   managingDirectors: z
-    .array(z.object({ firstName: z.string().max(200).default(""), lastName: z.string().min(1).max(200), birthDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null), city: z.string().max(120).nullable().default(null) }))
+    .array(
+      z.object({
+        firstName: z.string().max(200).default(""),
+        lastName: z.string().min(1).max(200),
+        birthDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+        city: z.string().max(120).nullable().default(null),
+        // Rolle laut strukturiertem Inhalt (Klartext und Code der XJustiz-Codeliste) und, aus
+        // dem chronologischen Abdruck, die Bestelldaten mit ihrem Amt. Alle optional; `catch`,
+        // damit ein unpassender Wert nur das Feld kostet, nicht den ganzen Auszug.
+        rolle: z.string().max(200).nullable().optional().catch(null),
+        rollenCode: z.string().regex(/^\d{1,6}$/).nullable().optional().catch(null),
+        bestelltAm: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().catch(null),
+        bestelltSpaetestens: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().catch(null),
+        bestelltAmt: z.enum(["organ", "prokura", "sonstige"]).nullable().optional().catch(null),
+      }),
+    )
     .max(200)
     .default([]),
 });

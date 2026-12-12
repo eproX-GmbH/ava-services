@@ -1697,3 +1697,149 @@ model StagingSchalter {
   von       String?
   updatedAt DateTime @default(now()) @db.Timestamptz(6)
 }
+
+/// docs/PLAN_KONTAKTSTRECKE.md — Strecke: Einstellung der Organisation (Stufen, Kriterien, Wartezeiten).
+model KontaktStrecke {
+  id              String    @id
+  tenantId        String
+  name            String
+  beschreibung    String?
+  aktiv           Boolean   @default(true)
+  stufen          Json      @default("[]")
+  kriterien       Json      @default("[]")
+  scoring         Json?
+  tagesziel       Int?
+  arbeitstage     Int[]     @default([1, 2, 3, 4, 5])
+  wirkungen       Json?
+  abwesenheitTage Int?
+  zufuhr          Json?
+  zufuhrStand     Json?
+  ansprechpartner String    @default("register")
+  optionen        Json      @default("{}")
+  createdBy       String
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @db.Timestamptz(6)
+  geloeschtAt     DateTime? @db.Timestamptz(6)
+  leads           KontaktLead[]
+
+  @@index([tenantId], map: "KontaktStrecke_tenant_idx")
+}
+
+/// Stand einer Firma in einer Strecke; je Organisation eindeutig (Dubletten-Schutz).
+model KontaktLead {
+  id               String    @id
+  tenantId         String
+  streckeId        String
+  companyId        String
+  companyName      String?
+  personId         String?
+  personName       String?
+  zustaendig       String
+  /// pruefung | pruefliste | ausgeschieden | bereit | aktiv | pausiert | gestoppt | abgeschlossen
+  status           String    @default("pruefung")
+  stand            Json      @default("{}")
+  pausiertBis      DateTime? @db.Date
+  stoppGrund       String?
+  pruefung         Json?
+  pruefStand       Json?
+  score            Float?
+  interesse        Float?
+  kontaktgrundlage Json?
+  aktivAb          DateTime? @db.Date
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @db.Timestamptz(6)
+  strecke          KontaktStrecke      @relation(fields: [streckeId], references: [id], onDelete: Cascade)
+  aktivitaeten     KontaktAktivitaet[]
+
+  @@unique([tenantId, companyId], map: "KontaktLead_tenant_company_key")
+  @@index([streckeId, status], map: "KontaktLead_strecke_status_idx")
+  @@index([tenantId, zustaendig, status], map: "KontaktLead_zustaendig_status_idx")
+}
+
+/// Protokoll: was mit einem Lead geschah (Kanal und Ereignis als offene Werte).
+model KontaktAktivitaet {
+  id         String   @id
+  tenantId   String
+  leadId     String
+  companyId  String
+  personId   String?
+  kanal      String
+  ereignis   String
+  stufe      String?
+  klasse     String?
+  ergebnis   String?
+  zeitpunkt  DateTime @default(now()) @db.Timestamptz(6)
+  /// ava | mitglied | dienst
+  erfasstVon String   @default("ava")
+  actorId    String
+  beleg      String?
+  notiz      String?
+  daten      Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  lead       KontaktLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, zeitpunkt], map: "KontaktAktivitaet_lead_zeit_idx")
+  @@index([tenantId, zeitpunkt], map: "KontaktAktivitaet_tenant_zeit_idx")
+  @@index([tenantId, companyId, zeitpunkt], map: "KontaktAktivitaet_tenant_company_idx")
+}
+
+/// Kontaktsperre ueber alle oder einen Kanal; die Adresse nur als Hash.
+model KontaktSperre {
+  id            String    @id
+  tenantId      String
+  companyId     String?
+  companyName   String?
+  personId      String?
+  personName    String?
+  adressHash    String?
+  /// widerspruch | absage | pause | kunde | manuell
+  art           String
+  kanal         String?
+  bis           DateTime? @db.Date
+  grund         String?
+  quelle        String?
+  actorId       String
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  aufgehobenAt  DateTime? @db.Timestamptz(6)
+  aufgehobenVon String?
+}
+
+/// Schutz vor doppelter Ausfuehrung fuer alles, was nach aussen geht.
+model KontaktVorgang {
+  id         String   @id
+  tenantId   String
+  actorId    String
+  leadId     String?
+  companyId  String?
+  kanal      String
+  schluessel String
+  /// freigegeben | uebergeben | bestaetigt | fehler
+  zustand    String   @default("freigegeben")
+  beleg      String?
+  fehler     String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenantId, kanal, schluessel], map: "KontaktVorgang_schluessel_key")
+}
+
+/// Mitglieder mit Einsicht in die Strecken aller Mitglieder (Controlling), ohne Admin zu sein.
+model KontaktEinsicht {
+  tenantId  String
+  actorId   String
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([tenantId, actorId])
+}
+
+/// Vorpruefung eines Kandidaten (nur Registerdaten): je Organisation und Monat gezaehlt, keine aktive Firma.
+model KontaktVorpruefung {
+  tenantId  String
+  monat     String
+  companyId String
+  actorId   String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([tenantId, monat, companyId])
+}

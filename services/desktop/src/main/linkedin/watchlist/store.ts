@@ -22,7 +22,8 @@ const SEEN_CAP = 5000;
 export interface WatchlistEntry {
   profileUrl: string;
   label: string;
-  quelle: "manuell" | "kontakt";
+  /** „strecke“ = von einer Kontaktstrecke eingetragen; nur solche nimmt die Strecke wieder heraus. */
+  quelle: "manuell" | "kontakt" | "strecke";
   companyId: string | null;
   aktiv: boolean;
   fokus: boolean;
@@ -100,7 +101,7 @@ function rowToEntry(r: EntryRow): WatchlistEntry {
   return {
     profileUrl: r.profile_url,
     label: r.label,
-    quelle: r.quelle === "kontakt" ? "kontakt" : "manuell",
+    quelle: r.quelle === "kontakt" ? "kontakt" : r.quelle === "strecke" ? "strecke" : "manuell",
     companyId: r.company_id,
     aktiv: r.aktiv === true,
     fokus: r.fokus === true,
@@ -143,7 +144,7 @@ export class WatchlistStore {
   async add(input: {
     profileUrl: string;
     label?: string;
-    quelle?: "manuell" | "kontakt";
+    quelle?: "manuell" | "kontakt" | "strecke";
     companyId?: string | null;
     fokus?: boolean;
   }): Promise<WatchlistEntry | { error: string }> {

@@ -64,7 +64,9 @@ export default defineConfig({
           }
         },
       },
-      externalizeDepsPlugin({ exclude: ["@modelcontextprotocol/sdk", "ajv", "ajv-formats"] }),
+      // pdf-lib (Dokumente) bringt tslib 1.x als Unterpaket mit; unter hoisted pnpm nimmt
+      // electron-builder sonst die Wurzel-Fassung 2.x (wie bei ajv). Darum mitgebuendelt.
+      externalizeDepsPlugin({ exclude: ["@modelcontextprotocol/sdk", "ajv", "ajv-formats", "pdf-lib", "qrcode-generator"] }),
     ],
     // Bake the GitHub PAT into the main bundle at build time so
     // electron-updater can fetch the (private) repo's release feed.

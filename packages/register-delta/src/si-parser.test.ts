@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { istSiXml, namenPassen, parseStrukturierterInhalt } from "./si-parser";
+import { istSiXml, namenPassen, parseStrukturierterInhalt, rollenKlartexte } from "./si-parser";
 
 const XML = `<?xml version="1.0" encoding="UTF-8"?>
 <tns:nachricht.reg.0400003 xmlns:tns="http://www.xjustiz.de">
@@ -47,7 +47,8 @@ test("si-parser: liest Kopf, Adresse, Kapital, Gruendungsjahr und Geschaeftsfueh
   assert.equal(si.foundingYear, 2020);
   assert.equal(si.lastRegisterEntry, "2024-03-01");
   assert.equal(si.lastRegisterModification, "2024-03-01");
-  assert.deepEqual(si.managingDirectors, [{ firstName: "Joyce Marvin", lastName: "Rafflenbeul", birthDay: "1990-01-02", city: "Herford" }]);
+  // Der Auszug nennt hier keine Rolle: beide Felder sind null.
+  assert.deepEqual(si.managingDirectors, [{ firstName: "Joyce Marvin", lastName: "Rafflenbeul", birthDay: "1990-01-02", city: "Herford", rolle: null, rollenCode: null }]);
 });
 
 test("si-parser: einzelne Beteiligung (kein Array) und unbekannter Rechtsform-Code", () => {
@@ -138,4 +139,71 @@ test("si-parser: doppelt kodierte Rechtsform und Codes ohne Kommentar", () => {
 test("si-parser: Gruendungsjahr nur bis heute", () => {
   const xml = XML.replace("<tns:satzungsdatum>2020-11-25</tns:satzungsdatum>", "<tns:satzungsdatum>2105-11-25</tns:satzungsdatum>");
   assert.equal(parseStrukturierterInhalt(xml)?.foundingYear, null);
+});
+
+// Aufbau der Beteiligungen wie in echten Auszuegen (XJustiz 3.3): Rolle mit Nummer, ID und
+// Rollenbezeichnung (Klartext nur als Kommentar vor dem Code), dann der Beteiligte.
+const rolle = (code: string, kommentar?: string, nr = 1) =>
+  `<tns:rolle><tns:rollennummer>${nr}</tns:rollennummer><tns:rollenID><tns:id>R${code}</tns:id></tns:rollenID>
+     <tns:rollenbezeichnung listVersionID="3.3" listURI="urn:xoev-de:xjustiz:codeliste:gds.rollenbezeichnung">${kommentar ? `<!--${kommentar}-->` : ""} <code>${code}</code></tns:rollenbezeichnung></tns:rolle>`;
+const person = (vorname: string, nachname: string, geb = "1980-05-05") =>
+  `<tns:beteiligter><tns:beteiligtennummer>9</tns:beteiligtennummer><tns:auswahl_beteiligter><tns:natuerlichePerson>
+     <tns:vollerName><tns:vorname>${vorname}</tns:vorname><tns:nachname>${nachname}</tns:nachname></tns:vollerName>
+     <tns:geburt><tns:geburtsdatum>${geb}</tns:geburtsdatum></tns:geburt><tns:anschrift><tns:ort>Minden</tns:ort></tns:anschrift>
+   </tns:natuerlichePerson></tns:auswahl_beteiligter></tns:beteiligter>`;
+const organisation = (name: string) =>
+  `<tns:beteiligter><tns:beteiligtennummer>1</tns:beteiligtennummer><tns:auswahl_beteiligter><tns:organisation><tns:bezeichnung><tns:bezeichnung.aktuell>${name}</tns:bezeichnung.aktuell></tns:bezeichnung></tns:organisation></tns:auswahl_beteiligter></tns:beteiligter>`;
+const MIT_ROLLEN = XML.replace(
+  /<tns:beteiligung>[\s\S]*<\/tns:beteiligung>/,
+  [
+    `<tns:beteiligung>${rolle("287", "Rechtsträger(in)")}${organisation("QUIKK Software GmbH")}</tns:beteiligung>`,
+    `<tns:beteiligung>${rolle("288", "Registergericht")}${organisation("Amtsgericht Bad Oeynhausen")}</tns:beteiligung>`,
+    `<tns:beteiligung>${rolle("086", "Geschäftsführer(in)")}${person("Gerda", "Geschäft")}</tns:beteiligung>`,
+    // Code ohne Kommentar: nur fuer die drei bekannten Codes gibt es den Klartext.
+    `<tns:beteiligung>${rolle("285")}${person("Paul", "Prokura")}</tns:beteiligung>`,
+    `<tns:beteiligung>${rolle("777")}${person("Uwe", "Unbekannt")}</tns:beteiligung>`,
+    // Zwei Rollen in einer Beteiligung.
+    `<tns:beteiligung>${rolle("285", "Prokurist(in)", 1)}${rolle("086", "Geschäftsführer(in)", 2)}${person("Doris", "Doppel")}</tns:beteiligung>`,
+    // Ohne Rolle.
+    `<tns:beteiligung>${person("Otto", "Ohne")}</tns:beteiligung>`,
+    // Dieselbe Person in zwei Beteiligungen: sie steht wie bisher zweimal im Ergebnis.
+    `<tns:beteiligung>${rolle("285", "Prokurist(in)")}${person("Zoe", "Zweifach")}</tns:beteiligung>`,
+    `<tns:beteiligung>${rolle("194", "Vorstand")}${person("Zoe", "Zweifach")}</tns:beteiligung>`,
+  ].join("\n"),
+);
+
+test("si-parser: Rolle je Person aus Kommentar und Code; ohne Rolle null; zwei Rollen verbunden", () => {
+  const si = parseStrukturierterInhalt(MIT_ROLLEN);
+  assert.ok(si);
+  assert.equal(si.name, "QUIKK Software GmbH");
+  assert.deepEqual(
+    si.managingDirectors.map((p) => [p.lastName, p.rolle, p.rollenCode]),
+    [
+      ["Geschäft", "Geschäftsführer(in)", "086"],
+      ["Prokura", "Prokurist(in)", "285"],
+      ["Unbekannt", null, "777"],
+      ["Doppel", "Prokurist(in); Geschäftsführer(in)", "285"],
+      ["Ohne", null, null],
+      ["Zweifach", "Prokurist(in)", "285"],
+      ["Zweifach", "Vorstand", "194"],
+    ],
+  );
+  // Die uebrigen Felder der Person bleiben, wie sie waren.
+  assert.deepEqual(si.managingDirectors[0], { firstName: "Gerda", lastName: "Geschäft", birthDay: "1980-05-05", city: "Minden", rolle: "Geschäftsführer(in)", rollenCode: "086" });
+});
+
+test("si-parser: Klartext der Rolle kommt aus dem Kommentar, auch doppelt kodiert; Organisationen zaehlen nicht als Person", () => {
+  assert.deepEqual([...rollenKlartexte(MIT_ROLLEN)], [
+    ["287", "Rechtsträger(in)"],
+    ["288", "Registergericht"],
+    ["086", "Geschäftsführer(in)"],
+    ["285", "Prokurist(in)"],
+    ["194", "Vorstand"],
+  ]);
+  const moji = parseStrukturierterInhalt(MIT_ROLLEN.replace("<!--Geschäftsführer(in)-->", "<!--GeschÃ¤ftsfÃ¼hrer(in)-->"));
+  assert.equal(moji?.managingDirectors[0]?.rolle, "Geschäftsführer(in)");
+  // Ein Kommentar gewinnt gegen die eingebaute Zuordnung (andere Listenversion, anderer Wortlaut).
+  const anders = parseStrukturierterInhalt(MIT_ROLLEN.replace(/<!--Geschäftsführer\(in\)-->/g, "<!--Geschäftsführerin oder Geschäftsführer-->"));
+  assert.equal(anders?.managingDirectors[0]?.rolle, "Geschäftsführerin oder Geschäftsführer");
+  assert.equal(parseStrukturierterInhalt(MIT_ROLLEN)?.managingDirectors.some((p) => /Amtsgericht|QUIKK/.test(p.lastName)), false);
 });

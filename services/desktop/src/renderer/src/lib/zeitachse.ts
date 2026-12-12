@@ -11,6 +11,9 @@
 //   recherche  manuelle Recherche-Läufe (research/verlauf)
 //   notiz      Notizen und Gesprächsprotokolle (notizen)
 //   abschluss  Jahresabschlüsse (publications) als Marken auf der Achse
+//   strecke    Aktivitäten der Kontaktstrecke (Kanal, Ereignis, Einordnung), wenn die Firma
+//              ein Lead ist, den das Mitglied sehen darf; kommt über die App-Brücke
+//              (window.api.kontaktstrecke.leadZuFirma) statt direkt vom Gateway
 //
 // Geschäftsführungswechsel laut Register kommen nur aus profile-changes; aus
 // firmen-ereignisse nimmt die Zeitachse deshalb nur neu/verlassen/wechsel.
@@ -19,15 +22,18 @@ import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import * as yup from "yup";
 import { gatewayFetch, GatewayError } from "../api/gateway";
+import { useFeature } from "../store/policy";
+import { ereignisName, ergebnisName, kanalName, klasseName } from "../../../shared/kontaktstrecke-ansicht";
 import { fmtShareCapital, numVal } from "./format";
 
 // ---- Arten -----------------------------------------------------------------
 
-export const ARTEN = ["notiz", "personal", "register", "profil", "insolvenz", "meldung", "recherche", "abschluss"] as const;
+export const ARTEN = ["notiz", "strecke", "personal", "register", "profil", "insolvenz", "meldung", "recherche", "abschluss"] as const;
 export type Art = (typeof ARTEN)[number];
 
 export const ART_INFO: Record<Art, { label: string; mehrzahl: string }> = {
   notiz: { label: "Notiz", mehrzahl: "Notizen" },
+  strecke: { label: "Kontaktstrecke", mehrzahl: "Kontaktstrecke" },
   personal: { label: "Personal", mehrzahl: "Personalwechsel" },
   register: { label: "Register", mehrzahl: "Registeränderungen" },
   profil: { label: "Profil", mehrzahl: "Profiländerungen" },
@@ -235,6 +241,38 @@ export interface Abschluss {
   createdAt: string | null;
 }
 
+// Kontaktstrecke: Lead der Firma mit Verlauf. `lead` ist null, wenn die Firma kein Lead
+// ist oder der Lead einem anderen Mitglied gehört (dann gibt es hier keine Einträge).
+const streckeSchema = yup.object({
+  lead: yup.object({ id: yup.string().required() }).nullable().default(null),
+  aktivitaeten: yup
+    .array()
+    .of(
+      yup.object({
+        id: yup.string().required(),
+        kanal: yup.string().required(),
+        ereignis: yup.string().required(),
+        stufe: text,
+        klasse: text,
+        ergebnis: text,
+        zeitpunkt: yup.string().required(),
+        erfasstVon: yup.string().default("ava"),
+        verfasser: text,
+        notiz: text,
+      }),
+    )
+    .default([]),
+  strecke: yup
+    .object({ name: yup.string().default(""), stufen: yup.array().of(yup.object({ id: yup.string().required(), name: yup.string().default("") })).default([]) })
+    .nullable()
+    .default(null),
+});
+export interface StreckenVerlauf {
+  lead: { id: string } | null;
+  aktivitaeten: Array<{ id: string; kanal: string; ereignis: string; stufe: string | null; klasse: string | null; ergebnis: string | null; zeitpunkt: string; erfasstVon: string; verfasser: string | null; notiz: string | null }>;
+  strecke: { name: string; stufen: Array<{ id: string; name: string }> } | null;
+}
+
 /** Aktueller Registerstand (structured-content), für das „nachher“ des jüngsten Snapshots. */
 export interface RegisterStandAntwort {
   name?: string | null;
@@ -270,6 +308,7 @@ export interface Quellen {
   recherche: UseQueryResult<Lauf[]>;
   notiz: UseQueryResult<Notiz[]>;
   abschluss: UseQueryResult<Abschluss[]>;
+  strecke: UseQueryResult<StreckenVerlauf | null>;
 }
 
 /**
@@ -279,6 +318,8 @@ export interface Quellen {
  */
 export function useZeitachseQuellen(id: string, an: boolean, ohneRegister: boolean): Quellen {
   const allgemein = { enabled: an, retry: false, staleTime: 60_000 } as const;
+  // Die Kontaktstrecke hängt an der Organisations-Vorgabe „workflows“: abgeschaltet wird nicht gefragt.
+  const streckenErlaubt = useFeature("workflows");
   const register = useQuery({
     queryKey: ["zeitachse", id, "register-verlauf"],
     queryFn: async () => pruefen<{ items: RegisterSnapshot[] }>(registerSchema, await gatewayFetch(pfad(id, "/register-verlauf"), { query: { limit: 200 } })).items,
@@ -341,7 +382,21 @@ export function useZeitachseQuellen(id: string, an: boolean, ohneRegister: boole
     ...allgemein,
     select: (d: unknown) => pruefen<{ items: Abschluss[] }>(abschluesseSchema, d).items,
   });
-  return { register, stand, profil, personal, insolvenz, meldung, recherche, notiz, abschluss } as Quellen;
+  const strecke = useQuery({
+    queryKey: ["zeitachse", id, "strecke"],
+    queryFn: async () => {
+      const r = await window.api.kontaktstrecke.leadZuFirma(id);
+      if (r.error !== undefined) {
+        // 404: die Gegenstelle kennt die Strecken (noch) nicht; 403: abgeschaltet. Beides heißt „nichts da“.
+        if (r.status === 404 || r.status === 403) return null;
+        throw new Error(r.error);
+      }
+      return pruefen<StreckenVerlauf>(streckeSchema, r.daten);
+    },
+    ...allgemein,
+    enabled: an && streckenErlaubt,
+  });
+  return { register, stand, profil, personal, insolvenz, meldung, recherche, notiz, abschluss, strecke } as Quellen;
 }
 
 // ---- Notizen schreiben -------------------------------------------------------
@@ -866,6 +921,29 @@ export function eintraegeNotizen(items: Notiz[], firmaLink: string): Eintrag[] {
   }));
 }
 
+/** Aktivitäten der Kontaktstrecke: Kanal und Ereignis als Titel, die Einordnung einer Antwort als Marke. */
+export function eintraegeStrecke(v: StreckenVerlauf | null | undefined, firmaLink: string): Eintrag[] {
+  if (!v?.lead) return [];
+  const schritt = (stufe: string | null): string | null => (stufe ? (v.strecke?.stufen.find((x) => x.id === stufe)?.name ?? null) : null);
+  const quelle = v.strecke?.name ? `Kontaktstrecke „${v.strecke.name}“` : "Kontaktstrecke";
+  return v.aktivitaeten.map((a) => {
+    const was = `${kanalName(a.kanal)}: ${ereignisName(a.ereignis)}${a.ergebnis ? ` (${ergebnisName(a.ergebnis)})` : ""}`;
+    const wer = a.erfasstVon === "mitglied" ? `festgehalten von ${a.verfasser || "einem Mitglied"}` : a.erfasstVon === "dienst" ? "gemeldet von einem verbundenen Dienst" : "festgehalten von AVA";
+    const name = schritt(a.stufe);
+    return {
+      id: `strecke:${a.id}`,
+      art: "strecke",
+      datum: a.zeitpunkt,
+      titel: was,
+      pille: a.klasse ? klasseName(a.klasse) : null,
+      text: [name ? `Schritt „${name}“` : null, wer].filter(Boolean).join(" · "),
+      langtext: a.notiz || null,
+      quelle: { text: quelle, url: null },
+      frage: `In der Kontaktstrecke zu ${firmaLink} steht am ${datumKurz(a.zeitpunkt)}: ${was}${a.klasse ? `, Einordnung „${klasseName(a.klasse)}“` : ""}. Wo steht der Lead, und was ist der nächste Schritt?`,
+    };
+  });
+}
+
 export function eintraegeAbschluesse(items: Abschluss[], firmaLink: string): Eintrag[] {
   const aus: Eintrag[] = [];
   for (const p of items) {
@@ -948,12 +1026,13 @@ export function gruppe(iso: string, jetzt = Date.now()): { schluessel: string; t
 
 export function useZeitachse(id: string, o: { an: boolean; ohneRegister: boolean; country: string | null | undefined; websiteUrl: string | null; firmaLink: string }) {
   const quellen = useZeitachseQuellen(id, o.an, o.ohneRegister);
-  const { register, stand, profil, personal, insolvenz, meldung, recherche, notiz, abschluss } = quellen;
+  const { register, stand, profil, personal, insolvenz, meldung, recherche, notiz, abschluss, strecke } = quellen;
   const gerichtPraefix = !o.country || o.country === "DE";
   const eintraege = useMemo(
     () =>
       zusammenfuehren([
         eintraegeNotizen(notiz.data ?? [], o.firmaLink),
+        eintraegeStrecke(strecke.data, o.firmaLink),
         eintraegePersonal(personal.data ?? [], o.firmaLink),
         eintraegeRegister(register.data ?? [], stand.data, o.country, o.firmaLink),
         eintraegeProfil(profil.data ?? [], o.country, o.firmaLink),
@@ -962,7 +1041,7 @@ export function useZeitachse(id: string, o: { an: boolean; ohneRegister: boolean
         eintraegeRecherche(recherche.data ?? [], o.firmaLink),
         eintraegeAbschluesse(abschluss.data ?? [], o.firmaLink),
       ]),
-    [notiz.data, personal.data, register.data, stand.data, profil.data, insolvenz.data, meldung.data, recherche.data, abschluss.data, o.country, o.websiteUrl, o.firmaLink, gerichtPraefix],
+    [notiz.data, strecke.data, personal.data, register.data, stand.data, profil.data, insolvenz.data, meldung.data, recherche.data, abschluss.data, o.country, o.websiteUrl, o.firmaLink, gerichtPraefix],
   );
   return { quellen, eintraege };
 }

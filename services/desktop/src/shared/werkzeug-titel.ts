@@ -12,6 +12,8 @@ const BEREICHE: Array<[RegExp, string]> = [
   [/^notion_/, "Notion-Seiten"],
   [/^obsidian_/, "Notizen"],
   [/^telegram_/, "Telegram-Nachrichten"],
+  [/^kontakt_sperr/, "Kontaktsperren"],
+  [/^strecken?(_|$)/, "Kontaktstrecken"],
   [/^(person|personen|kontakt|contact)/, "Kontakte"],
   [/^(import_|retry_stage)/, "Firmen"],
   [/^transaction_/, "Vorgänge"],
@@ -43,9 +45,32 @@ const TAETIGKEITEN: Array<[RegExp, string]> = [
   [/_share/, "teilen"],
 ];
 
+/** Namen, die nicht dem Muster Bereich + Taetigkeit folgen. */
+const FEST: Record<string, string> = {
+  strecke_einrichten: "Kontaktstrecke einrichten",
+  strecke_entfernen: "Kontaktstrecke entfernen",
+  strecke_lead_aufnehmen: "Leads in eine Kontaktstrecke aufnehmen",
+  strecke_lead_aendern: "Lead einer Kontaktstrecke ändern",
+  strecke_schritt_melden: "Schritt in einer Kontaktstrecke festhalten",
+  strecke_tagesfreigabe: "Tagesfreigabe einer Kontaktstrecke",
+  strecke_kandidaten: "Neue Kandidaten in eine Kontaktstrecke aufnehmen",
+  strecke_lead_pruefen: "Leads einer Kontaktstrecke prüfen",
+  strecke_einsicht: "Einsicht in Kontaktstrecken vergeben",
+  strecke_ablaeufe_anlegen: "Abläufe einer Kontaktstrecke anlegen",
+  strecke_stufe_auslassen: "Schritt einer Kontaktstrecke auslassen",
+  mail_verfolgung: "Verfolgung im Entwurfs-Postfach einstellen",
+  dokument_erzeugen: "Dokumente erzeugen",
+  dokument_vorlagen: "Dokument-Vorlagen anlegen, ändern oder löschen",
+  strecke_freigeben: "Vorbereitete Fassung freigeben und versenden",
+  strecke_vorgaenge: "Offene Versand-Vorgänge klären",
+  kontakt_sperren: "Kontaktsperre setzen",
+  kontakt_sperre_aufheben: "Kontaktsperre aufheben",
+};
+
 const gross = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function werkzeugTitel(name: string): string {
+  if (FEST[name]) return FEST[name]!;
   // Verbundene Dienste: "mcp_close_create_lead" → "Close: Create lead".
   const dienst = /^(?:mcp|a2a)_([a-z0-9]+)_(.+)$/.exec(name);
   if (dienst) return `${gross(dienst[1]!)}: ${gross(dienst[2]!.replace(/_/g, " "))}`;

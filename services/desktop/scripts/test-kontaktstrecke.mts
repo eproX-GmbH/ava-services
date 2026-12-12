@@ -1,0 +1,323 @@
+// Kontaktstrecke im Desktop (docs/PLAN_KONTAKTSTRECKE.md): Erklaerung in Alltagssprache,
+// Sperr-Waechter um Ansprache-Werkzeuge, Chat-Werkzeuge gegen ein nachgestelltes Gateway.
+//   ../../node_modules/.bin/tsx scripts/test-kontaktstrecke.mts
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+process.env.AVA_DATA_DIR = mkdtempSync(join(tmpdir(), "ava-strecke-"));
+const load = async (p: string) => { const m: any = await import(p); return m.default && typeof m.default === "object" && Object.keys(m.default).length > 0 ? m.default : m; };
+const { streckeErklaeren, leadKurz } = await load("../src/main/kontaktstrecke/erklaeren.ts");
+const { SperrAbfrage, mitSperrWaechter } = await load("../src/main/kontaktstrecke/sperr-waechter.ts");
+const { buildKontaktstreckeTools } = await load("../src/main/agent/tools/kontaktstrecke.ts");
+const { UiBridge } = await load("../src/main/agent/ui-bridge.ts");
+const { toolActionKind, isToolAllowedInWorkflows } = await load("../src/main/workflows/catalog.ts");
+const { werkzeugTitel } = await load("../src/shared/werkzeug-titel.ts");
+
+let fails = 0;
+const check = (ok: boolean, msg: string) => { if (!ok) fails++; console.log(`${ok ? "  ok" : "  FAIL"} ${msg}`); };
+
+const lang = {
+  id: "ks_1", name: "Akquise", aktiv: true, tagesziel: 20, arbeitstage: [1, 2, 3, 4, 5], wirkungen: null, abwesenheitTage: null, scoring: { mindestScore: 50, dimensionen: [{ id: "w", name: "Wirtschaft", gewicht: 30, formel: "1" }] },
+  kriterien: [{ id: "rf", feld: "firma.rechtsform", vergleich: "gleich", wert: "GmbH", muss: true, name: "GmbH, keine UG" }, { id: "b", feld: "person.beherrschend", vergleich: "gleich", wert: true, muss: false }],
+  stufen: [
+    { id: "opener", name: "Opener-Mail", kanal: "mail", ausfuehrung: "mensch", nach: null, warteTage: 0, braucht: ["email"], grundlagePflicht: true, optional: true },
+    { id: "vernetzen", name: "Vernetzen", kanal: "linkedin", ausfuehrung: "mensch", nach: "opener", warteTage: 2, erledigtDurch: ["angefragt"] },
+    { id: "nachricht", name: "Nachricht", kanal: "linkedin", ausfuehrung: "mensch", nach: "vernetzen", warteTage: 1, ausloeser: "angenommen", erledigtDurch: ["gesendet"] },
+    { id: "brief", name: "Brief", kanal: "brief", ausfuehrung: "ava", nach: "opener", warteTage: 5 },
+    { id: "anruf", name: "Anruf", kanal: "telefon", ausfuehrung: "mensch", nach: "brief", warteTage: 4 },
+  ],
+  createdBy: "ben", createdAt: "2026-12-12T10:00:00Z", updatedAt: "2026-12-12T10:00:00Z",
+};
+
+console.log("Erklärung");
+const e = streckeErklaeren(lang);
+check(/montags bis freitags/.test(e) && /bis zu 20 neue, geprüfte Leads/.test(e), "Arbeitstage und Tagesziel");
+check(/1\. Opener-Mail \(E-Mail\), gleich nach der Aufnahme/.test(e), "erster Schritt beginnt mit der Aufnahme");
+check(/4\. Brief \(Brief\), 5 Arbeitstage später nach „Opener-Mail“\. Ich bereite vor und führe aus, sobald du diese eine Fassung freigegeben hast/.test(e), "Brief: AVA führt nach Freigabe aus");
+check(/3\. Nachricht \(LinkedIn\), einen Arbeitstag später nach „Kontaktanfrage angenommen“/.test(e), "Auslöser statt Vorgänger");
+check(/laufen nebeneinander/.test(e) && /„Vernetzen“/.test(e) && /„Brief“/.test(e), "nebeneinander laufende Schritte werden genannt");
+check(/Pflicht für jeden Lead: GmbH, keine UG/.test(e) && /Prüfliste/.test(e) && /Bevorzugt:/.test(e), "Pflicht und bevorzugt, Prüfliste");
+check(/nur mit dokumentierter Kontaktgrundlage/.test(e) && /wird ausgelassen, wenn etwas davon fehlt/.test(e), "Kontaktgrundlage und optional");
+check(/Widerspruch: Kontaktsperre für Firma und Person/.test(e) && /Termin vereinbart: der Lead ist abgeschlossen/.test(e), "Wirkungen der Antworten");
+check(!/PLAN_|docs\//.test(e) && !/[a-z]ae[a-z]|[a-z]ue[a-z]r\b/.test(e.replace(/aktuell|Frage|neue|Steuer/gi, "")), "kein Verweis auf Plan-Dokumente, Umlaute ausgeschrieben");
+const k = leadKurz({ id: "kl_1", streckeId: "ks_1", companyId: "DE_A", companyName: "A GmbH", personName: "Ada A", zustaendig: "ben", zustaendigName: "Ben", status: "aktiv", stand: { opener: { faelligAb: "2026-12-14", vorbereitetAm: "2026-12-14" }, brief: { faelligAb: "2026-12-21" } }, pruefung: [{ id: "x", feld: "person.rolleSeitJahre", name: "Jahre in der Rolle", muss: true, status: "unbekannt", geprueftAm: "2026-12-14", hinweis: "nicht lesbar" }], createdAt: "", updatedAt: "" }, lang);
+check(k.stand[0] === "Opener-Mail: vorbereitet am 2026-12-14, wartet auf dich" && k.stand[1] === "Brief: fällig ab 2026-12-21" && k.offeneKriterien[0] === "Jahre in der Rolle: unbekannt (nicht lesbar)", "Kurzfassung eines Leads");
+
+console.log("Sperr-Wächter");
+const gesperrteAdressen = new Set(["gesperrt@firma.de"]);
+let abfragen = 0;
+let gatewayKaputt = false;
+const sperrClient = { pruefe: async (f: any) => { abfragen++; if (gatewayKaputt) throw new Error("Server nicht erreichbar (ECONNRESET) — POST /v1/kontaktstrecke/sperren/pruefen"); const g = gesperrteAdressen.has(String(f.email ?? "").toLowerCase()) || f.companyId === "DE_GESPERRT"; return { gesperrt: g, sperren: g ? [{ id: "sp_1", art: "widerspruch", kanal: null, bis: null, grund: "will keine Werbung" }] : [], lead: null }; } };
+const abfrage = new SperrAbfrage(() => sperrClient);
+let gelaufen: any[] = [];
+const einzel = { name: "mail_entwurf_ablegen", description: "", parameters: {}, parseArgs: (x: any) => x, run: async (a: any) => { gelaufen.push(a); return { ok: true }; } };
+const sammel = { name: "mail_entwuerfe_ablegen", description: "", parameters: {}, parseArgs: (x: any) => x, run: async (a: any) => { gelaufen.push(a); return { ok: true, abgelegt: a.entwuerfe.length }; } };
+const ziele = (a: any) => [...(a.an ?? []).map((email: string) => ({ email })), ...(a.companyId ? [{ companyId: a.companyId }] : [])];
+const ctx: any = { signal: new AbortController().signal, log: () => {} };
+const w1 = mitSperrWaechter(einzel, { kanal: "mail", ziele }, abfrage);
+let r: any = await w1.run({ an: ["frei@firma.de"], betreff: "x", text: "y" }, ctx);
+check(r.ok === true && gelaufen.length === 1, "freier Empfänger: Werkzeug läuft");
+r = await w1.run({ an: ["Gesperrt@Firma.de"], betreff: "x", text: "y" }, ctx);
+check(r.gesperrt === true && /Kontaktsperre für Gesperrt@Firma\.de \(Widerspruch\): will keine Werbung/.test(r.error) && gelaufen.length === 1, "gesperrter Empfänger: nichts wird abgelegt, Grund genannt");
+r = await w1.run({ an: [], companyId: "DE_GESPERRT", betreff: "x", text: "y" }, ctx);
+check(r.gesperrt === true && gelaufen.length === 1, "gesperrte Firma ohne Adresse: ebenfalls blockiert");
+const vorher = abfragen;
+await w1.run({ an: ["frei@firma.de"], betreff: "x", text: "y" }, ctx);
+check(abfragen === vorher, "dieselbe Frage innerhalb einer Minute geht nicht erneut ans Gateway");
+const w2 = mitSperrWaechter(sammel, { kanal: "mail", ziele: (a: any) => a.entwuerfe.flatMap(ziele), ohne: (a: any, g: any[]) => { const rest = a.entwuerfe.filter((x: any) => !ziele(x).some((z: any) => g.some((s) => s.email && s.email === z.email))); return rest.length ? { ...a, entwuerfe: rest } : null; } }, abfrage);
+gelaufen = [];
+r = await w2.run({ entwuerfe: [{ an: ["a@x.de"] }, { an: ["gesperrt@firma.de"] }, { an: ["b@x.de"] }] }, ctx);
+check(r.abgelegt === 2 && gelaufen[0].entwuerfe.length === 2 && r.gesperrtAusgelassen.length === 1, "Sammel-Werkzeug: nur der gesperrte Eintrag fällt heraus, der Rest läuft");
+r = await w2.run({ entwuerfe: [{ an: ["gesperrt@firma.de"] }] }, ctx);
+check(r.gesperrt === true && gelaufen.length === 1, "Sammel-Werkzeug nur mit Gesperrtem: läuft gar nicht");
+gatewayKaputt = true; abfrage.vergessen(); gelaufen = [];
+r = await w1.run({ an: ["neu@firma.de"], betreff: "x", text: "y" }, ctx);
+check(/ließen sich gerade nicht prüfen/.test(r.error) && gelaufen.length === 0, "Sperren nicht prüfbar: im Zweifel wird nichts vorbereitet");
+gatewayKaputt = false;
+r = await mitSperrWaechter(einzel, { kanal: "mail", ziele }, abfrage).run({ an: [], betreff: "x", text: "y" }, ctx);
+check(r.ok === true, "ohne Empfänger und ohne Firma gibt es nichts zu prüfen");
+
+console.log("Werkzeuge");
+const aufrufe: Array<{ pfad: string; method: string; body?: any; query?: any }> = [];
+const leadA = { id: "kl_a", streckeId: "ks_1", companyId: "DE_A", companyName: "A GmbH", personId: "p_a", personName: "Ada A", zustaendig: "ben", zustaendigName: "Ben", status: "aktiv", stand: { opener: { faelligAb: "2026-12-14" } }, pausiertBis: null, stoppGrund: null, pruefung: null, score: 70, interesse: null, kontaktgrundlage: null, aktivAb: "2026-12-14", createdAt: "", updatedAt: "" };
+let zufuhrBody: any = null;
+let zufuhrGrund = "aufgenommen";
+const zufuhrAntwort = (body: any) => {
+  zufuhrBody = body;
+  const leer = zufuhrGrund !== "aufgenommen";
+  return {
+    aufgenommen: leer ? [] : [{ companyId: "DE_N1", name: "Nord GmbH", ort: "Bielefeld", leadId: "kl_n1" }, { companyId: "DE_N2", name: "Süd GmbH", ort: "Herford", leadId: "kl_n2" }],
+    angesehen: leer ? 0 : 12, verworfen: leer ? {} : { "GmbH, keine UG": 7 }, schonLead: leer ? 0 : 1, gesperrt: 0, nichtAktiv: leer ? 0 : 2,
+    erschoepft: zufuhrGrund === "erschoepft", grund: zufuhrGrund, inPruefung: leer ? 5 : 22, vorrat: zufuhrGrund === "vorrat_voll" ? 60 : 3, bedarf: leer ? 0 : 2, ziele: { inPruefung: 40, vorrat: 60 },
+  };
+};
+const gateway: any = {
+  request: async (pfad: string, o: any = {}) => {
+    const method = o.method ?? "GET";
+    aufrufe.push({ pfad, method, body: o.body, query: o.query });
+    if (pfad === "/v1/kontaktstrecke/strecken" && method === "GET") return { items: [lang] };
+    if (pfad === "/v1/kontaktstrecke/strecken" && method === "POST") return { ...lang, id: "ks_neu", name: o.body.name };
+    if (pfad === "/v1/kontaktstrecke/leads" && method === "GET") return { items: [leadA], gesamt: 1 };
+    if (pfad === "/v1/kontaktstrecke/strecken/ks_1/zufuhr") return zufuhrAntwort(o.body ?? {});
+    if (pfad === "/v1/kontaktstrecke/faellig") return { heute: "2026-12-14", items: [{ lead: leadA, stufe: lang.stufen[0], zustand: "vorbereiten", faelligAb: "2026-12-14" }] };
+    if (pfad === "/v1/kontaktstrecke/leads" && method === "POST") {
+      if (o.body.companyId === "DE_FREMD") return { neu: false, lead: null, vorhanden: { id: "kl_f", status: "aktiv", zustaendig: "cleo", zustaendigName: "Cleo", streckeId: "ks_1", stoppGrund: null, pausiertBis: null }, gesperrt: [] };
+      if (o.body.companyId === "DE_GESPERRT") return { neu: false, lead: null, vorhanden: null, gesperrt: [{ id: "sp_1", art: "widerspruch", grund: "will keine Werbung" }] };
+      return { neu: true, lead: { ...leadA, id: `kl_${o.body.companyId}`, companyId: o.body.companyId, status: o.body.status }, vorhanden: null, gesperrt: [] };
+    }
+    if (pfad === "/v1/kontaktstrecke/leads/firma/DE_A") return { lead: leadA, vorhanden: null, aktivitaeten: [{ id: "ka_1", leadId: "kl_a", companyId: "DE_A", kanal: "mail", ereignis: "gesendet", zeitpunkt: "2026-12-14T09:00:00.000Z", erfasstVon: "mitglied", actorId: "ben", verfasser: "Ben" }], strecke: lang };
+    if (pfad === "/v1/kontaktstrecke/leads/firma/DE_FREMD") return { lead: null, vorhanden: { id: "kl_f", status: "aktiv", zustaendig: "cleo", zustaendigName: "Cleo", streckeId: "ks_1" }, aktivitaeten: [], strecke: null };
+    if (pfad === "/v1/kontaktstrecke/leads/kl_a/aktivitaeten") {
+      if (o.body.klasse === "widerspruch") return { aktivitaet: { id: "ka_2" }, lead: { ...leadA, status: "gestoppt", stoppGrund: "Antwort: widerspruch" }, neu: true, fortschritt: { stufe: "opener", wirkung: "sperren", hinweis: null, gesperrt: true } };
+      return { aktivitaet: { id: "ka_3" }, lead: { ...leadA, stand: { opener: { faelligAb: "2026-12-14", erledigtAm: "2026-12-14" } } }, neu: true, fortschritt: { stufe: "opener", wirkung: null, hinweis: null, gesperrt: false } };
+    }
+    if (pfad === "/v1/kontaktstrecke/sperren" && method === "POST") return { id: "sp_9", art: o.body.art, kanal: o.body.kanal ?? null, bis: o.body.bis ?? null, adresse: Boolean(o.body.email), actorId: "ben", createdAt: "2026-12-14T00:00:00Z" };
+    if (pfad === "/v1/kontaktstrecke/kennzahlen") return { von: "2026-12-01", bis: "2026-12-14", alle: false, mitglieder: [{ actorId: "ben", name: "Ben", leads: { aktiv: 3, pruefliste: 1 }, aktivitaeten: { "mail.gesendet": 5, "telefon.ergebnis": 2 }, antworten: { interesse: 1 }, termine: 1 }] };
+    throw new Error(`gateway 404: unbekannt ${method} ${pfad}`);
+  },
+};
+let antwort = "ja";
+let fragen: string[] = [];
+const remoteAsk = { askChoice: async (p: string) => { fragen.push(p); return antwort; }, askText: async () => "" };
+const tctx = (name: string): any => ({ signal: new AbortController().signal, log: () => {}, autonomousMode: true, ui: new UiBridge({ emit: () => {}, pending: new Map(), audit: () => {}, werkzeug: name }, "r1", "c1", true, remoteAsk, "none") });
+let geleert = 0;
+const tools: any[] = buildKontaktstreckeTools({ gateway, sperrenGeaendert: () => { geleert++; } });
+const tool = (n: string) => tools.find((t) => t.name === n);
+const lauf = async (n: string, a: any) => tool(n).run(tool(n).parseArgs(a), tctx(n));
+
+check(tools.length === 25 && tools.every((t) => t.category === "strecke" && t.summary), "25 Werkzeuge, alle mit Kurzbeschreibung und Kategorie");
+r = await lauf("strecken", {});
+check(r.anzahl === 1 && r.strecken[0].meineLeads["in der Strecke"] === 1 && r.strecken[0].heuteFaellig["Opener-Mail"].vorbereiten === 1, "Überblick: Leads nach Stand und was heute fällig ist");
+r = await lauf("strecke_faellig", { zustand: "vorbereiten" });
+check(r.anzahl === 1 && r.items[0].zustand === "AVA bereitet vor" && r.items[0].stufe === "opener", "fällig: wer dran ist");
+
+fragen = [];
+r = await lauf("strecke_lead_aufnehmen", { streckeId: "ks_1", firmen: [{ companyId: "DE_NEU", companyName: "Neu GmbH" }, { companyId: "DE_FREMD", companyName: "Fremd GmbH" }, { companyId: "DE_GESPERRT" }] });
+check(r.aufgenommen === 1 && r.schonLead[0].liegtBei === "Cleo" && r.gesperrt[0].sperre === "widerspruch", "aufnehmen: neu, schon Lead bei Kollegin, gesperrt werden getrennt gemeldet");
+check(fragen.length === 1 && /3 Firmen in die Strecke „Akquise“ aufnehmen/.test(fragen[0]!), "eine Rückfrage für alle");
+antwort = "nein";
+r = await lauf("strecke_lead_aufnehmen", { streckeId: "ks_1", firmen: [{ companyId: "DE_X" }] });
+check(r.userDeclined === true, "abgelehnt: nichts wird angelegt");
+antwort = "ja";
+
+aufrufe.length = 0;
+r = await lauf("strecke_schritt_melden", { companyId: "DE_A", kanal: "mail", ereignis: "gesendet", erfasstVon: "mitglied", zeitpunkt: "2026-12-14 10:15" });
+const meld = aufrufe.find((a) => a.pfad.endsWith("/aktivitaeten"))!;
+check(r.festgehalten === true && meld.body.erfasstVon === "mitglied" && /^2026-12-14T/.test(meld.body.zeitpunkt) && r.stand[0].startsWith("Opener-Mail: erledigt am 2026-12-14"), "Schritt melden: Zeitpunkt als ISO, Stand fortgeschrieben");
+r = await lauf("strecke_schritt_melden", { companyId: "DE_A", kanal: "mail", ereignis: "antwort", klasse: "widerspruch" });
+check(/gesetzt \(Widerspruch\)/.test(String(r.kontaktsperre ?? "")) && r.wirkung === "sperren" && geleert === 1, "Widerspruch: Sperre gemeldet, Zwischenspeicher der Sperr-Abfrage geleert");
+r = await lauf("strecke_schritt_melden", { companyId: "DE_FREMD", kanal: "mail", ereignis: "gesendet" });
+check(/schon Lead von Cleo/.test(r.error), "fremder Lead: nichts festhalten, Besitzer nennen");
+r = await lauf("strecke_lead", { companyId: "DE_A" });
+check(r.verlauf.length === 1 && r.verlauf[0].kanal === "E-Mail" && r.verlauf[0].ereignis === "gesendet" && r.verlauf[0].von === "Ben", "Verlauf in Klartext");
+
+r = await lauf("kontakt_sperren", { email: "max@firma.de", art: "pause" });
+check(/Datum/.test(r.error), "Pause ohne Datum wird abgelehnt");
+r = await lauf("kontakt_sperren", { email: "max@firma.de", art: "widerspruch", grund: "am Telefon gesagt" });
+check(r.gesperrt === true && r.kanal === "alle Kanäle" && geleert === 2, "Sperre setzen");
+r = await lauf("strecke_kennzahlen", {});
+check(r.umfang === "nur deine Zahlen" && r.mitglieder[0].aktivitaeten["E-Mail: gesendet"] === 5 && r.mitglieder[0].aktivitaeten["Anruf: Gespräch"] === 2 && r.mitglieder[0].leads["braucht deine Prüfung"] === 1, "Kennzahlen in Klartext");
+r = await lauf("strecke_einrichten", { name: "Kurz", stufen: [{ id: "mail", name: "Mail", kanal: "mail", ausfuehrung: "mensch", nach: null, warteTage: 0 }, { id: "anruf", name: "Anruf", kanal: "telefon", ausfuehrung: "mensch", nach: "mail", warteTage: 3 }] });
+check(r.streckeId === "ks_neu" && typeof r.erklaerung === "string", "einrichten: legt an und erklärt");
+let schemaFehler = "";
+try { tool("strecke_einrichten").parseArgs({ name: "X", stufen: [{ id: "Mail Eins", name: "Mail", kanal: "mail", ausfuehrung: "mensch", nach: null, warteTage: 0 }] }); } catch (err) { schemaFehler = String(err); }
+check(/Kleinbuchstaben/.test(schemaFehler), "Kurzname mit Großbuchstaben oder Leerzeichen wird abgelehnt");
+
+console.log("Fassung freigeben");
+const { DokumentAblage } = await load("../src/main/dokument/ablage.ts");
+const { rolleMelden } = await load("../src/main/workflows/rollen.ts");
+const dok = new DokumentAblage().ablegen({ pdf: Buffer.from("%PDF-1.4\n% Probe\n"), seiten: 1, titel: "Brief an Ada A", empfaenger: ["A GmbH"] });
+const leadBrief = { ...leadA, id: "kl_b", companyId: "DE_B", companyName: "B GmbH", personName: "Berg, Bea", stand: { opener: { faelligAb: "2026-12-14", erledigtAm: "2026-12-14" }, brief: { faelligAb: "2026-12-21", vorbereitetAm: "2026-12-21" } } };
+const gemeldet: any[] = [];
+const gatewayBrief: any = {
+  request: async (pfad: string, o: any = {}) => {
+    if (pfad === "/v1/kontaktstrecke/leads/firma/DE_B") return { lead: leadBrief, vorhanden: null, strecke: lang, aktivitaeten: [{ id: "ka_e", leadId: "kl_b", companyId: "DE_B", kanal: "brief", ereignis: "entwurf", stufe: "brief", zeitpunkt: "2026-12-21T08:00:00.000Z", erfasstVon: "ava", actorId: "ben", daten: { dokumentId: dok.id } }] };
+    if (pfad === "/v1/companies/DE_B") return { legalName: "B GmbH", street: "Hauptstraße", houseNumber: "5", zipCode: "32756", city: "Detmold", country: "DE" };
+    if (pfad === "/v1/kontaktstrecke/leads/kl_b/aktivitaeten") { gemeldet.push(o.body); return { aktivitaet: { id: "ka_x", zeitpunkt: "2026-12-21T09:00:00.000Z" }, lead: { ...leadBrief, stand: { ...leadBrief.stand, brief: { ...leadBrief.stand.brief, ...(o.body.ereignis === "uebergeben" ? { erledigtAm: "2026-12-21" } : {}) } } }, neu: true, fortschritt: { stufe: "brief", wirkung: null, hinweis: null, gesperrt: false } }; }
+    throw new Error(`gateway 404: unbekannt ${pfad}`);
+  },
+};
+let dienstAufrufe: any[] = [];
+let dienstAntwort: any = { gesendet: true, bereitsVorhanden: false, vorgang: { id: "kv_1", zustand: "uebergeben", beleg: "V-77" } };
+const briefWerkzeug: any = {
+  name: "mcp_briefdienst_brief_versenden", category: "mcp:briefdienst", summary: "Brief versenden", description: "", parseArgs: (x: any) => x,
+  parameters: { type: "object", properties: { datei: {}, company: {}, firstName: {}, lastName: {}, street: {}, zip: {}, city: {}, country: {}, vorgangsSchluessel: {}, leadId: {} }, required: ["datei", "street", "zip", "city", "vorgangsSchluessel"] },
+  run: async (a: any) => { dienstAufrufe.push(a); return dienstAntwort; },
+};
+rolleMelden(briefWerkzeug.name, "brief_versenden");
+let verbunden: any[] = [briefWerkzeug];
+const toolsBrief: any[] = buildKontaktstreckeTools({ gateway: gatewayBrief, werkzeuge: () => verbunden });
+const frei = toolsBrief.find((x) => x.name === "strecke_freigeben");
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+const da = dienstAufrufe[0] ?? {};
+check(r.versendet === true && r.vorgangskennung === "V-77" && da.datei === dok.id && da.company === "B GmbH" && da.street === "Hauptstraße 5" && da.zip === "32756" && da.city === "Detmold" && da.firstName === "Bea" && da.lastName === "Berg" && da.leadId === "kl_b", "Brief geht mit Dokument und Anschrift an den verbundenen Dienst");
+check(da.vorgangsSchluessel === `kl_b:${dok.pruefsumme}`, "Schlüssel aus Lead und Prüfsumme der Fassung: derselbe Brief geht nie zweimal raus");
+check(gemeldet.length === 2 && gemeldet[0].ereignis === "freigegeben" && gemeldet[0].beleg === dok.pruefsumme && gemeldet[0].erfasstVon === "mitglied" && gemeldet[1].ereignis === "uebergeben" && gemeldet[1].beleg === "V-77", "Freigabe und Übergabe werden festgehalten, mit Fassung und Vorgangskennung");
+gemeldet.length = 0; dienstAufrufe = [];
+dienstAntwort = { applied: false, userDeclined: true, message: "abgelehnt" };
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(r.userDeclined === true && gemeldet.length === 0, "abgelehnt: nichts versendet, nichts festgehalten");
+dienstAntwort = { gesendet: false, bereitsVorhanden: true, vorgang: { id: "kv_1", zustand: "uebergeben", beleg: "V-77" } };
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(r.versendet === false && /nicht noch einmal versendet/.test(r.hinweis) && gemeldet.length === 2, "schon übergebene Fassung: kein zweiter Versand, Protokoll wird nachgezogen");
+verbunden = []; gemeldet.length = 0;
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(/kein Dienst verbunden/.test(r.error) && r.dokumentId === dok.id && gemeldet.length === 0, "ohne Briefdienst: klare Meldung, nichts festgehalten");
+r = await frei.run(frei.parseArgs({ companyId: "DE_B", stufe: "opener" }), tctx("strecke_freigeben"));
+check(/führst du selbst aus/.test(r.error), "Schritt des Menschen lässt sich nicht „freigeben“");
+
+console.log("Abläufe je Stufe");
+const { ablaeufeFuerStrecke, entwurfsart } = await load("../src/main/kontaktstrecke/stufen-workflows.ts");
+const { validateDefinition } = await load("../src/main/workflows/store.ts");
+const { resolveValue } = await load("../src/main/workflows/expressions.ts");
+check(entwurfsart(lang.stufen[0]) === "mail" && entwurfsart(lang.stufen[1]) === "linkedin_vernetzung" && entwurfsart(lang.stufen[2]) === "linkedin_nachricht" && entwurfsart(lang.stufen[3]) === "brief" && entwurfsart(lang.stufen[4]) === "anruf" && entwurfsart({ ...lang.stufen[0], kanal: "messe" }) === null, "Art des Entwurfs folgt aus dem Kanal; unbekannter Kanal hat keine");
+const plan: any[] = ablaeufeFuerStrecke(lang, { takt: 60, werkzeugDa: () => true });
+check(plan.length === 7 && plan.filter((x) => x.stufe).length === 5 && plan[0].def.name === "Akquise: Leads prüfen" && plan[1].def.name === "Akquise: Tagesfreigabe", `Prüfung, Tagesfreigabe und je Stufe ein Ablauf: ${plan.map((x) => x.def.name).join(" | ")}`);
+const probleme = plan.flatMap((x) => validateDefinition({ id: "wf_t", version: 1, enabled: true, createdAt: "", updatedAt: "", createdBy: "agent", ...x.def }, () => true).map((pr: any) => `${x.def.name}: ${pr.node ?? ""} ${pr.message}`));
+check(probleme.length === 0, `der Prüfer der Workflows findet nichts${probleme.length ? `: ${probleme.slice(0, 4).join(" || ")}` : ""}`);
+check(plan.every((x) => x.def.settings.notifyOnFinish === false) && plan.every((x) => x.def.trigger.kind === "schedule" && x.def.trigger.intervalMinutes === 60), "alle laufen still und im Takt (kein fester Zeitpunkt, nichts geht verloren)");
+const mailPlan = plan.find((x) => x.stufe === "opener").def;
+check(JSON.stringify(mailPlan.trigger.companySource) === JSON.stringify({ kind: "strecke", streckeId: "ks_1", stufe: "opener", limit: 100 }), "Quelle: Leads, für die genau diese Stufe vorzubereiten ist");
+check(!mailPlan.nodes.some((n: any) => /mail_send|mail_reply|_versenden/.test(String(n.parameters.tool ?? ""))) && plan.every((x) => !x.def.nodes.some((n: any) => /^mail_(send|reply|forward)$/.test(String(n.parameters.tool ?? "")))), "kein Ablauf versendet etwas");
+const schreibend = mailPlan.nodes.filter((n: any) => n.confirmed).map((n: any) => n.parameters.tool);
+check(JSON.stringify(schreibend) === JSON.stringify(["mail_entwurf_ablegen", "strecke_schritt_melden"]), "ohne Rückfrage laufen nur Entwurf ablegen und Festhalten");
+// Ausdruecke an Beispieldaten ausrechnen (dieselbe Maschine wie im Lauf).
+const ausgaben: Record<string, any[]> = {
+  "Stufe beginnen": [{ json: { weiter: true, leadId: "kl_a", companyId: "DE_A", firma: "A GmbH", person: "Ada A", anschrift: ["A GmbH", "Ada A", "Weg 1", "12345 Ort"] } }],
+  "Ansprache vorbereiten": [{ json: { empfaenger: { name: "Ada A", email: "ada@a.de", emailStatus: "bestätigt", linkedin: "https://www.linkedin.com/in/ada" }, firma: { name: "A GmbH" }, aufhaenger: [{ fakt: "Neuer Standort" }], angebot: { angebot: "X" }, regeln: { laenge: "60-200" } } }],
+  "Brief schreiben": [{ json: { betreff: "Ihr Standort", anrede: "Sehr geehrte Frau A,", absaetze: ["Eins.", "Zwei."], grussformel: "Mit freundlichen Grüßen" } }],
+};
+const ectx = (json: any) => ({ json, itemIndex: 0, inputItems: [{ json }], nodeOutput: (n: string) => ausgaben[n], pairedIndex: () => 0, vars: {}, run: { index: 0, executionId: "e", workflowName: "w", dryRun: false }, company: { companyId: "DE_A", name: "A GmbH" } });
+const knoten = (def: any, name: string) => def.nodes.find((n: any) => n.name === name);
+let a: any = resolveValue(knoten(mailPlan, "Stufe beginnen").parameters.args, ectx({}));
+check(a.companyId === "DE_A" && a.stufe === "opener", "Stufe beginnen bekommt Firma und Stufe");
+a = resolveValue(knoten(mailPlan, "Ansprache vorbereiten").parameters.args, ectx(ausgaben["Stufe beginnen"]![0].json));
+check(a.companyId === "DE_A" && a.art === "mail" && a.empfaenger === "Ada A", "Vorbereitung mit Art und Ansprechpartner");
+check(resolveValue(knoten(mailPlan, "Adresse vorhanden").parameters.condition, ectx(ausgaben["Ansprache vorbereiten"]![0].json)) === true && resolveValue(knoten(mailPlan, "Adresse vorhanden").parameters.condition, ectx({ empfaenger: { email: "x@y.de", emailStatus: "abgelehnt" } })) === false && resolveValue(knoten(mailPlan, "Adresse vorhanden").parameters.condition, ectx({ empfaenger: null })) === false, "Verzweigung: nutzbare Adresse ja, abgelehnte oder fehlende nein");
+a = resolveValue(knoten(mailPlan, "Entwurf ablegen").parameters.args, ectx({ betreff: "Hallo", text: "Text" }));
+check(JSON.stringify(a.an) === JSON.stringify(["ada@a.de"]) && a.leadId === "kl_a" && a.companyId === "DE_A" && a.stufe === "opener", "Entwurf trägt Empfänger, Lead und Stufe");
+a = resolveValue(knoten(mailPlan, "Festhalten").parameters.args, ectx({ ok: true, belegHash: "h1" }));
+check(a.leadId === "kl_a" && a.ereignis === "entwurf" && a.kanal === "mail" && a.beleg === "h1", "Festhalten mit Beleg des Entwurfs");
+const prompt = String(resolveValue(knoten(mailPlan, "Mail schreiben").parameters.prompt, ectx(ausgaben["Ansprache vorbereiten"]![0].json)));
+check(/Neuer Standort/.test(prompt) && /keine Vorgabe/.test(prompt) && /60-200/.test(prompt) && !/\[object Object\]/.test(prompt), "Schreib-Auftrag enthält Anlässe, Regeln und einen Ersatz für fehlenden Stil");
+const liPlan = plan.find((x) => x.stufe === "vernetzen").def;
+a = resolveValue(knoten(liPlan, "Festhalten").parameters.args, ectx({ text: "Guten Tag Frau A" }));
+check(knoten(liPlan, "Ansprache vorbereiten").parameters.args.art === "linkedin_vernetzung" && a.entwurf === "Guten Tag Frau A" && a.link === "https://www.linkedin.com/in/ada", "LinkedIn: Text zum Kopieren und Profil-Adresse werden festgehalten");
+const briefPlan = plan.find((x) => x.stufe === "brief").def;
+a = resolveValue(knoten(briefPlan, "Dokument erzeugen").parameters.args, ectx(ausgaben["Brief schreiben"]![0].json));
+check(JSON.stringify(a.empfaenger) === JSON.stringify(["A GmbH", "Ada A", "Weg 1", "12345 Ort"]) && a.text === "Eins.\n\nZwei." && a.titel === "Brief an Ada A", "Brief: Anschrift aus dem Lead, Absätze als Text");
+const ohneDok: any[] = ablaeufeFuerStrecke(lang, { takt: 30, werkzeugDa: (n: string) => n !== "dokument_erzeugen" && n !== "strecke_lead_pruefen" });
+check(ohneDok.length === 6 && /als Text vorbereitet/.test(ohneDok.find((x) => x.stufe === "brief").hinweis) && !ohneDok.find((x) => x.stufe === "brief").def.nodes.some((n: any) => n.parameters.tool === "dokument_erzeugen"), "ohne Dokument-Werkzeug: Brief als Text, mit Hinweis; ohne Prüf-Werkzeug kein Prüf-Ablauf");
+const fremd: any[] = ablaeufeFuerStrecke({ ...lang, kriterien: [], stufen: [{ id: "messe", name: "Messe-Einladung", kanal: "messe", ausfuehrung: "mensch", nach: null, warteTage: 0 }] }, { takt: 60, werkzeugDa: () => true });
+check(fremd.length === 2 && fremd[1].def.nodes.length === 4 && /Messe-Einladung/.test(String(fremd[1].def.nodes[3].parameters.args.entwurf)), "unbekannter Kanal: Ablauf meldet den Schritt als dran, ohne Text zu schreiben");
+
+console.log("Workflows und Titel");
+check(toolActionKind("strecke_schritt_melden") === "additive" && toolActionKind("strecke_lead_aufnehmen") === "additive" && toolActionKind("strecke_lead_aendern") === "mutating" && toolActionKind("kontakt_sperren") === "mutating" && toolActionKind("strecke_faellig") === "read", "Wirkungsklassen im Workflow-Katalog");
+check(!isToolAllowedInWorkflows("strecke_einrichten") && !isToolAllowedInWorkflows("strecke_entfernen") && !isToolAllowedInWorkflows("strecke_einsicht") && !isToolAllowedInWorkflows("kontakt_sperre_aufheben") && isToolAllowedInWorkflows("strecke_schritt_melden") && isToolAllowedInWorkflows("kontakt_pruefen"), "Einrichten, Entfernen, Einsicht und Sperre aufheben nicht in Workflows");
+check(werkzeugTitel("kontakt_sperren") === "Kontaktsperre setzen" && werkzeugTitel("strecke_schritt_melden") === "Schritt in einer Kontaktstrecke festhalten" && werkzeugTitel("strecke_faellig").startsWith("Kontaktstrecken"), `Klartext-Titel: ${werkzeugTitel("kontakt_sperren")} / ${werkzeugTitel("strecke_schritt_melden")} / ${werkzeugTitel("strecke_faellig")}`);
+
+console.log("Lead prüfen");
+{
+  const importe: any[] = [];
+  let pruefAntwort: any = {};
+  const importTool = { name: "import_companies", parseArgs: (x: any) => x, run: async (a: any) => { importe.push(a); return { ok: true }; } };
+  const gw: any = { request: async (pfad: string, o: any = {}) => {
+    if (pfad === "/v1/kontaktstrecke/leads/kl_a/pruefen") return { urteil: "erfuellt", begruendung: "Alle Pflichtkriterien sind belegt.", fehlt: null, angestossen: null, verlangt: null, wartet: false, hinweis: null, score: 72, scoreDetails: [], person: { name: "Ada A" }, lead: { ...leadA, status: "bereit", pruefung: [] }, ...pruefAntwort };
+    return gateway.request(pfad, o);
+  } };
+  const tp: any[] = buildKontaktstreckeTools({ gateway: gw, werkzeuge: () => [importTool] });
+  const laufP = async (a: any) => { const t = tp.find((x) => x.name === "strecke_lead_pruefen"); return t.run(t.parseArgs(a), tctx("strecke_lead_pruefen")); };
+  antwort = "ja";
+  pruefAntwort = { imBestand: false, ruhend: false };
+  let rp = await laufP({ companyId: "DE_A" });
+  check(importe.length === 1 && importe[0].companyIds[0] === "DE_A" && /^Leads: /.test(importe[0].transactionName) && /qualifiziert; die Firma wird jetzt vollständig aufbereitet/.test(rp.aufbereitung), "qualifiziert und nicht im Bestand: die Firma wird vollständig aufbereitet");
+  pruefAntwort = { imBestand: true, ruhend: false };
+  rp = await laufP({ companyId: "DE_A" });
+  check(importe.length === 1 && rp.aufbereitung === undefined, "schon im Bestand: kein zweiter Import");
+  pruefAntwort = { imBestand: null, ruhend: false };
+  rp = await laufP({ companyId: "DE_A" });
+  check(importe.length === 1, "Bestand nicht feststellbar: nichts wird auf Verdacht importiert");
+  pruefAntwort = { imBestand: true, ruhend: true };
+  rp = await laufP({ companyId: "DE_A" });
+  check(importe.length === 1 && /ruht in deinem Bestand/.test(rp.aufbereitung), "ruhende Firma wird nicht still aktiviert");
+  pruefAntwort = { imBestand: false, ruhend: false };
+  rp = await laufP({ companyId: "DE_A", nurLesen: true });
+  check(importe.length === 1, "nur lesen: kein Import");
+  pruefAntwort = { urteil: "offen", verlangt: "aufbereiten", imBestand: null };
+  rp = await laufP({ companyId: "DE_A" });
+  check(importe.length === 2 && /^Prüfung: /.test(importe[1].transactionName), "Kriterium braucht Abschluss oder Kontaktdaten: Aufbereitung wie bisher");
+}
+
+console.log("Zufuhr neuer Kandidaten");
+const mitZufuhr = { ...lang, zufuhr: { art: "register", near: "Bielefeld", radiusKm: 30, country: "DE" } };
+check(/Neue Kandidaten suche ich selbst: Firmen aus dem Handelsregister mit Sitz im Umkreis von 30 km um Bielefeld/.test(streckeErklaeren(mitZufuhr)) && !/Neue Kandidaten/.test(streckeErklaeren(lang)), "Erklärung nennt die Zufuhr nur, wenn sie eingestellt ist");
+const planZ: any[] = ablaeufeFuerStrecke(mitZufuhr, { takt: 30, werkzeugDa: () => true });
+const nachfuellen = planZ.find((x) => /Kandidaten nachfüllen$/.test(x.def.name));
+check(planZ.length === plan.length + 1 && nachfuellen && nachfuellen.def.trigger.intervalMinutes === 60 && nachfuellen.def.nodes[1].parameters.tool === "strecke_kandidaten" && nachfuellen.def.nodes[1].confirmed === true, "mit Zufuhr gibt es einen eigenen Ablauf, höchstens stündlich");
+const problemeZ = validateDefinition({ id: "wf_z", version: 1, enabled: true, createdAt: "", updatedAt: "", createdBy: "agent", ...nachfuellen.def }, () => true).map((pr: any) => `${pr.node ?? ""} ${pr.message}`);
+check(problemeZ.length === 0, `der Ablauf ist gültig (${problemeZ.join("; ")})`);
+check(toolActionKind("strecke_kandidaten") === "additive" && isToolAllowedInWorkflows("strecke_kandidaten") && werkzeugTitel("strecke_kandidaten") === "Neue Kandidaten in eine Kontaktstrecke aufnehmen", "Wirkungsklasse, Workflow-Freigabe und Titel");
+antwort = "ja"; fragen = [];
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
+check(/nicht festgelegt, woher neue Kandidaten kommen/.test(r.error) && fragen.length === 0, "ohne Zufuhr an der Strecke: klare Auskunft, keine Rückfrage");
+(lang as any).zufuhr = mitZufuhr.zufuhr;
+zufuhrBody = null;
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1", vorschau: true });
+check(r.vorschau === true && r.aufgenommen === 2 && fragen.length === 0 && zufuhrBody.vorschau === true, "Vorschau fragt nicht und nimmt nichts auf");
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1", limit: 2 });
+check(r.aufgenommen === 2 && r.firmen[0].name === "Nord GmbH" && r.aussortiert["GmbH, keine UG"] === 7 && r.schonLead === 1 && fragen.length === 1 && /Umkreis von 30 km um Bielefeld, bis zu 2/.test(fragen[0]!) && zufuhrBody.limit === 2, "aufnehmen: eine Rückfrage, Ergebnis mit Gründen fürs Aussortieren");
+zufuhrGrund = "vorrat_voll";
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
+check(r.aufgenommen === 0 && /Der Vorrat reicht: 60 qualifizierte Leads warten/.test(r.hinweis), "voller Vorrat: nichts kommt nach, mit Begründung");
+zufuhrGrund = "erschoepft";
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
+check(/Umkreis ist durchgesehen/.test(r.hinweis), "durchgesehener Umkreis wird gesagt");
+antwort = "nein";
+r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
+check(r.userDeclined === true, "abgelehnt: nichts aufgenommen");
+delete (lang as any).zufuhr;
+check(/aus den aktuellen Kontakten der Firma \(nach Position\)/.test(streckeErklaeren({ ...lang, ansprechpartner: "kontakte" })) && !/aus den aktuellen Kontakten/.test(streckeErklaeren(lang)), "Erklärung nennt die Wahl der Ansprechpartner aus den Kontakten");
+
+if (fails > 0) { console.log(`\n${fails} Fehler`); process.exit(1); }
+console.log("\nKontaktstrecke (Desktop) ok");

@@ -86,9 +86,16 @@ export type WorkflowCompanySource =
   | { kind: "list" }
   | { kind: "radarHot"; minScore?: number; nurNeue?: boolean }
   | { kind: "transaction"; transactionId: string }
-  | { kind: "allCompanies"; limit?: number };
+  | { kind: "allCompanies"; limit?: number }
+  /**
+   * Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md): je Lead ein Lauf. Mit `stufe` die Leads,
+   * fuer die diese Stufe heute vorzubereiten ist; mit `status` die eigenen Leads in diesem
+   * Stand (z. B. "pruefung" fuer die Qualifizierung). Faellig ist ein Zustand, kein
+   * Zeitpunkt: Was heute liegen bleibt, kommt beim naechsten Lauf wieder.
+   */
+  | { kind: "strecke"; streckeId: string; stufe?: string; status?: "pruefung" | "pruefliste" | "bereit"; limit?: number };
 
-export type WorkflowEventKind = "radar.newHot" | "radar.erstlauf" | "mail.inbound" | "alert.created" | "import.finished" | "linkedin.lead" | "dienst.ereignis";
+export type WorkflowEventKind = "radar.newHot" | "radar.erstlauf" | "mail.inbound" | "alert.created" | "import.finished" | "linkedin.lead" | "dienst.ereignis" | "strecke.aktivitaet";
 
 export interface WorkflowSettings {
   executionOrder: "v1";

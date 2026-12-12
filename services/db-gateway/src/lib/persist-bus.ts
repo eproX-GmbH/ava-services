@@ -65,7 +65,8 @@ import {
   type ManagingDirectorDiff,
 } from "./profile-changes";
 import { registerStandFelder, schreibeRegisterSnapshot, type RegisterStand } from "./register-verlauf";
-import { personSchluessel, stammdatenEingangBereinigen } from "./stammdaten-vergleich";
+import { istKeinePerson, personSchluessel, stammdatenEingangBereinigen } from "./stammdaten-vergleich";
+import { amtWiderspricht, istRollenArt, rolleBereinigt, rollenArtAus, rollenCodeBereinigt, rollenVerbinden, type RollenArt } from "./register-rolle";
 import { transactionProgressBus } from "./event-bus";
 import { schreibeKonzernAngaben, type KonzernAngabenEingang } from "./konzern-angaben";
 import { featureEnabledForEventTenant } from "./policy-guard";
@@ -495,6 +496,13 @@ function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
 
     const decision = await gatePersist(companyId, stage, incomingTier, incomingRunId, log, /:blocks:\d+$/.test(String(rohRunId ?? "")));
     if (!decision.apply) {
+      // Bestelldatum bei Bedarf: der frische Stand bleibt stehen, mitgelieferte Bestelldaten
+      // (Bestelldatum, Untergrenze, Lesezeitpunkt des chronologischen Abdrucks) werden
+      // trotzdem nachgetragen. Sonst gingen sie bei jeder Firma verloren, deren
+      // Registerinhalt juenger als 30 Tage ist.
+      if (stage === "structured-content") {
+        await bestelldatenNebenweg(pool, (data as PersistEvent<StructuredContentResult>).result, log, true);
+      }
       log.info(
         {
           stage,
@@ -796,16 +804,305 @@ export interface StructuredContentResult {
     city?: string | null;
     /** Bestelldatum (ISO) aus dem chronologischen Abdruck, sonst null. */
     bestelltAm?: string | null;
+    /**
+     * Untergrenze (ISO-Tag) aus dem chronologischen Abdruck: fruehester Registerbeleg, an dem
+     * die Person in diesem Amt genannt ist; die Bestellung kann frueher liegen. Der Producer
+     * setzt sie nur, wenn bestelltAm nicht belegt ist.
+     */
+    bestelltSpaetestens?: string | null;
+    /**
+     * Amt laut chronologischem Abdruck (organ, prokura, sonstige), zu dem bestelltAm und
+     * bestelltSpaetestens gehoeren. Ein Datum aus der Prokura ist so nie das einer Organstellung.
+     */
+    bestelltAmt?: string | null;
+    /**
+     * Rolle laut strukturiertem Registerinhalt: Klartext der XJustiz-Codeliste
+     * gds.rollenbezeichnung ("Geschäftsführer(in)"), mehrere mit "; " verbunden. Fehlt sie
+     * (aelterer Producer, Stand aus dem Abdruck), bleibt eine gespeicherte Rolle stehen.
+     */
+    rolle?: string | null;
+    /** Code der (ersten) Rolle, nur Ziffern ("086"). */
+    rollenCode?: string | null;
   }>;
+  /** Wann der Producer den chronologischen Abdruck fuer die Bestelldaten gelesen hat (ISO), auch ohne Treffer. */
+  abdruckGelesenAm?: string | null;
 }
 
-/** Spalte bestelltAm an ManagingDirector sicherstellen (structured-content-DB wird
- *  nicht vom Gateway migriert; der Producer laeuft beim Nutzer). */
+/**
+ * Zusatzspalten an ManagingDirector sicherstellen (structured-content-DB wird nicht vom
+ * Gateway migriert; der Producer laeuft beim Nutzer). Nur additiv, kein Index.
+ *   bestelltAm          belegter Tag der Eintragung der Bestellung (chronologischer Abdruck)
+ *   bestelltSpaetestens Untergrenze: fruehester Registerbeleg, an dem die Person in diesem Amt
+ *                       genannt ist; die Bestellung kann frueher liegen. KEIN Bestelldatum:
+ *                       Meldungen ("bestellt am … laut Registerabdruck") lesen nur bestelltAm.
+ *                       Wer "seit mindestens N Jahren" prueft, liest bestelltAm und sonst
+ *                       bestelltSpaetestens.
+ *   bestelltAmt         Amt laut Abdruck (organ, prokura, sonstige), zu dem die beiden Daten
+ *                       gehoeren. Wer ein Datum fuer eine Organstellung braucht, prueft es.
+ *   rolle               Rolle laut strukturiertem Registerinhalt, Klartext ("Geschäftsführer(in)",
+ *                       "Prokurist(in)"; mehrere mit "; "). Die grobe Klasse leitet
+ *                       rollenArtAus (lib/register-rolle.ts) beim Lesen ab.
+ *   rollenCode          Code der (ersten) Rolle aus der XJustiz-Codeliste gds.rollenbezeichnung.
+ */
 let gfSchemaBereit = false;
-async function ensureGfSchema(client: { query: (q: string, p?: unknown[]) => Promise<unknown> }): Promise<void> {
+export async function ensureGfSchema(client: { query: (q: string, p?: unknown[]) => Promise<unknown> }): Promise<void> {
   if (gfSchemaBereit) return;
   await client.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "bestelltAm" DATE`);
+  await client.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "bestelltSpaetestens" DATE`);
+  await client.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "bestelltAmt" TEXT`);
+  await client.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "rolle" TEXT`);
+  await client.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "rollenCode" TEXT`);
   gfSchemaBereit = true;
+}
+
+/**
+ * Merkhilfen gegen wiederholte Abrufe, als Spalten an StructuredContent:
+ *   abdruckGelesenAm    wann der Gateway zuletzt einen fuer die Bestelldaten gelesenen
+ *                       chronologischen Abdruck verbucht hat, auch wenn er nichts ergab
+ *   rolleAngefordertAm  wann der Gateway den Stand zuletzt freigegeben hat, damit der
+ *                       strukturierte Inhalt wegen fehlender Rollen neu geholt wird
+ * Gleiche Lage wie oben: die Tabelle wird nicht vom Gateway migriert. Anders als
+ * ensureGfSchema NIE in der Schreib-Transaktion rufen (die haelt dann schon eine Sperre auf
+ * StructuredContent); eine Spalte entsteht nur, wenn sie fehlt, und mit kurzer Sperrfrist,
+ * damit ein lang laufender Leser die Tabelle nicht fuer alle anhaelt.
+ */
+let merkhilfeSchemaBereit = false;
+export async function ensureMerkhilfeSchema(q: { query: (q: string, p?: unknown[]) => Promise<unknown> }): Promise<void> {
+  if (merkhilfeSchemaBereit) return;
+  for (const spalte of ["abdruckGelesenAm", "rolleAngefordertAm"]) {
+    await q.query(
+      `DO $$ BEGIN
+         IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                         WHERE table_schema = current_schema() AND table_name = 'StructuredContent' AND column_name = '${spalte}') THEN
+           SET LOCAL lock_timeout = '3s';
+           ALTER TABLE "StructuredContent" ADD COLUMN IF NOT EXISTS "${spalte}" TIMESTAMPTZ;
+         END IF;
+       END $$`,
+    );
+  }
+  merkhilfeSchemaBereit = true;
+}
+
+/** ISO-Tag (JJJJ-MM-TT) aus einem Ereignis, nur wenn plausibel (1900 bis morgen); sonst null. */
+export function plausiblerTag(v: unknown, jetzt: number = Date.now()): string | null {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
+  const tag = v.slice(0, 10);
+  const t = Date.parse(tag);
+  return Number.isFinite(t) && t <= jetzt + 86_400_000 && t >= Date.UTC(1900, 0, 1) ? tag : null;
+}
+
+/**
+ * Untergrenze zusammenfuehren: eine Untergrenze kann ueber mehrere Laeufe nur frueher werden.
+ * Liefert das fruehere der beiden Daten; ein fehlendes oder unplausibles neues loescht nichts.
+ */
+export function fruehereUntergrenze(neu: unknown, alt: string | null | undefined, jetzt: number = Date.now()): string | null {
+  const n = plausiblerTag(neu, jetzt);
+  const a = typeof alt === "string" && /^\d{4}-\d{2}-\d{2}/.test(alt) ? alt.slice(0, 10) : null;
+  if (n && a) return n < a ? n : a;
+  return n ?? a;
+}
+
+/** Was je Person ueber die Bestellung gespeichert ist. Die beiden Daten gehoeren zum Amt. */
+export type Bestellstand = { bestelltAm: string | null; bestelltSpaetestens: string | null; bestelltAmt: RollenArt | null };
+const OHNE_BESTELLSTAND: Bestellstand = { bestelltAm: null, bestelltSpaetestens: null, bestelltAmt: null };
+
+/**
+ * Gespeicherte und gelieferte Bestelldaten einer Person zusammenfuehren. Regeln:
+ *   1. Ein Ergebnis ohne Datum und ohne Amt loescht nichts.
+ *   2. Gleiches Amt: ein geliefertes bestelltAm ersetzt das gespeicherte, die Untergrenze wird
+ *      nur frueher.
+ *   3. Anderes Amt (oder das gespeicherte ist unbekannt): die gelieferten Werte ersetzen die
+ *      gespeicherten ganz. Ein Datum aus der Prokura wird so nie zum Datum der Organstellung,
+ *      und ein ungeprueftes Altdatum bleibt nicht unter dem neuen Amt stehen.
+ *   4. Daten ohne Amt (aelterer Producer) gelten nur, solange nichts Zugeordnetes gespeichert ist.
+ *   5. Widerspricht das Amt der Rolle aus dem strukturierten Inhalt (Organ gegen Prokura),
+ *      wird nichts gespeichert: lieber kein Datum als das eines anderen Amts.
+ */
+export function bestelldatenZusammenfuehren(
+  alt: Partial<Bestellstand> | null | undefined,
+  neu: { bestelltAm?: unknown; bestelltSpaetestens?: unknown; bestelltAmt?: unknown } | null | undefined,
+  rollenArt: RollenArt | null,
+  jetzt: number = Date.now(),
+): Bestellstand {
+  const tag = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+  const a: Bestellstand = { bestelltAm: tag(alt?.bestelltAm), bestelltSpaetestens: tag(alt?.bestelltSpaetestens), bestelltAmt: istRollenArt(alt?.bestelltAmt) ? alt!.bestelltAmt! : null };
+  const am = plausiblerTag(neu?.bestelltAm, jetzt);
+  const spaetestens = plausiblerTag(neu?.bestelltSpaetestens, jetzt);
+  const amt = istRollenArt(neu?.bestelltAmt) ? neu!.bestelltAmt : null;
+  let stand = a;
+  if (amt) {
+    stand = a.bestelltAmt === amt
+      ? { bestelltAm: am ?? a.bestelltAm, bestelltSpaetestens: fruehereUntergrenze(spaetestens, a.bestelltSpaetestens, jetzt), bestelltAmt: amt }
+      : { bestelltAm: am, bestelltSpaetestens: spaetestens, bestelltAmt: amt };
+  } else if ((am || spaetestens) && !a.bestelltAmt) {
+    stand = { bestelltAm: am ?? a.bestelltAm, bestelltSpaetestens: fruehereUntergrenze(spaetestens, a.bestelltSpaetestens, jetzt), bestelltAmt: null };
+  }
+  return amtWiderspricht(rollenArt, stand.bestelltAmt) ? OHNE_BESTELLSTAND : stand;
+}
+
+/**
+ * Gespeicherte und gelieferte Rolle einer Person zusammenfuehren: Eine gelieferte Rolle
+ * ersetzt die gespeicherte; ein Ergebnis ohne Rolle (aelterer Producer, Stand aus dem
+ * Abdruck) laesst sie stehen. Kommt nur ein Code ohne Klartext, bleibt der gespeicherte
+ * Klartext, wenn er zu demselben Code gehoert.
+ */
+export function rolleZusammenfuehren(
+  alt: { rolle?: string | null; rollenCode?: string | null } | null | undefined,
+  neu: { rolle?: unknown; rollenCode?: unknown } | null | undefined,
+): { rolle: string | null; rollenCode: string | null } {
+  const rolle = rolleBereinigt(neu?.rolle);
+  const code = rollenCodeBereinigt(neu?.rollenCode);
+  if (!rolle && !code) return { rolle: alt?.rolle ?? null, rollenCode: alt?.rollenCode ?? null };
+  return { rolle: rolle ?? (code && alt?.rollenCode === code ? (alt?.rolle ?? null) : null), rollenCode: code };
+}
+
+/** Rolle und Bestelldaten einer Person, wie sie nach diesem Ergebnis gespeichert werden. */
+export function personStand(
+  alt: (Partial<Bestellstand> & { rolle?: string | null; rollenCode?: string | null }) | null | undefined,
+  neu: StructuredContentResult["managingDirectors"][number],
+  jetzt: number = Date.now(),
+): Bestellstand & { rolle: string | null; rollenCode: string | null } {
+  const rolle = rolleZusammenfuehren(alt, neu);
+  return { ...rolle, ...bestelldatenZusammenfuehren(alt, neu, rollenArtAus(rolle.rolle), jetzt) };
+}
+
+/**
+ * Bestelldatum bei Bedarf (docs/PLAN_KONTAKTSTRECKE.md KS3 Nr. 3): Der Producer laedt den
+ * chronologischen Abdruck auf Wunsch auch dann, wenn der Registerinhalt noch frisch ist. Das
+ * Tier-Gate laesst den frischen Stand stehen (kein Schreiben, keine neue Frische); aus dem
+ * Ereignis werden dann NUR die Angaben je Person nachgetragen, die einen uebersprungenen Lauf
+ * ueberleben sollen: `bestelltAm`, die Untergrenze `bestelltSpaetestens`, deren Amt und die
+ * Rolle. Zuordnung ueber den Personen-Schluessel, nur bei genau einer Zeile und ohne
+ * Widerspruch im Geburtsdatum. Regeln wie beim Schreiben des Stands (personStand). Liefert
+ * die Zahl der geaenderten Zeilen.
+ */
+export async function trageBestelldatumNach(
+  pool: { query: (q: string, p?: unknown[]) => Promise<unknown> },
+  result: Pick<StructuredContentResult, "companyId" | "managingDirectors"> | undefined,
+  log: Pick<typeof logger, "info">,
+): Promise<number> {
+  const tag = (d: unknown): string | null => {
+    if (typeof d !== "string" && !(d instanceof Date)) return null;
+    const t = new Date(d);
+    return Number.isNaN(t.getTime()) ? null : t.toISOString().slice(0, 10);
+  };
+  const jetzt = Date.now();
+  const mit = (Array.isArray(result?.managingDirectors) ? result!.managingDirectors : []).filter(
+    (m) =>
+      m &&
+      !istKeinePerson(m) &&
+      (plausiblerTag(m.bestelltAm, jetzt) || plausiblerTag(m.bestelltSpaetestens, jetzt) || istRollenArt(m.bestelltAmt) || rolleBereinigt(m.rolle) || rollenCodeBereinigt(m.rollenCode)),
+  );
+  if (!result?.companyId || mit.length === 0) return 0;
+  await ensureGfSchema(pool);
+  // Tage als Text lesen: so haengt der Vergleich nicht an der Zeitzone des Lesers.
+  const bestand = (await pool.query(
+    `SELECT id, "firstName", "lastName", to_char("birthDay", 'YYYY-MM-DD') AS "birthDay",
+            to_char("bestelltAm", 'YYYY-MM-DD') AS "bestelltAm", to_char("bestelltSpaetestens", 'YYYY-MM-DD') AS "bestelltSpaetestens",
+            "bestelltAmt", "rolle", "rollenCode"
+       FROM "ManagingDirector" WHERE "companyId" = $1`,
+    [result.companyId],
+  )) as {
+    rows: Array<{ id: number; firstName: string; lastName: string; birthDay: string | null; bestelltAm: string | null; bestelltSpaetestens: string | null; bestelltAmt: string | null; rolle: string | null; rollenCode: string | null }>;
+  };
+  const jeSchluessel = new Map<string, typeof bestand.rows>();
+  for (const r of bestand.rows) {
+    const k = personSchluessel(r);
+    jeSchluessel.set(k, [...(jeSchluessel.get(k) ?? []), r]);
+  }
+  // Derselbe Schluessel mehrfach im Ereignis: Entweder steht dieselbe Person in zwei
+  // Beteiligungen des Auszugs (etwa als Prokuristin und als Geschaeftsfuehrerin): dann werden
+  // die Rollen verbunden. Oder es sind zwei Personen gleichen Namens (anderes Geburtsdatum,
+  // andere Bestelldaten): dann ist nichts zuordenbar.
+  const imEreignis = new Map<string, typeof mit>();
+  for (const m of mit) imEreignis.set(personSchluessel(m), [...(imEreignis.get(personSchluessel(m)) ?? []), m]);
+  let geaendert = 0;
+  for (const [k, gleiche] of imEreignis) {
+    let m = gleiche[0]!;
+    if (gleiche.length > 1) {
+      const geburt = new Set(gleiche.map((x) => tag(x.birthDay)).filter(Boolean));
+      const daten = new Set(
+        gleiche.map((x) => [plausiblerTag(x.bestelltAm, jetzt), plausiblerTag(x.bestelltSpaetestens, jetzt), istRollenArt(x.bestelltAmt) ? x.bestelltAmt : null].join("|")).filter((d) => d !== "||"),
+      );
+      if (geburt.size > 1 || daten.size > 1) continue;
+      const mitDaten = gleiche.find((x) => plausiblerTag(x.bestelltAm, jetzt) || plausiblerTag(x.bestelltSpaetestens, jetzt) || istRollenArt(x.bestelltAmt)) ?? m;
+      m = {
+        ...mitDaten,
+        rolle: gleiche.reduce<string | null>((r, x) => rollenVerbinden(r, rolleBereinigt(x.rolle)), null),
+        rollenCode: gleiche.map((x) => rollenCodeBereinigt(x.rollenCode)).find(Boolean) ?? null,
+      };
+    }
+    const zeilen = jeSchluessel.get(k) ?? [];
+    if (!k || zeilen.length !== 1) continue;
+    const z = zeilen[0]!;
+    // Widerspruch im Geburtsdatum (mehr als ein Tag; Altzeilen tragen teils die Ortszeit des Schreibers): andere Person.
+    const gebAlt = tag(z.birthDay);
+    const gebNeu = tag(m.birthDay);
+    if (gebAlt && gebNeu && Math.abs(Date.parse(gebAlt) - Date.parse(gebNeu)) > 86_400_000) continue;
+    const alt = { bestelltAm: z.bestelltAm, bestelltSpaetestens: z.bestelltSpaetestens, bestelltAmt: istRollenArt(z.bestelltAmt) ? z.bestelltAmt : null, rolle: z.rolle, rollenCode: z.rollenCode };
+    const neu = personStand(alt, m, jetzt);
+    if (neu.bestelltAm === alt.bestelltAm && neu.bestelltSpaetestens === alt.bestelltSpaetestens && neu.bestelltAmt === alt.bestelltAmt && neu.rolle === (alt.rolle ?? null) && neu.rollenCode === (alt.rollenCode ?? null)) continue;
+    // Alle fuenf Werte gehen als Text hinaus (so gelesen, so geschrieben: keine Zeitzonen-Drift).
+    await pool.query(
+      `UPDATE "ManagingDirector"
+          SET "bestelltAm" = $2::date, "bestelltSpaetestens" = $3::date, "bestelltAmt" = $4, "rolle" = $5, "rollenCode" = $6, "updatedAt" = NOW()
+        WHERE id = $1`,
+      [z.id, neu.bestelltAm, neu.bestelltSpaetestens, neu.bestelltAmt, neu.rolle, neu.rollenCode],
+    );
+    geaendert++;
+  }
+  if (geaendert > 0) log.info({ companyId: result.companyId, personen: geaendert }, "structured-content: Bestelldaten nachgetragen (Stand unveraendert)");
+  return geaendert;
+}
+
+/** Ereignisse, deren Lesezeitpunkt aelter ist, gelten als nachgespielt und behalten ihn. */
+const ABDRUCK_FRISCH_MS = 7 * 86_400_000;
+
+/**
+ * Merkhilfe (docs/PLAN_KONTAKTSTRECKE.md KS3 Nr. 3): Hat der Producer den chronologischen
+ * Abdruck fuer die Bestelldaten gelesen (`abdruckGelesenAm` im Ereignis, auch ohne Treffer),
+ * merkt sich der Gateway das an der Firma. registerKurzabrufAnstossen verlangt den Abdruck
+ * dann 30 Tage lang nicht erneut. Gespeichert wird die Verbuchungszeit der Datenbank: sie
+ * liegt nach dem Schreiben der Personen desselben Laufs, sodass nur spaeter hinzugekommene
+ * Personen als "seit dem Lesen neu" gelten. Ein nachgespieltes altes Ereignis behaelt seinen
+ * eigenen Zeitpunkt. Fasst `updatedAt` nicht an (das steuert last-write-wins).
+ */
+export async function merkeAbdruckGelesen(
+  pool: { query: (q: string, p?: unknown[]) => Promise<unknown> },
+  result: Pick<StructuredContentResult, "companyId" | "abdruckGelesenAm"> | undefined,
+  jetzt: number = Date.now(),
+): Promise<boolean> {
+  const gelesen = typeof result?.abdruckGelesenAm === "string" ? Date.parse(result.abdruckGelesenAm) : NaN;
+  if (!result?.companyId || !Number.isFinite(gelesen) || gelesen > jetzt + 86_400_000 || gelesen < Date.UTC(2026, 0, 1)) return false;
+  await ensureMerkhilfeSchema(pool);
+  const frisch = jetzt - gelesen <= ABDRUCK_FRISCH_MS;
+  const r = (await pool.query(
+    `UPDATE "StructuredContent" s
+        SET "abdruckGelesenAm" = GREATEST(COALESCE(s."abdruckGelesenAm", w.t), w.t)
+       FROM (SELECT CASE WHEN $3::boolean THEN NOW() ELSE $2::timestamptz END AS t) w
+      WHERE s."companyId" = $1`,
+    [result.companyId, new Date(gelesen).toISOString(), frisch],
+  )) as { rowCount?: number | null };
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * Nebenweg fuer Bestelldaten, wenn der Stand selbst nicht geschrieben wird (frisch oder
+ * Bestand neuer), und Merkhilfe in jedem Fall. Wirft nie: ein Fehler hier darf den Persist
+ * nicht anfassen.
+ */
+async function bestelldatenNebenweg(
+  pool: { query: (q: string, p?: unknown[]) => Promise<unknown> },
+  result: StructuredContentResult | undefined,
+  log: typeof logger,
+  datenNachtragen: boolean,
+): Promise<void> {
+  try {
+    if (datenNachtragen) await trageBestelldatumNach(pool, result, log);
+    await merkeAbdruckGelesen(pool, result);
+  } catch (err) {
+    log.warn({ companyId: result?.companyId, err: err instanceof Error ? err.message : String(err) }, "structured-content: Bestelldaten nachtragen fehlgeschlagen");
+  }
 }
 
 /**
@@ -949,18 +1246,27 @@ export async function schreibeStructuredContent(
       birthDay: Date | null;
       city: string | null;
       createdAt: Date;
-      bestelltAm: Date | null;
+      /** Beide Tage als Text (JJJJ-MM-TT), damit der Vergleich nicht an der Zeitzone haengt. */
+      bestelltAm: string | null;
+      bestelltSpaetestens: string | null;
+      bestelltAmt: string | null;
+      rolle: string | null;
+      rollenCode: string | null;
     }>(
-      `SELECT "firstName", "lastName", "birthDay", city, "createdAt", "bestelltAm" FROM "ManagingDirector"
+      `SELECT "firstName", "lastName", "birthDay", city, "createdAt",
+              to_char("bestelltAm", 'YYYY-MM-DD') AS "bestelltAm",
+              to_char("bestelltSpaetestens", 'YYYY-MM-DD') AS "bestelltSpaetestens",
+              "bestelltAmt", "rolle", "rollenCode"
+         FROM "ManagingDirector"
         WHERE "companyId" = $1`,
       [result.companyId],
     );
     if (Array.isArray(result.managingDirectors) && result.managingDirectors.length > 0) {
       // "Seit wann kennt AVA die Person als Geschaeftsfuehrer?" ueberlebt den
-      // Replace-all: createdAt und ein frueher gelesenes Bestelldatum je Name bewahren.
-      const bisher = new Map<string, { createdAt: Date; bestelltAm: Date | null }>();
+      // Replace-all: createdAt, frueher gelesene Bestelldaten (mit ihrem Amt) und die Rolle je Name bewahren.
+      const bisher = new Map<string, (typeof existing.rows)[number]>();
       // Schluessel wie im Diff: „Gunter“ (Altbestand) und „Günter“ behalten ihr Datum.
-      for (const r of existing.rows) bisher.set(personSchluessel(r), { createdAt: r.createdAt, bestelltAm: r.bestelltAm });
+      for (const r of existing.rows) bisher.set(personSchluessel(r), r);
       if (existing.rows.length > 0) {
         const diff = diffManagingDirectors(
           existing.rows,
@@ -976,11 +1282,14 @@ export async function schreibeStructuredContent(
       );
       for (const md of result.managingDirectors) {
         const alt = bisher.get(personSchluessel(md));
+        // Rolle und Bestelldaten ueberleben einen Lauf, der sie nicht mitbringt (personStand):
+        // nie mit NULL ueberschreiben, Untergrenze nur frueher, Daten nur zu ihrem Amt.
+        const stand = personStand(alt ? { ...alt, bestelltAmt: istRollenArt(alt.bestelltAmt) ? alt.bestelltAmt : null } : null, md);
         await client.query(
           `INSERT INTO "ManagingDirector"
              ("firstName", "lastName", "birthDay", city, "companyId",
-              "createdAt", "updatedAt", "bestelltAm")
-           VALUES ($1, $2, $3, $4, $5, COALESCE($6, NOW()), NOW(), $7)`,
+              "createdAt", "updatedAt", "bestelltAm", "bestelltSpaetestens", "bestelltAmt", "rolle", "rollenCode")
+           VALUES ($1, $2, $3, $4, $5, COALESCE($6, NOW()), NOW(), $7::date, $8::date, $9, $10, $11)`,
           [
             md.firstName,
             md.lastName,
@@ -988,7 +1297,11 @@ export async function schreibeStructuredContent(
             md.city ?? null,
             result.companyId,
             alt?.createdAt ?? null,
-            md.bestelltAm ? new Date(md.bestelltAm) : (alt?.bestelltAm ?? null),
+            stand.bestelltAm,
+            stand.bestelltSpaetestens,
+            stand.bestelltAmt,
+            stand.rolle,
+            stand.rollenCode,
           ],
         );
       }
@@ -1097,6 +1410,10 @@ const applyStructuredContent: ApplyFn = async (pool, event, log) => {
   const updatedAt = new Date(computedAt);
 
   const geschrieben = await schreibeStructuredContent(pool, result, updatedAt, log, { runId: runId ?? null, tenantId: tenantId ?? null });
+  // Bestelldatum bei Bedarf: War der Bestand neuer (z. B. SI aus dem Register-Delta), bleiben
+  // mitgelieferte Bestelldaten aus dem chronologischen Abdruck trotzdem erhalten. In jedem
+  // Fall merkt sich der Gateway, dass der Abdruck gelesen wurde.
+  await bestelldatenNebenweg(pool, result, log, !geschrieben);
   if (!geschrieben) return;
 
   // Firmen-Verflechtungen V5: Rollen-/Adress-Spiegel nach master-data, nur bei

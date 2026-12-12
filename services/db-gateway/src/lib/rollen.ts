@@ -4,6 +4,12 @@
 // alle Hintergrundwege (Chat-Werkzeuge, MCP, Heartbeat, Auffrischung) respektieren
 // die Frische-Markierung.
 //
+// Ausnahme (2026-12-12, Joyce): Die Lead-Pruefung der Kontaktstrecke darf den Registerabruf
+// einer Firma neu holen, wenn ihm die Rolle der Personen fehlt (aelterer Stand). Nur die Stufe
+// structured-content, hoechstens einmal in 30 Tagen je Firma, kein KI-Aufruf
+// (lib/kontaktstrecke/register-kurzabruf.ts, standFuerRolleFreigeben). Abschaltbar mit
+// KONTAKTSTRECKE_ROLLE_NACHHOLEN=0.
+//
 // docs/PLAN_PRICING_TIERS.md P5 (2026-11-02, Joyce): Mit PRICING_TIERS=1 gilt
 //   - ganze Firma erzwingen (/v1/imports/by-ids): JEDE Rolle des Kontos, zaehlt
 //     wie eine weitere Aufnahme zum Stufenpreis (Kontingent-Pruefung in P2);

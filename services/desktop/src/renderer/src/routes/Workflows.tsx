@@ -19,6 +19,7 @@ const EREIGNIS_TEXT: Record<string, string> = {
   "import.finished": "nach abgeschlossenem Import",
   "linkedin.lead": "bei neuem LinkedIn-Lead",
   "dienst.ereignis": "wenn ein verbundener Dienst etwas meldet",
+  "strecke.aktivitaet": "wenn in einer Kontaktstrecke etwas festgehalten wird",
 };
 
 /** Wochentage kompakt: zusammenhaengende Folgen ab drei Tagen als Spanne ("Mo–Fr"). */

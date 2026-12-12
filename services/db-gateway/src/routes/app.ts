@@ -48,6 +48,10 @@ const ARTEN: Record<string, number> = {
   // Heute-Liste (docs/PLAN_DASHBOARD.md, H7)
   heute: 15_000,
   heute_rueckmeldung: 10_000,
+  // Kontaktstrecke: wartende Schritte sehen und bestaetigen (docs/PLAN_KONTAKTSTRECKE.md)
+  strecken_faellig: 30_000,
+  strecken_melden: 15_000,
+  strecken_auslassen: 15_000,
   push_schluessel: 10_000,
   push_abo: 10_000,
   push_test: 20_000,

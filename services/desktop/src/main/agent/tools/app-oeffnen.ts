@@ -27,6 +27,7 @@ const ZIELE: Record<string, Ziel> = {
   meldungen: { pfad: "/alerts", text: "deine Meldungen" },
   workflows: { pfad: "/workflows", text: "die Workflows", feature: "workflows" },
   workflow_laeufe: { pfad: "/workflows/laeufe", text: "die Läufe deiner Workflows", feature: "workflows" },
+  strecken: { pfad: "/strecken", text: "deine Kontaktstrecken", feature: "workflows" },
   icp: { pfad: "/icp-assistent", text: "den Assistenten für dein Idealkundenprofil" },
   status: { pfad: "/whoami", text: "die Statusseite" },
   gerade_thema: { pfad: "/thema", text: "„Gerade Thema“", feature: "relevanz" },

@@ -7,6 +7,7 @@ import type {
 } from "../../shared/types";
 import { notifier } from "../../core/platform";
 import { IMMER_ERLAUBEN, dauerErlaubnis } from "./dauer-erlaubnis";
+import { VERSAND_OHNE_RUECKFRAGE, versandStreng } from "./versand";
 
 // UiBridge — the seam between tools and the renderer.
 //
@@ -92,6 +93,13 @@ export interface ConfirmActionInput {
    *  autonomer Bestätigung direkt zurückgegeben. */
   confirmValue: string;
   options: AgentChoiceOption[];
+  /**
+   * true = diese Aktion braucht immer die Antwort eines Menschen: kein Modus, keine
+   * dauerhafte Erlaubnis, kein „Immer erlauben“ im Dialog. Fuer Versand nach aussen, der
+   * Geld kostet oder sich nicht zurueckholen laesst; gilt auch dort, wo der Aufruf ohne
+   * Werkzeugnamen laeuft (eingehende Mail, Relais).
+   */
+  immerFragen?: boolean;
 }
 
 /** Deckt die Vollmacht-Stufe die Wirkungsklasse? Destruktiv: niemals. */
@@ -162,6 +170,13 @@ export class UiBridge {
     // „Immer erlauben“ (Joyce 2026-11-09): dauerhaft erlaubtes Werkzeug fragt nicht
     // mehr, auch Loeschendes, wenn der Nutzer es dort ausdruecklich gewaehlt hat.
     const werkzeug = this.deps.werkzeug;
+    // Versand mit Pflicht zur Einzelfreigabe (agent/versand.ts): keine dauerhafte
+    // Erlaubnis, kein Modus, kein „Immer erlauben“ im Dialog. Es fragt immer ein Mensch.
+    if (input.immerFragen === true || versandStreng(werkzeug)) {
+      if (!this.autonomousMode) return this.askChoice(input.prompt, input.options, signal);
+      if (this.remoteAsk && input.options.length > 0) return this.remoteAsk.askChoice(input.prompt, input.options, signal);
+      throw new Error(VERSAND_OHNE_RUECKFRAGE);
+    }
     if (werkzeug && dauerErlaubnis.hat(werkzeug)) {
       this.deps.audit?.({
         action: "agent.erlaubnis.dauerhaft",

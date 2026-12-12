@@ -33,6 +33,7 @@ import type {
 } from "../../shared/workflow-types";
 import type { WorkflowStore, WorkflowState } from "./store";
 import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
+import { versandStreng } from "../agent/versand";
 import { resultToItems } from "./runner-items";
 import { engstelleText, ersteEngstelle } from "./engstelle";
 import { buildCompanyContext, type CompanyContext, type CompanyScope } from "./context";
@@ -1293,7 +1294,8 @@ export class WorkflowRunner {
       }
       const parsed = tool.parseArgs(args);
       // Vorschau der Freigabe: alle Eintraege des Schritts, die Freigabe gilt fuer alle.
-      const vorschau = ectx.inputItems.length > 0 ? ectx.inputItems : [{ json: ectx.json }];
+      // Bei strengem Versand nur der eine Eintrag, um den es geht.
+      const vorschau = !versandStreng(toolName) && ectx.inputItems.length > 0 ? ectx.inputItems : [{ json: ectx.json }];
       const result = await withAbort(ctx.signal, tool.run(parsed, this.toolContext(ctx, node, level, kind, vorschau)));
       if (isMail) {
         ctx.state.mailsToday.count++;
@@ -1357,6 +1359,8 @@ export class WorkflowRunner {
 
   /** Vollmacht-Stufe fuer diesen Node: Workflow-Deckel, Node-Freigabe, mail_send-Regel. */
   private effectiveLevel(ctx: RunContext, node: WorkflowNode, kind: ActionKind | "read"): AutonomyLevel {
+    // Versand mit Pflicht zur Einzelfreigabe (Organisation oder Werkzeug): nie ueber eine Stufe.
+    if (versandStreng(String(node.parameters.tool ?? ""))) return "none";
     // Selbststaendig: unabhaengig vom Chat-Modus; Loeschendes beantwortet remoteAsk.
     if (ctx.def.settings.autonomous) return "mutating";
     const global = this.deps.getAutonomyLevel();
@@ -1374,6 +1378,13 @@ export class WorkflowRunner {
       askChoice: async (prompt: string, options: AgentChoiceOption[]) => {
         // Die „Ja“-Option ist per Konvention die erste Nicht-Abbruch-Option.
         const yes = options.find((o) => !/abbrech|verwerf|nein|cancel/i.test(`${o.value} ${o.label}`)) ?? options[0]!;
+        // Versand mit Pflicht zur Einzelfreigabe: jede Sendung einzeln, weder selbststaendig
+        // noch ueber den Haken am Schritt noch als Freigabe fuer den ganzen Schritt.
+        if (versandStreng(String(node.parameters.tool ?? ""))) {
+          const r = await this.requestApproval(ctx, node.name, `${prompt}\n\nJeder Versand braucht eine eigene Freigabe.`, items, [], false);
+          if (!r.approved) throw new Error(`Freigabe abgelehnt${r.note ? `: ${r.note}` : ""}`);
+          return yes.value;
+        }
         // Selbststaendig oder Schritt dauerhaft freigegeben (Editor-Haken / „Immer
         // freigeben“): ohne Rueckfrage, auch Loeschendes.
         if (ctx.def.settings.autonomous || node.confirmed === true) {

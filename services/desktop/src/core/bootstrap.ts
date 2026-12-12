@@ -32,6 +32,14 @@ import { radarActivity } from "../main/discovery/activity";
 import { NutzerstandService } from "../main/suggestions/nutzerstand";
 import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
+import { StreckenClient, beiAktivitaet } from "../main/kontaktstrecke/client";
+import { verfolgungZuStrecke } from "../main/kontaktstrecke/verfolgung-anbindung";
+import { MailVerfolgung } from "../main/mail-entwurf/verfolgung/dienst";
+import { DokumentAblage } from "../main/dokument/ablage";
+import { verfolgungModell } from "../main/mail-entwurf/verfolgung/modell";
+import { streckenEntscheidungen } from "../main/kontaktstrecke/heute";
+import { starteStreckenBeobachtung } from "../main/kontaktstrecke/beobachtung-start";
+import { ereignisName, kanalName, klasseName } from "../main/kontaktstrecke/erklaeren";
 import { listCandidatesWithMatches } from "../main/discovery/list";
 import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
@@ -59,6 +67,8 @@ import { FesteAnhaenge } from "../main/mail-entwurf/feste-anhaenge";
 import { postfachStand } from "../main/mail-entwurf/postfach";
 import { emlDateiname, mailEntwurfLesen } from "../shared/mail-entwurf";
 import { anhangAufbereiten } from "../main/app/anhang";
+import { streckenFuerApp } from "../main/app/strecken";
+import { sperrenGeaendertMelden } from "../main/kontaktstrecke/sperr-waechter";
 import { transkribieren } from "../main/app/transkription";
 import { WebPushKanal } from "../main/push/web-push-kanal";
 import { praegeSitzung } from "../main/sprache/session";
@@ -1319,6 +1329,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   let chipErzeugung: ChipErzeugung | null = null;
   // Heute-Liste (docs/PLAN_DASHBOARD.md): entsteht nach dem Meldungen-Speicher.
   let heuteDienst: HeuteDienst | null = null;
+  // Kontaktstrecke KS4: Verfolgung im Entwurfs-Postfach (entsteht weiter unten, sobald das Modell bereitsteht).
+  let mailVerfolgung: MailVerfolgung | null = null;
   let heuteEinstellungen: HeuteEinstellungenStore | null = null;
   let vorschlaegeSettings: VorschlaegeSettingsStore | null = null;
   // Register-Delta S6 — Mithelfen (Desktop-Worker).
@@ -1948,6 +1960,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // bis dahin liefert der Getter null und die Mail-Tools sind nicht
     // registriert.
     getMailSupervisor: () => mailSupervisor,
+    getMailVerfolgung: () => mailVerfolgung,
     // v0.1.267 — ScheduledJobs-Supervisor (Phase S). Analog Lazy-Pattern.
     getScheduledJobsSupervisor: () => scheduledJobsSupervisor,
     getLinkMonitorSupervisor: () => linkMonitorSupervisor,
@@ -1959,7 +1972,14 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     selfCorrectionsStore,
     getActiveConversationId: () => agent.getStatus().inFlightConversationId,
   });
-  mcpDienste = new McpDienste({ registry: agentRegistry, log: (m) => console.info(m) });
+  // gateway: Vorgangsschutz fuer alles, was ueber einen Dienst nach aussen geht (kein Doppelversand).
+  mcpDienste = new McpDienste({ registry: agentRegistry, log: (m) => console.info(m), gateway: gatewayClient });
+  // Kennung eines erzeugten Dokuments (dok-…) → Datei, damit ein Dienst es als PDF bekommt.
+  mcpDienste.setzeDateiQuelle(async (verweis) => {
+    const ablage = new DokumentAblage();
+    const meta = ablage.meta(verweis.trim());
+    return meta ? { pfad: ablage.pfad(meta.id), name: `${meta.titel || meta.id}.pdf` } : null;
+  });
   mcpDienste.on("aenderung", (liste) => windows().broadcast("mcp-dienste:changed", liste));
   void mcpDienste.start();
   // v0.1.405 — Tages-Token-Limit-Status berechnen (Chat + Agent teilen
@@ -2469,6 +2489,71 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   const providerConfigStore = ProviderConfigStore.shared();
   const openaiTokenRefresher = new OpenAITokenRefresher(providerConfigStore);
   openaiTokenRefresher.start();
+
+  // Kontaktstrecke KS4 (docs/PLAN_KONTAKTSTRECKE.md): Was die Verfolgung im Entwurfs-Postfach
+  // erkennt (gesendet, Antwort, unzustellbar, LinkedIn-Benachrichtigung), wird Aktivitaet am
+  // Lead. Gemeldet wird nur, was den Nutzer braucht; dringend = Interesse oder unklare Antwort.
+  mailVerfolgung = new MailVerfolgung({
+    onEreignis: verfolgungZuStrecke({
+      client: new StreckenClient(gatewayClient),
+      adressRueckmeldung: async (r) => {
+        await gatewayClient.request("/v1/email-patterns/feedback", { method: "POST", body: r });
+      },
+      melde: (m) => {
+        const alert = alerts.add({
+          tenantId: auth.getStatus().tenantId ?? null,
+          companyId: m.companyId,
+          companyName: m.companyName,
+          kind: "workflow",
+          severity: m.dringend ? "warn" : "info",
+          headline: m.titel,
+          rationale: m.text,
+          sourceRef: m.schluessel,
+          ...(m.url ? { url: m.url, quellen: [{ url: m.url, titel: "Beitrag auf LinkedIn" }] } : {}),
+        });
+        if (alert) {
+          broadcastAlertsChanged();
+          notifications.notifyForAlert(alert);
+        }
+      },
+      log: (z) => console.info(z),
+    }),
+    modell: verfolgungModell(providers, providerConfigStore),
+    aktiv: () => Boolean(auth.getStatus().signedIn) && !workerModus.aktiv(),
+    log: (z) => console.info(z),
+  });
+  lifecycle().onBeforeQuit(() => quitStep("mailVerfolgung.stop", () => mailVerfolgung?.stop()));
+  // Jede festgehaltene Aktivitaet (Chat, Oberflaeche, Verfolgung, Workflow): Heute-Liste auffrischen
+  // und als Ereignis fuer Workflows anbieten (z. B. Verlauf ins CRM spiegeln).
+  beiAktivitaet((r, m) => {
+    heuteDienst?.anstossen({ entscheidungen: true });
+    void workflowService?.emitEvent("strecke.aktivitaet", {
+      leadId: r.lead.id,
+      companyId: r.lead.companyId,
+      companyName: r.lead.companyName ?? "",
+      person: r.lead.personName ?? "",
+      kanal: m.kanal,
+      ereignis: m.ereignis,
+      klasse: m.klasse ?? "",
+      ergebnis: m.ergebnis ?? "",
+      stufe: r.fortschritt.stufe ?? m.stufe ?? "",
+      status: r.lead.status,
+      zeitpunkt: r.aktivitaet.zeitpunkt,
+      notiz: m.notiz ?? "",
+      erfasstVon: m.erfasstVon ?? "ava",
+      text: `${kanalName(m.kanal)}: ${ereignisName(m.ereignis)}${m.klasse ? ` (${klasseName(m.klasse)})` : ""}${m.ergebnis ? ` (${m.ergebnis.replace(/_/g, " ")})` : ""}${r.lead.personName ? ` · ${r.lead.personName}` : ""}${m.notiz ? ` · ${m.notiz.slice(0, 300)}` : ""}`,
+    });
+  });
+  // Zusatz je Strecke (Standard aus): Leads der laufenden Strecke stehen solange in der LinkedIn-Watchlist.
+  const streckenBeobachtung = starteStreckenBeobachtung({
+    gateway: gatewayClient,
+    watchlist: () => watchlistStore,
+    erlaubt: () => featureEnabled("workflows") && featureEnabled("linkedin.watchlist") && featureEnabled("kontakte"),
+    bereit: () => Boolean(auth.getStatus().signedIn) && !workerModus.aktiv(),
+    log: (z) => console.info(z),
+  });
+  beiAktivitaet(() => streckenBeobachtung.anstossen());
+  lifecycle().onBeforeQuit(() => quitStep("streckenBeobachtung.stop", () => streckenBeobachtung.stop()));
   lifecycle().onBeforeQuit(() => quitStep("openaiTokenRefresher.stop", () => openaiTokenRefresher.stop()));
 
   // v0.1.257 — Mail-Supervisor (Phase 9.m). Braucht providers + Provider-
@@ -3363,6 +3448,16 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
           }
         } catch (err) {
           console.warn("[heute] LinkedIn-Leads nicht abrufbar:", err instanceof Error ? err.message : err);
+        }
+      }
+      // Kontaktstrecken: Schritte, die vorbereitet sind und auf den Menschen warten, je
+      // Strecke und Stufe gebuendelt, dazu Leads in der Pruefliste. Nichts hier kennt
+      // bestimmte Stufen oder Kanaele; Namen und Zahlen kommen aus der Strecke.
+      if (featureEnabled("workflows")) {
+        try {
+          for (const x of await streckenEntscheidungen(new StreckenClient(gatewayClient), jetzt)) liste.push(x);
+        } catch (err) {
+          console.warn("[heute] Kontaktstrecken nicht abrufbar:", err instanceof Error ? err.message : err);
         }
       }
       // Heisse Radar-Treffer ohne Entscheidung: dieselbe Liste wie auf der Radar-Seite
@@ -4410,6 +4505,9 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
           return r && id ? heuteDienst!.rueckmeldung(id, r) : heuteDienst!.liste();
         },
       },
+      // Kontaktstrecke in der Web-App: wartende Schritte sehen, bestaetigen, auslassen.
+      // Dieselben Pruefungen wie im Fenster; abgeschaltet (Vorgabe „workflows“) laeuft nichts.
+      strecken: streckenFuerApp({ client: new StreckenClient(gatewayClient), erlaubt: () => featureEnabled("workflows"), sperrenGeaendert: sperrenGeaendertMelden }),
       meldungen: {
         liste: (limit) => alerts.list().slice(0, limit),
         ungelesen: () => alerts.unreadCount(),
@@ -4807,6 +4905,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     if (freshnessPrefs.get().enabled) freshness.start();
     suchblockEmbedder.start();
     dienstEreignisse.start();
+    mailVerfolgung?.start();
     // Whisper sidecar (8.n1). Probes binary + model presence and emits
     // a status frame. Failure modes (missing binary, missing model) are
     // not fatal — the rest of the app still runs; the Settings panel
@@ -4850,6 +4949,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     });
     workerModus.anmelden({ name: "Suchindex-Vektoren", anhalten: () => suchblockEmbedder.stop(), anlaufen: () => suchblockEmbedder.start() });
     workerModus.anmelden({ name: "Ereignisse fremder Dienste", anhalten: () => dienstEreignisse.stop(), anlaufen: () => dienstEreignisse.start() });
+    workerModus.anmelden({ name: "Verfolgung im Entwurfs-Postfach", anhalten: () => mailVerfolgung?.stop(), anlaufen: () => mailVerfolgung?.start() });
     workerModus.anmelden({ name: "Nachlauf haengender Schritte", anhalten: () => stopPeriodicResumeSweep(), anlaufen: () => startPeriodicResumeSweep() });
     workerModus.anmelden({
       name: "Producer",

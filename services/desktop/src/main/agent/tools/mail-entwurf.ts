@@ -12,6 +12,7 @@ import type { FesteAnhaenge } from "../../mail-entwurf/feste-anhaenge";
 import { entwurfInsPostfach } from "../../mail-entwurf/eml";
 import { postfachStand, type ImapFabrik } from "../../mail-entwurf/postfach";
 import { mailEntwurfLesen, type MailEntwurf } from "../../../shared/mail-entwurf";
+import type { EntwurfBezug } from "../../../shared/mail-verfolgung";
 
 export interface MailEntwurfToolDeps {
   attachments?: AttachmentStore | null;
@@ -25,6 +26,33 @@ const SAMMEL_MAX = 50;
 
 const LISTE = yup.array().of(yup.string().trim().min(3).required()).optional();
 
+// Bezug des Entwurfs (docs/PLAN_KONTAKTSTRECKE.md, KS4): bleibt lokal und geht nicht in die Mail.
+// Damit laesst sich spaeter zuordnen, ob der Entwurf gesendet und beantwortet wurde.
+const BEZUG_SCHEMA = {
+  companyId: yup.string().trim().max(200).optional(),
+  personId: yup.string().trim().max(200).optional(),
+  leadId: yup.string().trim().max(200).optional(),
+  stufe: yup.string().trim().max(80).optional(),
+};
+const BEZUG_PARAMETER = {
+  companyId: { type: "string", description: "Firma, zu der der Entwurf gehört (companyId aus den Firmen-Werkzeugen), falls bekannt." },
+  personId: { type: "string", description: "Person, an die der Entwurf geht (personId aus den Kontakt-Werkzeugen), falls bekannt." },
+  leadId: { type: "string", description: "Lead einer Kontaktstrecke, falls der Entwurf zu einem gehört." },
+  stufe: { type: "string", description: "Stufe der Kontaktstrecke (Kurzname), falls der Entwurf zu einer gehört." },
+};
+const BEZUG_HINWEIS =
+  "Wenn bekannt, `companyId` und `personId` mitgeben (bei einer Kontaktstrecke auch `leadId` und `stufe`): Sie stehen nicht in der Mail, " +
+  "erlauben aber später die Zuordnung, ob der Entwurf abgeschickt und beantwortet wurde. ";
+
+function bezugAus(x: { companyId?: string; personId?: string; leadId?: string; stufe?: string }): EntwurfBezug {
+  return {
+    ...(x.companyId ? { companyId: x.companyId } : {}),
+    ...(x.personId ? { personId: x.personId } : {}),
+    ...(x.leadId ? { leadId: x.leadId } : {}),
+    ...(x.stufe ? { stufe: x.stufe } : {}),
+  };
+}
+
 export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
   const ablegen = defineTool({
     name: "mail_entwurf_ablegen",
@@ -35,6 +63,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
       "Nutzen, wenn der Nutzer Entwürfe direkt im Postfach will („leg mir das in die Entwürfe“), bei mehreren Entwürfen auf einmal und in Workflows; sonst reicht der Block ```mail-entwurf im Chat. " +
       "Für MEHRERE Entwürfe (z. B. eine Mail je Lead) stattdessen mail_entwuerfe_ablegen: eine Bestätigung für alle. " +
       "`an` nur mit gespeicherten Adressen (kontakt_suchen, company_contacts, company_get; emailStatus bestätigt, wahrscheinlich oder ungeprüft zaehlen alle, eine abgeleitete und vom Mailserver bestaetigte Adresse ist belegt), keine selbst gebildete; ohne Adresse nicht aufrufen, sondern sagen, dass sie fehlt. `text` ist Klartext mit Anrede und Grußformel. " +
+      BEZUG_HINWEIS +
       "Ist kein Entwurfs-Postfach eingerichtet, kommt ein Fehler mit Hinweis auf die Einstellung.",
     parameters: {
       type: "object",
@@ -45,6 +74,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
         betreff: { type: "string" },
         text: { type: "string", description: "Klartext ohne Markdown, mit Anrede und Grußformel." },
         anhaenge: { type: "array", items: { type: "string" }, description: "Im Chat hochgeladene Dateien (Handle att-…) oder feste Anhänge (fix-…)." },
+        ...BEZUG_PARAMETER,
       },
     },
     schema: yup
@@ -54,6 +84,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
         betreff: yup.string().trim().min(1).max(998).required(),
         text: yup.string().min(1).max(100_000).required(),
         anhaenge: yup.array().of(yup.string().trim().min(1).required()).max(20).optional(),
+        ...BEZUG_SCHEMA,
       })
       .noUnknown(true),
     preview: (r: { ok?: boolean; ordner?: string; an?: string[]; error?: string; abgebrochen?: boolean }) =>
@@ -80,8 +111,9 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
       );
       if (value !== "ablegen") return { ok: false, abgebrochen: true, userDeclined: true as const };
       try {
-        const r = await entwurfInsPostfach(e, { chat: deps.attachments ?? null, fest: deps.festeAnhaenge ?? null }, ctx.conversationId, deps.imapFabrik);
-        return { ok: true, ordner: r.ordner, an: e.an, betreff: e.betreff, anhaenge: r.anhaenge, postfach: stand.absender };
+        const r = await entwurfInsPostfach(e, { chat: deps.attachments ?? null, fest: deps.festeAnhaenge ?? null }, ctx.conversationId, deps.imapFabrik, { bezug: bezugAus(args) });
+        // ref und belegHash: neutrale Kennung des Entwurfs und Hash seiner Message-ID (fuer das Protokoll).
+        return { ok: true, ordner: r.ordner, an: e.an, betreff: e.betreff, anhaenge: r.anhaenge, postfach: stand.absender, ref: r.ref, belegHash: r.belegHash };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -99,6 +131,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
       "Legt bis zu 50 Mails auf einmal als Entwürfe in den Entwürfe-Ordner des eingerichteten Entwurfs-Postfachs (IMAP). Der Nutzer bestätigt EINMAL für alle, prüft sie dann im Mail-Programm und verschickt selbst. " +
       "Nutzen, sobald es um mehr als einen Entwurf geht (z. B. „schreib allen offenen Leads eine Mail und leg sie in die Entwürfe“): erst alle Texte schreiben, dann EIN Aufruf mit allen. " +
       "Je Entwurf gelten dieselben Regeln wie bei mail_entwurf_ablegen: `an` nur mit gespeicherten Adressen, keine selbst gebildete; Entwürfe ohne Adresse weglassen und im Text nennen. " +
+      BEZUG_HINWEIS +
       "Im Workflow als Schritt mit Modus „alle Items“, z. B. entwuerfe: {{ $input.all().map(i => ({ an: [i.json.an], betreff: i.json.betreff, text: i.json.text })) }}.",
     parameters: {
       type: "object",
@@ -117,6 +150,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
               betreff: { type: "string" },
               text: { type: "string", description: "Klartext ohne Markdown, mit Anrede und Grußformel." },
               anhaenge: { type: "array", items: { type: "string" } },
+              ...BEZUG_PARAMETER,
             },
           },
         },
@@ -134,6 +168,7 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
                 betreff: yup.string().trim().min(1).max(998).required(),
                 text: yup.string().min(1).max(100_000).required(),
                 anhaenge: yup.array().of(yup.string().trim().min(1).required()).max(20).optional(),
+                ...BEZUG_SCHEMA,
               })
               .noUnknown(true),
           )
@@ -150,11 +185,15 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
         return { ok: false, error: "Kein Entwurfs-Postfach eingerichtet. Der Nutzer richtet es unter Einstellungen → Verbindungen → Mail-Entwürfe ein (IMAP-Zugang zum eigenen Postfach)." };
       }
       const gueltig: MailEntwurf[] = [];
+      const bezuege = new Map<MailEntwurf, EntwurfBezug>();
       const ungueltig: Array<{ nr: number; betreff: string; grund: string }> = [];
       args.entwuerfe.forEach((x, i) => {
         const g = mailEntwurfLesen({ an: x.an ?? [], cc: x.cc ?? [], betreff: x.betreff, text: x.text, anhaenge: x.anhaenge ?? [] });
         if ("fehler" in g) ungueltig.push({ nr: i + 1, betreff: x.betreff, grund: g.fehler });
-        else gueltig.push(g.entwurf);
+        else {
+          gueltig.push(g.entwurf);
+          bezuege.set(g.entwurf, bezugAus(x));
+        }
       });
       if (gueltig.length === 0) return { ok: false, error: "Keiner der Entwürfe ist gültig.", ungueltig };
       const liste = gueltig
@@ -178,13 +217,14 @@ export function buildMailEntwurfTools(deps: MailEntwurfToolDeps): Tool[] {
         ctx.signal,
       );
       if (value !== "ablegen") return { ok: false, abgebrochen: true, userDeclined: true as const };
-      const abgelegt: Array<{ an: string[]; betreff: string; ordner: string }> = [];
+      const abgelegt: Array<{ an: string[]; betreff: string; ordner: string; ref: string; belegHash: string } & EntwurfBezug> = [];
       const fehler: Array<{ an: string[]; betreff: string; grund: string }> = [];
       for (const e of gueltig) {
         if (ctx.signal?.aborted) break;
         try {
-          const r = await entwurfInsPostfach(e, { chat: deps.attachments ?? null, fest: deps.festeAnhaenge ?? null }, ctx.conversationId, deps.imapFabrik);
-          abgelegt.push({ an: e.an, betreff: e.betreff, ordner: r.ordner });
+          const bezug = bezuege.get(e) ?? {};
+          const r = await entwurfInsPostfach(e, { chat: deps.attachments ?? null, fest: deps.festeAnhaenge ?? null }, ctx.conversationId, deps.imapFabrik, { bezug });
+          abgelegt.push({ an: e.an, betreff: e.betreff, ordner: r.ordner, ref: r.ref, belegHash: r.belegHash, ...bezug });
         } catch (err) {
           fehler.push({ an: e.an, betreff: e.betreff, grund: err instanceof Error ? err.message : String(err) });
         }

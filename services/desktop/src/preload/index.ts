@@ -1891,6 +1891,37 @@ const api = {
     remove: (id: string): Promise<boolean> => ipcRenderer.invoke("themen:remove", id),
     begriffe: (id: string): Promise<import("../shared/themen-types").Thema> => ipcRenderer.invoke("themen:begriffe", id),
   },
+  // Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md): Seite „Strecken“, Firmenquelle im
+  // Workflow-Editor, Zeitachse der Firma. Jede Antwort ist { daten } oder { error }.
+  kontaktstrecke: {
+    strecken: (): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-types").Kontaktstrecke[]>> => ipcRenderer.invoke("kontaktstrecke:strecken"),
+    erklaeren: (streckeId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<{ text: string }>> => ipcRenderer.invoke("kontaktstrecke:erklaeren", streckeId),
+    leads: (
+      filter?: import("../shared/kontaktstrecke-ansicht").StreckenLeadFilter,
+    ): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<{ items: import("../shared/kontaktstrecke-types").KontaktLead[]; gesamt: number }>> => ipcRenderer.invoke("kontaktstrecke:leads", filter ?? {}),
+    leadZaehler: (filter?: { streckeId?: string; mitglied?: string }): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenZaehler>> =>
+      ipcRenderer.invoke("kontaktstrecke:leadZaehler", filter ?? {}),
+    lead: (leadId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenLeadMitVerlauf>> => ipcRenderer.invoke("kontaktstrecke:lead", leadId),
+    leadZuFirma: (companyId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenLeadZuFirma>> =>
+      ipcRenderer.invoke("kontaktstrecke:leadZuFirma", companyId),
+    faellig: (filter?: import("../shared/kontaktstrecke-ansicht").StreckenFaelligFilter): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenFaellig>> =>
+      ipcRenderer.invoke("kontaktstrecke:faellig", filter ?? {}),
+    melden: (leadId: string, meldung: import("../shared/kontaktstrecke-ansicht").StreckenMeldung): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenMeldeErgebnis>> =>
+      ipcRenderer.invoke("kontaktstrecke:melden", leadId, meldung),
+    leadAendern: (
+      leadId: string,
+      aenderung: import("../shared/kontaktstrecke-ansicht").StreckenLeadAenderung,
+    ): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-types").KontaktLead>> => ipcRenderer.invoke("kontaktstrecke:leadAendern", leadId, aenderung),
+    sperren: (limit?: number): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-types").KontaktSperre[]>> => ipcRenderer.invoke("kontaktstrecke:sperren", limit),
+    sperreSetzen: (eingabe: import("../shared/kontaktstrecke-ansicht").StreckenSperreEingabe): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-types").KontaktSperre>> =>
+      ipcRenderer.invoke("kontaktstrecke:sperreSetzen", eingabe),
+    sperreAufheben: (sperrId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<{ ok: true }>> => ipcRenderer.invoke("kontaktstrecke:sperreAufheben", sperrId),
+    kennzahlen: (zeitraum?: { von?: string; bis?: string }): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenKennzahlenAntwort>> =>
+      ipcRenderer.invoke("kontaktstrecke:kennzahlen", zeitraum ?? {}),
+    einsicht: (): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenEinsicht>> => ipcRenderer.invoke("kontaktstrecke:einsicht"),
+    /** Vorbereitetes Dokument (z. B. Brief) mit dem Programm des Systems öffnen; übergeben wird nur die Kennung. */
+    dokumentOeffnen: (dokumentId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<{ ok: true }>> => ipcRenderer.invoke("kontaktstrecke:dokumentOeffnen", dokumentId),
+  },
   // Eigener Browser fuer die Hintergrundverarbeitung (Chrome for Testing).
   instanz: {
     get: (): Promise<{ id: string; name: string; mcp: boolean; art: "desktop" | "server" }> => ipcRenderer.invoke("instanz:get"),

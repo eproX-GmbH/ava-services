@@ -71,7 +71,52 @@ type Kontext = {
   ohneBremse: boolean;
 };
 
-type Anstoss = { userId?: string; angestossen: string[]; geparkt: string[]; unbekannt: string[] };
+export type Anstoss = { userId?: string; angestossen: string[]; geparkt: string[]; unbekannt: string[]; marker?: string[] };
+
+/**
+ * Zusatz-Marker fuer den Kurzweg (services-Kopf des Ausloesers, neben "structured-content"
+ * und "verflechtungen"). Der structured-content-Producer wertet sie aus:
+ *   "bestelldatum"              zusaetzlich den chronologischen Abdruck laden und daraus das
+ *                               Bestelldatum der Personen ergaenzen, ersatzweise die Untergrenze
+ *                               "spaetestens seit" (1 bis 2 Portalabfragen mehr)
+ *   "ohne-gesellschafterliste"  die Gesellschafterliste in diesem Lauf nicht laden
+ * Ohne Marker laeuft der Kurzweg wie bisher. Aeltere Producer ignorieren die Marker.
+ */
+export const KURZWEG_MARKER = ["bestelldatum", "ohne-gesellschafterliste"] as const;
+export type KurzwegMarker = (typeof KURZWEG_MARKER)[number];
+
+/**
+ * Kurzweg anstossen: master-data legt den Vorgang an (oder erweitert ihn) und veroeffentlicht
+ * fuer den Nutzer nur den Register-Trigger mit dem Marker "verflechtungen" (Register und
+ * Gesellschafterliste, keine Folge-Producer), dazu die Zusatz-Marker. Hoechstens 200 Firmen
+ * je Aufruf. Die Antwort nennt die uebernommenen Zusatz-Marker; fehlt `marker`, kennt
+ * master-data sie noch nicht (aelterer Stand) und der Lauf ist ein gewoehnlicher Kurzweg.
+ */
+export async function kurzwegAnstossen(p: {
+  tenantId: string;
+  userId?: string | null;
+  quelleTransactionId?: string | null;
+  transaction: { id: string; name: string };
+  companyIds: string[];
+  marker?: readonly KurzwegMarker[];
+  /**
+   * „vorpruefung“ (Kontaktstrecke): Die Firmen werden nur geprueft, nicht in den Bestand des
+   * Nutzers genommen. Sie zaehlen nicht als aktive Firma (eigener Zaehler je Monat) und
+   * erscheinen nicht in seiner Firmenliste.
+   */
+  zweck?: "vorpruefung";
+}): Promise<Anstoss> {
+  const marker = KURZWEG_MARKER.filter((m) => (p.marker ?? []).includes(m));
+  return masterData<Anstoss>("POST", "/internal/verflechtungen/anstossen", {
+    tenantId: p.tenantId,
+    userId: p.userId ?? undefined,
+    quelleTransactionId: p.quelleTransactionId ?? undefined,
+    transaction: p.transaction,
+    companyIds: p.companyIds,
+    ...(marker.length > 0 ? { marker } : {}),
+    ...(p.zweck ? { zweck: p.zweck } : {}),
+  });
+}
 
 function kontextName(ursprungName: string | null, ursprungCompanyId: string): string {
   return `Verflechtungen ${ursprungName?.trim() || ursprungCompanyId}`.slice(0, 200);
@@ -84,10 +129,10 @@ async function ladeKontext(q: Q, kontext: string): Promise<Kontext | null> {
 
 /** master-data stoesst structured-content (Marker "verflechtungen") fuer den Nutzer an. */
 async function anstossen(k: Kontext, companyIds: string[], ursprungName: string | null): Promise<Anstoss> {
-  return masterData<Anstoss>("POST", "/internal/verflechtungen/anstossen", {
+  return kurzwegAnstossen({
     tenantId: k.tenantId,
-    userId: k.userId ?? undefined,
-    quelleTransactionId: k.quelleTransactionId ?? undefined,
+    userId: k.userId,
+    quelleTransactionId: k.quelleTransactionId,
     transaction: { id: k.transactionId, name: kontextName(ursprungName, k.ursprungCompanyId) },
     companyIds,
   });

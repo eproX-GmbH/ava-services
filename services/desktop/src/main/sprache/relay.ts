@@ -9,6 +9,7 @@
 
 import type { AgentOrchestrator } from "../agent/orchestrator";
 import { mailEntwuerfeErsetzen } from "../../shared/mail-entwurf";
+import { kopiertexteErsetzen } from "../../shared/kopiertext";
 import type { AgentStreamFrame, SpracheBlock, SpracheErgebnis, SpracheRueckfrage, SpracheSchritt, SpracheFortschritt } from "../../shared/types";
 
 const CHART_RE = /```chart\s*\n([\s\S]*?)\n```/g;
@@ -17,7 +18,8 @@ const BC_RE = /```buying-center\s*\n([\s\S]*?)\n```/g;
 /** Markdown-Links, Bilder und company:-Verweise zu blossem Text; Zaeune raus. */
 export function textFuerSprache(md: string): string {
   // Mail-Entwurf nicht vorlesen, nur sagen, dass er im Chat liegt.
-  return mailEntwuerfeErsetzen(md, (e) =>
+  // Kopierbare Texte nicht vorlesen (Kopfzeile, lange Leitfaeden), nur sagen, wo sie liegen.
+  return mailEntwuerfeErsetzen(kopiertexteErsetzen(md, (k) => (k ? `Den Text${k.titel ? ` „${k.titel}“` : ""} findest du im Chat zum Kopieren.` : "")), (e) =>
     e ? `Den Mail-Entwurf${e.an.length ? ` an ${e.an.join(", ")}` : ""}${e.betreff ? ` mit dem Betreff „${e.betreff}“` : ""} findest du im Chat; von dort öffnest du ihn im Mail-Programm.` : "",
   )
     .replace(CHART_RE, "")

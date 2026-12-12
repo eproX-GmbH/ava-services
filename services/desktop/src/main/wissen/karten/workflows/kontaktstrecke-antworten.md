@@ -1,0 +1,25 @@
+---
+id: kontaktstrecke-antworten
+titel: Was passiert, wenn ein Lead antwortet
+fragen:
+  - was passiert wenn jemand auf meine mail antwortet
+  - lead hat abgesagt
+  - kunde hat interesse geschrieben
+  - kontakt meldet sich später
+  - abwesenheitsnotiz bekommen
+  - stoppt die strecke wenn jemand antwortet
+schlagworte: [antwort, interesse, absage, einwand, später, abwesenheit, stopp, pause, wiedervorlage, strecke endet]
+gilt_fuer: [alle]
+stand: 2026-12-12
+---
+Eine Antwort ordne ich ein und handle danach:
+
+- Interesse: Die Strecke endet für diesen Lead auf allen Kanälen, damit nichts Weiteres rausgeht, und ich melde es dir sofort.
+- Absage: Die Strecke endet.
+- Später melden: Der Lead ruht bis zum genannten Datum und kommt dann von selbst zurück.
+- Abwesenheit: Offene Schritte werden verschoben.
+- Einwand oder unklar: Der Lead kommt in deine Prüfliste, du entscheidest.
+- Widerspruch gegen Werbung: Ich setze sofort eine Kontaktsperre für Firma und Person.
+- Termin vereinbart: Der Lead ist abgeschlossen.
+
+Je Strecke lässt sich ändern, was Interesse, Absage, später, Abwesenheit, Einwand und unklar bewirken. Nur der Widerspruch sperrt immer. Antworten erkenne ich selbst, wenn du die Verfolgung im Entwurfs-Postfach eingeschaltet hast; sonst sag mir, was geantwortet wurde.

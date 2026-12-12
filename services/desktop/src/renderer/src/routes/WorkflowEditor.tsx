@@ -40,6 +40,7 @@ import type {
 import { FirmenAuswahl, ausloeserText, statusPill, triggerText, zeitpunktText } from "./Workflows";
 import { AlertIcon, CheckIcon, ChevronLeftIcon, CrossIcon, CursorIcon, HourglassIcon, NODE_ART, NodeIcon, PauseIcon, PlayIcon, RedoIcon, SkipIcon, UndoIcon, nodeGruppe } from "../components/workflow-icons";
 import { PIPELINE_STAGES, STAGE_LABELS, downstreamNodes, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../../shared/workflow-dependencies";
+import { StreckenQuelle } from "../components/strecken/StreckenQuelle";
 
 type WfNodeData = {
   wf: WorkflowNode;
@@ -1397,6 +1398,7 @@ export function WorkflowEditor(): JSX.Element {
                     <option value="import.finished">Import abgeschlossen</option>
                     <option value="linkedin.lead">LinkedIn: neuer Lead</option>
                     <option value="dienst.ereignis">Verbundener Dienst meldet etwas</option>
+                    <option value="strecke.aktivitaet">In einer Kontaktstrecke wurde etwas festgehalten</option>
                     <option value="radar.erstlauf">Erster Radar-Lauf fertig (einmalig)</option>
                   </select>
                 </label>
@@ -1425,11 +1427,11 @@ export function WorkflowEditor(): JSX.Element {
                   <select
                     value={def.trigger.companySource?.kind ?? "list"}
                     onChange={(e) => {
-                      const k = e.target.value as "list" | "radarHot" | "transaction" | "allCompanies";
+                      const k = e.target.value as "list" | "radarHot" | "transaction" | "allCompanies" | "strecke";
                       const t = def.trigger as Extract<WorkflowTrigger, { kind: "schedule" }>;
                       setTrigger({
                         ...t,
-                        companySource: k === "list" ? { kind: "list" } : k === "radarHot" ? { kind: "radarHot", minScore: 70, nurNeue: true } : k === "transaction" ? { kind: "transaction", transactionId: "" } : { kind: "allCompanies", limit: 200 },
+                        companySource: k === "list" ? { kind: "list" } : k === "radarHot" ? { kind: "radarHot", minScore: 70, nurNeue: true } : k === "transaction" ? { kind: "transaction", transactionId: "" } : k === "strecke" ? { kind: "strecke", streckeId: "", status: "pruefung" } : { kind: "allCompanies", limit: 200 },
                       });
                     }}
                   >
@@ -1437,8 +1439,12 @@ export function WorkflowEditor(): JSX.Element {
                     <option value="radarHot">Radar: heiße Kandidaten (Score ab Schwelle, noch nicht importiert)</option>
                     <option value="transaction">alle Firmen eines Vorgangs</option>
                     <option value="allCompanies">alle meine Firmen</option>
+                    <option value="strecke">Kontaktstrecke: Leads eines Schritts oder Stands</option>
                   </select>
                 </label>
+              )}
+              {def.trigger.kind === "schedule" && def.trigger.companySource?.kind === "strecke" && (
+                <StreckenQuelle quelle={def.trigger.companySource} onChange={(q) => setTrigger({ ...(def.trigger as Extract<WorkflowTrigger, { kind: "schedule" }>), companySource: q })} />
               )}
               {def.trigger.kind === "schedule" && def.trigger.companySource?.kind === "radarHot" && (
                 <label className="field">

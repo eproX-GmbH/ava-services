@@ -22,6 +22,7 @@ import {
   MessageCircle,
   NotebookPen,
   RotateCcw,
+  Route,
   Search,
   Send,
   Trash2,
@@ -42,6 +43,7 @@ const KLAPP_AB = 280;
 
 const ART_ICON: Record<Art, LucideIcon> = {
   notiz: NotebookPen,
+  strecke: Route,
   personal: UsersRound,
   register: Landmark,
   profil: UserRoundPen,
@@ -61,8 +63,9 @@ const QUELLEN_TEXT: Record<QuellenKey, string> = {
   recherche: "Recherche-Läufe",
   notiz: "Notizen",
   abschluss: "Jahresabschlüsse",
+  strecke: "Schritte der Kontaktstrecke",
 };
-const QUELLEN_KEYS: QuellenKey[] = ["personal", "register", "profil", "insolvenz", "meldung", "recherche", "notiz", "abschluss"];
+const QUELLEN_KEYS: QuellenKey[] = ["personal", "register", "profil", "insolvenz", "meldung", "recherche", "notiz", "abschluss", "strecke"];
 
 const fehlerText = (e: unknown) => (e instanceof GatewayError ? e.message : e instanceof Error ? e.message : "Unbekannter Fehler");
 

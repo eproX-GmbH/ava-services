@@ -10177,3 +10177,182 @@ a.heute__knopf--haupt:hover { background: color-mix(in oklab, var(--color-indigo
 .heute-abl__mehr { padding-left: calc(26px + 0.6rem); font-size: 12.5px; color: var(--color-fg-muted); }
 @media (prefers-reduced-motion: reduce) { .heute-abl__dreht { animation: none; } .heute-abl__balken > span { transition: none; } }
 .heute-einst__zahl { display: grid; gap: 0.35rem; max-width: 16rem; }
+
+/* ---- Seite „Strecken“ (Kontaktstrecke) ------------------------------------
+ * Baut auf den vorhandenen Bausteinen auf (radar-page/-head/-table/-chip, tabs,
+ * ct-card, pill, btn, heute__knopf). Hier steht nur, was die Seite zusätzlich
+ * braucht. Tabellen scrollen in ihrem Rahmen waagerecht, die Seite selbst nie. */
+.strecken-page { max-width: 1280px; min-width: 0; }
+.strecken-page .proc-toggle svg, .strecken-page .btn svg, .strecken-page .heute__knopf svg { display: block; flex: none; }
+.strecken-kopf__aktionen { flex-shrink: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; min-width: 0; }
+select.strecken-wahl { max-width: 260px; }
+.strecken-leise { color: var(--color-fg-muted); font-size: 12.5px; }
+.strecken-zweit { display: block; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--color-fg-muted); }
+.strecken-nowrap { white-space: nowrap; }
+.strecken-notiz { white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn.strecken-klein { padding: 4px 10px; font-size: 12.5px; }
+button.link.strecken-klein { padding: 2px 4px; font-size: 12.5px; }
+.strecken-ueberblick { margin: 0 0 0.75rem; font-size: 13.5px; line-height: 1.5; color: var(--color-fg-muted); }
+.strecken-firma { font-weight: 600; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.strecken-firma:hover { color: var(--accent); text-decoration: none; }
+/* Das Symbol ist genau eine Zeile hoch und zeichnet sich darin mittig: so steht es auch bei
+ * umbrechendem Linktext sauber auf der ersten Zeile. */
+.strecken-quelle { display: inline-flex; align-items: flex-start; gap: 4px; max-width: 100%; line-height: 1.4; color: var(--accent); text-decoration: none; }
+.strecken-quelle:hover { text-decoration: underline; }
+.strecken-quelle svg { display: block; flex: none; width: 12px; height: 1.4em; }
+.strecken-quelle span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Kopfzeile der gewählten Strecke: Name, Schritte, Tagesziel. */
+.strecken-streifen { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.6rem; margin-top: 0.9rem; font-size: 13px; }
+.strecken-streifen__name { font-size: 15px; line-height: 1.3; }
+.strecken-streifen__schritte { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.strecken-streifen__pfeil { display: block; flex: none; color: var(--color-fg-muted); }
+.strecken-streifen__neu { margin-left: auto; }
+
+/* Reiter mit Marke (Zahl dessen, was wartet). */
+.tabs.strecken-reiter { margin: 0.9rem 0; }
+.strecken-reiter .tab { display: inline-flex; align-items: center; gap: 6px; }
+.strecken-marke { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--color-indigo-500); color: #0a1f2a; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.strecken-inhalt { min-width: 0; }
+
+/* Lade-, Fehler- und Leerzustand. */
+.strecken-zustand { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.6rem 0; font-size: 13px; color: var(--color-fg-muted); }
+.strecken-zustand svg { display: block; flex: none; }
+.strecken-zustand--fehler { padding: 0.55rem 0.8rem; border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 8px; color: var(--error); }
+.strecken-zustand--fehler > span { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.strecken-dreht { animation: wf-spin 1.1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .strecken-dreht { animation: none; } }
+.strecken-leer { display: grid; gap: 0.3rem; justify-items: start; padding: 1.1rem 1.2rem; border: 1px dashed var(--color-border); border-radius: 12px; font-size: 13.5px; line-height: 1.5; color: var(--color-fg-muted); }
+.strecken-leer strong { font-size: 14.5px; color: var(--fg); }
+.strecken-meldung { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.strecken-meldung > span { min-width: 0; overflow-wrap: anywhere; }
+.strecken-meldung button { flex: none; }
+.strecken-page .radar-notice, .strecken-page .radar-error, .strecken-page .radar-hint { margin: 0 0 0.75rem; }
+.strecken-start { max-width: 640px; margin-top: 1rem; }
+.strecken-start h2 { margin: 0 0 0.4rem; font-size: 1.1rem; }
+.strecken-start p { margin: 0 0 1rem; font-size: 14px; line-height: 1.55; color: var(--color-fg-muted); }
+.strecken-start__knopf { display: inline-flex; align-items: center; gap: 0.45rem; }
+.strecken-start__knopf svg { display: block; flex: none; }
+.strecken-erklaerung { display: grid; gap: 0.5rem; margin-top: 0.9rem; padding: 1rem 1.1rem; }
+.strecken-erklaerung__text { margin: 0; max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.6; }
+
+/* Karten je Schritt (Heute) und je Lead (Prüfliste). */
+.ct-card.strecken-karte { margin-bottom: 0.75rem; padding: 0.9rem 1rem; }
+.strecken-karte__kopf { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; }
+.strecken-karte__kopf h3 { margin: 0; font-size: 15px; line-height: 1.3; }
+.strecken-karte__zahl { margin-left: auto; }
+.strecken-karte__hinweis { margin: 0.35rem 0 0; }
+.strecken-heute__liste { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; }
+.strecken-heute__zeile { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 1rem; align-items: center; padding: 0.65rem 0; border-top: 1px solid var(--color-border); min-width: 0; }
+.strecken-heute__wer { display: grid; gap: 1px; min-width: 0; }
+.strecken-heute__stand { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.3rem 0.5rem; }
+.strecken-heute__vorb, .strecken-heute__aktionen { grid-column: 1 / -1; min-width: 0; }
+.heute__aktionen.strecken-heute__aktionen { margin-top: 0.15rem; }
+@media (max-width: 620px) {
+  .strecken-heute__zeile { grid-template-columns: minmax(0, 1fr); }
+  .strecken-heute__stand { justify-content: flex-start; }
+}
+
+/* Kleine Eingaben in der Zeile (Datum der Wiedervorlage, Grund). */
+.strecken-eingabe { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
+.strecken-eingabe__feld { display: grid; gap: 3px; font-size: 12px; color: var(--color-fg-muted); }
+.strecken-eingabe__feld input { width: 11rem; max-width: 100%; }
+.strecken-eingabe__feld--breit { flex: 1 1 16rem; min-width: 0; }
+.strecken-eingabe__feld--breit input { width: 100%; }
+.strecken-eingabe .heute__knopf { min-height: 34px; }
+
+/* Vorbereitetes zu einem Schritt: Text zum Kopieren, Link, Dokument. */
+.strecken-vorb { display: grid; gap: 0.35rem; min-width: 0; }
+.strecken-vorb__text { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-0); min-width: 0; }
+.strecken-vorb__text summary { padding: 6px 10px; font-size: 12.5px; color: var(--color-fg-muted); cursor: pointer; }
+.strecken-vorb__text p { margin: 0; padding: 0 10px 10px; max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--fg); }
+.strecken-vorb__knoepfe { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.strecken-vorb__fehler { margin: 0; font-size: 12.5px; }
+
+/* Leads: Tabelle links, Details rechts; schmal ersetzen die Details die Tabelle. */
+.strecken-leads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.strecken-leads--offen { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); }
+.strecken-leads__liste { min-width: 0; }
+.strecken-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.6rem; }
+.radar-chips.strecken-chips { margin: 0; }
+.strecken-chipzahl { margin-left: 6px; font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.strecken-check { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 12.5px; color: var(--color-fg-muted); }
+.strecken-tabelle { min-width: 560px; }
+.strecken-tabelle--wahl { min-width: 760px; }
+.strecken-leads--offen .strecken-tabelle--wahl { min-width: 460px; }
+.strecken-leads--offen .strecken-neben { display: none; }
+.strecken-tabelle th.strecken-zahl, .strecken-tabelle td.strecken-zahl { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strecken-tabelle td.strecken-aktion { text-align: right; white-space: nowrap; }
+.strecken-tabelle tbody tr:last-child td { border-bottom: 0; }
+.strecken-zeile { cursor: pointer; }
+.strecken-zeile:hover { background: color-mix(in oklab, var(--color-indigo-500) 6%, transparent); }
+.strecken-zeile--gewaehlt, .strecken-zeile--gewaehlt:hover { background: color-mix(in oklab, var(--color-indigo-500) 13%, transparent); }
+.strecken-zeile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.strecken-fuss { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-top: 0.5rem; }
+
+/* Details eines Leads. */
+.ct-card.strecken-detail { position: sticky; top: 0.5rem; display: grid; gap: 0.85rem; align-content: start; min-width: 0; max-height: calc(100vh - 64px - 2rem); padding: 1rem 1.1rem; overflow-y: auto; }
+.strecken-detail__kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.strecken-detail__titel { display: grid; gap: 2px; min-width: 0; }
+.strecken-detail__titel h3 { margin: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.strecken-detail__firma { color: inherit; text-decoration: none; }
+.strecken-detail__firma:hover { color: var(--accent); text-decoration: none; }
+.strecken-zu { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; box-shadow: none; color: var(--color-fg-muted); }
+.strecken-zu:hover:not(:disabled) { background: color-mix(in oklab, var(--color-fg) 8%, transparent); border-color: transparent; color: var(--fg); transform: none; box-shadow: none; }
+.strecken-zu svg { display: block; }
+dl.strecken-detail__fakten { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 0.5rem 0.9rem; margin: 0; }
+.strecken-detail__fakten > div { display: grid; gap: 1px; min-width: 0; }
+.strecken-detail__fakten dt { font-size: 11.5px; color: var(--color-fg-muted); }
+.strecken-detail__fakten dd { margin: 0; font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.strecken-detail__aktionen { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.strecken-detail__abschnitt { display: grid; gap: 0.45rem; min-width: 0; }
+.strecken-detail__abschnitt h4 { margin: 0; font-size: 13px; font-weight: 650; }
+.strecken-detail__abschnitt p { margin: 0; }
+.strecken-schritte { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.strecken-schritte li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.55rem; row-gap: 1px; }
+.strecken-punkt { grid-row: 1; align-self: center; width: 9px; height: 9px; border: 1.5px solid var(--color-fg-muted); border-radius: 50%; }
+.strecken-punkt--offen { border-color: var(--color-indigo-500); }
+.strecken-punkt--wartet { border-color: #f59e0b; background: #f59e0b; }
+.strecken-punkt--erledigt { border-color: var(--color-emerald-500, #10b981); background: var(--color-emerald-500, #10b981); }
+.strecken-punkt--aus { background: var(--color-fg-muted); opacity: 0.55; }
+.strecken-schritte__name { grid-column: 2; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+.strecken-schritte__stand { grid-column: 2; font-size: 12.5px; line-height: 1.4; color: var(--color-fg-muted); overflow-wrap: anywhere; }
+.strecken-schritte__vorb { grid-column: 2; margin-top: 0.3rem; min-width: 0; }
+/* Verlauf eines Leads: Zeit links, was geschah rechts. */
+.strecken-verlauf { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
+.strecken-verlauf li { display: grid; grid-template-columns: 7.4rem minmax(0, 1fr); gap: 0.6rem; align-items: start; padding-top: 0.55rem; border-top: 1px solid var(--color-border); }
+.strecken-verlauf li:first-child { padding-top: 0; border-top: 0; }
+.strecken-verlauf__zeit { font-size: 12px; line-height: 1.55; color: var(--color-fg-muted); font-variant-numeric: tabular-nums; }
+.strecken-verlauf__was { min-width: 0; font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.strecken-verlauf__kopf { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; }
+.strecken-verlauf__kopf strong { font-weight: 600; }
+.strecken-formular { display: grid; gap: 0.6rem; padding: 0.8rem 0.9rem; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg-0); }
+.strecken-formular__felder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
+.strecken-formular__breit { grid-column: 1 / -1; }
+.strecken-formular__hinweis { margin: 0; line-height: 1.45; }
+.strecken-formular__knoepfe { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+@media (max-width: 1180px) {
+  .strecken-leads--offen { grid-template-columns: minmax(0, 1fr); }
+  .strecken-leads--offen .strecken-leads__liste { display: none; }
+  .ct-card.strecken-detail { position: static; max-height: none; overflow-y: visible; }
+}
+
+/* Prüfliste. */
+.strecken-pruef__liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.ct-card.strecken-pruef__lead { display: grid; gap: 0.5rem; margin-bottom: 0; }
+.strecken-pruef__kopf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.3rem 1rem; }
+.strecken-pruef__grund { margin: 0; font-size: 13px; }
+.strecken-pruef__offen { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+.strecken-pruef__offen li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem; align-items: start; }
+.strecken-pruef__text { min-width: 0; font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+
+/* Kennzahlen. */
+.strecken-zeitraum { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; margin-bottom: 0.75rem; }
+.strecken-zeitraum .btn.strecken-klein { min-height: 34px; }
+.strecken-kennzahlen__tabelle { min-width: 420px; }
+.strecken-kennzahlen__gruppe th { padding-top: 0.7rem; font-size: 12.5px; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--fg); background: color-mix(in oklab, var(--color-fg) 4%, transparent); }
+.strecken-kennzahlen__gesamt { font-weight: 650; }
+
+/* Zeitachse der Firma: Einträge der Kontaktstrecke. */
+.zeitachse__symbol--strecke { --za-ton: rgba(217, 70, 239, 0.12); --za-farbe: #a21caf; }
+:root.dark .zeitachse__symbol--strecke { --za-farbe: #f0abfc; }

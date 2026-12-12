@@ -12,8 +12,17 @@ import { recordFreshness, schreibeStructuredContent, spiegleStructuredContentNac
 
 export type SiAusDelta = Omit<StructuredContentResult, "companyId">;
 
+/**
+ * Bestelldaten nur mit Amt: Ein aelterer Worker schickt den Tag der ersten Eintragung
+ * ungeprueft als bestelltAm (ohne Amt). Das wird nicht uebernommen; die Rolle und alle
+ * uebrigen Angaben bleiben.
+ */
+export function nurZugeordneteBestelldaten(personen: SiAusDelta["managingDirectors"] | undefined): SiAusDelta["managingDirectors"] {
+  return (personen ?? []).map((m) => (m.bestelltAmt ? m : { ...m, bestelltAm: null, bestelltSpaetestens: null }));
+}
+
 export async function schreibeSiAusDelta(companyId: string, si: SiAusDelta, jobId: string): Promise<"geschrieben" | "uebersprungen"> {
-  const result: StructuredContentResult = { ...si, companyId };
+  const result: StructuredContentResult = { ...si, companyId, managingDirectors: nurZugeordneteBestelldaten(si.managingDirectors) };
   const jetzt = new Date();
   const geschrieben = await schreibeStructuredContent(getProducerPool("structured-content"), result, jetzt, logger, { runId: `register-delta:${jobId}`, tenantId: null });
   if (!geschrieben) return "uebersprungen";

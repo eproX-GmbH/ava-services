@@ -336,6 +336,13 @@ interface ToolBundle {
 
 const KNOWN_BUNDLES: readonly ToolBundle[] = [
   {
+    // Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md): Die Werkzeuge greifen ineinander
+    // (Stand lesen, Schritt festhalten, Sperre pruefen); einzeln geladen fehlt die Haelfte.
+    label: "Kontaktstrecke",
+    tools: ["strecken", "strecke_faellig", "strecke_lead", "strecke_leads", "strecke_schritt_melden", "strecke_lead_aufnehmen", "strecke_kandidaten", "strecke_lead_aendern", "strecke_tagesfreigabe", "kontakt_pruefen", "kontakt_sperren"],
+    queryHints: ["strecke", "strecken", "sequenz", "kadenz", "kontaktstrecke", "akquise", "lead", "kontaktsperre", "sperre", "widerspruch", "prüfliste", "fällig", "nachfassen", "wiedervorlage"],
+  },
+  {
     label: "Firmen-Recherche",
     tools: [
       "company_search",

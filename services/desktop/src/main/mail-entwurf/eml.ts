@@ -5,8 +5,11 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import type { AttachmentStore } from "../agent/attachment-store";
 import { FEST_PRAEFIX, type MailEntwurf } from "../../shared/mail-entwurf";
+import type { EntwurfBezug, EntwurfKennung } from "../../shared/mail-verfolgung";
 import type { FesteAnhaenge } from "./feste-anhaenge";
 import { entwurfAblegen, postfachAbsender, postfachStand, type ImapFabrik } from "./postfach";
+import { idHash, neueKennung, REF_KOPFZEILE } from "./verfolgung/kennung";
+import { verfolgungSpeicher, type VerfolgungSpeicher } from "./verfolgung/speicher";
 
 /** Woher Anhänge kommen: Chat-Uploads (att-…, 7 Tage) und feste Anhänge (fix-…). */
 export interface AnhangQuellen {
@@ -55,8 +58,18 @@ export function anhaengeLaden(quellen: AnhangQuellen, e: MailEntwurf, conversati
 /**
  * `von`: Absender (für den Entwurf im eigenen Postfach). `ungesendet`: X-Unsent: 1,
  * damit Outlook die Datei als Entwurf öffnet (nicht für das Postfach nötig).
+ * `kennung`: eigene Message-ID und neutrale Kopfzeile (verfolgung/kennung.ts), damit
+ * sich später erkennen lässt, was aus dem Entwurf geworden ist.
  */
-export async function emlBauen(e: MailEntwurf, anhaenge: EmlAnhang[], opts: { von?: string | null; ungesendet?: boolean } = {}): Promise<Buffer> {
+export async function emlBauen(
+  e: MailEntwurf,
+  anhaenge: EmlAnhang[],
+  opts: { von?: string | null; ungesendet?: boolean; kennung?: { messageId: string; ref: string } | null } = {},
+): Promise<Buffer> {
+  const kopf: Record<string, string> = {
+    ...(opts.ungesendet !== false ? { "X-Unsent": "1" } : {}),
+    ...(opts.kennung ? { [REF_KOPFZEILE]: opts.kennung.ref } : {}),
+  };
   const mail = new MailComposer({
     ...(opts.von ? { from: opts.von } : {}),
     to: e.an,
@@ -64,16 +77,43 @@ export async function emlBauen(e: MailEntwurf, anhaenge: EmlAnhang[], opts: { vo
     subject: e.betreff,
     text: e.text,
     attachments: anhaenge,
-    ...(opts.ungesendet !== false ? { headers: { "X-Unsent": "1" } } : {}),
+    ...(opts.kennung ? { messageId: opts.kennung.messageId } : {}),
+    ...(Object.keys(kopf).length ? { headers: kopf } : {}),
   });
   return await mail.compile().build();
 }
 
-/** Stufe 3: Entwurf mit Absender und Anhängen in den Entwürfe-Ordner des eigenen Postfachs legen. */
-export async function entwurfInsPostfach(e: MailEntwurf, quellen: AnhangQuellen, conversationId?: string, fabrik?: ImapFabrik): Promise<{ ordner: string; anhaenge: number }> {
+export interface EntwurfAblageOptionen {
+  /** Wozu der Entwurf gehört (Firma, Person, Lead, Stufe); alles optional. */
+  bezug?: EntwurfBezug | null;
+  /** Nur für Tests: anderer Speicher. */
+  speicher?: VerfolgungSpeicher;
+}
+
+/**
+ * Stufe 3: Entwurf mit Absender und Anhängen in den Entwürfe-Ordner des eigenen Postfachs legen.
+ * Jeder Entwurf bekommt eine eigene Message-ID und eine neutrale Kennung; beides merkt sich der
+ * lokale Speicher der Verfolgung (auch wenn sie ausgeschaltet ist: gelesen wird im Postfach
+ * erst nach dem Einschalten).
+ */
+export async function entwurfInsPostfach(
+  e: MailEntwurf,
+  quellen: AnhangQuellen,
+  conversationId?: string,
+  fabrik?: ImapFabrik,
+  opts: EntwurfAblageOptionen = {},
+): Promise<{ ordner: string; anhaenge: number } & EntwurfKennung> {
   const a = anhaengeLaden(quellen, e, conversationId);
   if ("fehler" in a) throw new Error(a.fehler);
-  const mime = await emlBauen(e, a.anhaenge, { von: postfachAbsender(postfachStand()), ungesendet: false });
+  const stand = postfachStand();
+  const kennung = neueKennung(stand.eingerichtet ? stand.absender : null);
+  const mime = await emlBauen(e, a.anhaenge, { von: postfachAbsender(stand), ungesendet: false, kennung });
   const r = await entwurfAblegen(mime, fabrik);
-  return { ordner: r.ordner, anhaenge: a.anhaenge.length };
+  try {
+    (opts.speicher ?? verfolgungSpeicher()).entwurfMerken({ messageId: kennung.messageId, ref: kennung.ref, an: e.an, betreff: e.betreff, bezug: opts.bezug ?? null });
+  } catch (err) {
+    // Der Entwurf liegt im Postfach; nur die Verfolgung kennt ihn dann nicht.
+    console.warn("[mail-entwurf] Entwurf nicht für die Verfolgung gemerkt:", err instanceof Error ? err.message : String(err));
+  }
+  return { ordner: r.ordner, anhaenge: a.anhaenge.length, ref: kennung.ref, belegHash: idHash(kennung.messageId) };
 }

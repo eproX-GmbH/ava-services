@@ -40,6 +40,8 @@ import { BuyingCenterBlock } from "../components/BuyingCenterBlock";
 import { chartFenceState } from "../lib/chart-spec";
 import { MAIL_ENTWURF_FENCE_RE, MAIL_ENTWURF_OPEN_RE } from "../../../shared/mail-entwurf";
 import { MailEntwurfKarte } from "../components/MailEntwurfKarte";
+import { KOPIERTEXT_FENCE_RE, KOPIERTEXT_OPEN_RE } from "../../../shared/kopiertext";
+import { KopiertextKarte } from "../components/KopiertextKarte";
 import { problemMeldenOeffnen, useProblemUngelesen } from "../components/ProblemMeldenDialog";
 import { useOllamaStore } from "../store/ollama";
 import { useVoiceStore } from "../store/voice";
@@ -3529,7 +3531,7 @@ function renderChatContent(text: string): ReactNode {
 
 function renderOhneSpec(text: string): ReactNode {
   if (!text) return null;
-  if (!MAIL_ENTWURF_OPEN_RE.test(text)) return renderBcUndCharts(text);
+  if (!MAIL_ENTWURF_OPEN_RE.test(text)) return renderOhneMail(text);
   const nodes: ReactNode[] = [];
   let segKey = 0;
   let cursor = 0;
@@ -3537,7 +3539,7 @@ function renderOhneSpec(text: string): ReactNode {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const davor = text.slice(cursor, m.index);
-    if (davor) nodes.push(<span key={`mailseg-${segKey++}`}>{renderBcUndCharts(davor)}</span>);
+    if (davor) nodes.push(<span key={`mailseg-${segKey++}`}>{renderOhneMail(davor)}</span>);
     nodes.push(<MailEntwurfKarte key={`mail-${segKey++}`} raw={m[1] ?? ""} />);
     cursor = m.index + m[0].length;
   }
@@ -3545,10 +3547,39 @@ function renderOhneSpec(text: string): ReactNode {
   if (rest) {
     if (chartFenceStateFuer(rest, MAIL_ENTWURF_OPEN_RE) === "open") {
       const head = rest.slice(0, rest.search(MAIL_ENTWURF_OPEN_RE));
-      if (head) nodes.push(<span key={`mailseg-${segKey++}`}>{renderBcUndCharts(head)}</span>);
+      if (head) nodes.push(<span key={`mailseg-${segKey++}`}>{renderOhneMail(head)}</span>);
       nodes.push(<div key={`mailph-${segKey++}`} className="chart-placeholder">Mail-Entwurf wird geschrieben…</div>);
     } else {
-      nodes.push(<span key={`mailseg-${segKey++}`}>{renderBcUndCharts(rest)}</span>);
+      nodes.push(<span key={`mailseg-${segKey++}`}>{renderOhneMail(rest)}</span>);
+    }
+  }
+  return nodes;
+}
+
+// Text zum Kopieren (LinkedIn-Texte, Anrufleitfaeden): ```kopiertext-Zaeune werden zur Karte
+// mit Kopieren-Knopf; derselbe Mechanismus wie beim Mail-Entwurf, eine Ebene darunter.
+function renderOhneMail(text: string): ReactNode {
+  if (!text) return null;
+  if (!KOPIERTEXT_OPEN_RE.test(text)) return renderBcUndCharts(text);
+  const nodes: ReactNode[] = [];
+  let segKey = 0;
+  let cursor = 0;
+  const re = new RegExp(KOPIERTEXT_FENCE_RE.source, "g");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const davor = text.slice(cursor, m.index);
+    if (davor) nodes.push(<span key={`kopseg-${segKey++}`}>{renderBcUndCharts(davor)}</span>);
+    nodes.push(<KopiertextKarte key={`kop-${segKey++}`} raw={m[1] ?? ""} />);
+    cursor = m.index + m[0].length;
+  }
+  const rest = text.slice(cursor);
+  if (rest) {
+    if (chartFenceStateFuer(rest, KOPIERTEXT_OPEN_RE) === "open") {
+      const head = rest.slice(0, rest.search(KOPIERTEXT_OPEN_RE));
+      if (head) nodes.push(<span key={`kopseg-${segKey++}`}>{renderBcUndCharts(head)}</span>);
+      nodes.push(<div key={`kopph-${segKey++}`} className="chart-placeholder">Text wird geschrieben…</div>);
+    } else {
+      nodes.push(<span key={`kopseg-${segKey++}`}>{renderBcUndCharts(rest)}</span>);
     }
   }
   return nodes;
@@ -3819,6 +3850,9 @@ const MARKDOWN_COMPONENTS: Components = {
     }
     if (className === "language-mail-entwurf") {
       return <MailEntwurfKarte raw={String(children ?? "").replace(/\n$/, "")} />;
+    }
+    if (className === "language-kopiertext") {
+      return <KopiertextKarte raw={String(children ?? "").replace(/\n$/, "")} />;
     }
     // Default behaviour — inline `code` or fenced block. react-markdown
     // hands us the inner text; styling is in styles.css.

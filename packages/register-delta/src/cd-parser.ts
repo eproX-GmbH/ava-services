@@ -258,6 +258,35 @@ function letzte(eintraege: CdEintrag[], sp: Spalte, ab: Abschnitt): string[] | n
   return null;
 }
 
+/** Hinweise in der ersten Eintragung, dass das Blatt aelter ist als sein erster Eintrag. */
+const FORTFUEHRUNG_RE = /umgeschrieben|Tag der ersten\s+Eintragung|Sitzverlegung|Sitz(es)? .{0,40}verlegt|(bisher|fr[üu]her|vormals)\s*:?\s*(beim\s+)?Amtsgericht|bisherige[sn]? Registerblatt|Formwechsel|formwechselnd/i;
+const VERTRAG_RE = /(Gesellschaftsvertrag|Satzung|Musterprotokoll|Gr[üu]ndungsurkunde|Errichtungserkl[äa]rung)\s*(vom|am)?\s*:?\s*(\d{2}\.\d{2}\.\d{4})/i;
+const GRUENDUNG_MAX_TAGE = 730;
+
+/**
+ * Ist die erste Eintragung des Blatts nachweislich die Gruendung? Nur dann ist ihr Tag das
+ * Bestelldatum der dort genannten Personen. Beleg: Vertrag oder Satzung hoechstens zwei Jahre
+ * vor dem Tag der Eintragung und kein Hinweis auf Umschreibung, Sitzverlegung oder
+ * Formwechsel. Ohne Beleg ist der Tag nur "spaetestens seit" (umgeschriebene oder verlegte
+ * Blaetter beginnen mit dem Bestand, nicht mit der Bestellung).
+ */
+export function gruendungBelegt(eintraege: CdEintrag[]): boolean {
+  const erste = eintraege[0];
+  if (!erste || erste.nummer !== 1) return false;
+  const tag = isoDatum(erste.zellen.tag?.a?.find((z) => /\d{2}\.\d{2}\.\d{4}/.test(z)));
+  if (!tag) return false;
+  const alles = Object.values(erste.zellen)
+    .flatMap((zelle) => Object.values(zelle ?? {}))
+    .flat()
+    .join(" ")
+    .replace(/\s+/g, " ");
+  if (FORTFUEHRUNG_RE.test(alles)) return false;
+  const vertrag = isoDatum(VERTRAG_RE.exec(alles)?.[3]);
+  if (!vertrag) return false;
+  const tage = (Date.parse(tag) - Date.parse(vertrag)) / 86_400_000;
+  return Number.isFinite(tage) && tage >= 0 && tage <= GRUENDUNG_MAX_TAGE;
+}
+
 /** Aktueller Stand aus den Eintragungen. null, wenn nicht einmal die Firma lesbar ist. */
 export function zustandAus(eintraege: CdEintrag[], erwarteterName?: string): StrukturierterInhalt | null {
   if (eintraege.length === 0) return null;
@@ -298,28 +327,49 @@ export function zustandAus(eintraege: CdEintrag[], erwarteterName?: string): Str
   // Kommanditisten): alle Eintragungen in Reihenfolge; eine Aktionsueberschrift
   // ("Ausgeschieden als …:", "Bestellt als …:", "… geaendert, nun:") setzt den
   // Modus fuer die folgenden Personenzeilen, Rollenueberschriften nicht.
+  //
+  // Bestelldaten (2026-12-12): Je Person merkt sich der Parser das Amt (Spalte: Organ,
+  // Prokura, sonstige) und die Eintragung, mit der es begann. Daraus:
+  //   bestelltAm          Tag dieser Eintragung, wenn sie die Bestellung belegt
+  //   bestelltSpaetestens derselbe Tag als Untergrenze, wenn die Person schon in der ersten
+  //                       Eintragung steht und die Gruendung nicht belegt ist
+  //   bestelltAmt         das Amt dazu. Wer aus der Prokura ins Organ bestellt wird, zaehlt ab
+  //                       der Bestellung: ein Datum aus der Prokura wird nie zum Datum des Organs.
+  type Amt = "organ" | "prokura" | "sonstige";
   const personen = new Map<string, SiGeschaeftsfuehrer>();
+  const aemter = new Map<string, { amt: Amt; seit: string | null; ausErster: boolean }>();
+  const belegt = gruendungBelegt(eintraege);
+  const ersteNummer = eintraege[0]?.nummer;
+  const mitAmt = (zeilen: string[] | undefined, amt: Amt) => (zeilen ?? []).map((z) => ({ z, amt }));
   for (const e of eintraege) {
     const zeilenMitPersonen = [
-      ...(e.zellen.vertretung?.a ?? []), ...(e.zellen.vertretung?.b ?? []), ...(e.zellen.vertretung?.["-"] ?? []),
-      ...(e.zellen.prokura?.["-"] ?? []),
-      ...(e.zellen.rechtsform?.c ?? []),
+      ...mitAmt(e.zellen.vertretung?.a, "organ"), ...mitAmt(e.zellen.vertretung?.b, "organ"), ...mitAmt(e.zellen.vertretung?.["-"], "organ"),
+      ...mitAmt(e.zellen.prokura?.["-"], "prokura"),
+      ...mitAmt(e.zellen.rechtsform?.c, "sonstige"),
     ];
     let modus: "zu" | "ab" = "zu";
     // Tag der Eintragung dieser Nummer: wird zum Bestelldatum der hier neu
     // genannten Personen (Befund 2026-10-23: "ist seit Jahren GF" braucht ein Datum).
     const eintragDatum = isoDatum(e.zellen.tag?.a?.find((z) => /\d{2}\.\d{2}\.\d{4}/.test(z)));
     for (let i = 0; i < zeilenMitPersonen.length; i++) {
-      const z = zeilenMitPersonen[i]!;
+      const { z, amt } = zeilenMitPersonen[i]!;
       if (ABGANG_RE.test(z)) modus = "ab";
       else if (ZUGANG_RE.test(z) || ROLLE_RE.test(z)) modus = "zu";
+      // Ein Abgang trifft nur das Amt seiner Spalte: "Prokura erloschen" entfernt nicht die
+      // Person, die inzwischen Geschaeftsfuehrerin ist.
+      const entferne = (key: string) => {
+        const da = aemter.get(key);
+        if (da && da.amt !== amt) return;
+        personen.delete(key);
+        aemter.delete(key);
+      };
       const m = PERSON_RE.exec(z);
       if (!m?.groups) {
         // Abgang ohne Geburtsdatum: alle gleichnamigen Personen entfernen.
         const k = modus === "ab" ? PERSON_KURZ_RE.exec(z) : null;
         if (k?.groups) {
           const praefix = `${k.groups.nachname}|${k.groups.vorname}|`.toLowerCase();
-          for (const key of [...personen.keys()]) if (key.startsWith(praefix)) personen.delete(key);
+          for (const key of [...personen.keys()]) if (key.startsWith(praefix)) entferne(key);
         }
         continue;
       }
@@ -327,14 +377,31 @@ export function zustandAus(eintraege: CdEintrag[], erwarteterName?: string): Str
       const geb = g.geb ?? g.geb2 ?? "";
       let ort = (g.ort ?? g.ort2 ?? "").trim();
       // Berlin: Ort in der Folgezeile (ein Wort, ohne Komma/Doppelpunkt).
-      const folge = zeilenMitPersonen[i + 1];
+      const folge = zeilenMitPersonen[i + 1]?.z;
       if (!ort && folge && /^[A-ZÄÖÜ][^,:*]{1,60}$/.test(folge) && !ABGANG_RE.test(folge) && !ZUGANG_RE.test(folge)) {
         ort = folge.trim();
         i++;
       }
       const key = `${g.nachname}|${g.vorname}|${geb}`.toLowerCase();
-      if (modus === "ab") personen.delete(key);
-      else personen.set(key, { bestelltAm: personen.get(key)?.bestelltAm ?? eintragDatum, firstName: kappe(g.vorname!.trim(), 200), lastName: kappe(g.nachname!.trim(), 200), birthDay: isoDatum(geb), city: kappe(ort, 120) || null });
+      if (modus === "ab") {
+        entferne(key);
+        continue;
+      }
+      // Neu genannt, oder aus der Prokura (oder einer sonstigen Stellung) ins Organ bestellt:
+      // das Amt beginnt mit dieser Eintragung. Sonst bleibt der bisherige Beginn.
+      const bisher = aemter.get(key);
+      const stand = !bisher || (amt === "organ" && bisher.amt !== "organ") ? { amt, seit: eintragDatum, ausErster: e.nummer === ersteNummer } : bisher;
+      aemter.set(key, stand);
+      const nurUntergrenze = stand.ausErster && !belegt;
+      personen.set(key, {
+        bestelltAm: nurUntergrenze ? null : stand.seit,
+        bestelltSpaetestens: nurUntergrenze ? stand.seit : null,
+        bestelltAmt: stand.amt,
+        firstName: kappe(g.vorname!.trim(), 200),
+        lastName: kappe(g.nachname!.trim(), 200),
+        birthDay: isoDatum(geb),
+        city: kappe(ort, 120) || null,
+      });
     }
   }
 

@@ -988,7 +988,9 @@ companiesRouter.openapi(icpFelderRoute, async (c) => {
     getProducerPool("company-publication").query<{ companyId: string; year: number | null; employeeCount: number | null; umsatz: string | null }>(
       `SELECT DISTINCT ON (cp."companyId")
               cp."companyId", cp.year, cp."employeeCount",
-              COALESCE(rv.value, sv.value)::text AS umsatz
+              -- Umsatzerloese zuerst; RevenueVolume ist das Jahresergebnis (Ueberschuss/Fehlbetrag)
+              -- und nur Rueckfall wie an den anderen Stellen (docs/PLAN_KONTAKTSTRECKE.md 2.3).
+              COALESCE(sv.value, rv.value)::text AS umsatz
          FROM "CompanyPublication" cp
          LEFT JOIN "RevenueVolume" rv ON rv."companyPublicationId" = cp.id
          LEFT JOIN "SalesVolume" sv ON sv."companyPublicationId" = cp.id

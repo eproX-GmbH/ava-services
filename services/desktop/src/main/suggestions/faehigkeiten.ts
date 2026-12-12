@@ -29,6 +29,8 @@ export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "radar", text: "Firmen-Radar: Scan in einer Region, Kandidaten mit Mini-Profil und ICP-Score, importieren oder verwerfen, Automatik und Deckel", tools: ["discovery_*", "radar_config", "radar_activity", "geo_places_nearby"] },
   { id: "publikationen", text: "Jahresabschluesse und Publikationen einer Firma durchsuchen", tools: ["publication_search"] },
   { id: "hubspot", text: "HubSpot oder Close verbinden: Firmen, Kontakte, Deals, Aufgaben, Notizen lesen, anlegen, aktualisieren, mit AVA-Firmen verknuepfen", tools: ["crm_*", "connect_crm", "disconnect_crm"] },
+  { id: "strecke", text: "Kontaktstrecken: mehrstufige Ansprache je Lead ueber mehrere Kanaele (z. B. Mail, LinkedIn, Brief, Anruf) mit Wartezeiten, Pflichtkriterien, Tagesziel, Verlauf je Lead, Kontaktsperren und Kennzahlen je Mitglied", tools: ["strecken", "strecke_*", "kontakt_pruefen", "kontakt_sperren", "kontakt_sperren_liste", "kontakt_sperre_aufheben"] },
+  { id: "dokument", text: "Dokumente als PDF erzeugen (Brief nach DIN 5008 auf eigenem Briefbogen, Tabellen, QR-Code, Rechenblatt aus hinterlegten Formeln), Vorlagen verwalten", tools: ["dokument_erzeugen", "dokument_vorlagen", "dokumente_liste"] },
   { id: "dienste", text: "Weitere Dienste und Agenten (z. B. Close, CompLeadly) verbinden, ihre Werkzeuge nutzen, Ereignisse lesen", tools: ["mcp_*", "a2a_*", "dienst_ereignisse"] },
   { id: "notion", text: "Notion verbinden, Datenbanken und Seiten lesen, anlegen, aktualisieren", tools: ["notion_*"] },
   { id: "obsidian", text: "Obsidian verbinden, Notizen lesen, anlegen, aendern, Tags und Ordner", tools: ["obsidian_*"] },

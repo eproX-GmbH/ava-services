@@ -83,6 +83,8 @@ export const ORG_FEATURES = [
   { key: "mcp.kopf", label: "MCP: Werkzeuge der laufenden AVA", hinweis: "Claude/ChatGPT duerfen die Werkzeuge der laufenden AVA des Nutzers (Desktop-App oder Server) ueber das Relais aufrufen; Rueckfragen und Freigaben gehen an den Nutzer" },
   { key: "mcp.kontakte", label: "MCP: Kontakte", hinweis: "Ansprechpartner mit Personendaten ueber MCP lesen. Standard aus", standardAus: true },
   // docs/PLAN_CLOSE_MCP.md C2 — AVA als Client fremder Dienste (Close, CompLeadly, ...).
+  // docs/PLAN_KONTAKTSTRECKE.md E2 — aus = jede Mail und jeder Brief braucht eine eigene Freigabe.
+  { key: "versand.selbststaendig", label: "Versand ohne Einzelfreigabe", hinweis: "Mails und Briefe duerfen ueber die Freigabeliste, eine dauerhafte Erlaubnis oder selbststaendige Workflows ohne Rueckfrage rausgehen. Aus = jeder Versand braucht eine eigene Freigabe durch das Mitglied; Entwuerfe bleiben moeglich" },
   { key: "mcp.dienste", label: "Weitere Dienste (MCP-Client)", hinweis: "Mitglieder duerfen fremde Dienste mit eigener Werkzeugschnittstelle verbinden (z. B. Close CRM, CompLeadly); AVA nutzt deren Werkzeuge im Chat und in Workflows" },
 ] as const;
 
@@ -1770,8 +1772,15 @@ export const CRM_PROVIDER_KINDS: ReadonlyArray<CrmProviderKind> = [
 /** docs/PLAN_CLOSE_MCP.md C2 — verbundener Dienst, wie der Renderer ihn sieht (keine Zugangsdaten). */
 export interface McpDienstAnzeige {
   id: string;
-  /** mcp = Werkzeugdienst, a2a = Agent. */
+  /** mcp = Werkzeugdienst, a2a = Agent. Dienste aus einer REST-Vorlage erscheinen als Werkzeugdienst; siehe `anbindung`. */
   art: "mcp" | "a2a";
+  /**
+   * Wie der Dienst angebunden ist. rest = Dienst ohne eigene Werkzeugschnittstelle,
+   * den AVA ueber eine Vorlage anspricht (docs/PLAN_KONTAKTSTRECKE.md KS7).
+   */
+  anbindung?: "mcp" | "a2a" | "rest";
+  /** Nur bei anbindung "rest": Kennung der Vorlage (shared/dienst-vorlagen.ts). */
+  vorlage?: string;
   name: string;
   slug: string;
   url: string;
@@ -1782,8 +1791,12 @@ export interface McpDienstAnzeige {
   werkzeuge: number;
   fehler: string | null;
   verbunden: boolean;
-  transport: "http" | "sse" | "a2a" | null;
+  transport: "http" | "sse" | "a2a" | "rest" | null;
   werkzeugNamen: string[];
+  /** Nur REST: Zugang gespeichert, aber noch durch keinen Aufruf bestaetigt. */
+  ungeprueft?: boolean;
+  /** Nur REST: vorbereitete Funktionen, die noch nicht freigeschaltet sind. */
+  offeneFunktionen?: Array<{ titel: string; grund: string }>;
 }
 
 export interface CrmProviderStatus {

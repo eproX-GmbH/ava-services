@@ -4,8 +4,8 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-05
-Anzahl Tools: 328
+Stand: 2026-12-12
+Anzahl Tools: 357
 
 ## Firmen (33)
 
@@ -1246,25 +1246,17 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/ansprache.ts`
 
-Prueft einen fertigen Ansprache-Entwurf (nur den Text, mit Anrede und Gruss) gegen die letzte ansprache_vorbereiten-Antwort derselben Firma: mindestens zwei Fakten aus den Aufhaengern, konkreter Bezug in den ersten zwei Saetzen, Laenge je Kanal, keine Floskeln, keine Platzhalter, kein Ueberwachungston. Vor JEDER Ausgabe einer Ansprache aufrufen. bestanden=false → EINMAL anhand von `maengel` ueberarbeiten und dann ausgeben (nicht erneut pruefen, nicht den Nutzer fragen). `hinweise` sind Empfehlungen.
+Prueft einen fertigen Ansprache-Entwurf gegen die letzte ansprache_vorbereiten-Antwort derselben Firma, ohne KI. Vor JEDER Ausgabe einer Ansprache aufrufen. Mail und LinkedIn-Texte: `text` (nur der Text, mit Anrede und Gruss), bei Mail dazu `betreff`. Geprueft werden mindestens zwei Fakten aus den Aufhaengern, konkreter Bezug in den ersten zwei Saetzen, Laenge je Art, keine Floskeln, keine Platzhalter, kein Ueberwachungston; bei linkedin_vernetzung die harte Zeichengrenze (`zeichen`), ein Bezug, keine Werbung, kein Link; bei linkedin_kommentar Kuerze, Bezug auf den Kommentar, kein Verkaufstext. bestanden=false → EINMAL anhand von `maengel` ueberarbeiten und dann ausgeben (nicht erneut pruefen, nicht den Nutzer fragen). `hinweise` sind Empfehlungen. Brief und Anruf werden als Struktur uebergeben statt als text: `brief` {betreff, anrede, absaetze, grussformel} (persoenliche Anrede, Laenge fuer eine A4-Seite mit Briefkopf, Zahlen nur aus der Vorbereitung) bzw. `anruf` {einstieg, fragen, nutzen, einwaende, ziel, mailbox} (Einstieg mit Bezug auf bisherige Kontakte, 2-3 Fragen, Nutzen in einem Satz, Einwaende mit Antwort, Stichpunkte). Die Antwort traegt dann die bereinigte Struktur und `block`: den fertigen Text zum Ausgeben. Bei Maengeln ueberarbeiten und EINMAL erneut pruefen. Die Art stammt aus der Vorbereitung; `art` nur angeben, wenn sie abweicht. Dieses Werkzeug sendet nichts: LinkedIn-Texte kopiert der Nutzer und sendet sie selbst, anrufen tut er selbst.
 
-_Parameter:_
-- `companyId: string` (required)
-- `text: string` (required) — Der Entwurf als Klartext
-- `betreff: string`
+_Parameter:_ keine.
 
 ### `ansprache_vorbereiten`
 
 _Datei:_ `services/desktop/src/main/agent/tools/ansprache.ts`
 
-Vorbereitung einer Erstansprache oder Nachfass-Nachricht an eine Firma bzw. Person (Mail oder LinkedIn). IMMER der erste Schritt, bevor du eine Ansprache schreibst, ohne Rueckfrage. Liefert in einem Aufruf: firma (Profil, Gegenstand, Status), empfaenger (Rolle, Adresse samt emailStatus), aufhaenger (die 3-5 staerksten Anlaesse nach Frische und Staerke: Personalwechsel, Meldungen, Expansion, Fokus-Themen, Stellen, Finanzen mit Umsatz/Mitarbeitern, Referenzen, Produkte; je mit Quelle und Datum), weitereAnsprechpartner, angebot (was der Nutzer anbietet: Angebot, Nutzen, Kundenbeispiele), stil (gemerkte Wuensche des Nutzers fuer Ansprachen), vorgeschichte (CRM), buyingCenter und regeln (Laenge, Aufbau). `empfaenger` = Name der Person (z. B. 'Herr Schwer' oder 'Anna Muster'), `kanal` mail (Standard) oder linkedin, `anlass` = was der Nutzer selbst als Anlass nennt.
+Vorbereitung einer Erstansprache oder Nachfass-Nachricht an eine Firma bzw. Person. IMMER der erste Schritt, bevor du eine Ansprache schreibst, ohne Rueckfrage. Liefert in einem Aufruf: firma (Profil, Gegenstand, Status), empfaenger (Rolle, Adresse samt emailStatus), aufhaenger (die 3-5 staerksten Anlaesse nach Frische und Staerke: Personalwechsel, Meldungen, Expansion, Fokus-Themen, Stellen, Finanzen mit Umsatz/Mitarbeitern, Referenzen, Produkte; je mit Quelle und Datum), weitereAnsprechpartner, angebot (was der Nutzer anbietet: Angebot, Nutzen, Kundenbeispiele), stil (gemerkte Wuensche des Nutzers fuer Ansprachen), vorgeschichte (CRM), buyingCenter, verlauf (bisherige Kontakte zur Firma: Kanal, Ereignis, Datum, Ergebnis) und regeln (Laenge, Aufbau, Ausgabeform der gewaehlten Art). `empfaenger` = Name der Person (z. B. 'Herr Schwer' oder 'Anna Muster'), `kanal` mail (Standard) oder linkedin, `anlass` = was der Nutzer selbst als Anlass nennt. `art` waehlt die Entwurfsart und geht vor `kanal`: mail; linkedin_vernetzung (Notiz zur Kontaktanfrage, harte Zeichengrenze); linkedin_nachricht (Nachricht nach angenommener Anfrage, entspricht kanal linkedin); linkedin_kommentar (Antwort auf einen Kommentar der Person unter einem Beitrag: `kommentarText` Pflicht, dazu `beitragAusschnitt`, `beitragVerfasser`, `beitragUrl`); brief (Geschaeftsbrief auf einer Seite); anruf (Gespraechsleitfaden). `verlauf` = fruehere Kontakte, die der Nutzer selbst nennt (zusaetzlich zum gespeicherten Verlauf). `achtung` in der Antwort (Widerspruch, Absage, beendet, pausiert) geht vor allem anderen. AVA handelt nicht auf LinkedIn und ruft niemanden an: Die Texte kopiert der Nutzer und sendet sie selbst; dieses Werkzeug sendet nichts.
 
-_Parameter:_
-- `companyId: string` (required)
-- `empfaenger: string` — Name des Empfaengers, wenn bekannt
-- `personId: string`
-- `kanal: string (enum: mail, linkedin)`
-- `anlass: string` — Anlass in den Worten des Nutzers, falls genannt
+_Parameter:_ keine.
 
 ## app-oeffnen (1)
 
@@ -1583,6 +1575,35 @@ _Parameter:_
 - `profileSofort: boolean` — true = sofortige Mini-Profil-Verarbeitung
 - `maxOffeneKandidaten: number` — Deckel offene Kandidaten, 0 = unbegrenzt (Standard 300)
 
+## dokument (3)
+
+### `dokument_erzeugen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dokument.ts`
+
+Erzeugt ein PDF im Format A4 nach DIN 5008 (Anschrift passend zum Fensterkuvert, Falz- und Lochmarken, Seitenzahl ab zwei Seiten) und legt es in der Dokument-Ablage ab. Gestaltung (Rücksendeangabe, Absenderblock, Fußzeile, Schrift, Briefbogen) kommt aus einer Vorlage, siehe `dokument_vorlagen`. Ohne `vorlage` gilt die einzige vorhandene Vorlage; gibt es mehrere, nenne eine; `vorlage: "keine"` erzeugt ein schlichtes Dokument. Inhalt: entweder `text` (Absätze durch Leerzeile getrennt) oder `inhalt` als Liste von Bausteinen in der Reihenfolge, in der sie im Dokument stehen: absatz, tabelle, qr, trennlinie, rechenblatt. Ein rechenblatt-Baustein rechnet ein benanntes Rechenblatt der Vorlage mit den mitgegebenen `eingaben` und setzt das Ergebnis als Tabelle ein; fehlt eine Angabe, gibt es einen Fehler mit ihrem Namen. Rate dann nie einen Wert, sondern beschaffe ihn oder frag nach. Zahlen in Tabellen schreibst du fertig formatiert (1.250,00 €). Zeilen- und Seitenumbruch macht das Werkzeug; Zeichen, die die Schrift nicht kennt, werden ersetzt und in `ersetzteZeichen` genannt. Gib Ort und Datum immer mit, außer der Nutzer will keines. Ergebnis: dokumentId, Seiten, Prüfsumme, Fassung, pfad und `link`. Zeig dem Nutzer den Link aus `link` unverändert, damit er das Dokument öffnen kann. Ändert der Nutzer etwas an einem vorhandenen Dokument, gib dessen dokumentId in `ersetzt` mit: es entsteht eine neue Fassung, die alte bleibt erhalten. Gleicher Inhalt ergibt dieselbe Prüfsumme.
+
+_Parameter:_ keine.
+
+### `dokument_vorlagen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dokument.ts`
+
+Verwaltet die Vorlagen für `dokument_erzeugen`. Eine Vorlage legt die Gestaltung fest: Rücksendeangabe (kleine Absenderzeile über der Anschrift), Absenderblock (Zeilen rechts neben der Anschrift), Fußzeile (bis zu vier Spalten mit Zeilen), Schrift, Falz- und Lochmarken, optional ein Briefbogen als Hintergrund und benannte Rechenblätter (feste Formeln, z. B. eine Modellrechnung). aktion=zeigen listet alle Vorlagen, mit `vorlage` eine einzelne samt allen Angaben. anlegen, aendern und loeschen fragen den Nutzer vor dem Speichern. Beim Ändern gibst du nur die Felder mit, die sich ändern. Der Briefbogen ist eine PDF-, PNG- oder JPG-Datei im Format A4: entweder eine im Chat angehängte Datei (Handle att-…, Dateiname oder eindeutiger Namensteil) oder der vollständige Pfad einer Datei auf diesem Rechner. Bei einer PDF-Datei mit zwei Seiten liegt Seite 1 hinter der ersten und Seite 2 hinter den folgenden Seiten.
+
+_Parameter:_ keine.
+
+### `dokumente_liste`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dokument.ts`
+
+Listet die erzeugten Dokumente, neueste zuerst: Titel, Empfänger, Fassung, Seiten, Prüfsumme, erstellt am und `link` zum Öffnen. Mit `suche` nach Titel oder Empfänger filtern. Mit `dokumentId` kommt ein einzelnes Dokument samt seinen früheren Fassungen. Zeig dem Nutzer den Link aus `link` unverändert.
+
+_Parameter:_
+- `suche: string` — Teil des Titels oder des Empfängers
+- `dokumentId: string` — Ein einzelnes Dokument mit seinen Fassungen
+- `limit: integer` — Anzahl, Standard 20, höchstens 100
+
 ## email-muster (4)
 
 ### `email_adresse_pruefen`
@@ -1757,6 +1778,248 @@ _Datei:_ `services/desktop/src/main/agent/tools/instanzen.ts`
 Zeigt alle AVAs dieses Kontos (Desktop-App, Server), ob sie gerade verbunden sind, Version, welcher Telegram-Bot an welcher Instanz haengt (je Bot nur eine Instanz), ob dort das Firmen-Radar laeuft und was es zuletzt getan hat, welches Modell aktiv ist, ob ein Idealkundenprofil vorhanden ist und welche Instanz die MCP-Aufrufe aus Claude/ChatGPT beantwortet. Markiert, welche Instanz diese hier ist. Nur lesend.
 
 _Parameter:_ keine.
+
+## kontaktstrecke (25)
+
+### `kontakt_pruefen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Prüft für Firma, Person oder Mail-Adresse, ob eine Kontaktsperre besteht (optional für einen Kanal) und ob die Firma in der Organisation schon Lead ist und bei wem. Vor jeder Ansprache außerhalb einer Strecke aufrufen.
+
+_Parameter:_
+- `companyId: string`
+- `personId: string`
+- `email: string`
+- `kanal: string`
+
+### `kontakt_sperre_aufheben`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Hebt eine Kontaktsperre auf (sperrId aus kontakt_sperren_liste oder kontakt_pruefen). Einen Widerspruch kann nur ein Admin der Organisation aufheben, und nur, wenn die Person es ausdrücklich so will. Nie von selbst vorschlagen.
+
+_Parameter:_
+- `sperrId: string` (required)
+
+### `kontakt_sperren`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Setzt eine Kontaktsperre für eine Firma, eine Person oder eine Mail-Adresse. art: widerspruch (will keine Werbung), absage, pause (mit bis), kunde (ist schon Kunde), manuell. Ohne kanal gilt sie für alle Kanäle und beendet laufende Strecken dieser Firma bzw. Person; mit kanal nur für diesen. Gilt für die ganze Organisation. Von der Adresse wird nur eine Prüfsumme gespeichert, damit die Sperre auch nach dem Löschen der Person hält. Sagt der Nutzer, jemand wolle nicht mehr kontaktiert werden, sofort setzen.
+
+_Parameter:_ keine.
+
+### `kontakt_sperren_liste`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Listet die geltenden Kontaktsperren der Organisation (Firma, Person oder Adresse, Art, Kanal, Frist, Grund), neueste zuerst.
+
+_Parameter:_
+- `limit: integer`
+
+### `strecke_ablaeufe_anlegen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Legt für jede Stufe einer Kontaktstrecke einen Ablauf an (oder bringt vorhandene auf den Stand der Strecke), der regelmäßig die fälligen Leads vorbereitet: Mail-Entwurf ins Postfach, LinkedIn-Text zum Kopieren, Brief als Dokument, Leitfaden für den Anruf. Dazu ein Ablauf für die Tagesfreigabe und einer für die Prüfung neuer Leads. Die Abläufe versenden nichts: Sie bereiten vor und halten das fest; ausführen und bestätigen bleibt beim Menschen. Nach strecke_einrichten anbieten. takt = Abstand in Minuten (Standard 60, mindestens 15).
+
+_Parameter:_
+- `streckeId: string` (required)
+- `takt: integer` — Minuten zwischen zwei Läufen, Standard 60
+
+### `strecke_einrichten`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Legt eine Kontaktstrecke an oder ändert sie (mit streckeId). Eine Strecke ist frei aufgebaut: beliebig viele Schritte, jeder mit Kanal (mail, linkedin, brief, telefon oder ein eigener Kurzname), Vorgänger (nach; null = beginnt mit der Aufnahme; mehrere Schritte mit demselben Vorgänger laufen nebeneinander), Wartezeit in Arbeitstagen und wer handelt (ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), optional (auslassen, wenn etwas fehlt), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen. Kriterien sind Regeln über Felder (feld, vergleich, wert, muss); welche Felder es gibt, zeigt strecke_felder. Scoring: Dimensionen mit Gewicht und Formel (Ergebnis 0 bis 1). wirkungen: was eine Antwortklasse bewirkt (nichts, stoppen, pausieren, verschieben, pruefliste); ein Widerspruch sperrt immer. Beim Ändern immer die vollständige Definition übergeben (vorher mit strecken lesen). Erst mit dem Nutzer klären, wie sein Ablauf läuft; nichts annehmen, was er nicht gesagt hat. Danach strecke_erklaeren aufrufen.
+
+_Parameter:_ keine.
+
+### `strecke_einsicht`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Zeigt, welche Mitglieder neben den Admins die Leads und Kennzahlen aller Mitglieder einsehen dürfen, und vergibt oder entzieht diese Einsicht (nur Admins; mitglied = Kennung des Mitglieds, einsicht = true/false). Einsicht heißt nur lesen.
+
+_Parameter:_
+- `mitglied: string`
+- `einsicht: boolean`
+
+### `strecke_entfernen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Entfernt eine Strecke. Leads und Verlauf bleiben für Nachweis und Dubletten-Schutz erhalten, aber nichts wird mehr fällig. Zum Anhalten ohne Entfernen stattdessen strecke_einrichten mit aktiv=false.
+
+_Parameter:_
+- `streckeId: string` (required)
+
+### `strecke_erklaeren`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Liefert eine Erklärung der Strecke in Alltagssprache: Schritte mit Wartezeiten, wer was tut, Pflichtkriterien, Bewertung, was eine Antwort bewirkt, Tagesziel. Nach jedem strecke_einrichten von selbst aufrufen und dem Nutzer den Text zeigen.
+
+_Parameter:_
+- `streckeId: string` (required)
+
+### `strecke_faellig`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Listet, was heute fällig ist. zustand 'vorbereiten' = AVA muss den Schritt vorbereiten (Entwurf, Leitfaden, Brief); 'warten' = vorbereitet, der Mensch muss ausführen und bestätigen. Ohne Filter beides. Mit stufe nur ein Schritt (id der Stufe).
+
+_Parameter:_
+- `streckeId: string`
+- `stufe: string`
+- `zustand: string (enum: vorbereiten, warten)`
+- `limit: integer`
+
+### `strecke_felder`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Listet die Felder, über die Kriterien und Bewertungsformeln einer Strecke sprechen (z. B. Rechtsform, Alter der Firma, Rolle und Alter der Person, Beteiligung, Kennzahlen aus Abschlüssen, Prüfstand der Mail-Adresse), jeweils mit Datenquelle (Stufe 0 = ohne Abruf vorhanden … 4 = Kontaktdaten), dazu die erlaubten Vergleiche und Funktionen für Formeln. Vor strecke_einrichten aufrufen, wenn Kriterien oder eine Bewertung gewünscht sind; nur Felder aus dieser Liste verwenden. Geprüft wird von der günstigsten Quelle zur teuersten und endet beim ersten verfehlten Pflichtkriterium.
+
+_Parameter:_
+- `bereich: string (enum: firma, person, finanzen, kontakt)`
+
+### `strecke_freigeben`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Für Schritte, die AVA nach Freigabe selbst ausführt (z. B. Brief über einen Briefdienst): nimmt die vorbereitete Fassung des Leads, übergibt sie an den verbundenen Dienst und hält Freigabe und Übergabe fest. Vor dem Versand fragt der Dienst jedes Mal einzeln nach, mit Empfänger und Dokument; das lässt sich nicht dauerhaft erlauben. Derselbe Brief geht nie zweimal raus. Vorher dem Nutzer die Fassung zeigen (strecke_lead nennt das Dokument); will er etwas ändern, erst mit dokument_erzeugen und `ersetzt` eine neue Fassung anlegen und mit strecke_schritt_melden (ereignis 'entwurf', dokumentId) festhalten. Ist kein passender Dienst verbunden, sagt das Ergebnis, was fehlt.
+
+_Parameter:_ keine.
+
+### `strecke_kandidaten`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Sucht neue Kandidaten für eine Strecke, für die eine Zufuhr eingestellt ist (strecke_einrichten, zufuhr): Registerfirmen mit Sitz im Umkreis des Orts. Aufgenommen wird nur, was im Register aktiv ist, in der Organisation noch kein Lead ist, keine Kontaktsperre trägt und an keinem Pflichtkriterium scheitert, das sich schon aus den Stammdaten entscheiden lässt (z. B. Rechtsform). Die übrigen Kriterien prüft danach strecke_lead_pruefen. Ohne limit wird nur aufgefüllt, solange der Vorrat nicht für etwa drei Arbeitstage reicht; mit limit werden so viele aufgenommen. vorschau=true nimmt nichts auf und zeigt nur, was aufgenommen würde. Die Suche merkt sich, wie weit sie gekommen ist; neuBeginnen=true sieht den Umkreis von vorn durch. Die Vorprüfung der Registerdaten zählt nicht als aktive Firma im Tarif.
+
+_Parameter:_
+- `streckeId: string` (required)
+- `limit: integer` — So viele aufnehmen (1 bis 200); ohne Angabe nach Bedarf
+- `vorschau: boolean` — true = nur zeigen
+- `neuBeginnen: boolean`
+
+### `strecke_kennzahlen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Kennzahlen für einen Zeitraum (Standard: laufender Monat): je Mitglied eindeutige Leads nach Stand, Aktivitäten je Kanal (Entwürfe, gesendet, Briefe, Anrufe), Antworten nach Einordnung und Termine. Admins und Mitglieder mit Einsicht sehen alle Mitglieder, sonst nur die eigenen Zahlen.
+
+_Parameter:_
+- `von: string` — JJJJ-MM-TT
+- `bis: string` — JJJJ-MM-TT
+
+### `strecke_lead`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Liefert zu einer Firma (companyId) oder einem Lead (leadId) den Stand in der Strecke, das Prüfergebnis je Kriterium mit Quelle und den vollständigen Verlauf über alle Kanäle (Entwürfe, Versand, Antworten mit Einordnung, LinkedIn, Briefe, Anrufe, Termine). Vor jedem Gesprächsleitfaden, Brief oder Nachfassen aufrufen.
+
+_Parameter:_
+- `companyId: string`
+- `leadId: string`
+
+### `strecke_lead_aendern`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Ändert einen Lead: status ('aktiv' = (wieder) in die Strecke, 'pausiert' mit pausiertBis, 'gestoppt' mit stoppGrund, 'abgeschlossen', 'pruefliste', 'bereit', 'ausgeschieden'), zustaendig (Kennung eines Mitglieds), Ansprechpartner (personId, personName) und kontaktgrundlage je Kanal (einwilligung, bestandskunde, anfrage, mutmasslich, keine). Aus der Prüfliste zurück in die Strecke: status 'aktiv' (wenn der Nutzer das fehlende Kriterium selbst bestätigt hat) oder 'bereit'.
+
+_Parameter:_ keine.
+
+### `strecke_lead_aufnehmen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Nimmt eine oder mehrere Firmen als Leads in eine Strecke auf. status: 'pruefung' (Standard: die Kriterien werden erst geprüft), 'bereit' (qualifiziert, wartet auf die Tagesfreigabe) oder 'aktiv' (geht sofort in die Strecke). Ist eine Firma schon Lead eines Mitglieds der Organisation, wird sie NICHT doppelt aufgenommen; das Ergebnis nennt, bei wem sie liegt. Gesperrte Firmen oder Personen werden nicht aufgenommen. Immer companyId aus der Firmensuche verwenden, nie raten.
+
+_Parameter:_
+- `streckeId: string` (required)
+- `firmen: array` (required) — Höchstens 100 je Aufruf
+- `status: string (enum: pruefung, bereit, aktiv)`
+
+### `strecke_lead_pruefen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Prüft einen Lead gegen die Kriterien und die Bewertung seiner Strecke. Ergebnis je Kriterium mit Wert und Quelle. Alles belegt: der Lead kommt in den Vorrat. Ein Pflichtkriterium verfehlt: er scheidet aus. Unbelegt, obwohl die Quelle vorliegt: Prüfliste. Fehlt noch eine Datenquelle, wird die günstigste angestoßen (erst der Registerabruf, dann Gesellschafterliste und Abdruck, zuletzt die vollständige Aufbereitung für Abschluss und Kontaktdaten, die gegen das Kontingent zählt) und beim nächsten Aufruf weitergeprüft; das dauert Minuten bis Stunden. Nie ein Kriterium als erfüllt annehmen, das hier als unbekannt steht. nurLesen=true prüft, ohne etwas abzurufen.
+
+_Parameter:_
+- `companyId: string`
+- `leadId: string`
+- `nurLesen: boolean`
+
+### `strecke_leads`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Listet Leads: standardmäßig die eigenen. status filtert (pruefung, pruefliste, ausgeschieden, bereit, aktiv, pausiert, gestoppt, abgeschlossen). mitglied='alle' zeigt die Leads aller Mitglieder (nur für Admins und Mitglieder mit Einsicht). Für die Prüfliste: status=['pruefliste'].
+
+_Parameter:_ keine.
+
+### `strecke_schritt_melden`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Hält eine Aktivität zu einem Lead fest und schreibt die Strecke fort. So bestätigt der Nutzer Schritte, die er selbst ausgeführt hat, und so vermerkt AVA Vorbereitetes. ereignis: entwurf (AVA hat vorbereitet), gesendet (Mail oder Nachricht ist raus), angefragt (Kontaktanfrage gesendet), angenommen (Anfrage angenommen), kommentar, antwort (mit klasse: interesse, einwand, spaeter, absage, widerspruch, abwesenheit, unklar), ruecklaeufer (unzustellbar), freigegeben, uebergeben, zugestellt, fehler, ergebnis (Anruf, mit ergebnis: erreicht, nicht_erreicht, termin, spaeter, kein_interesse, widerspruch), termin, uebersprungen (Schritt auslassen, mit notiz als Grund), notiz. Wirkung: Interesse und Absage beenden die Strecke auf allen Kanälen, Widerspruch setzt zusätzlich eine Kontaktsperre, 'spaeter' pausiert bis wiedervorlage, Abwesenheit verschiebt, ein Termin schließt ab. erfasstVon 'mitglied', wenn der Nutzer es selbst getan oder berichtet hat. Sagt der Nutzer „ist raus“, „hab ich geschickt“, „hat angenommen“, „nicht erreicht“, dann genau das festhalten und nicht nachfragen.
+
+_Parameter:_ keine.
+
+### `strecke_stufe_auslassen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Für Abläufe: lässt eine Stufe für einen Lead aus, weil eine Voraussetzung fehlt (z. B. keine nutzbare Mail-Adresse, kein LinkedIn-Profil). Ist die Stufe als optional eingestellt, laufen die folgenden Schritte weiter; sonst kommt der Lead mit dem Grund in die Prüfliste. `grund` in einem Satz für den Nutzer.
+
+_Parameter:_
+- `companyId: string` (required)
+- `stufe: string` (required)
+- `grund: string` (required)
+
+### `strecke_stufe_beginnen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Für Abläufe, die eine Stufe einer Kontaktstrecke vorbereiten: prüft für die Firma, ob die Stufe jetzt dran und noch nicht vorbereitet ist, ob eine Kontaktsperre besteht und, wenn die Stufe es verlangt, ob eine Kontaktgrundlage für den Kanal dokumentiert ist. Liefert `weiter` (true/false), den Lead, den Ansprechpartner, die Art des Entwurfs (`art` für ansprache_vorbereiten) und bei Briefen die Anschrift. Bei `weiter: false` nichts vorbereiten. Fehlt die Kontaktgrundlage, wird die Stufe ausgelassen (wenn sie optional ist) oder der Lead kommt in die Prüfliste.
+
+_Parameter:_
+- `companyId: string` (required)
+- `stufe: string` (required) — id der Stufe
+
+### `strecke_tagesfreigabe`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Tagesfreigabe einer Strecke: qualifizierte Leads aus dem Vorrat (Stand „bereit“, höchste Bewertung zuerst) gehen in die Strecke, bis das Tagesziel für heute erreicht ist. An Tagen, die keine Arbeitstage der Strecke sind, passiert nichts. Mehrfaches Aufrufen am selben Tag gibt nicht mehr frei als das Tagesziel.
+
+_Parameter:_
+- `streckeId: string` (required)
+
+### `strecke_vorgaenge`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Zeigt Versand-Vorgänge, die einen Menschen brauchen: offen (der Dienst hat nicht geantwortet, es ist ungewiss, ob versendet wurde) oder gescheitert. Solange ein Vorgang offen ist, wird dieselbe Fassung nicht noch einmal versendet. Klären: Der Nutzer sieht beim Dienst nach und sagt, ob es rausging (ausgang 'verschickt') oder nicht ('nicht_verschickt'; danach ist ein neuer Versuch möglich). Nie raten.
+
+_Parameter:_
+- `vorgangId: string`
+- `ausgang: string (enum: verschickt, nicht_verschickt)`
+
+### `strecken`
+
+_Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
+
+Zeigt die Kontaktstrecken der Organisation (mehrstufige Ansprache je Lead über mehrere Kanäle, z. B. Mail, LinkedIn, Brief, Anruf): je Strecke die Schritte, das Tagesziel, die eigenen Leads nach Stand und was heute fällig ist. Einstieg für alle Fragen wie „wo stehen meine Leads“, „was ist heute dran“, „wie läuft meine Akquise-Strecke“.
+
+_Parameter:_
+- `streckeId: string` — Nur diese Strecke
 
 ## link-monitor (7)
 
@@ -1936,7 +2199,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/mail-entwurf.ts`
 
-Legt bis zu 50 Mails auf einmal als Entwürfe in den Entwürfe-Ordner des eingerichteten Entwurfs-Postfachs (IMAP). Der Nutzer bestätigt EINMAL für alle, prüft sie dann im Mail-Programm und verschickt selbst. Nutzen, sobald es um mehr als einen Entwurf geht (z. B. „schreib allen offenen Leads eine Mail und leg sie in die Entwürfe“): erst alle Texte schreiben, dann EIN Aufruf mit allen. Je Entwurf gelten dieselben Regeln wie bei mail_entwurf_ablegen: `an` nur mit gespeicherten Adressen, keine selbst gebildete; Entwürfe ohne Adresse weglassen und im Text nennen. Im Workflow als Schritt mit Modus „alle Items“, z. B. entwuerfe: {{ $input.all().map(i => ({ an: [i.json.an], betreff: i.json.betreff, text: i.json.text })) }}.
+Legt bis zu 50 Mails auf einmal als Entwürfe in den Entwürfe-Ordner des eingerichteten Entwurfs-Postfachs (IMAP). Der Nutzer bestätigt EINMAL für alle, prüft sie dann im Mail-Programm und verschickt selbst. Nutzen, sobald es um mehr als einen Entwurf geht (z. B. „schreib allen offenen Leads eine Mail und leg sie in die Entwürfe“): erst alle Texte schreiben, dann EIN Aufruf mit allen. Je Entwurf gelten dieselben Regeln wie bei mail_entwurf_ablegen: `an` nur mit gespeicherten Adressen, keine selbst gebildete; Entwürfe ohne Adresse weglassen und im Text nennen.
 
 _Parameter:_ keine.
 
@@ -1944,14 +2207,25 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/mail-entwurf.ts`
 
-Legt eine Mail als Entwurf in den Entwürfe-Ordner des eingerichteten Entwurfs-Postfachs (IMAP). Der Nutzer sieht sie in seinem Mail-Programm, auf dem Handy und im Webmail, prüft sie und verschickt sie selbst. Nutzen, wenn der Nutzer Entwürfe direkt im Postfach will („leg mir das in die Entwürfe“), bei mehreren Entwürfen auf einmal und in Workflows; sonst reicht der Block ```mail-entwurf im Chat. Für MEHRERE Entwürfe (z. B. eine Mail je Lead) stattdessen mail_entwuerfe_ablegen: eine Bestätigung für alle. `an` nur mit gespeicherten Adressen (kontakt_suchen, company_contacts, company_get; emailStatus bestätigt, wahrscheinlich oder ungeprüft zaehlen alle, eine abgeleitete und vom Mailserver bestaetigte Adresse ist belegt), keine selbst gebildete; ohne Adresse nicht aufrufen, sondern sagen, dass sie fehlt. `text` ist Klartext mit Anrede und Grußformel. Ist kein Entwurfs-Postfach eingerichtet, kommt ein Fehler mit Hinweis auf die Einstellung.
+Legt eine Mail als Entwurf in den Entwürfe-Ordner des eingerichteten Entwurfs-Postfachs (IMAP). Der Nutzer sieht sie in seinem Mail-Programm, auf dem Handy und im Webmail, prüft sie und verschickt sie selbst. Nutzen, wenn der Nutzer Entwürfe direkt im Postfach will („leg mir das in die Entwürfe“), bei mehreren Entwürfen auf einmal und in Workflows; sonst reicht der Block ```mail-entwurf im Chat. Für MEHRERE Entwürfe (z. B. eine Mail je Lead) stattdessen mail_entwuerfe_ablegen: eine Bestätigung für alle. `an` nur mit gespeicherten Adressen (kontakt_suchen, company_contacts, company_get; emailStatus bestätigt, wahrscheinlich oder ungeprüft zaehlen alle, eine abgeleitete und vom Mailserver bestaetigte Adresse ist belegt), keine selbst gebildete; ohne Adresse nicht aufrufen, sondern sagen, dass sie fehlt. `text` ist Klartext mit Anrede und Grußformel.
 
-_Parameter:_
-- `an: array` — Empfänger (E-Mail-Adressen). Leer erlaubt, dann trägt der Nutzer sie im Mail-Programm ein.
-- `cc: array`
-- `betreff: string` (required)
-- `text: string` (required) — Klartext ohne Markdown, mit Anrede und Grußformel.
-- `anhaenge: array` — Im Chat hochgeladene Dateien (Handle att-…) oder feste Anhänge (fix-…).
+_Parameter:_ keine.
+
+## mail-verfolgung (1)
+
+### `mail_verfolgung`
+
+_Datei:_ `services/desktop/src/main/agent/tools/mail-verfolgung.ts`
+
+AVA legt Mail-Entwürfe ins Postfach des Nutzers, der sie selbst abschickt. Mit der Verfolgung erkennt AVA danach, ob ein Entwurf abgeschickt wurde, ob eine Antwort kam (eingeordnet als Interesse, Einwand, später, Absage, Widerspruch, Abwesenheit oder unklar) und ob eine Adresse unzustellbar ist. Dafür liest AVA eng begrenzt im Entwurfs-Postfach; gesendet oder beantwortet wird darüber nie. Standard ist aus. `aktion`:
+- 'stand': an oder aus, letzter Lauf, Zahlen (abgelegt, gesendet, beantwortet, unzustellbar).
+- 'einschalten': fragt den Nutzer mit einer Erklärung, was gelesen wird. Optional `linkedin` (Benachrichtigungen von LinkedIn mit auswerten) und `taktMinuten` (5 bis 120, Standard 15). NUR aufrufen, wenn der Nutzer das Einschalten ausdrücklich möchte; nie von dir aus und nie als Nebenschritt einer anderen Aufgabe. Danach dem Nutzer in eigenen Worten sagen, was gelesen wird und was nicht (`text` der Antwort).
+- 'ausschalten': AVA liest nichts mehr im Postfach; Entwürfe ablegen geht weiter.
+- 'einstellen' mit `linkedin` und/oder `taktMinuten`: bei eingeschalteter Verfolgung ändern.
+- 'pruefen': sofort nachsehen statt auf den nächsten Takt zu warten.
+Braucht das eingerichtete Entwurfs-Postfach (Einstellungen → Mail-Entwürfe; Zugangsdaten nie im Chat). Für Microsoft 365 und Outlook.com ist die Verfolgung nicht verfügbar.
+
+_Parameter:_ keine.
 
 ## mail (10)
 

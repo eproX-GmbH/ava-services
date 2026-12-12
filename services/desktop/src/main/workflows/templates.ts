@@ -1,4 +1,4 @@
-import type { WerkzeugRolle } from "./rollen";
+import { allgemeineRolle, type WerkzeugRolle } from "./rollen";
 // W8 — Vorlagen: fertige Workflows zum Sofort-Anlegen (Onboarding). Sie
 // nutzen nur Tools, die es gibt; Schreib-Schritte sind NICHT freigegeben,
 // Trigger stehen auf manuell — der Nutzer entscheidet bewusst.
@@ -213,6 +213,55 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       },
     ],
     connections: kette(["Start", "Kontakte holen", "Mit LinkedIn-Profil", "Freigabe", "An CompLeadly"]),
+  },
+  // docs/PLAN_KONTAKTSTRECKE.md KS10 — Verlauf einer Kontaktstrecke ins CRM spiegeln. Die Rollen nennen
+  // nur die Art des Werkzeugs; welcher verbundene Dienst sie erfuellt, entscheidet sich beim Anlegen.
+  {
+    id: "strecke-verlauf-crm",
+    name: "Kontaktstrecke: Verlauf ins CRM",
+    description:
+      "Ereignis-Workflow: Wird in einer Kontaktstrecke etwas festgehalten (vorbereitet, gesendet, Antwort mit Einordnung, Brief übergeben, Anruf mit Ergebnis, Termin), schreibt AVA eine Notiz an den verknüpften Eintrag der Firma im CRM. Bei einer Antwort, die dich braucht, und bei einem Termin legt AVA zusätzlich eine Aufgabe an. So sieht auch jemand ohne AVA den Verlauf je Firma. Braucht ein verbundenes CRM mit Werkzeugen für Notizen und Aufgaben und die Verknüpfung der Firma mit ihrem CRM-Eintrag; ohne Verknüpfung passiert nichts. Hat die Firma mehrere Verknüpfungen, gilt die erste.",
+    tools: ["crm_list_links_for_company"],
+    rollen: {
+      crmNotiz: allgemeineRolle("notiz_ablegen", "Notiz am CRM-Eintrag der Firma ablegen"),
+      crmAufgabe: allgemeineRolle("aufgabe_anlegen", "Aufgabe am CRM-Eintrag der Firma anlegen"),
+    },
+    scope: "company",
+    trigger: { kind: "event", event: "strecke.aktivitaet" },
+    nodes: [
+      { name: "Start", type: "trigger", parameters: {} },
+      { name: "CRM-Verknüpfung", type: "tool", mode: "allItems", parameters: { tool: "crm_list_links_for_company", args: { companyId: "{{ $company.companyId }}" } } },
+      { name: "CRM-Eintrag", type: "transform", parameters: { fields: { crmEintragId: "{{ ($json.links ?? []).map(l => l.crmExternalId)[0] ?? '' }}" } } },
+      { name: "Nur mit CRM-Eintrag", type: "filter", parameters: { condition: "{{ !!$json.crmEintragId }}" } },
+      {
+        name: "Notiz im CRM",
+        type: "tool",
+        mode: "perItem",
+        parameters: { tool: "@rolle:crmNotiz", args: { "@leadId": "{{ $json.crmEintragId }}", "@text": "Kontaktstrecke · {{ $('Start').first().json.text }}" } },
+      },
+      {
+        name: "Braucht dich?",
+        type: "if",
+        parameters: { condition: "{{ $('Start').first().json.ereignis === 'termin' || $('Start').first().json.ergebnis === 'termin' || ($('Start').first().json.ereignis === 'antwort' && ['interesse', 'einwand', 'unklar'].includes($('Start').first().json.klasse)) }}" },
+      },
+      {
+        name: "Aufgabe im CRM",
+        type: "tool",
+        mode: "perItem",
+        parameters: {
+          tool: "@rolle:crmAufgabe",
+          args: {
+            "@leadId": "{{ $('CRM-Eintrag').first().json.crmEintragId }}",
+            "@text": "{{ $('Start').first().json.ereignis === 'antwort' ? 'Antwort von ' + ($('Start').first().json.person || $('Start').first().json.companyName) + ' bearbeiten' : 'Termin mit ' + ($('Start').first().json.person || $('Start').first().json.companyName) + ' vorbereiten' }}",
+          },
+        },
+      },
+    ],
+    connections: {
+      ...kette(["Start", "CRM-Verknüpfung", "CRM-Eintrag", "Nur mit CRM-Eintrag", "Notiz im CRM", "Braucht dich?"]),
+      "Braucht dich?": { main: [[{ node: "Aufgabe im CRM", index: 0 }], []] },
+    },
+    settings: { notifyOnFinish: false },
   },
   {
     id: "compleadly-rueckmeldung-close",

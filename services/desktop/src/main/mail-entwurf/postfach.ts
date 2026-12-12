@@ -1,7 +1,9 @@
 // Entwurfs-Postfach (docs/PLAN_MAIL_ENTWURF.md Stufe 3): AVA legt Mail-Entwürfe per
 // IMAP APPEND in den Entwürfe-Ordner des eigenen Postfachs. Dort erscheinen sie in
 // jedem Mail-Programm, im Webmail und auf dem Handy, mit Anhängen; der Nutzer öffnet
-// den Entwurf und drückt Senden. AVA schreibt NUR in diesen Ordner, liest nichts.
+// den Entwurf und drückt Senden. AVA schreibt NUR in diesen Ordner und liest hier nichts.
+// Das eng begrenzte Lesen (Opt-in, docs/PLAN_KONTAKTSTRECKE.md KS4) liegt getrennt in
+// verfolgung/; gesendet oder beantwortet wird über dieses Postfach nie.
 // Passwort verschlüsselt über credentials() (Desktop: Schlüsselbund, Server: AVA_SECRETS_KEY).
 // Ohne Electron, läuft auch im Server.
 
@@ -46,6 +48,18 @@ function passwort(): string | null {
   }
 }
 
+/**
+ * Verbindungsdaten samt Passwort für das begrenzte Lesen (verfolgung/postfach-lesen.ts).
+ * Bleibt im Hauptprozess; null, wenn kein Postfach eingerichtet oder das Passwort nicht lesbar ist.
+ */
+export function postfachZugang(): { host: string; port: number; secure: boolean; user: string; pass: string } | null {
+  const s = postfachStand();
+  if (!s.eingerichtet) return null;
+  const pass = passwort();
+  if (!pass) return null;
+  return { host: s.host, port: s.port, secure: s.secure, user: s.benutzer, pass };
+}
+
 function einstellungSchreiben(e: PostfachEinstellung): void {
   const tmp = `${kfg()}.tmp`;
   writeFileSync(tmp, JSON.stringify(e, null, 2));
@@ -55,6 +69,9 @@ function einstellungSchreiben(e: PostfachEinstellung): void {
 export function postfachEntfernen(): void {
   rmSync(kfg(), { force: true });
   rmSync(geheim(), { force: true });
+  // Die Zustimmung zur Verfolgung (verfolgung/einstellung.ts) gilt für dieses Postfach und
+  // endet mit ihm: Ein neu eingerichtetes Postfach wird erst nach erneutem Einschalten gelesen.
+  rmSync(join(paths().get("userData"), "mail-entwurf", "verfolgung", "einstellung.json"), { force: true });
 }
 
 /** Entwürfe-Ordner finden: RFC 6154 \Drafts, sonst übliche Namen. */

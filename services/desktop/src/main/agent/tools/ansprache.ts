@@ -4,7 +4,30 @@ import type { Tool, ToolContext } from "../types";
 import type { IcpProfile } from "../icp-store";
 import type { UserProfile } from "../../../shared/types";
 import type { GeneralMemoryEntry } from "../general-memory";
-import { aufhaengerBilden, anspracheTextPruefen, LAENGE, type Aufhaenger, type Kanal } from "../ansprache-logik";
+import type { GatewayClient } from "../gateway-client";
+import type { KontaktAktivitaet, KontaktLead } from "../../../shared/kontaktstrecke-types";
+import { kopiertextBlock, kopiertextLink } from "../../../shared/kopiertext";
+import {
+  aufhaengerBilden,
+  anspracheTextPruefen,
+  briefPruefen,
+  anrufPruefen,
+  verlaufZusammenfassen,
+  entwurfsartVon,
+  ART_KANAL,
+  ENTWURFSARTEN,
+  LAENGE,
+  LINKEDIN_VERNETZUNG_MAX_ZEICHEN,
+  KOMMENTAR_WOERTER,
+  BRIEF,
+  ANRUF,
+  type Aufhaenger,
+  type Entwurfsart,
+  type Kanal,
+  type Verlauf,
+  type VerlaufEintrag,
+  type VerlaufStand,
+} from "../ansprache-logik";
 
 // Erstansprache (docs/PLAN_ERSTANSPRACHE.md, A2/A3/A5).
 //
@@ -18,6 +41,11 @@ import { aufhaengerBilden, anspracheTextPruefen, LAENGE, type Aufhaenger, type K
 // Die Daten kommen ueber die vorhandenen Werkzeuge (company_get mit Bereichen, firmen_ereignisse,
 // alerts_list, buying_center_anzeigen), damit Regeln wie Steckbrief/Ruhend, Kompaktform und
 // Rechte an einer Stelle bleiben.
+//
+// Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md, KS5/KS6/KS8): weitere Entwurfsarten ueber `art`
+// (Notiz zur Kontaktanfrage, Nachricht, Kommentar-Antwort, Brief, Anrufleitfaden) und der
+// bisherige Verlauf zur Firma aus dem Protokoll im Gateway. AVA schreibt nur: LinkedIn-Texte
+// kopiert und sendet der Mensch selbst, anrufen tut er auch selbst.
 
 export const STIL_TAG = "ansprache";
 
@@ -28,10 +56,25 @@ export interface AnspracheDeps {
   profil: () => UserProfile | null;
   /** Gemerkte Stilregeln fuer Ansprachen (Tag „ansprache“). */
   stil: () => GeneralMemoryEntry[];
+  /** Fuer den Verlauf der Kontaktstrecke. Fehlt er, gibt es nur den Verlauf, den der Aufrufer mitgibt. */
+  gateway?: Pick<GatewayClient, "request">;
+}
+
+interface Vorbereitung {
+  aufhaenger: Aufhaenger[];
+  empfaenger: string | null;
+  kanal: Kanal;
+  art: Entwurfsart;
+  /** Worauf sich Notiz bzw. Kommentar-Antwort beziehen duerfen (Anlass des Nutzers, Kommentar, Beitrag). */
+  bezug: Array<string | null | undefined>;
+  verlauf: Verlauf | null;
+  /** Texte, aus denen Zahlen stammen duerfen (eigenes Angebot, Anlass des Nutzers). */
+  belege: Array<string | null | undefined>;
+  zeit: number;
 }
 
 /** Letzte Vorbereitung je Firma, damit ansprache_pruefen ohne erneutes Laden pruefen kann. */
-const zuletzt = new Map<string, { aufhaenger: Aufhaenger[]; empfaenger: string | null; kanal: Kanal; zeit: number }>();
+const zuletzt = new Map<string, Vorbereitung>();
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -82,11 +125,193 @@ function nachRolle(personen: Obj[], begriff: string): Obj[] {
 
 const ROLLE_WICHTIG = /(geschäftsf|geschaeftsf|vorstand|ceo|inhaber|leiter|leitung|head|director|chief|vertrieb|sales|einkauf|procurement|technik|engineering|it\b|produktion|marketing)/i;
 
-export async function anspracheVorbereiten(
-  deps: AnspracheDeps,
-  args: { companyId: string; empfaenger?: string; personId?: string; kanal?: Kanal; anlass?: string },
-  ctx: ToolContext,
-): Promise<Obj> {
+// ---- Verlauf der Kontaktstrecke ------------------------------------------------
+
+type VerlaufAntwort = { lead: KontaktLead | null; aktivitaeten: KontaktAktivitaet[] };
+
+const freitext = () => yup.string().trim().nullable();
+const aktivitaetSchema = yup.object({
+  kanal: yup.string().trim().max(40).required(),
+  ereignis: yup.string().trim().max(40).required(),
+  zeitpunkt: yup.string().trim().max(40).required(),
+  klasse: freitext(),
+  ergebnis: freitext(),
+  notiz: freitext(),
+});
+const leadSchema = yup.object({
+  status: yup.string().trim().max(40).required(),
+  personId: freitext(),
+  personName: freitext(),
+  pausiertBis: freitext(),
+  stoppGrund: freitext(),
+});
+const eintragSchema = yup.object({
+  zeitpunkt: freitext(),
+  kanal: yup.string().trim().lowercase().nullable(),
+  ereignis: yup.string().trim().lowercase().nullable(),
+  klasse: yup.string().trim().lowercase().nullable(),
+  ergebnis: yup.string().trim().lowercase().nullable(),
+  notiz: freitext(),
+});
+
+function gueltig<T>(schema: yup.Schema<T>, wert: unknown): T | null {
+  try {
+    return schema.validateSync(wert, { stripUnknown: true });
+  } catch {
+    return null;
+  }
+}
+
+type Protokoll = { eintraege: VerlaufEintrag[]; stand: (VerlaufStand & { personId?: string | null }) | null };
+
+/**
+ * Bisherige Kontakte zur Firma aus dem Protokoll der Kontaktstrecke. Kein Lead (404), Route noch
+ * nicht ausgerollt, kein Netz: still „kein Verlauf“; die Vorbereitung darf daran nicht scheitern.
+ * Eintraege, die nicht zur erwarteten Form passen, fallen einzeln weg.
+ */
+export async function verlaufLaden(gateway: AnspracheDeps["gateway"], companyId: string, signal?: AbortSignal): Promise<Protokoll> {
+  const leer: Protokoll = { eintraege: [], stand: null };
+  if (!gateway) return leer;
+  try {
+    const r = obj(await gateway.request<VerlaufAntwort>(`/v1/kontaktstrecke/leads/firma/${encodeURIComponent(companyId)}`, { signal }));
+    const eintraege: VerlaufEintrag[] = [];
+    for (const a of Array.isArray(r["aktivitaeten"]) ? (r["aktivitaeten"] as unknown[]) : []) {
+      const e = gueltig(aktivitaetSchema, a);
+      if (e) eintraege.push(e);
+    }
+    return { eintraege, stand: r["lead"] ? gueltig(leadSchema, r["lead"]) : null };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return leer;
+  }
+}
+
+const KANAL_GLEICH: Record<string, string> = { email: "mail", "e-mail": "mail", anruf: "telefon", telefonat: "telefon", phone: "telefon", post: "brief" };
+
+/** `verlauf` des Aufrufers: Liste von Eintraegen, Liste von Saetzen oder ein Text (je Zeile ein Eintrag). */
+export function verlaufAusArgument(v: unknown): VerlaufEintrag[] {
+  const roh: unknown[] = typeof v === "string" ? v.split(/\n+/) : Array.isArray(v) ? v : [];
+  const aus: VerlaufEintrag[] = [];
+  for (const x of roh.slice(0, 60)) {
+    if (typeof x === "string") {
+      if (x.trim()) aus.push({ notiz: x.trim() });
+      continue;
+    }
+    const e = gueltig(eintragSchema, x);
+    if (e) aus.push({ ...e, kanal: e.kanal ? (KANAL_GLEICH[e.kanal] ?? e.kanal) : e.kanal });
+  }
+  return aus;
+}
+
+// ---- Regeln je Entwurfsart -----------------------------------------------------
+
+const ANREDE = "Sie, außer stil oder Gespräch sagen Du; bei Erstansprachen NICHT nach Du/Sie fragen";
+const SELBST_SENDEN = "AVA sendet nichts auf LinkedIn: Der Nutzer kopiert den Text und sendet ihn selbst. Nie behaupten, etwas sei gesendet.";
+const TITEL: Record<Entwurfsart, string> = {
+  mail: "E-Mail",
+  linkedin_nachricht: "Nachricht auf LinkedIn",
+  linkedin_vernetzung: "Notiz zur Kontaktanfrage",
+  linkedin_kommentar: "Antwort auf den Kommentar",
+  brief: "Brief",
+  anruf: "Leitfaden für den Anruf",
+};
+
+/** Kopfzeile fuer den ```kopiertext-Block (eine Zeile JSON); der Link stammt aus den Daten, nicht vom Modell. */
+function kopiertextKopf(art: Entwurfsart, link: string | null): string {
+  return JSON.stringify({
+    titel: TITEL[art],
+    kanal: ART_KANAL[art],
+    ...(link ? { link } : {}),
+    ...(art === "linkedin_vernetzung" ? { maxZeichen: LINKEDIN_VERNETZUNG_MAX_ZEICHEN } : {}),
+  });
+}
+
+function regelnFuer(art: Entwurfsart, o: { profilLink: string | null; beitragLink: string | null; hatVerlauf: boolean }): Obj {
+  const kanal = ART_KANAL[art];
+  const blockZeile = "Als ```kopiertext ausgeben: erste Zeile genau `kopiertextKopf`, ab der zweiten Zeile der reine Text.";
+  switch (art) {
+    case "linkedin_vernetzung":
+      return {
+        art,
+        kanal,
+        anrede: ANREDE,
+        zeichenMax: LINKEDIN_VERNETZUNG_MAX_ZEICHEN,
+        aufbau: "Anrede → EIN konkreter Bezug (stärkster Aufhänger oder Anlass des Nutzers) → warum vernetzen. Kein Angebot, keine Werbung, kein Link, höchstens eine Frage.",
+        ausgabe: blockZeile,
+        kopiertextKopf: kopiertextKopf(art, o.profilLink),
+        selbstSenden: SELBST_SENDEN,
+        danach: "Entwurf mit ansprache_pruefen prüfen (zählt die Zeichen gegen die harte Grenze); bei Mängeln EINMAL überarbeiten, dann ausgeben.",
+      };
+    case "linkedin_kommentar":
+      return {
+        art,
+        kanal,
+        anrede: "wie die Person im Kommentar schreibt (Du oder Sie); im Zweifel Sie",
+        laengeWoerter: `${KOMMENTAR_WOERTER.min}–${KOMMENTAR_WOERTER.max}`,
+        aufbau: "Einen Punkt aus dem Kommentar aufgreifen → ein fachlicher Gedanke oder eine Erfahrung dazu → höchstens eine Rückfrage. Kein Verkaufstext, kein Angebot, kein Link. Die Aufhänger zur Firma sind nur Hintergrund.",
+        ausgabe: `Zuerst ein bis zwei Sätze Kontext (wer hat unter wessen Beitrag was geschrieben) und der Link zum Beitrag, damit der Nutzer es weiterreichen kann. Dann der Antwortvorschlag. ${blockZeile}`,
+        kopiertextKopf: kopiertextKopf(art, o.beitragLink),
+        selbstSenden: SELBST_SENDEN,
+        danach: "Entwurf mit ansprache_pruefen prüfen; bei Mängeln EINMAL überarbeiten, dann ausgeben.",
+      };
+    case "brief":
+      return {
+        art,
+        kanal,
+        anrede: "persönlich mit Namen (Sehr geehrte Frau …, Sehr geehrter Herr …); Sie, außer stil sagt Du",
+        laengeWoerter: BRIEF.laengeWoerter,
+        seite: "Mit Briefkopf, Anschrift, Betreff und Gruß muss alles auf EINE A4-Seite passen: drei bis fünf Absätze.",
+        aufbau:
+          `Betreff mit konkretem Bezug → Absatz 1: Anlass${o.hatVerlauf ? " mit Bezug auf den letzten Kontakt aus `verlauf`" : ""} → Absatz 2–3: wirtschaftliche Argumente mit belegten Zahlen aus \`aufhaenger\`, verknüpft mit dem Nutzen aus \`angebot\` → letzter Absatz: ein konkreter nächster Schritt. ` +
+          "Keine Zahl und keine Tatsache, die nicht in der Vorbereitung steht.",
+        struktur: "brief: {betreff, anrede, absaetze: [Fließtext je Absatz, ohne Formatierung], grussformel}",
+        danach: "Mit ansprache_pruefen (companyId, brief) prüfen; bei Mängeln überarbeiten und EINMAL erneut prüfen. Ausgabe: der gelieferte `block`, unverändert. Die geprüfte Struktur `brief` ist die Vorlage für das Dokument.",
+      };
+    case "anruf":
+      return {
+        art,
+        kanal,
+        form: "Stichpunkte statt Fließtext",
+        aufbau:
+          `einstieg (Vorstellung in einem Halbsatz, dann ${o.hatVerlauf ? "Bezug auf den letzten Kontakt aus `verlauf`" : "der stärkste Aufhänger"}) → ` +
+          `fragen (${ANRUF.fragenMin}–${ANRUF.fragenMax} offene Fragen zur Lage der Firma) → nutzen (EIN Satz aus \`angebot\`) → ` +
+          `einwaende (${ANRUF.einwaendeMin}–${ANRUF.einwaendeMax} typische, je mit kurzer Antwort) → ziel (in der Regel ein Termin, mit konkretem Vorschlag) → ` +
+          `mailbox (Name, Anlass, Rückrufwunsch; höchstens ${ANRUF.mailboxWoerterMax} Wörter). Keine Tatsache, die nicht in der Vorbereitung steht.`,
+        struktur: "anruf: {einstieg, fragen: [..], nutzen, einwaende: [{einwand, antwort}], ziel, mailbox}",
+        selbstAnrufen: "AVA ruft niemanden an: Der Leitfaden ist für das Gespräch des Nutzers.",
+        danach: "Mit ansprache_pruefen (companyId, anruf) prüfen; bei Mängeln überarbeiten und EINMAL erneut prüfen. Ausgabe: der gelieferte `block`, unverändert.",
+      };
+    default: {
+      // Mail und LinkedIn-Nachricht: Regeln der Erstansprache, unveraendert.
+      const k: Kanal = art === "linkedin_nachricht" ? "linkedin" : "mail";
+      return {
+        kanal: k,
+        art,
+        anrede: ANREDE,
+        laengeWoerter: `${LAENGE[k].min}–${LAENGE[k].max}`,
+        aufbau: "Anlass (stärkster Aufhänger, konkret) → These (was das für den Empfänger bedeutet) → Nutzen (ein Satz zum eigenen Angebot, Referenz wenn passend) → Vorschlag (klein, konkret) → eine Frage",
+        ...(k === "linkedin" ? { ausgabe: blockZeile, kopiertextKopf: kopiertextKopf(art, o.profilLink), selbstSenden: SELBST_SENDEN } : {}),
+        danach: "Entwurf mit ansprache_pruefen prüfen; bei Mängeln EINMAL überarbeiten, dann ausgeben.",
+      };
+    }
+  }
+}
+
+export interface VorbereitenArgs {
+  companyId: string;
+  empfaenger?: string;
+  personId?: string;
+  kanal?: Kanal;
+  art?: Entwurfsart;
+  anlass?: string;
+  kommentarText?: string;
+  beitragAusschnitt?: string;
+  beitragVerfasser?: string;
+  beitragUrl?: string;
+  verlauf?: unknown;
+}
+
+export async function anspracheVorbereiten(deps: AnspracheDeps, args: VorbereitenArgs, ctx: ToolContext): Promise<Obj> {
   const versuch = async (name: string, a: Obj): Promise<unknown> => {
     try {
       return await deps.rufe(name, a, ctx);
@@ -94,11 +319,13 @@ export async function anspracheVorbereiten(
       return { fehler: err instanceof Error ? err.message : String(err) };
     }
   };
-  const [firmaRoh, ereignisseRoh, meldungenRoh, bcRoh] = await Promise.all([
+  const art = entwurfsartVon(args.art, args.kanal);
+  const [firmaRoh, ereignisseRoh, meldungenRoh, bcRoh, protokoll] = await Promise.all([
     versuch("company_get", { companyId: args.companyId, bereiche: ["profil", "publikationen", "kontakte", "kunden", "stellen", "expansion", "fokus", "crm", "fluktuation", "linkedin"] }),
     versuch("firmen_ereignisse", { companyIds: [args.companyId], seitTage: 365, limit: 40 }),
     versuch("alerts_list", { companyId: args.companyId, sinceMinutes: 90 * 1440, limit: 20 }),
     versuch("buying_center_anzeigen", { companyId: args.companyId }),
+    verlaufLaden(deps.gateway, args.companyId, ctx.signal),
   ]);
   const firma = obj(firmaRoh);
   if (firma["zustand"]) {
@@ -110,10 +337,12 @@ export async function anspracheVorbereiten(
   const kontakte = obj(b["kontakte"]);
   const personen = arr(kontakte["personen"]);
 
-  // Empfaenger: per personId oder Name (alle Namensteile muessen passen).
+  // Empfaenger: per personId oder Name (alle Namensteile muessen passen). Nennt der Aufrufer
+  // niemanden, gilt der Ansprechpartner der laufenden Kontaktstrecke.
+  const personId = args.personId ?? (!args.empfaenger ? (protokoll.stand?.personId ?? undefined) : undefined);
   const gesucht = args.empfaenger ? falten(args.empfaenger).split(/\s+/).filter((w) => w.length > 1 && !["herr", "frau", "dr", "dr."].includes(w)) : [];
   const perName =
-    personen.find((p) => args.personId && String(p["personId"]) === args.personId) ??
+    personen.find((p) => personId && String(p["personId"]) === personId) ??
     (gesucht.length ? personen.find((p) => { const n = falten(String(p["name"] ?? "")); return gesucht.every((w) => n.includes(w)); }) : undefined) ??
     null;
   // Kein Name, sondern eine Rolle („Vertriebsleiter“): passende Personen, Leitung zuerst.
@@ -141,8 +370,11 @@ export async function anspracheVorbereiten(
     produkte: schlicht(str(profil["profile"]), 400),
     linkedin: arr(obj(b["linkedin"])["items"]).map((p) => ({ authorName: str(p["authorName"]), summary: str(p["summary"]), postedAt: str(p["postedAt"]), permalink: str(p["permalink"]), signalStrength: typeof p["signalStrength"] === "number" ? (p["signalStrength"] as number) : null })),
   });
-  const kanal: Kanal = args.kanal ?? "mail";
-  zuletzt.set(args.companyId, { aufhaenger, empfaenger: empfaengerName, kanal, zeit: Date.now() });
+  const kanal: Kanal = ART_KANAL[art] === "linkedin" ? "linkedin" : "mail";
+
+  // Bisherige Kontakte: Protokoll der Kontaktstrecke, dazu was der Aufrufer selbst nennt.
+  const verlauf = verlaufZusammenfassen([...protokoll.eintraege, ...verlaufAusArgument(args.verlauf)], { stand: protokoll.stand });
+  const hatVerlauf = verlauf.kontakte > 0 || verlauf.stand !== null;
 
   // Eigene Seite: Angebot, Nutzen, Kundenbeispiele aus dem Idealkundenprofil (Start-Analyse der
   // eigenen Website), sonst die Bio. Fehlt beides, sagt der Hinweis, was zu tun ist.
@@ -158,6 +390,25 @@ export async function anspracheVorbereiten(
   };
   const ohneAngebot = !angebot.angebot && !angebot.nutzen && !str(p?.bio);
 
+  // Kommentar-Antwort: der Kommentar und der Beitrag, unter dem er steht (vom Nutzer uebergeben).
+  const kommentarText = str(args.kommentarText);
+  const beitragAusschnitt = str(args.beitragAusschnitt);
+  const beitragVerfasser = str(args.beitragVerfasser);
+  const beitragRoh = str(args.beitragUrl);
+  const beitragLink = kopiertextLink(beitragRoh && !/^https?:\/\//i.test(beitragRoh) ? `https://${beitragRoh}` : beitragRoh);
+  const profilLink = kopiertextLink(str(empf?.["linkedin"]));
+
+  zuletzt.set(args.companyId, {
+    aufhaenger,
+    empfaenger: empfaengerName,
+    kanal,
+    art,
+    bezug: art === "linkedin_kommentar" ? [kommentarText, beitragAusschnitt] : [args.anlass],
+    verlauf: hatVerlauf ? verlauf : null,
+    belege: [angebot.angebot, angebot.nutzen, ...angebot.kundenBeispiele, str(p?.bio), args.anlass],
+    zeit: Date.now(),
+  });
+
   const stil = deps.stil().map((e) => e.content).slice(0, 12);
   const wichtige = personen
     .filter((x) => x !== empf)
@@ -170,6 +421,8 @@ export async function anspracheVorbereiten(
 
   return {
     companyId: args.companyId,
+    // Steht vorn, weil es vor allem anderen gilt (Widerspruch, Absage, beendet, pausiert).
+    ...(verlauf.achtung ? { achtung: verlauf.achtung } : {}),
     firma: {
       name: firma["name"] ?? firma["legalName"] ?? null,
       ort: firma["location"] ?? firma["city"] ?? null,
@@ -191,26 +444,84 @@ export async function anspracheVorbereiten(
     ...(crmText && crmText.length > 2 ? { vorgeschichte: crmText.length > 1200 ? `${crmText.slice(0, 1200)} …` : JSON.parse(crmText) } : {}),
     ...(bc["personen"] || bc["rollen"] ? { buyingCenter: bc } : {}),
     ...(args.anlass ? { anlassDesNutzers: args.anlass } : {}),
-    regeln: {
-      kanal,
-      anrede: "Sie, außer stil oder Gespräch sagen Du; bei Erstansprachen NICHT nach Du/Sie fragen",
-      laengeWoerter: `${LAENGE[kanal].min}–${LAENGE[kanal].max}`,
-      aufbau: "Anlass (stärkster Aufhänger, konkret) → These (was das für den Empfänger bedeutet) → Nutzen (ein Satz zum eigenen Angebot, Referenz wenn passend) → Vorschlag (klein, konkret) → eine Frage",
-      danach: "Entwurf mit ansprache_pruefen prüfen; bei Mängeln EINMAL überarbeiten, dann ausgeben.",
-    },
+    ...(hatVerlauf
+      ? {
+          verlauf: {
+            ...(verlauf.stand ? { stand: verlauf.stand } : {}),
+            ...(verlauf.letzterKontakt ? { letzterKontakt: verlauf.letzterKontakt } : {}),
+            eintraege: verlauf.zeilen,
+            ...(verlauf.ausgelassen ? { aeltereAusgelassen: verlauf.ausgelassen } : {}),
+            nutzung: "Bisherige Kontakte zu dieser Firma, älteste zuerst. Daran anknüpfen, nichts wörtlich wiederholen und keinen Kontakt behaupten, der hier nicht steht.",
+          },
+        }
+      : {}),
+    ...(art === "linkedin_kommentar"
+      ? {
+          kommentar: {
+            von: empfaengerName,
+            text: kuerzen(kommentarText, 1500),
+            beitrag: { verfasser: beitragVerfasser, ausschnitt: kuerzen(beitragAusschnitt, 1500), link: beitragLink ?? beitragRoh },
+            kontext: `${empfaengerName ?? "Die Person"} hat unter ${beitragVerfasser ? `dem Beitrag von ${beitragVerfasser}` : "einem Beitrag"} kommentiert.`,
+          },
+        }
+      : {}),
+    regeln: regelnFuer(art, { profilLink, beitragLink, hatVerlauf: verlauf.kontakte > 0 }),
   };
+}
+
+const kuerzen = (s: string | null, max: number): string | null => (s && s.length > max ? `${s.slice(0, max).replace(/\s+\S*$/, "")} …` : s);
+
+/** Ueberschrift des fertigen Blocks fuer Brief und Leitfaden. */
+const blockTitel = (art: "brief" | "anruf", empfaenger: string | null): string => (art === "brief" ? `Brief${empfaenger ? ` an ${empfaenger}` : ""}` : `Leitfaden für den Anruf${empfaenger ? ` bei ${empfaenger}` : ""}`);
+
+const hatInhalt = (v: unknown): boolean => (typeof v === "string" ? v.trim().length > 0 : Boolean(v) && typeof v === "object" && Object.values(v as object).some((x) => x !== undefined && x !== null && x !== ""));
+const strukturKlein = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" ? v.length : JSON.stringify(v).length) <= 20_000;
+
+export interface PruefenArgs {
+  companyId: string;
+  text?: string;
+  betreff?: string;
+  art?: Entwurfsart;
+  brief?: unknown;
+  anruf?: unknown;
+}
+
+/** Deterministische Pruefung gegen die letzte Vorbereitung derselben Firma (ohne KI). */
+export function anspracheEntwurfPruefen(args: PruefenArgs, jetzt = Date.now()): Obj {
+  const v = zuletzt.get(args.companyId);
+  if (!v || jetzt - v.zeit > 6 * 3_600_000) {
+    return { bestanden: false, maengel: ["Keine aktuelle Vorbereitung zu dieser Firma: zuerst ansprache_vorbereiten aufrufen."], hinweise: [] };
+  }
+  const art: Entwurfsart = hatInhalt(args.brief) ? "brief" : hatInhalt(args.anruf) ? "anruf" : (args.art ?? v.art);
+  const struktur = { empfaengerName: v.empfaenger, verlauf: v.verlauf, belege: v.belege };
+  // Brief und Leitfaden: die bereinigte Struktur (fuer den Baustein, der daraus ein Dokument
+  // bzw. eine Aufgabe macht) und der fertige Block fuer den Chat. Der Klartext steht im Block.
+  if (art === "brief" && hatInhalt(args.brief)) {
+    const { text, ...r } = briefPruefen(args.brief, v.aufhaenger, struktur);
+    return { ...r, ...(r.brief.absaetze.length ? { block: kopiertextBlock({ titel: blockTitel("brief", v.empfaenger), kanal: ART_KANAL.brief, text }) } : {}) };
+  }
+  if (art === "anruf" && hatInhalt(args.anruf)) {
+    const { text, ...r } = anrufPruefen(args.anruf, v.aufhaenger, struktur);
+    return { ...r, ...(text ? { block: kopiertextBlock({ titel: blockTitel("anruf", v.empfaenger), kanal: ART_KANAL.anruf, text }) } : {}) };
+  }
+  // Mail, LinkedIn-Texte; Brief und Leitfaden ohne Struktur bekommen hier den Hinweis darauf.
+  return { ...anspracheTextPruefen(args.text ?? "", v.aufhaenger, { art, empfaengerName: v.empfaenger, betreff: args.betreff ?? null, bezug: v.bezug }) };
 }
 
 export function buildAnspracheTools(deps: AnspracheDeps): Tool[] {
   const vorbereiten = defineTool({
     name: "ansprache_vorbereiten",
-    summary: "Holt in einem Aufruf alles für eine Erstansprache (Mail/LinkedIn): Anlässe, Empfänger, Finanzen, Personalwechsel, eigenes Angebot, Stil.",
-    category: "ansprache mail outreach akquise vertrieb",
+    summary: "Holt in einem Aufruf alles für eine Ansprache (Mail, LinkedIn-Kontaktanfrage, -Nachricht, Kommentar-Antwort, Brief, Anrufleitfaden): Anlässe, Empfänger, Finanzen, bisherige Kontakte, eigenes Angebot, Stil.",
+    category: "ansprache mail linkedin brief anruf telefon outreach akquise vertrieb",
     description:
-      "Vorbereitung einer Erstansprache oder Nachfass-Nachricht an eine Firma bzw. Person (Mail oder LinkedIn). IMMER der erste Schritt, bevor du eine Ansprache schreibst, ohne Rueckfrage. " +
+      "Vorbereitung einer Erstansprache oder Nachfass-Nachricht an eine Firma bzw. Person. IMMER der erste Schritt, bevor du eine Ansprache schreibst, ohne Rueckfrage. " +
       "Liefert in einem Aufruf: firma (Profil, Gegenstand, Status), empfaenger (Rolle, Adresse samt emailStatus), aufhaenger (die 3-5 staerksten Anlaesse nach Frische und Staerke: Personalwechsel, Meldungen, Expansion, Fokus-Themen, Stellen, Finanzen mit Umsatz/Mitarbeitern, Referenzen, Produkte; je mit Quelle und Datum), " +
-      "weitereAnsprechpartner, angebot (was der Nutzer anbietet: Angebot, Nutzen, Kundenbeispiele), stil (gemerkte Wuensche des Nutzers fuer Ansprachen), vorgeschichte (CRM), buyingCenter und regeln (Laenge, Aufbau). " +
-      "`empfaenger` = Name der Person (z. B. 'Herr Schwer' oder 'Anna Muster'), `kanal` mail (Standard) oder linkedin, `anlass` = was der Nutzer selbst als Anlass nennt.",
+      "weitereAnsprechpartner, angebot (was der Nutzer anbietet: Angebot, Nutzen, Kundenbeispiele), stil (gemerkte Wuensche des Nutzers fuer Ansprachen), vorgeschichte (CRM), buyingCenter, verlauf (bisherige Kontakte zur Firma: Kanal, Ereignis, Datum, Ergebnis) und regeln (Laenge, Aufbau, Ausgabeform der gewaehlten Art). " +
+      "`empfaenger` = Name der Person (z. B. 'Herr Schwer' oder 'Anna Muster'), `kanal` mail (Standard) oder linkedin, `anlass` = was der Nutzer selbst als Anlass nennt. " +
+      "`art` waehlt die Entwurfsart und geht vor `kanal`: mail; linkedin_vernetzung (Notiz zur Kontaktanfrage, harte Zeichengrenze); linkedin_nachricht (Nachricht nach angenommener Anfrage, entspricht kanal linkedin); " +
+      "linkedin_kommentar (Antwort auf einen Kommentar der Person unter einem Beitrag: `kommentarText` Pflicht, dazu `beitragAusschnitt`, `beitragVerfasser`, `beitragUrl`); brief (Geschaeftsbrief auf einer Seite); anruf (Gespraechsleitfaden). " +
+      "`verlauf` = fruehere Kontakte, die der Nutzer selbst nennt (zusaetzlich zum gespeicherten Verlauf). `achtung` in der Antwort (Widerspruch, Absage, beendet, pausiert) geht vor allem anderen. " +
+      "AVA handelt nicht auf LinkedIn und ruft niemanden an: Die Texte kopiert der Nutzer und sendet sie selbst; dieses Werkzeug sendet nichts.",
     parameters: {
       type: "object",
       required: ["companyId"],
@@ -219,7 +530,27 @@ export function buildAnspracheTools(deps: AnspracheDeps): Tool[] {
         empfaenger: { type: "string", description: "Name des Empfaengers, wenn bekannt" },
         personId: { type: "string" },
         kanal: { type: "string", enum: ["mail", "linkedin"] },
+        art: { type: "string", enum: [...ENTWURFSARTEN], description: "Entwurfsart; geht vor kanal" },
         anlass: { type: "string", description: "Anlass in den Worten des Nutzers, falls genannt" },
+        kommentarText: { type: "string", description: "Nur linkedin_kommentar: Text des Kommentars, auf den geantwortet wird" },
+        beitragAusschnitt: { type: "string", description: "Nur linkedin_kommentar: Ausschnitt des Beitrags, unter dem der Kommentar steht" },
+        beitragVerfasser: { type: "string", description: "Nur linkedin_kommentar: wer den Beitrag verfasst hat" },
+        beitragUrl: { type: "string", description: "Nur linkedin_kommentar: Adresse des Beitrags" },
+        verlauf: {
+          type: "array",
+          description: "Fruehere Kontakte, die der Nutzer nennt; aelteste zuerst",
+          items: {
+            type: "object",
+            properties: {
+              zeitpunkt: { type: "string", description: "Datum (JJJJ-MM-TT oder TT.MM.JJJJ)" },
+              kanal: { type: "string", description: "mail, linkedin, brief, telefon" },
+              ereignis: { type: "string", description: "gesendet, antwort, angefragt, angenommen, kommentar, zugestellt, ergebnis (Anruf), termin, notiz" },
+              klasse: { type: "string", description: "Bei antwort: interesse, einwand, spaeter, absage, widerspruch, abwesenheit, unklar" },
+              ergebnis: { type: "string", description: "Bei Anruf: erreicht, nicht_erreicht, termin, spaeter, kein_interesse, widerspruch" },
+              notiz: { type: "string" },
+            },
+          },
+        },
       },
     },
     schema: yup
@@ -228,10 +559,21 @@ export function buildAnspracheTools(deps: AnspracheDeps): Tool[] {
         empfaenger: yup.string().trim().max(120).optional(),
         personId: yup.string().trim().optional(),
         kanal: yup.string().oneOf(["mail", "linkedin"]).optional(),
+        art: yup.string().oneOf([...ENTWURFSARTEN]).optional(),
         anlass: yup.string().trim().max(500).optional(),
+        kommentarText: yup
+          .string()
+          .trim()
+          .max(4000)
+          .when("art", { is: "linkedin_kommentar", then: (s) => s.required("kommentarText fehlt: der Text des Kommentars, auf den geantwortet wird"), otherwise: (s) => s.optional() }),
+        beitragAusschnitt: yup.string().trim().max(6000).optional(),
+        beitragVerfasser: yup.string().trim().max(200).optional(),
+        beitragUrl: yup.string().trim().max(2000).optional(),
+        // Liste von Eintraegen oder freier Text; verlaufAusArgument bringt beides in Form.
+        verlauf: yup.mixed<unknown[] | string>().test("form", "verlauf: Liste von Einträgen oder Text erwartet", (v) => v === undefined || v === null || typeof v === "string" || Array.isArray(v)).optional(),
       })
       .noUnknown(true),
-    run: async (args, c) => anspracheVorbereiten(deps, args as { companyId: string; empfaenger?: string; personId?: string; kanal?: Kanal; anlass?: string }, c),
+    run: async (args, c) => anspracheVorbereiten(deps, args as VorbereitenArgs, c),
     preview: (r) => {
       const a = (r as { aufhaenger?: unknown[] }).aufhaenger;
       return Array.isArray(a) ? `${a.length} Aufhänger vorbereitet` : "Firma nicht aufbereitet";
@@ -240,31 +582,63 @@ export function buildAnspracheTools(deps: AnspracheDeps): Tool[] {
 
   const pruefen = defineTool({
     name: "ansprache_pruefen",
-    summary: "Prüft einen Ansprache-Entwurf gegen die Vorbereitung: Fakten, Bezug im Einstieg, Länge, Floskeln, Platzhalter.",
-    category: "ansprache mail outreach",
+    summary: "Prüft einen Ansprache-Entwurf (Mail, LinkedIn-Text, Brief, Anrufleitfaden) gegen die Vorbereitung: Fakten, Bezug im Einstieg, Länge bzw. Zeichengrenze, Aufbau, Floskeln, Platzhalter.",
+    category: "ansprache mail linkedin brief anruf outreach",
     description:
-      "Prueft einen fertigen Ansprache-Entwurf (nur den Text, mit Anrede und Gruss) gegen die letzte ansprache_vorbereiten-Antwort derselben Firma: mindestens zwei Fakten aus den Aufhaengern, " +
-      "konkreter Bezug in den ersten zwei Saetzen, Laenge je Kanal, keine Floskeln, keine Platzhalter, kein Ueberwachungston. Vor JEDER Ausgabe einer Ansprache aufrufen. " +
-      "bestanden=false → EINMAL anhand von `maengel` ueberarbeiten und dann ausgeben (nicht erneut pruefen, nicht den Nutzer fragen). `hinweise` sind Empfehlungen.",
+      "Prueft einen fertigen Ansprache-Entwurf gegen die letzte ansprache_vorbereiten-Antwort derselben Firma, ohne KI. Vor JEDER Ausgabe einer Ansprache aufrufen. " +
+      "Mail und LinkedIn-Texte: `text` (nur der Text, mit Anrede und Gruss), bei Mail dazu `betreff`. Geprueft werden mindestens zwei Fakten aus den Aufhaengern, konkreter Bezug in den ersten zwei Saetzen, Laenge je Art, keine Floskeln, keine Platzhalter, kein Ueberwachungston; " +
+      "bei linkedin_vernetzung die harte Zeichengrenze (`zeichen`), ein Bezug, keine Werbung, kein Link; bei linkedin_kommentar Kuerze, Bezug auf den Kommentar, kein Verkaufstext. " +
+      "bestanden=false → EINMAL anhand von `maengel` ueberarbeiten und dann ausgeben (nicht erneut pruefen, nicht den Nutzer fragen). `hinweise` sind Empfehlungen. " +
+      "Brief und Anruf werden als Struktur uebergeben statt als text: `brief` {betreff, anrede, absaetze, grussformel} (persoenliche Anrede, Laenge fuer eine A4-Seite mit Briefkopf, Zahlen nur aus der Vorbereitung) bzw. " +
+      "`anruf` {einstieg, fragen, nutzen, einwaende, ziel, mailbox} (Einstieg mit Bezug auf bisherige Kontakte, 2-3 Fragen, Nutzen in einem Satz, Einwaende mit Antwort, Stichpunkte). " +
+      "Die Antwort traegt dann die bereinigte Struktur und `block`: den fertigen Text zum Ausgeben. Bei Maengeln ueberarbeiten und EINMAL erneut pruefen. " +
+      "Die Art stammt aus der Vorbereitung; `art` nur angeben, wenn sie abweicht. Dieses Werkzeug sendet nichts: LinkedIn-Texte kopiert der Nutzer und sendet sie selbst, anrufen tut er selbst.",
     parameters: {
       type: "object",
-      required: ["companyId", "text"],
+      required: ["companyId"],
       properties: {
         companyId: { type: "string" },
-        text: { type: "string", description: "Der Entwurf als Klartext" },
-        betreff: { type: "string" },
+        text: { type: "string", description: "Der Entwurf als Klartext (Mail, LinkedIn-Texte)" },
+        betreff: { type: "string", description: "Nur Mail" },
+        art: { type: "string", enum: [...ENTWURFSARTEN], description: "Nur, wenn sie von der Vorbereitung abweicht" },
+        brief: {
+          type: "object",
+          description: "Nur Brief",
+          properties: {
+            betreff: { type: "string" },
+            anrede: { type: "string", description: "z. B. 'Sehr geehrte Frau Muster,'" },
+            absaetze: { type: "array", items: { type: "string" }, description: "Fliesstext je Absatz, ohne Formatierung" },
+            grussformel: { type: "string" },
+          },
+        },
+        anruf: {
+          type: "object",
+          description: "Nur Anrufleitfaden",
+          properties: {
+            einstieg: { type: "string" },
+            fragen: { type: "array", items: { type: "string" } },
+            nutzen: { type: "string", description: "Ein Satz" },
+            einwaende: { type: "array", items: { type: "object", properties: { einwand: { type: "string" }, antwort: { type: "string" } } } },
+            ziel: { type: "string" },
+            mailbox: { type: "string", description: "Text fuer die Mailbox" },
+          },
+        },
       },
     },
     schema: yup
-      .object({ companyId: yup.string().trim().min(1).required(), text: yup.string().trim().min(1).max(20_000).required(), betreff: yup.string().trim().max(300).optional() })
-      .noUnknown(true),
-    run: async (args) => {
-      const v = zuletzt.get(args.companyId);
-      if (!v || Date.now() - v.zeit > 6 * 3_600_000) {
-        return { bestanden: false, maengel: ["Keine aktuelle Vorbereitung zu dieser Firma: zuerst ansprache_vorbereiten aufrufen."], hinweise: [] };
-      }
-      return anspracheTextPruefen(args.text, v.aufhaenger, { kanal: v.kanal, empfaengerName: v.empfaenger, betreff: args.betreff ?? null });
-    },
+      .object({
+        companyId: yup.string().trim().min(1).required(),
+        text: yup.string().trim().max(20_000).optional(),
+        betreff: yup.string().trim().max(300).optional(),
+        art: yup.string().oneOf([...ENTWURFSARTEN]).optional(),
+        // Strukturen lose annehmen (auch als JSON-Text); briefLesen/anrufLesen bringen sie in Form,
+        // und was fehlt, meldet die Pruefung als Mangel statt als Argumentfehler.
+        brief: yup.mixed<Record<string, unknown> | string>().test("groesse", "brief ist zu groß", strukturKlein).optional(),
+        anruf: yup.mixed<Record<string, unknown> | string>().test("groesse", "anruf ist zu groß", strukturKlein).optional(),
+      })
+      .noUnknown(true)
+      .test("inhalt", "text fehlt (bei Brief: brief, bei Anrufleitfaden: anruf)", (v) => Boolean(v?.text) || hatInhalt(v?.brief) || hatInhalt(v?.anruf)),
+    run: async (args) => anspracheEntwurfPruefen(args as PruefenArgs),
     preview: (r) => ((r as { bestanden?: boolean }).bestanden ? "Entwurf geprüft: in Ordnung" : `Entwurf geprüft: ${((r as { maengel?: unknown[] }).maengel ?? []).length} Mängel`),
   });
 

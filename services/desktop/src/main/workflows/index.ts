@@ -672,6 +672,20 @@ export class WorkflowService {
       for (const e of r.items ?? []) if (e.companyId && (e.state === undefined || e.state === "completed")) out.push({ companyId: e.companyId });
       return out;
     }
+    if (src.kind === "strecke") {
+      if (!src.streckeId) throw new Error("Firmenquelle „Strecke“ ohne Strecke");
+      const limit = Math.min(src.limit ?? 100, 500);
+      const id = encodeURIComponent(src.streckeId);
+      if (src.stufe) {
+        // Leads, fuer die AVA diese Stufe heute vorbereiten muss.
+        const r = await this.deps.gatewayRequest<{ items?: Array<{ lead: { companyId: string; companyName?: string | null } }> }>(`/v1/kontaktstrecke/faellig?streckeId=${id}&stufe=${encodeURIComponent(src.stufe)}&zustand=vorbereiten&limit=${limit}`);
+        for (const f of r.items ?? []) out.push({ companyId: f.lead.companyId, ...(f.lead.companyName ? { companyName: f.lead.companyName } : {}) });
+        return out;
+      }
+      const r = await this.deps.gatewayRequest<{ items?: Array<{ companyId: string; companyName?: string | null }> }>(`/v1/kontaktstrecke/leads?streckeId=${id}&status=${src.status ?? "pruefung"}&mitglied=ich&limit=${limit}`);
+      for (const l of r.items ?? []) out.push({ companyId: l.companyId, ...(l.companyName ? { companyName: l.companyName } : {}) });
+      return out;
+    }
     if (src.kind === "allCompanies") {
       const limit = Math.min(src.limit ?? 200, 500);
       let page = 1;

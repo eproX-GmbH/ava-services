@@ -14,6 +14,8 @@ import { startKontingentWaechter } from "./billing/kontingent-waechter";
 import "./platform-electron";
 import { registerPersonenIpc } from "./ipc/personen";
 import { registerLeadsIpc } from "./ipc/leads";
+import { registerKontaktstreckeIpc } from "./ipc/kontaktstrecke";
+import { sperrenGeaendertMelden } from "./kontaktstrecke/sperr-waechter";
 import { registerDiscoveryIpc } from "./ipc/discovery";
 import { registerSpracheIpc } from "./ipc/sprache";
 import { registerSkillsIpc } from "./ipc/skills";
@@ -444,6 +446,7 @@ app.whenReady().then(async () => {
   registerVorschlaegeIpc({ agentRegistry, chipErzeugung: core.chipErzeugung, hintergrundAufgaben, nutzerstand: core.nutzerstand, vorschlaegeSettings: core.vorschlaegeSettings });
   registerPersonenIpc({ apifyZugangInfo, audit, cycleCompanyContact, getTenantTierCached, personenRadarStore: core.personenRadarStore, personenRadarSupervisor: core.personenRadarSupervisor, resolveApifyAccess, watchlistKeyStore: core.watchlistKeyStore, watchlistStore: core.watchlistStore, watchlistSupervisor: core.watchlistSupervisor, gatewayClient });
   registerLeadsIpc({ audit, gatewayClient });
+  registerKontaktstreckeIpc({ gatewayClient, sperrenGeaendert: sperrenGeaendertMelden });
   registerHeuteIpc({ heuteDienst: core.heuteDienst, heuteEinstellungen: core.heuteEinstellungen, telegramVerbunden: () => telegramStore.hasToken() && telegramStore.getConfig().chatId !== null });
   registerErlaubnisseIpc({ audit });
   registerAblaeufeIpc({ wf });

@@ -10,13 +10,21 @@ import { randomBytes } from "node:crypto";
 import { credentials, paths } from "../../core/platform";
 
 export type McpZugangArt = import("../../shared/dienst-vorlagen").DienstZugangArt;
-/** Werkzeugdienst (MCP) oder Agent (A2A). */
-export type DienstArt = "mcp" | "a2a";
+/**
+ * Werkzeugdienst (MCP), Agent (A2A) oder Dienst ohne eigene Werkzeugschnittstelle,
+ * den AVA ueber eine Vorlage aus dem Code anspricht (REST, docs/PLAN_KONTAKTSTRECKE.md KS7).
+ */
+export type DienstArt = "mcp" | "a2a" | "rest";
 
 export interface McpDienst {
   id: string;
   /** Fehlt bei Eintraegen vor dem A2A-Ausbau: dann MCP. */
   art?: DienstArt;
+  /**
+   * Nur bei art "rest": Kennung der Vorlage (shared/dienst-vorlagen.ts). Adressen
+   * und Aufrufe kommen immer aus der Vorlage im Code, nie aus dieser Datei.
+   */
+  vorlage?: string;
   /** Anzeigename, vom Nutzer vergeben ("Close", "CompLeadly"). */
   name: string;
   /** Kurzname fuer Werkzeugnamen: `mcp_<slug>_<werkzeug>`. */

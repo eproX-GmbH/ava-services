@@ -47,7 +47,10 @@ const triggerSchema = yup.object({
   // keine Firmenquelle angegeben war. `.default(undefined)` verhindert das.
   companySource: yup
     .object({
-      kind: yup.string().oneOf(["list", "radarHot", "transaction", "allCompanies"]).required(),
+      kind: yup.string().oneOf(["list", "radarHot", "transaction", "allCompanies", "strecke"]).required(),
+      streckeId: yup.string().trim().max(80).optional(),
+      stufe: yup.string().trim().max(40).optional(),
+      status: yup.string().oneOf(["pruefung", "pruefliste", "bereit"]).optional(),
       minScore: yup.number().min(0).max(100).optional(),
       nurNeue: yup.boolean().optional(),
       transactionId: yup.string().optional(),
@@ -55,7 +58,7 @@ const triggerSchema = yup.object({
     })
     .default(undefined)
     .optional(),
-  event: yup.string().oneOf(["radar.newHot", "radar.erstlauf", "mail.inbound", "alert.created", "import.finished", "linkedin.lead", "dienst.ereignis"]).optional(),
+  event: yup.string().oneOf(["radar.newHot", "radar.erstlauf", "mail.inbound", "alert.created", "import.finished", "linkedin.lead", "dienst.ereignis", "strecke.aktivitaet"]).optional(),
   filter: yup.object().default(undefined).optional(),
 });
 

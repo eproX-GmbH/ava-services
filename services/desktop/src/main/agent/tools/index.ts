@@ -21,9 +21,13 @@ import type { ProducerSupervisor } from "../../producer-supervisor";
 import type { ProducerLogLine } from "../../../shared/types";
 import type { MemoryStore } from "../memory";
 import { ToolRegistry } from "../tool-registry";
+import type { Tool } from "../types";
 import { buildCompanyTools } from "./companies";
 import { buildResearchLaufTools } from "./research-lauf";
 import { buildDiensteTools } from "./dienste";
+import { buildKontaktstreckeTools } from "./kontaktstrecke";
+import { StreckenClient } from "../../kontaktstrecke/client";
+import { SperrAbfrage, mitSperrWaechter, sperrenGeaendertMelden, type SperrZiel, type WaechterRegel } from "../../kontaktstrecke/sperr-waechter";
 import { buildSprachmodusTools } from "./sprachmodus";
 import { buildTransactionTools } from "./transactions";
 import { buildUiTools } from "./ui";
@@ -37,6 +41,10 @@ import { buildImportTools } from "./imports";
 import { buildProblemTools } from "./problem";
 import { buildAlertsTools } from "./alerts";
 import { buildAnspracheTools, STIL_TAG } from "./ansprache";
+import { ART_KANAL } from "../ansprache-logik";
+import { buildMailVerfolgungTools } from "./mail-verfolgung";
+import { buildDokumentTools } from "./dokument";
+import type { MailVerfolgungSteuerung } from "../../mail-entwurf/verfolgung/dienst";
 import { buildFreshnessTools } from "./freshness";
 import { buildProfileTools } from "./profile";
 import { buildWatchesTools } from "./watches";
@@ -178,6 +186,8 @@ export function buildReadOnlyRegistry(deps: {
    *  hochfährt (Konto nicht konfiguriert → Supervisor steht idle). Wenn
    *  null, melden die Mail-Tools "Mail-Konto nicht konfiguriert". */
   getMailSupervisor: () => MailSupervisor | null;
+  /** Verfolgung im Entwurfs-Postfach (entsteht nach der Werkzeugliste). */
+  getMailVerfolgung?: () => MailVerfolgungSteuerung | null;
   /** v0.1.267 — ScheduledJobsSupervisor für wiederkehrende Aktionen
    *  (Phase S). Lazy-Getter analog Mail. */
   getScheduledJobsSupervisor: () => ScheduledJobsSupervisor | null;
@@ -265,6 +275,57 @@ export function buildReadOnlyRegistry(deps: {
   for (const t of buildCompanyTools(ctx)) registry.register(t);
   for (const t of buildResearchLaufTools({ gateway: deps.gateway })) registry.register(t);
   for (const t of buildDiensteTools({ gateway: deps.gateway })) registry.register(t);
+  // Kontaktstrecke: Werkzeuge und Sperr-Waechter. Jedes Werkzeug, das jemanden anspricht,
+  // fragt selbst die Kontaktsperre ab (kein Workflow kann sie umgehen).
+  const streckenClient = new StreckenClient(deps.gateway);
+  const sperrAbfrage = new SperrAbfrage(() => streckenClient);
+  for (const t of buildKontaktstreckeTools({ gateway: deps.gateway, sperrenGeaendert: sperrenGeaendertMelden, getWorkflows: () => deps.getWorkflows?.() ?? null, werkzeugDa: (n) => registry.has(n), werkzeuge: () => registry.list() })) registry.register(t);
+  // Dokument aus Vorlage (Brief, Anschreiben): schreibt nur lokal in die Dokumenten-Ablage.
+  for (const t of buildDokumentTools({ attachments: deps.attachments })) registry.register(t);
+  const adressen = (x: unknown): string[] => (Array.isArray(x) ? x.filter((a): a is string => typeof a === "string" && a.includes("@")) : []);
+  const zielVon = (a: Record<string, unknown>, feld: string): SperrZiel[] => {
+    const firma = typeof a.companyId === "string" ? a.companyId : undefined;
+    const person = typeof a.personId === "string" ? a.personId : undefined;
+    const mails = [...adressen(a[feld]), ...adressen(a.cc)];
+    const z: SperrZiel[] = mails.map((email) => ({ email }));
+    if (firma || person) z.push({ ...(firma ? { companyId: firma } : {}), ...(person ? { personId: person } : {}) });
+    return z;
+  };
+  type Roh = Record<string, unknown>;
+  const SPERR_REGELN: Record<string, WaechterRegel<Roh>> = {
+    mail_entwurf_ablegen: { kanal: "mail", ziele: (a) => zielVon(a, "an") },
+    mail_entwuerfe_ablegen: {
+      kanal: "mail",
+      ziele: (a) => (Array.isArray(a.entwuerfe) ? (a.entwuerfe as Roh[]).flatMap((e) => zielVon(e, "an")) : []),
+      // Sammel-Werkzeug: nur die gesperrten Eintraege fallen heraus.
+      ohne: (a, gesperrt) => {
+        const istGesperrt = (e: Roh): boolean => zielVon(e, "an").some((z) => gesperrt.some((g) => (g.email && g.email === z.email) || (g.companyId && g.companyId === z.companyId) || (g.personId && g.personId === z.personId)));
+        const rest = Array.isArray(a.entwuerfe) ? (a.entwuerfe as Roh[]).filter((e) => !istGesperrt(e)) : [];
+        return rest.length > 0 ? { ...a, entwuerfe: rest } : null;
+      },
+    },
+    mail_send: { kanal: "mail", ziele: (a) => zielVon(a, "to") },
+    mail_forward: { kanal: "mail", ziele: (a) => zielVon(a, "to") },
+    ansprache_vorbereiten: { kanal: "mail", ziele: (a) => zielVon(a, "an") },
+  };
+  const mitWaechter = (t: Tool): Tool => {
+    const regel = SPERR_REGELN[t.name];
+    if (!regel) return t;
+    // Der Kanal der Ansprache haengt von der Art des Entwurfs ab.
+    if (t.name === "ansprache_vorbereiten") {
+      const jeKanal: WaechterRegel<Roh> = { ...regel };
+      return {
+        ...t,
+        run: async (args: unknown, ctx) => {
+          const a = (args ?? {}) as Roh;
+          const art = String(a.art ?? (a.kanal === "linkedin" ? "linkedin_nachricht" : "mail"));
+          const kanal = (ART_KANAL as Record<string, string>)[art] ?? "mail";
+          return (mitSperrWaechter(t as Tool<Roh, unknown>, { ...jeKanal, kanal }, sperrAbfrage) as Tool).run(args, ctx);
+        },
+      };
+    }
+    return mitSperrWaechter(t as Tool<Roh, unknown>, regel, sperrAbfrage) as Tool;
+  };
   if (deps.sprache) for (const t of buildSprachmodusTools(deps.sprache)) registry.register(t);
   // T5 — Konto + Tenant (read-only).
   for (const t of buildAccountTools({
@@ -391,9 +452,9 @@ export function buildReadOnlyRegistry(deps: {
   // immer null liefern → Tools wären nie registriert. Jetzt registrieren
   // wir die Tools immer und prüfen Verfügbarkeit beim run().
   for (const t of buildMailTools({ getSupervisor: deps.getMailSupervisor, attachments: deps.attachments }))
-    registry.register(t);
+    registry.register(mitWaechter(t));
   // 2026-10-31 — Entwurf direkt ins Entwürfe-Postfach (Chat, Workflows).
-  for (const t of buildMailEntwurfTools({ attachments: deps.attachments, festeAnhaenge: deps.festeAnhaenge })) registry.register(t);
+  for (const t of buildMailEntwurfTools({ attachments: deps.attachments, festeAnhaenge: deps.festeAnhaenge })) registry.register(mitWaechter(t));
   // D2 (docs/PLAN_CHAT_DATEIEN_KONTEXT.md): Uploads gezielt lesen.
   for (const t of buildDateiTools({ attachments: deps.attachments })) registry.register(t);
   // Hintergrundaufgaben (docs/PLAN_HINTERGRUNDAUFGABEN.md).
@@ -503,7 +564,11 @@ export function buildReadOnlyRegistry(deps: {
     icp: () => deps.icp.get(),
     profil: () => deps.profile.get() ?? null,
     stil: () => deps.generalMemory.list().filter((e) => (e.tags ?? []).includes(STIL_TAG)),
+    // Verlauf aus der Kontaktstrecke (alle bisherigen Kontaktpunkte) fuer Brief, Leitfaden und Nachfassen.
+    gateway: deps.gateway,
   }))
-    registry.register(t);
+    registry.register(mitWaechter(t));
+  // Verfolgung im Entwurfs-Postfach: erkennt Versand, Antworten und Unzustellbares (nur nach Einschalten durch den Nutzer).
+  for (const t of buildMailVerfolgungTools({ verfolgung: () => deps.getMailVerfolgung?.() ?? null })) registry.register(t);
   return registry;
 }
