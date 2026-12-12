@@ -218,7 +218,7 @@ async function extractMacApp(archive, outDir, exeName, targetId) {
   // HTTP 500 (auf Intel-Macs besonders sichtbar, da kein Metal-Fallback).
   // Fix: die KOMPLETTE Resources-Payload flach nach outDir übernehmen, damit
   // `ollama` seine Geschwister-Binary + Libs findet.
-  await runCmd("unzip", ["-q", "-o", archive, "-d", outDir]);
+  await zipEntpacken(archive, outDir);
   const resources = join(outDir, "Ollama.app", "Contents", "Resources");
   const innerBin = join(resources, "ollama");
   if (!existsSync(innerBin)) {
@@ -266,7 +266,7 @@ async function extractLinuxTgz(archive, outDir, exeName) {
 }
 
 async function extractWindowsZip(archive, outDir, exeName) {
-  await runCmd("unzip", ["-q", "-o", archive, "-d", outDir]);
+  await zipEntpacken(archive, outDir);
   // Upstream zip extracts `ollama.exe` directly at the root.
   const inner = join(outDir, "ollama.exe");
   if (!existsSync(inner)) {
@@ -275,6 +275,22 @@ async function extractWindowsZip(archive, outDir, exeName) {
   if (inner !== join(outDir, exeName)) {
     await rename(inner, join(outDir, exeName));
   }
+}
+
+/**
+ * Zip entpacken. Auf einem Windows-Rechner (CI-Runner windows-*) gibt es kein `unzip`
+ * im PATH der PowerShell; dort das mitgelieferte bsdtar aus System32 nehmen, das Zips
+ * liest (nicht das GNU-tar aus Git, das kann es nicht). Sonst wie bisher `unzip`.
+ * Aufgefallen bei v0.1.1005: Der Download-Cache verfehlte nach einer Lock-Aenderung,
+ * und der Windows-Build scheiterte mit "spawn unzip ENOENT".
+ */
+async function zipEntpacken(archive, outDir) {
+  if (process.platform === "win32") {
+    const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+    await runCmd(existsSync(tar) ? tar : "tar", ["-xf", archive, "-C", outDir]);
+    return;
+  }
+  await runCmd("unzip", ["-q", "-o", archive, "-d", outDir]);
 }
 
 function runCmd(cmd, args) {

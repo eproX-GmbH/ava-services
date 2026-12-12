@@ -814,9 +814,7 @@ async function extractLinuxTgz(tgzPath, outDir, exeName) {
 }
 
 async function extractWindowsZip(zipPath, outDir, exeName) {
-  // System `unzip` is available on the macOS / Linux CI runners we
-  // package on; on Windows-hosted CI you'd swap in Expand-Archive.
-  await runCmd("unzip", ["-o", zipPath, "-d", outDir]);
+  await zipEntpacken(zipPath, outDir);
   await ensureBinary(outDir, exeName);
   if (!placeWindowsDlls(outDir)) throw new Error(`[whisper] DLLs (${WIN_DLLS.join(", ")}) fehlen nach dem Entpacken in ${outDir}`);
 }
@@ -873,6 +871,22 @@ async function ensureBinary(outDir, exeName) {
   throw new Error(
     `${exeName} not found inside extracted archive at ${outDir}`,
   );
+}
+
+/**
+ * Zip entpacken. Auf einem Windows-Rechner (CI-Runner windows-*) gibt es kein `unzip`
+ * im PATH der PowerShell; dort das mitgelieferte bsdtar aus System32 nehmen, das Zips
+ * liest (nicht das GNU-tar aus Git, das kann es nicht). Sonst wie bisher `unzip`.
+ * Aufgefallen bei v0.1.1005: Der Download-Cache verfehlte nach einer Lock-Aenderung,
+ * und der Windows-Build scheiterte mit "spawn unzip ENOENT".
+ */
+async function zipEntpacken(archive, outDir) {
+  if (process.platform === "win32") {
+    const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+    await runCmd(existsSync(tar) ? tar : "tar", ["-xf", archive, "-C", outDir]);
+    return;
+  }
+  await runCmd("unzip", ["-q", "-o", archive, "-d", outDir]);
 }
 
 function runCmd(cmd, args) {
