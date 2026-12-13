@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (13.12.: Kandidat v0.1.1007; B10–B12 gebaut, nicht committet)
+## Stand der Umsetzung (13.12. abends: Kandidat v0.1.1008 mit B10–B12)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -22,6 +22,17 @@ Google; Polypack: Verwaltungs-GmbH daneben); 4 ohne Website (alle Läufe vom 3./
 gesperrt); 8 von 12 Registerfirmen ohne Gesellschafterliste (3 KG, 5 GmbH still gescheitert).
 Neu dazu **B9**: 58 von 120 Mini-Profil-Warnungen in drei Tagen waren Formfehler des Modells
 (zu viele Stichworte, leere Branche); das Profil fiel ganz weg, die Firma bekam keinen Score.
+
+**v0.1.1008 (13.12. abends):** B10–B12, ava-services `ff56f497` und `0f01008e` (Tag),
+structured-content `c6a800e`. master-data unverändert (Produktion v136, kein Deploy
+nötig). Lokale Probe gegen die Produktivsysteme: sechs Seiten und der Reiter
+Verflechtungen ohne Fehler. Der lokale Producer bekam dabei zwei echte Aufträge aus
+der Nachholung und las beide Listen mit dem neuen Code aus dem Registerportal:
+`BADOEYNHAUSEN_HRB_3739` (ein Firmen-Gesellschafter, die C. B. Holding GmbH mit
+100 %) und gleich danach deren Liste `BADOEYNHAUSEN_HRB_18811` (drei
+Gesellschafter), jeweils zwei übereinstimmende Lesungen. Nicht im Echtbetrieb
+gesehen: die Warteschlange bei vollem Stundenfenster, die dritte Lesung, die offene
+Stufe (das Produktiv-Gateway kennt das Merkmal erst nach der Freigabe).
 
 | Nr. | Umgesetzt | Offen |
 |---|---|---|
@@ -389,7 +400,7 @@ von Hand ausgerollt.
 
 ## B10 Gesellschafterliste: richtig gelesene Personen fallen weg (Sprachnachrichten 13.12. mittags)
 
-Stand 13.12. abends: **G1–G5 gebaut und getestet, nicht committet** (Freigabe Joyce
+Stand 13.12. abends: **G1–G5 gebaut und getestet, im Kandidaten v0.1.1008** (Freigabe Joyce
 „Ja, A und B“). G6 ist offen. Die Regel „lieber keine Daten als falsche Daten“
 bleibt. Jede Maßnahme prüft strenger oder gleich streng wie vorher, nur an einer
 besseren Stelle.
@@ -473,7 +484,7 @@ master-data war in dieser Sitzung nicht erlaubt. Abfrage dafür:
 
 ## B11 Geschäftsführer × Gesellschafter × LinkedIn-Kontakt
 
-Stand 13.12. abends: **M1–M8 gebaut und getestet, nicht committet.** M9 und die
+Stand 13.12. abends: **M1–M8 gebaut und getestet, im Kandidaten v0.1.1008.** M9 und die
 Korrektur des Altbestands sind offen.
 
 Wo: gemeinsame Regel `G/lib/personen-regel.ts` (Buying Center, Meldungen,
@@ -578,7 +589,7 @@ damit fertig, bevor die Liste da war, und der Warten-Schritt eines Workflows lie
 weiter. Hatte das Stundenfenster des Portals (60 Abfragen, rund 6 je Liste) keinen
 Platz, endete die Liste als FEHLER und kam erst mit der Nachholung nach Stunden.
 
-**Umgesetzt (nicht committet):**
+**Umgesetzt (Kandidat v0.1.1008):**
 1. **Vorprüfung vor dem Persist-Ereignis:** Der Producer klärt zuerst, ob die Liste
    in diesem Lauf fällig ist (`listeVorpruefen`, genau eine Abfrage). Dann trägt das
    Ereignis `gesellschafterlisteFolgt`.
