@@ -521,10 +521,9 @@ ist ein Baustein zu eng gebaut.
 
 Gepflegt während des Baus. Stand 2026-12-12 (Abend): **Kandidat v0.1.1006** getaggt (v0.1.1005 scheiterte nur am Windows-Build; nur Staging,
 Produktion erst mit Freigabe in der Konsole). Konsole und Web-App liegen auf ihren Zweigen `staging`.
-**master-data ist noch nicht ausgerollt** (Zweig `kontaktstrecke-vorpruefung`; ein Push auf `main`
-rollt sofort nach Produktion aus). Bis dahin zählt die Vorprüfung im Staging wie ein Import:
-Kandidaten landen in „Meine Firmen“ und zählen als aktive Firma; also erst danach mit echten
-Strecken testen. „Getestet“ heißt: eigene
+**master-data f362fb3 ist seit 2026-12-13 in Produktion** (Fly v135, von Hand ausgerollt: Der
+GitHub-Lauf „Fly Deploy“ scheitert seit September ohne Token, ein Push auf `main` rollt also
+NICHT aus). Die Vorprüfung zählt damit nicht mehr als aktive Firma. „Getestet“ heißt: eigene
 Prüfskripte grün und Typprüfung sauber; gegen Produktivsysteme, echte Postfächer und das echte
 Registerportal ist noch nichts gelaufen. Kürzel: `G` = `services/db-gateway/src`,
 `D` = `services/desktop/src/main`, `SC` = Submodul `structured-content`, `MD` = Submodul `master-data`.
@@ -560,7 +559,7 @@ Registerportal ist noch nichts gelaufen. Kürzel: `G` = `services/db-gateway/src
 ### Offen
 
 - **Entscheidung von Joyce** (siehe unten): E2 in der geänderten Form.
-- master-data ausrollen (Zweig `kontaktstrecke-vorpruefung` nach `main`), vor dem ersten echten Test im Staging. Register-Delta-Worker (Fly) neu ausrollen, damit auch er die Rolle der Personen mitliefert.
+- Register-Delta-Worker (Fly) neu ausrollen, damit auch er die Rolle der Personen mitliefert.
 - KS0: Trichter-Messung (braucht laufende AVA und Joyces Start), Klärungstermin, Versendio-Angaben aus der App, CompLeadly mit echtem Zugang.
 - KS6/KS7: Aufruf des Anbieters für den Briefversand (eine Stelle in `VERSENDIO_ANBIETERANGABEN`), Status-Abruf und Meldung bei leerem Guthaben.
 - Web-App: Die Änderungen liegen uncommittet in einem eigenen Arbeitsbaum (`/Users/mac/Desktop/Repos/ava-app-strecken-wt`, abgezweigt von `origin/staging`), weil der Hauptcheckout auf einem alten `main` ohne Heute-Liste steht. `next build` lief nicht; ein echtes Handy und der echte Weg Web-App → Gateway → AVA sind ungeprüft.
