@@ -6,7 +6,13 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (13.12. abends, nicht committet)
+## Stand der Umsetzung (13.12. mittags: Kandidat v0.1.1007)
+
+Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
+GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
+Nummern vertauscht: Firmenabgleich ist hier B3, Gesellschafterliste B1) und `6a73ba3f`
+(v0.1.1007), master-data `34cc82a` (auf `main`, noch nicht ausgerollt, Produktion weiter v135),
+structured-content `dc3e988`.
 
 Protokolle aus PM-2026-0068/0069 ausgewertet (Patricks letzte 16 Firmen): 4 Firmen ohne
 Registereintrag, davon 3 zu Unrecht (Schomaker: Ort abgekürzt; Löseke & Marx: langer Name bei
