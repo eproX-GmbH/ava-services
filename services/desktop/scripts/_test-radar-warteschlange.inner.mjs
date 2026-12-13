@@ -14,6 +14,10 @@ function gateway(log) {
       log.push(pfad);
       const body = opts.body ?? {};
       if (pfad.startsWith("/v1/discovery/candidates")) throw new Error("Nachschlagen sollte entfallen");
+      // Seit 2026-12-13 zentrale Zuordnung im Gateway: Alpha GmbH steht im Register, der Rest nicht.
+      if (pfad === "/v1/companies/zuordnen") {
+        return { ergebnisse: body.firmen.map((f) => (f.name === "Alpha GmbH" ? { companyId: "ALPHA_HRB_1", name: "Alpha GmbH", ort: f.ort, stufe: "exakt", mehrdeutig: [], hinweis: null } : { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null })) };
+      }
       if (pfad === "/v1/imports/from-list" && body.dryRun) {
         return { unmatched: body.companies.filter((c) => c.name !== "Alpha GmbH").map((c) => ({ name: c.name, location: c.city, candidates: [] })) };
       }
@@ -50,7 +54,8 @@ const fehler = Object.fromEntries(st.eintraege.filter((e) => e.status === "fehle
 check(!!fehler.c && /Website/.test(fehler.c), "Website-Anlage gescheitert → Fehler mit Grund");
 check(!!fehler.d && /Kein Ort/.test(fehler.d), "ohne Ort → Fehler mit Grund");
 check(st.zuletzt?.importiert === 2 && st.zuletzt?.ignoriert === 1, `Ergebnis: ${st.zuletzt?.importiert} importiert, ${st.zuletzt?.ignoriert} ignoriert`);
-check(st.zuletzt?.transactionId === "tx-1", "Vorgang verlinkbar");
+// Seit 2026-12-13 laeuft jeder Radar-Import per Firmen-ID (ein Vorgang).
+check(st.zuletzt?.transactionId === "tx-2", "Vorgang verlinkbar");
 const entschieden = log.filter((p) => p === "/v1/discovery/decisions").length;
 check(entschieden === 1, "Entscheidungen in einem Aufruf");
 

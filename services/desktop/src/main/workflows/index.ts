@@ -20,6 +20,7 @@ import {
   type WorkflowProgressFrame,
 } from "../../shared/workflow-types";
 import { WorkflowStore, validateDefinition, type ValidationProblem } from "./store";
+import { feldHinweise } from "./feld-hinweise";
 import { WorkflowRunner } from "./runner";
 import { ablaufLage } from "./lage";
 import { HEUTE_ABLAEUFE_LEER, HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe } from "../../shared/heute-types";
@@ -191,7 +192,12 @@ export class WorkflowService {
     return null;
   }
 
-  save(input: Parameters<WorkflowStore["save"]>[0], opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[] } {
+  /** Hinweise zu leicht missverstandenen Feldern; blockieren den Lauf nicht (siehe feld-hinweise.ts). */
+  hinweise(def: WorkflowDefinition): ValidationProblem[] {
+    return feldHinweise(def);
+  }
+
+  save(input: Parameters<WorkflowStore["save"]>[0], opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[]; hinweise: ValidationProblem[] } {
     const isNew = !input.id || !this.store.get(input.id);
     if (isNew) {
       // Unbekannter Plan (noch nicht geladen, offline) begrenzt nicht. Frueher galt er hier als
@@ -211,7 +217,7 @@ export class WorkflowService {
       summary: `Workflow „${workflow.name}“ ${isNew ? "angelegt" : `aktualisiert (v${workflow.version})`}`,
       metadata: { workflowId: workflow.id, nodes: workflow.nodes.length, trigger: workflow.trigger.kind, createdBy: opts.createdBy, problems: problems.length },
     });
-    return { workflow, problems };
+    return { workflow, problems, hinweise: feldHinweise(workflow) };
   }
 
   patch(id: string, patch: Partial<WorkflowDefinition>): WorkflowDefinition | null {
@@ -662,7 +668,8 @@ export class WorkflowService {
       for (const row of rows) {
         const score = typeof row.matchScore === "number" ? row.matchScore : null;
         if (score === null || score < min) continue;
-        if (src.nurNeue !== false && row.bereitsInAva === true) continue;
+        // Umsetzungskatalog 2026-12-13 (B6): „neu“ heisst nicht in Meine Firmen, nicht „ohne Registerzuordnung“.
+        if (src.nurNeue !== false && row.inMeinerListe === true) continue;
         if (typeof row.discoveryId === "string") out.push({ discoveryId: row.discoveryId, companyName: typeof row.name === "string" ? row.name : undefined });
       }
       return out;

@@ -14,10 +14,12 @@ const tool = (name, run, parse) => ({
 });
 const TX = "tx_0123456789abcdef";
 const tools = new Map([
+  // Wie list.ts sie liefert (Umsetzungskatalog B6): bereitsInAva = inMeinerListe; registerZugeordnet
+  // ist etwas anderes. Alpha ist im Register gefunden, aber noch nicht in Meine Firmen: ein neuer Treffer.
   ["discovery_candidates", tool("discovery_candidates", () => ({ rows: [
-    { discoveryId: "disc_aaaa", name: "Alpha GmbH", matchScore: 95, bereitsInAva: false },
-    { discoveryId: "disc_bbbb", name: "Beta AG", matchScore: 70, bereitsInAva: false },
-    { discoveryId: "disc_cccc", name: "Gamma KG", matchScore: 85, bereitsInAva: true },
+    { discoveryId: "disc_aaaa", name: "Alpha GmbH", matchScore: 95, bereitsInAva: false, inMeinerListe: false, registerZugeordnet: true },
+    { discoveryId: "disc_bbbb", name: "Beta AG", matchScore: 70, bereitsInAva: false, inMeinerListe: false, registerZugeordnet: false },
+    { discoveryId: "disc_cccc", name: "Gamma KG", matchScore: 85, bereitsInAva: true, inMeinerListe: true, registerZugeordnet: true },
   ] }))],
   ["discovery_decide", tool("discovery_decide", (a) => ({ entschieden: a.decisions.length, importiert: a.decisions.length, ignoriert: 0, transactionId: TX, ohneOrt: [], unbekannt: [] }),
     (raw) => { if (!Array.isArray(raw?.decisions) || raw.decisions.length < 1) throw new Error("invalid args: decisions is a required field"); })],
@@ -191,6 +193,46 @@ console.log("Stop-Node und Fehlerpfad");
   ], connections: { Start: { main: [[{ node: "Abbruch", index: 0 }]] } }, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
   const ex = await runner.run(def, { trigger: "manual" });
   check(ex.status === "error" && /Gewollt: Stop/.test(ex.error ?? ""), `Stop bricht mit aufgeloester Meldung ab: ${ex.error}`);
+}
+
+console.log("Abbrechen auf einem Zweig, der nicht dran ist (Umsetzungskatalog B5, PM-2026-0069)");
+{
+  // Nachbau von „Kein Teilimport“: Ein if prueft, ob genug Kandidaten da sind; nur der
+  // Sonst-Zweig fuehrt zum Abbruch. Dort haengen zusaetzlich ein langes Warten und ein
+  // Sub-Workflow „einmal fuer alle“, die ohne Eingabe ebenfalls nicht laufen duerfen.
+  const mk = (id, schwelle, mitWarten) => mkDef(id, { name: id, description: "", nodes: [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Kandidaten", type: "tool", mode: "allItems", parameters: { tool: "discovery_candidates", args: {} } },
+    { id: "n2", position: [400, 0], name: "Zaehlen", type: "transform", mode: "allItems", parameters: { keepOnly: true, fields: { anzahl: "{{ $input.all().length }}" } } },
+    { id: "n3", position: [600, 0], name: "Genug", type: "if", parameters: { condition: `{{ $json.anzahl >= ${schwelle} }}` } },
+    { id: "n4", position: [800, 0], name: "Weiter", type: "transform", parameters: { fields: { ok: "{{ true }}" } } },
+    ...(mitWarten
+      ? [
+          { id: "n5", position: [800, 200], name: "Lange warten", type: "wait", parameters: { minutes: 10080 } },
+          { id: "n6", position: [800, 400], name: "Sammel-Sub", type: "subworkflow", mode: "allItems", parameters: { workflowId: "wf_gibt_es_nicht" } },
+        ]
+      : []),
+    { id: "n7", position: [1000, 200], name: "Kein Teilimport", type: "stop", parameters: { message: "Unterdeckung: nur {{ $json.anzahl }} Kandidaten" } },
+  ], connections: {
+    Start: { main: [[{ node: "Kandidaten", index: 0 }]] },
+    Kandidaten: { main: [[{ node: "Zaehlen", index: 0 }]] },
+    Zaehlen: { main: [[{ node: "Genug", index: 0 }]] },
+    Genug: { main: [[{ node: "Weiter", index: 0 }], mitWarten ? [{ node: "Lange warten", index: 0 }, { node: "Sammel-Sub", index: 0 }] : [{ node: "Kein Teilimport", index: 0 }]] },
+    ...(mitWarten ? { "Lange warten": { main: [[{ node: "Kein Teilimport", index: 0 }]] } } : {}),
+  }, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  // Haengt der Warten-Schritt trotz leerer Eingabe, endet der Test nach 5 s mit einem Fehler statt nach 7 Tagen.
+  const mitFrist = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Zeitueberschreitung: Lauf haengt")), 5000))]);
+  const gut = await mitFrist(runner.run(mk("wf_b5_gut", 2, true), { trigger: "manual" })).catch((e) => ({ status: "haengt", error: e.message, nodeRuns: {} }));
+  const r = (ex, n) => ex.nodeRuns[n]?.at(-1);
+  check(gut.status === "success", `genug Kandidaten, Sonst-Zweig leer: Lauf endet erfolgreich: ${gut.status} ${gut.error ?? ""}`);
+  check(r(gut, "Weiter")?.outputItems?.[0] === 1, `Ja-Zweig lief: ${JSON.stringify(r(gut, "Weiter")?.outputItems)}`);
+  check(r(gut, "Kein Teilimport")?.inputItems === 0 && /nicht ausgelöst/.test((r(gut, "Kein Teilimport")?.hinweise ?? []).join(" ")), `Abbruch ohne Eingabe uebersprungen, mit Hinweis: ${JSON.stringify(r(gut, "Kein Teilimport")?.hinweise)}`);
+  check(/Keine Eingabe-Items/.test((r(gut, "Lange warten")?.hinweise ?? []).join(" ")), `langes Warten ohne Eingabe uebersprungen: ${JSON.stringify(r(gut, "Lange warten")?.hinweise)}`);
+  check(r(gut, "Sammel-Sub")?.status === "success" && /Keine Eingabe-Items/.test((r(gut, "Sammel-Sub")?.hinweise ?? []).join(" ")), `Sub-Workflow „einmal fuer alle“ ohne Eingabe nicht gestartet: ${r(gut, "Sammel-Sub")?.status} ${r(gut, "Sammel-Sub")?.error ?? ""}`);
+  check(!/Kein Teilimport/.test(gut.summary ?? "") || !/aussortiert/.test(gut.summary ?? ""), `Zusammenfassung ohne falsche Engstelle: ${gut.summary}`);
+  // Echte Unterdeckung: der Eintrag kommt beim Abbruch an, der Lauf endet mit der Meldung.
+  const knapp = await mitFrist(runner.run(mk("wf_b5_knapp", 5, false), { trigger: "manual" })).catch((e) => ({ status: "haengt", error: e.message }));
+  check(knapp.status === "error" && /Unterdeckung: nur 3 Kandidaten/.test(knapp.error ?? ""), `echte Unterdeckung bricht mit der Meldung ab: ${knapp.status} ${knapp.error ?? ""}`);
 }
 
 console.log("KI-Node, Platzhalter und Firmen-Kontext");
@@ -599,6 +641,78 @@ console.log("Freigaben: einmal je Schritt und Lauf, selbststaendig ohne Rueckfra
   for (const n of alleFrei.nodes) if (n.type === "tool") n.confirmed = true;
   const ex6 = await iRunner.run(alleFrei, { trigger: "manual" });
   check(ex6.status === "success" && geoeffnet2 === 0, `freigegebener Lösch-Schritt fragt nicht: ${ex6.status} ${geoeffnet2}`);
+}
+
+console.log("Auf die Heute-Liste: heute_vormerken je Person (Umsetzungskatalog B4, PM-2026-0068)");
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { buildHeuteTools } = await load("../src/main/agent/tools/heute.ts");
+  const { HeuteDienst } = await load("../src/main/heute/dienst.ts");
+  const { toolActionKind } = await load("../src/main/workflows/catalog.ts");
+  const kontakte = { firmenkontakt: { telefon: ["+49 5221 100 0"] }, personen: [{ personId: "p1", name: "Erika Beispiel", rolle: "Geschäftsführerin", telefon: "+49 5221 100 12" }] };
+  const dienst = new HeuteDienst({ dir: mkdtempSync(join(tmpdir(), "wf-heute-")), alerts: () => [], kontakte: async () => kontakte, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => {} });
+  const vormerken = buildHeuteTools({ get: () => dienst, settings: () => null, erlaubt: () => true }).find((t) => t.name === "heute_vormerken");
+  check(toolActionKind("heute_vormerken") === "additive", "heute_vormerken ist im Workflow additiv (Trockenlauf nur Vorschau)");
+  const hTools = new Map([
+    ["personen_lesen", tool("personen_lesen", () => ({ personen: [
+      { companyId: "c1", name: "Hans Chef", rolle: "Geschäftsführer", linkedin: "https://www.linkedin.com/in/hans-chef" },
+      { companyId: "c1", name: "Erika Beispiel", rolle: "Geschäftsführerin" },
+      { companyId: "c2", name: "Otto Dritter", rolle: "Inhaber" },
+    ] }))],
+    ["company_get", tools.get("company_get")],
+    ["heute_vormerken", vormerken],
+  ]);
+  let freigaben = 0;
+  // Zustand des Workflows bleibt zwischen den Laeufen erhalten (wie im Betrieb): bereits verarbeitete
+  // Items duerfen das Auffrischen spaeterer Laeufe nicht verhindern.
+  const zustand = {};
+  const hStore = { ...store, getState: (id) => (zustand[id] ??= { processedKeys: {}, mailsToday: { day: "", count: 0 }, scopeRuns: {} }), saveState: (id, s) => { zustand[id] = structuredClone(s); } };
+  const hRunner = new WorkflowRunner({
+    registry: { get: (n) => hTools.get(n), list: () => [...hTools.values()] },
+    store: hStore, providers,
+    // Chat-Modus „vorher fragen“ und Schritt NICHT freigegeben: trotzdem keine Freigabe dazwischen.
+    getAutonomyLevel: () => "none",
+    emit: (f) => { if (f.kind === "approval-open") { freigaben++; setTimeout(() => hRunner.resolveApproval(f.approval.id, false), 5); } },
+    audit: () => {},
+    getDefinition: () => null,
+    gatewayRequest: async () => { throw new Error("kein Gateway"); },
+    notify: () => {},
+  });
+  const def = mkDef("wf_heute", { name: "GGF auf die Heute-Liste", description: "", nodes: [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Personen", type: "tool", mode: "allItems", parameters: { tool: "personen_lesen", args: {} } },
+    { id: "n2", position: [400, 0], name: "Auf die Heute-Liste", type: "tool", mode: "perItem", parameters: { tool: "heute_vormerken", args: { companyId: "{{ $json.companyId }}", personName: "{{ $json.name }}", rolle: "{{ $json.rolle }}", linkedin: "{{ $json.linkedin }}", anlass: "Gesellschafter-Geschäftsführung, passt zum Profil" } } },
+  ], connections: { Start: { main: [[{ node: "Personen", index: 0 }]] }, Personen: { main: [[{ node: "Auf die Heute-Liste", index: 0 }]] } }, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  const anrufe = () => dienst.liste().eintraege.filter((e) => e.signalArt === "vorgemerkt");
+
+  const probe = await hRunner.run(def, { trigger: "test", dryRun: true });
+  const vorschau = probe.nodeRuns["Auf die Heute-Liste"]?.at(-1)?.output?.[0] ?? [];
+  check(probe.status === "success" && anrufe().length === 0, `Trockenlauf legt nichts an: ${probe.status} ${probe.error ?? ""} / ${anrufe().length}`);
+  check(vorschau.length === 3 && vorschau.every((i) => i.json.dryRun === true && i.json.vorschau?.vorschau === true && i.json.vorschau?.angelegt === 1), `Trockenlauf zeigt je Person, was entstuende: ${JSON.stringify(vorschau.map((i) => i.json.vorschau?.eintraege?.[0]?.status))}`);
+
+  const echt = await hRunner.run(def, { trigger: "manual" });
+  check(echt.status === "success" && freigaben === 0, `echter Lauf ohne Freigabe dazwischen: ${echt.status} ${echt.error ?? ""} Freigaben=${freigaben}`);
+  const l = anrufe();
+  check(l.length === 3 && l.filter((e) => e.companyId === "c1").length === 2, `je Person ein Eintrag, zwei bei derselben Firma: ${JSON.stringify(l.map((e) => [e.companyId, e.person?.name]))}`);
+  const hans = l.find((e) => e.person?.name === "Hans Chef");
+  check(hans?.companyName === "Beta AG" && l.find((e) => e.companyId === "c2")?.companyName === "Firma c2", `Firmenname aus den Stammdaten: ${JSON.stringify(l.map((e) => e.companyName))}`);
+  check(hans?.quellen?.some((q) => q.url === `/workflows/wf_heute?lauf=${echt.id}` && /GGF auf die Heute-Liste/.test(q.titel)), `Quelle = Workflow mit Lauf: ${JSON.stringify(hans?.quellen)}`);
+  check(hans?.kanal?.art === "zentrale" && hans.weitereKanaele?.[0]?.art === "linkedin", `Weg: Zentrale, LinkedIn als Nebenweg: ${JSON.stringify([hans?.kanal, hans?.weitereKanaele])}`);
+  check(l.find((e) => e.person?.name === "Erika Beispiel")?.kanal?.art === "durchwahl", "Erika mit Durchwahl aus den Kontakten");
+
+  const nochmal = await hRunner.run(def, { trigger: "manual" });
+  check(nochmal.status === "success" && anrufe().length === 3, `erneuter Lauf legt keine Doppel an: ${anrufe().length}`);
+  const ergebnis = nochmal.nodeRuns["Auf die Heute-Liste"]?.at(-1)?.output?.[0] ?? [];
+  check(ergebnis.length === 3 && ergebnis.every((i) => i.json.status === "aufgefrischt"), `Ergebnis je Person „aufgefrischt“ (als Items fuer Folge-Schritte): ${JSON.stringify(ergebnis.map((i) => i.json.status))}`);
+  check(!(zustand.wf_heute?.processedKeys?.["Auf die Heute-Liste"]?.length), `keine Sperre „schon verarbeitet“ am Schritt: ${JSON.stringify(zustand.wf_heute?.processedKeys)}`);
+
+  dienst.rueckmeldung(hans.id, { art: "erledigt", ergebnis: "erreicht" });
+  check(anrufe().length === 2 && anrufe().some((e) => e.person?.name === "Erika Beispiel"), "Abhaken einer Person laesst die andere derselben Firma stehen");
+  const dritter = await hRunner.run(def, { trigger: "manual" });
+  const s = (dritter.nodeRuns["Auf die Heute-Liste"]?.at(-1)?.output?.[0] ?? []).map((i) => i.json.status);
+  check(dritter.status === "success" && anrufe().length === 2 && s.filter((x) => x === "uebersprungen").length === 1, `Erledigtes kommt beim naechsten Lauf nicht wieder: ${JSON.stringify(s)}`);
 }
 
 if (fails > 0) { console.log(`\n${fails} Fehler`); process.exit(1); }

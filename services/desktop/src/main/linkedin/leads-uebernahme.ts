@@ -77,7 +77,30 @@ export async function leadUebernehmen(gw: Gw, id: string, opts: { ort?: string |
   }
   let kandidaten: FirmenKandidat[] = [];
   if (!companyId && lead.firmaName) {
+    // Umsetzungskatalog 2026-12-13 (B3): zentrale Zuordnung des Gateways (Stammdaten-Suche wie
+    // im Suchfeld + Stufen, auch Ortsteile, Abkuerzungen und Betriebs- vor Verwaltungs-GmbH).
+    // Ein Fehler der Suche ist kein „nicht gefunden“: dann nicht ueber die Website anlegen.
+    let zentral: "ok" | "fehlt" = "ok";
     try {
+      const r = await gw<{ ergebnisse: Array<{ companyId: string | null; name: string | null; ort: string | null; stufe: string | null; mehrdeutig: Array<{ companyId: string; name: string; ort: string | null }>; hinweis: string | null; fehler?: string }> }>("/v1/companies/zuordnen", {
+        method: "POST",
+        body: { firmen: [{ name: lead.firmaName, ort: firmaOrt, website: lead.firmaDomain ?? null }] },
+      });
+      const z = r.ergebnisse[0];
+      if (!z || z.fehler) return { ok: false, hinweise, error: `Der Abgleich mit dem Register ist gerade nicht möglich${z?.fehler ? ` (${z.fehler.slice(0, 80)})` : ""}. Bitte gleich noch einmal versuchen.` };
+      if (z.companyId) {
+        companyId = z.companyId;
+        hinweise.push(z.hinweis ?? `Register-Firma ${z.name ?? z.companyId}${z.ort ? ` (${z.ort})` : ""} zugeordnet.`);
+      } else {
+        kandidaten = z.mehrdeutig.map((k) => ({ companyId: k.companyId, name: k.name, location: k.ort, registerStatus: null }));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/^gateway 404\b/.test(msg)) return { ok: false, hinweise, error: `Der Abgleich mit dem Register ist gerade nicht möglich. Bitte gleich noch einmal versuchen.` };
+      zentral = "fehlt";
+    }
+    // Aelteres Gateway ohne zentrale Zuordnung: bisheriger Abgleich.
+    if (zentral === "fehlt") try {
       const r = await gw<{ items: Array<{ companyId: string; name: string; location?: string | null; registerStatus?: string | null }> }>(`/v1/companies/search?q=${encodeURIComponent(lead.firmaName)}&limit=10`);
       // Nur Kandidaten mit passendem Namen; die Suche ist unscharf und liefert sonst
       // auch Firmen, die nur im Ort oder in „GmbH“ uebereinstimmen (2026-11-09).
@@ -98,7 +121,7 @@ export async function leadUebernehmen(gw: Gw, id: string, opts: { ort?: string |
         }
       }
     } catch {
-      /* Suche nicht entscheidend */
+      return { ok: false, hinweise, error: `Der Abgleich mit dem Register ist gerade nicht möglich. Bitte gleich noch einmal versuchen.` };
     }
   }
   // PM-2026-0007: Mehrere Register-Firmen zum Namen und kein Ort, der entscheidet —

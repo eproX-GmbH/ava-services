@@ -18,17 +18,33 @@ export interface CandidateListRow {
   website: string;
   kategorie: string | null;
   quelle: string;
+  /**
+   * Die Firma steht schon in „Meine Firmen“ (gleich `inMeinerListe`). Umsetzungskatalog
+   * 2026-12-13 (B6): Frueher hiess das Feld so, bedeutete aber „im Register zugeordnet“;
+   * alle Vorlagen, Beispiele und gespeicherten Workflows meinten „schon in meiner Liste“.
+   * Der Name bleibt, damit gespeicherte Bedingungen wie `!$json.bereitsInAva` ohne
+   * Aenderung richtig werden.
+   */
   bereitsInAva: boolean;
+  /** Die Registerfirma des Treffers steht in „Meine Firmen“ (Importe der Organisation). */
+  inMeinerListe: boolean;
+  /** Das Radar hat den Treffer einer Registerfirma zugeordnet (sagt nichts ueber „Meine Firmen“). */
+  registerZugeordnet: boolean;
   profiliert: boolean;
   matchScore: number | null;
   matchBegruendung: string | null;
 }
 
+/** So viele Kandidaten holt der Desktop je Seite (Obergrenze der Gateway-Route). */
+export const RANGLISTE_SEITE = 500;
+
 /**
- * So viele offene Kandidaten holt die Rangliste hoechstens vom Gateway. Der Gateway sortiert nach
- * Aenderungsdatum, nicht nach Score: der Score ist nutzerlokal (das ICP ist privat).
+ * So viele offene Kandidaten holt die Rangliste hoechstens vom Gateway, seitenweise. Der Score
+ * ist nutzerlokal (das ICP ist privat), also muss der Desktop alle offenen sehen, um sie zu
+ * ordnen. Umsetzungskatalog 2026-12-13 (B7): Frueher kamen nur die 500 zuletzt geaenderten;
+ * aeltere Treffer fehlten in der Rangliste, ohne dass es jemand merkte.
  */
-export const RANGLISTE_ABRUF_MAX = 500;
+export const RANGLISTE_ABRUF_MAX = 5000;
 
 export interface KandidatenRangliste {
   /** Die besten Kandidaten nach ICP-Match-Score, hoechstens `limit`. */
@@ -39,12 +55,12 @@ export interface KandidatenRangliste {
   bewertet: number;
   /** Hoechster Score ueber ALLE offenen Kandidaten (nicht nur die gelieferten). */
   hoechsterScore: number | null;
-  /** true: der Gateway hat seine Obergrenze geliefert, es kann weitere offene Kandidaten geben. */
+  /** true: die Obergrenze des Abrufs ist erreicht, es gibt weitere offene Kandidaten. */
   unvollstaendig: boolean;
 }
 
 /** Rangfolge: Score absteigend, Kandidaten ohne Score zuletzt. Reine Funktion (Test). */
-export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RANGLISTE_ABRUF_MAX): KandidatenRangliste {
+export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RANGLISTE_ABRUF_MAX, weitereOffen?: boolean): KandidatenRangliste {
   const sortiert = [...rows].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
   const bewertet = sortiert.filter((r) => r.matchScore !== null).length;
   return {
@@ -52,7 +68,50 @@ export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RA
     gesamtOffen: sortiert.length,
     bewertet,
     hoechsterScore: bewertet > 0 ? sortiert[0]!.matchScore : null,
-    unvollstaendig: sortiert.length >= abrufMax,
+    unvollstaendig: weitereOffen ?? sortiert.length >= abrufMax,
+  };
+}
+
+/** Eine Zeile, wie der Gateway sie liefert (GET /v1/discovery/candidates). */
+export interface GatewayKandidat {
+  discoveryId: string;
+  name: string;
+  country?: string;
+  city: string | null;
+  plz: string | null;
+  domain: string;
+  category: string | null;
+  source: string;
+  masterCompanyId: string | null;
+  profiledAt: string | null;
+  /** Nur mit meineListe=1; fehlt bei aelteren Gateways oder wenn der Bestand nicht lesbar war. */
+  inMeinerListe?: boolean;
+}
+
+/** Gateway-Zeile und lokaler Score zu einer Zeile der Rangliste. Reine Funktion (Test). */
+export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruendung?: string | null } | undefined): CandidateListRow {
+  const registerZugeordnet = c.masterCompanyId !== null && c.masterCompanyId !== undefined;
+  // Liefert der Gateway die Angabe nicht (aeltere Version, Bestand gerade nicht lesbar), bleibt
+  // es bei der bisherigen Bedeutung: lieber wie bisher als jede zugeordnete Firma fuer neu halten.
+  const inMeinerListe = typeof c.inMeinerListe === "boolean" ? c.inMeinerListe : registerZugeordnet;
+  return {
+    discoveryId: c.discoveryId,
+    name: c.name,
+    land: c.country ?? "DE",
+    ort: c.city,
+    plz: c.plz,
+    website: c.domain,
+    // Sanitizing auch beim Lesen: Bestandsdaten mit Roh-Tags
+    // ("yes", "construction_company") erscheinen sauber, ohne
+    // DB-Migration (COALESCE-Upsert ueberschreibt Altwerte nicht).
+    kategorie: sanitizeCategory(c.category),
+    quelle: c.source,
+    bereitsInAva: inMeinerListe,
+    inMeinerListe,
+    registerZugeordnet,
+    profiliert: c.profiledAt !== null,
+    matchScore: m?.score ?? null,
+    matchBegruendung: m?.begruendung ?? null,
   };
 }
 
@@ -63,52 +122,46 @@ export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RA
  * Kandidaten liefert. Mit limit 5 kamen fuenf beliebige Kandidaten zurueck, untereinander nach
  * Score sortiert und als "heisseste zuerst" ausgewiesen. AVA meldete "hoechster Score 86", ein
  * Workflow mit limit 60 "kein Kandidat ab 90 Punkten", obwohl es welche gab.
+ *
+ * Umsetzungskatalog 2026-12-13 (B7): seitenweise ueber alle offenen Kandidaten bis
+ * RANGLISTE_ABRUF_MAX. Ein Gateway ohne Seitenabruf (keine `naechsteSeite` in der Antwort)
+ * liefert wie bisher eine Seite; die Rangliste gilt dann als unvollstaendig, wenn sie voll ist.
  */
 export async function kandidatenRangliste(
   gateway: GatewayClient,
   matchStore: MatchStore,
   opts: { limit?: number } = {},
 ): Promise<KandidatenRangliste> {
-  // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
-  // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
-  const qs = new URLSearchParams({ limit: String(RANGLISTE_ABRUF_MAX), ohneQuelle: "personen-radar" });
-  const r = await gateway.request<{
-    candidates: Array<{
-      discoveryId: string;
-      name: string;
-      country?: string;
-      city: string | null;
-      plz: string | null;
-      domain: string;
-      category: string | null;
-      source: string;
-      masterCompanyId: string | null;
-      profiledAt: string | null;
-    }>;
-  }>(`/v1/discovery/candidates?${qs.toString()}`);
+  const roh: GatewayKandidat[] = [];
+  const gesehen = new Set<string>();
+  let nach = "";
+  let weitereOffen = false;
+  for (;;) {
+    // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
+    // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
+    const qs = new URLSearchParams({ limit: String(RANGLISTE_SEITE), ohneQuelle: "personen-radar", nach, meineListe: "1" });
+    const r = await gateway.request<{ candidates: GatewayKandidat[]; naechsteSeite?: string | null }>(`/v1/discovery/candidates?${qs.toString()}`);
+    for (const c of r.candidates) {
+      if (gesehen.has(c.discoveryId)) continue;
+      gesehen.add(c.discoveryId);
+      roh.push(c);
+    }
+    if (r.naechsteSeite === undefined) {
+      // Aelterer Gateway ohne Seitenabruf: eine Seite, neueste zuerst.
+      weitereOffen = r.candidates.length >= RANGLISTE_SEITE;
+      break;
+    }
+    if (!r.naechsteSeite || r.naechsteSeite === nach) break;
+    if (roh.length >= RANGLISTE_ABRUF_MAX) {
+      weitereOffen = true;
+      break;
+    }
+    nach = r.naechsteSeite;
+  }
 
   const matches = matchStore.getAll();
-  const rows: CandidateListRow[] = r.candidates.map((c) => {
-    const m = matches[c.discoveryId];
-    return {
-      discoveryId: c.discoveryId,
-      name: c.name,
-      land: c.country ?? "DE",
-      ort: c.city,
-      plz: c.plz,
-      website: c.domain,
-      // Sanitizing auch beim Lesen: Bestandsdaten mit Roh-Tags
-      // ("yes", "construction_company") erscheinen sauber, ohne
-      // DB-Migration (COALESCE-Upsert ueberschreibt Altwerte nicht).
-      kategorie: sanitizeCategory(c.category),
-      quelle: c.source,
-      bereitsInAva: c.masterCompanyId !== null,
-      profiliert: c.profiledAt !== null,
-      matchScore: m?.score ?? null,
-      matchBegruendung: m?.begruendung ?? null,
-    };
-  });
-  return rangliste(rows, opts.limit ?? 200);
+  const rows = roh.map((c) => zeileAusKandidat(c, matches[c.discoveryId]));
+  return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
 }
 
 /** Die besten offenen Kandidaten nach Score (Kandidaten-Tabelle, Zaehler, Workflows). */

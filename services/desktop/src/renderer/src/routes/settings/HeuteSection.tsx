@@ -7,6 +7,7 @@ import type { HeuteArt, HeuteEinstellungen } from "../../../../shared/heute-type
 
 const ARTEN: Array<{ art: HeuteArt; text: string }> = [
   { art: "anruf", text: "Anrufe mit Anlass" },
+  { art: "vorgemerkt", text: "Vorgemerkte Anrufe aus Workflows und Chat" },
   { art: "freigabe", text: "Offene Freigaben von Workflows" },
   { art: "lead", text: "LinkedIn-Leads ohne Entscheidung" },
   { art: "radar", text: "Heiße Radar-Treffer ohne Entscheidung" },

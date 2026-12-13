@@ -7,4 +7,4 @@
  *  manuell "Schritt erneut starten". Vorher lief z. B. ein Handelsregister-
  *  Scrape ohne Treffer fuenfmal je ~5 Minuten neu. SQL-Regex (case-
  *  insensitive), gespiegelt in event-bus.ts. */
-export const RETRYABLE_ERROR_SQL_RE = "(zeitüberschreitung|zeitueberschreitung|nicht erreichbar|timeout|timed out|econnreset|etimedout|econnrefused|rate limit|\\m429\\M|\\m50[234]\\M|reagiert nicht)";
+export const RETRYABLE_ERROR_SQL_RE = "(zeitüberschreitung|zeitueberschreitung|nicht erreichbar|timeout|timed out|econnreset|etimedout|econnrefused|rate limit|\\m429\\M|\\m50[234]\\M|reagiert nicht|wird nachgeholt)";

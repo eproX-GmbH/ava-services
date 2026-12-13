@@ -179,7 +179,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
   const list = defineTool({
     name: "discovery_candidates",
     summary:
-      "Discovery-Kandidaten aus dem zentralen Bestand lesen (optional Geo-Radius) — inkl. bereits-bekannt-Markierung.",
+      "Discovery-Kandidaten aus dem zentralen Bestand lesen — Rangliste nach ICP-Score, mit Markierung „steht schon in Meine Firmen“.",
     category: "discovery neue firmen kandidaten",
     description:
       "Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als " +
@@ -187,16 +187,18 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt " +
       "NACH dem Ordnen: geliefert werden die besten N von allen offenen. " +
       "gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen " +
-      "Kandidaten, auch die nicht gelieferten. bereitsInAva = Firma ist " +
-      "in den AVA-Stammdaten gefunden (Register), das heisst NICHT, dass sie in der Firmenliste des Nutzers (Meine Firmen) steht; ob sie aufgenommen ist, zeigt company_get (zustand). profiliert = Mini-Profil vorhanden.",
+      "Kandidaten, auch die nicht gelieferten (bis 5.000 offene; gesamtOffenUnvollstaendig: true heisst, es gibt noch mehr). " +
+      "inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); " +
+      "fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. " +
+      "registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden.",
     parameters: {
       type: "object",
       properties: {
-        limit: { type: "integer", description: "Wie viele der besten Kandidaten geliefert werden (Default 50, max 200)." },
+        limit: { type: "integer", description: "Wie viele der besten Kandidaten geliefert werden (Default 50, max 1000)." },
       },
     },
     schema: yup.object({
-      limit: yup.number().integer().min(1).max(200).optional(),
+      limit: yup.number().integer().min(1).max(1000).optional(),
     }),
     preview: (r) => {
       const res = r as { candidates?: unknown[] };
@@ -211,9 +213,10 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           "Nur offene Kandidaten (importierte/verworfene ausgeblendet), Rangliste nach ICP-Match-Score ueber alle offenen." +
           (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
           (liste.bewertet < liste.gesamtOffen ? ` ${liste.gesamtOffen - liste.bewertet} haben noch keinen Score (discovery_profile_run, dann discovery_match_run).` : "") +
-          (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; aeltere fehlen in dieser Rangliste.` : "") +
+          (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; die Rangliste umfasst nur diese ${liste.gesamtOffen}, die uebrigen fehlen darin.` : "") +
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
         gesamtOffen: liste.gesamtOffen,
+        ...(liste.unvollstaendig ? { gesamtOffenUnvollstaendig: true } : {}),
         bewertet: liste.bewertet,
         // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
         hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,

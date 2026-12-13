@@ -1,0 +1,305 @@
+// Gesellschafterlisten (Befund Patrick 2026-12-13): Gateway-Teile ohne echte Datenbank, Bus und Netz.
+//   lib/gesellschafterliste-persist.ts    Ergebnis an master-data (FEHLER durchreichen,
+//                                         Speicherfehler als Stand FEHLER statt nur Protokoll)
+//   lib/verflechtungen.ts                 nachListe schliesst den Besuch auch bei FEHLER;
+//                                         Grund, wenn die Liste nicht faellig ist
+//   lib/gesellschafterliste-nachholung.ts Takt: HRB-Firmen ohne Stand oder mit altem FEHLER
+//                                         anstossen (gedeckelt, zaehlt nicht als aktive Firma)
+// Die Regeln, die hier festgehalten sind:
+//   * Jedes Ergebnis des Producers wird ein Stand; nichts endet nur im Protokoll.
+//   * Scheitert das Speichern einer Liste, entsteht ein Stand FEHLER mit Grund; nur wenn auch der
+//     nicht zu speichern ist, geht der Fehler an den Bus.
+//   * Nachgeholt werden nur HRB-Firmen aus dem Bestand von Nutzern, deren AVA laeuft, nie mehr
+//     als die Deckel erlauben, nie dauerhafte Fehler, nie dieselbe Firma binnen 6 Stunden.
+// Der letzte Abschnitt prueft das SQL gegen ein eingebettetes Postgres (PGlite), wenn das Paket
+// im Arbeitsbaum liegt; sonst wird er uebersprungen.
+import assert from "node:assert/strict";
+for (const k of ["DATABASE_URL", "UPSTREAM_MASTER_DATA_URL", "UPSTREAM_COMPANY_PROFILE_URL", "UPSTREAM_COMPANY_CONTACT_URL", "UPSTREAM_COMPANY_PUBLICATION_URL", "UPSTREAM_WEBSITE_URL", "UPSTREAM_STRUCTURED_CONTENT_URL", "EVENT_BUS_URL", "JWKS_URI"]) process.env[k] = "http://127.0.0.1:9/test";
+process.env.INTERNAL_HMAC_SECRET = "test-geheimnis";
+const G = await import("../src/lib/gesellschafterliste-persist.ts");
+const V = await import("../src/lib/verflechtungen.ts");
+const N = await import("../src/lib/gesellschafterliste-nachholung.ts");
+const { logger } = await import("../src/lib/logger.ts");
+
+let fehler = 0;
+const pruefe = async (name, fn) => { try { await fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.stack ?? e.message}`); } };
+const still = async (fn) => { const vorher = logger.level; logger.level = "silent"; try { return await fn(); } finally { logger.level = vorher; } };
+const ID = "BIELEFELD_HRB_12345";
+const stummLog = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/** Abhaengigkeiten fuer gesellschafterlisteUebernehmen: master-data-Aufrufe und Rekursion merken. */
+const abh = (antworten = []) => {
+  const md = [];
+  const rek = [];
+  const fehlerLog = [];
+  return {
+    md, rek, fehlerLog,
+    d: {
+      masterData: async (method, path, body) => {
+        md.push({ method, path, body });
+        const a = antworten.shift();
+        if (a instanceof Error) throw a;
+        return a ?? { ergebnis: body?.ergebnis ?? "LISTE" };
+      },
+      nachListe: async (p) => void rek.push(p),
+      log: { ...stummLog, error: (o, m) => void fehlerLog.push([o, m]) },
+    },
+  };
+};
+const ereignis = (result, transaction = "tx-1") => ({ ...(transaction ? { transaction } : {}), data: { tenantId: "t1", computedAt: "2026-12-13T10:00:00.000Z", result } });
+
+console.log("gesellschafterliste-persist: Ergebnis an master-data");
+await pruefe("FEHLER vom Producer wird Stand FEHLER mit Grund und schliesst den Besuch", async () => {
+  const x = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "FEHLER", fehler: "Portal-Stundenbudget ausgeschöpft (60/60 Portal-Abfragen in der letzten Stunde). AVA liest die Liste später." }), x.d);
+  assert.deepEqual(x.md, [{ method: "POST", path: "/internal/companies/shareholders", body: { companyId: ID, ergebnis: "FEHLER", fehler: "Portal-Stundenbudget ausgeschöpft (60/60 Portal-Abfragen in der letzten Stunde). AVA liest die Liste später.", listeDatum: null, format: undefined, gesehenAt: "2026-12-13T10:00:00.000Z" } }]);
+  assert.deepEqual(x.rek.map((p) => [p.companyId, p.ergebnis, p.quelleTransactionId, p.firmen.length]), [[ID, "FEHLER", "tx-1", 0]]);
+});
+await pruefe("FEHLER ohne Grund und ohne Vorgang (gescheiterter Registerlauf)", async () => {
+  const x = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "FEHLER" }, null), x.d);
+  assert.equal(x.md[0].body.fehler, "Lesen fehlgeschlagen (ohne Angabe eines Grundes)");
+  assert.equal(x.rek[0].quelleTransactionId, null);
+});
+await pruefe("KEINE wie bisher", async () => {
+  const x = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "KEINE" }), x.d);
+  assert.deepEqual(x.md[0].body, { companyId: ID, ergebnis: "KEINE", gesehenAt: "2026-12-13T10:00:00.000Z" });
+  assert.equal(x.rek[0].ergebnis, "KEINE");
+});
+const listeErgebnis = {
+  companyId: ID, ergebnis: "LISTE", listeDatum: "2025-03-01", format: "pdf",
+  liste: { firma: { name: "Muster GmbH" }, gesellschafter: [
+    { typ: "PERSON", name: "Erika Muster", konfidenz: 0.9 },
+    { typ: "FIRMA", name: "Holding GmbH", registerGericht: "Amtsgericht Bielefeld", registerArt: "HRB", registerNummer: "777", konfidenz: 0.9 },
+  ] },
+  dokument: { dateiname: "l.pdf", mime: "application/pdf", inhalt: "JVBERi0=", sha256: "x" },
+};
+await pruefe("LISTE: Firmen aufgeloest, Kinder an die Rekursion", async () => {
+  const x = abh([{ ergebnis: "LISTE", firmenIds: ["BIELEFELD_HRB_777"], unbekannteFirmen: [] }]);
+  await G.gesellschafterlisteUebernehmen(ereignis(listeErgebnis), x.d);
+  assert.equal(x.md.length, 1);
+  assert.equal(x.md[0].body.liste.companyId, ID);
+  assert.equal(x.md[0].body.liste.gesellschafter[1].gesellschafterCompanyId, "BIELEFELD_HRB_777");
+  assert.deepEqual(x.rek.map((p) => [p.ergebnis, p.ursprungName, p.firmen.map((f) => f.companyId)]), [["LISTE", "Muster GmbH", ["BIELEFELD_HRB_777"]]]);
+});
+await pruefe("LISTE, master-data 400: Stand FEHLER 'Speichern fehlgeschlagen', kein Wurf, laut protokolliert", async () => {
+  const x = abh([new Error('master-data POST /internal/companies/shareholders → 400 {"error":"bad_request","detail":"gesellschafter[0].name is required"}'), { ergebnis: "FEHLER" }]);
+  await G.gesellschafterlisteUebernehmen(ereignis(listeErgebnis), x.d);
+  assert.equal(x.md.length, 2);
+  assert.deepEqual(x.md[1].body, { companyId: ID, ergebnis: "FEHLER", fehler: 'Speichern fehlgeschlagen (Stammdatendienst antwortet 400): {"error":"bad_request","detail":"gesellschafter[0].name is required"}', listeDatum: "2025-03-01", format: "pdf", gesehenAt: "2026-12-13T10:00:00.000Z" });
+  assert.equal(x.fehlerLog.length, 1);
+  assert.equal(x.rek[0].ergebnis, "FEHLER");
+});
+await pruefe("LISTE, master-data ganz weg: Fehler geht an den Bus (nicht still)", async () => {
+  const x = abh([new Error("master-data POST /internal/companies/shareholders → 500"), new Error("fetch failed")]);
+  await assert.rejects(G.gesellschafterlisteUebernehmen(ereignis(listeErgebnis), x.d), /→ 500; Stand FEHLER ebenfalls nicht gespeichert: fetch failed/);
+  assert.equal(x.rek.length, 0);
+});
+await pruefe("UNSICHER bleibt FEHLER mit Praefix (aelterer master-data-Stand versteht es)", async () => {
+  const x = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "UNSICHER", gruende: ["Lesungen weichen ab: Anzahl Gesellschafter 2 / 3"], listeDatum: "2025-03-01", format: "pdf" }), x.d);
+  assert.equal(x.md[0].body.fehler, "UNSICHER: Lesungen weichen ab: Anzahl Gesellschafter 2 / 3");
+  assert.equal(x.rek[0].ergebnis, "UNSICHER");
+});
+await pruefe("LISTE ohne Inhalt und unbekanntes Ergebnis werden sichtbar", async () => {
+  const x = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "LISTE", liste: null }), x.d);
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "TEILWEISE" }), x.d);
+  assert.deepEqual(x.md.map((m) => m.body.fehler), ["Liste ohne Inhalt übermittelt", "Unbekanntes Ergebnis vom Leser: TEILWEISE"]);
+});
+await pruefe("ohne companyId: Wurf", async () => {
+  await assert.rejects(G.gesellschafterlisteUebernehmen({ data: { result: {} } }, abh().d), /missing result.companyId/);
+});
+await pruefe("speicherFehlerText ohne Status", () => {
+  assert.equal(G.speicherFehlerText(new Error("fetch failed")), "Speichern fehlgeschlagen: fetch failed");
+});
+
+// ---- verflechtungen: Grund "nicht faellig" -----------------------------------------------------
+console.log("verflechtungen: Grund, wenn die Liste nicht faellig ist");
+const echtesFetch = globalThis.fetch;
+const md = (routen) => {
+  const anfragen = [];
+  globalThis.fetch = async (url, init) => {
+    const pfad = String(url).replace("http://127.0.0.1:9/test", "");
+    const body = JSON.parse(init.body);
+    anfragen.push({ pfad, body });
+    const a = routen[pfad];
+    if (a === undefined) return new Response("not found", { status: 404 });
+    const wert = typeof a === "function" ? a(body) : a;
+    return new Response(JSON.stringify(wert), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return anfragen;
+};
+const keinErzwungen = { query: async () => ({ rows: [], rowCount: 0 }) };
+await pruefe("frische LISTE: Datum der Lesung und ab wann erneut", async () => {
+  md({ "/internal/companies/shareholders/due": { companyIds: [] }, "/internal/companies/shareholders/staende": { firmen: [{ companyId: ID, registerType: "HRB", stand: { ergebnis: "LISTE", fehler: null, geprueftAt: "2026-12-01T09:00:00.000Z" } }] } });
+  const r = await V.listeFaellig(keinErzwungen, ID);
+  assert.deepEqual(r, { faellig: false, grund: "letzte Lesung am 01.12.2026 ergab LISTE; erneut ab 31.12.2026 (30-Tage-Sperre)" });
+});
+await pruefe("unbekannte Firma heisst nicht mehr 'innerhalb der Sperre'", async () => {
+  md({ "/internal/companies/shareholders/due": { companyIds: [] }, "/internal/companies/shareholders/staende": { firmen: [] } });
+  const r = await V.listeFaellig(keinErzwungen, ID);
+  assert.equal(r.grund, "Firma nicht als deutsche Registerfirma in den Stammdaten");
+  assert.doesNotMatch(r.grund, /innerhalb/);
+});
+await pruefe("aelterer master-data-Stand ohne Endpunkt: allgemeine, aber ehrliche Fassung", async () => {
+  md({ "/internal/companies/shareholders/due": { companyIds: [] } });
+  const r = await V.listeFaellig(keinErzwungen, ID);
+  assert.match(r.grund, /juenger als 30 Tage, oder die Firma ist nicht als deutsche Registerfirma bekannt/);
+});
+await pruefe("faellig: FEHLER und UNSICHER zaehlen nicht als Lesung", async () => {
+  md({ "/internal/companies/shareholders/due": { companyIds: [ID] } });
+  const r = await V.listeFaellig(keinErzwungen, ID);
+  assert.equal(r.faellig, true);
+  assert.match(r.grund, /nie gelesen, verworfen oder gescheitert/);
+});
+await pruefe("offeneListenAusMasterData: Auswahl in master-data, 404 heisst aelterer Stand", async () => {
+  const anfragen = md({ "/internal/companies/shareholders/staende": (b) => ({ firmen: b.companyIds.map((companyId) => ({ companyId, registerType: "HRB", stand: null })) }) });
+  assert.deepEqual(await N.offeneListenAusMasterData(["A_HRB_1"]), [{ companyId: "A_HRB_1", registerType: "HRB", stand: null }]);
+  assert.deepEqual(anfragen[0].body, { companyIds: ["A_HRB_1"], nurOffen: true, fehlerAelterAlsStunden: 6 });
+  md({});
+  assert.equal(await N.offeneListenAusMasterData(["A_HRB_1"]), null);
+});
+globalThis.fetch = echtesFetch;
+
+// ---- Nachholung --------------------------------------------------------------------------------
+console.log("gesellschafterliste-nachholung: Takt");
+const JETZT = new Date("2026-12-13T12:00:00Z");
+const stand = (ergebnis, fehler, stundenAlt) => ({ ergebnis, fehler, geprueftAt: new Date(JETZT.getTime() - stundenAlt * 3_600_000).toISOString() });
+const nachholAbh = (o = {}) => {
+  const anstoesse = [];
+  const gefragt = [];
+  return {
+    anstoesse, gefragt,
+    d: {
+      aktiveNutzer: async () => o.nutzer ?? [{ actorId: "u1", tenantId: "t1" }],
+      verflechtungenErlaubt: async (t) => !(o.ohneFeature ?? []).includes(t),
+      bestand: async (actorId) => (o.bestand ?? {})[actorId] ?? [],
+      offeneListen: async (ids) => {
+        gefragt.push(ids);
+        if (o.alt) return null;
+        return ids.filter((id) => id in (o.offen ?? {})).map((id) => ({ companyId: id, stand: o.offen[id] }));
+      },
+      anstossen: async (p) => {
+        anstoesse.push(p);
+        return { userId: p.userId, angestossen: p.companyIds, geparkt: [], unbekannt: [] };
+      },
+      jetzt: () => JETZT,
+      log: stummLog,
+    },
+  };
+};
+await pruefe("nur HRB, zuerst ohne Stand, dann aeltester Fehler; Deckel je Nutzer; Vorpruefung", async () => {
+  const x = nachholAbh({
+    bestand: { u1: ["A_HRB_1", "B_HRA_2", "C_HRB_3", "D_HRB_4", "UK_123", "E_HRB_5"] },
+    offen: { A_HRB_1: stand("FEHLER", "Registerportal: Zeitüberschreitung: Download", 7), C_HRB_3: null, D_HRB_4: stand("FEHLER", "KI-Lesung fehlgeschlagen: Rate limit", 30), E_HRB_5: stand("FEHLER", "KI-Modell nicht freigegeben: x versteht keine Bilder", 48) },
+  });
+  const r = await N.gesellschafterlistenNachholen(x.d, new Map());
+  assert.deepEqual(x.gefragt, [["A_HRB_1", "C_HRB_3", "D_HRB_4", "E_HRB_5"]]);
+  assert.equal(x.anstoesse.length, 1);
+  assert.deepEqual(x.anstoesse[0], { tenantId: "t1", userId: "u1", transaction: { id: "gesellschafterlisten:u1:2026-12", name: "Gesellschafterlisten nachholen" }, companyIds: ["C_HRB_3", "D_HRB_4"], zweck: "nachholung" });
+  assert.deepEqual(r, { nutzer: 1, kandidaten: 3, angestossen: 2, geparkt: 0, unbekannt: 0, masterDataAlt: false });
+});
+await pruefe("dauerhafte Fehler und UNSICHER werden nicht nachgeholt", () => {
+  assert.equal(N.istDauerhafterFehler(stand("FEHLER", "UNSICHER: Kopf passt nicht", 10)), true);
+  assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB", 10)), true);
+  assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerlauf gescheitert, die Liste wurde nicht geladen: x", 10)), false);
+  assert.equal(N.istDauerhafterFehler(null), false);
+});
+await pruefe("Gedaechtnis: dieselbe Firma fruehestens nach 6 Stunden, nach drei Anstoessen taeglich", async () => {
+  const g = new Map();
+  const x = nachholAbh({ bestand: { u1: ["A_HRB_1"] }, offen: { A_HRB_1: null } });
+  await N.gesellschafterlistenNachholen(x.d, g);
+  await N.gesellschafterlistenNachholen(x.d, g);
+  assert.equal(x.anstoesse.length, 1);
+  assert.deepEqual(g.get("A_HRB_1"), { am: JETZT.getTime(), mal: 1 });
+  const t = JETZT.getTime();
+  assert.equal(N.istGesperrt({ am: t - 5 * 3_600_000, mal: 2 }, t), true);
+  assert.equal(N.istGesperrt({ am: t - 7 * 3_600_000, mal: 2 }, t), false);
+  assert.equal(N.istGesperrt({ am: t - 7 * 3_600_000, mal: 3 }, t), true);
+  assert.equal(N.istGesperrt({ am: t - 25 * 3_600_000, mal: 3 }, t), false);
+});
+await pruefe("ohne Feature, ohne HRB oder ohne offene Liste: kein Anstoss", async () => {
+  const x = nachholAbh({ nutzer: [{ actorId: "u1", tenantId: "aus" }, { actorId: "u2", tenantId: "t2" }, { actorId: "u3", tenantId: "t3" }], ohneFeature: ["aus"], bestand: { u1: ["A_HRB_1"], u2: ["B_HRA_2"], u3: ["C_HRB_3"] }, offen: { A_HRB_1: null } });
+  const r = await N.gesellschafterlistenNachholen(x.d, new Map());
+  assert.equal(x.anstoesse.length, 0);
+  assert.deepEqual(x.gefragt, [["C_HRB_3"]]);
+  assert.equal(r.nutzer, 1);
+});
+await pruefe("dieselbe Firma bei zwei Nutzern nur einmal; Gesamtdeckel", async () => {
+  const nutzer = Array.from({ length: 40 }, (_, i) => ({ actorId: `u${i}`, tenantId: "t" }));
+  const bestand = Object.fromEntries(nutzer.map((u, i) => [u.actorId, ["GEMEINSAM_HRB_1", `X_HRB_${i}a`, `X_HRB_${i}b`]]));
+  const offen = Object.fromEntries(Object.values(bestand).flat().map((id) => [id, null]));
+  const x = nachholAbh({ nutzer, bestand, offen });
+  const r = await N.gesellschafterlistenNachholen(x.d, new Map());
+  const alle = x.anstoesse.flatMap((a) => a.companyIds);
+  assert.equal(alle.filter((id) => id === "GEMEINSAM_HRB_1").length, 1);
+  assert.equal(alle.length, N.NACHHOL_JE_LAUF);
+  assert.equal(new Set(alle).size, alle.length);
+  assert.ok(x.anstoesse.every((a) => a.companyIds.length <= N.NACHHOL_JE_NUTZER));
+  assert.equal(r.angestossen, N.NACHHOL_JE_LAUF);
+});
+await pruefe("aelterer master-data-Stand: Takt setzt aus", async () => {
+  const x = nachholAbh({ bestand: { u1: ["A_HRB_1"] }, alt: true });
+  const r = await N.gesellschafterlistenNachholen(x.d, new Map());
+  assert.equal(r.masterDataAlt, true);
+  assert.equal(x.anstoesse.length, 0);
+});
+await pruefe("Fehler bei einem Nutzer haelt die anderen nicht auf", async () => {
+  const x = nachholAbh({ nutzer: [{ actorId: "kaputt", tenantId: "t" }, { actorId: "u1", tenantId: "t" }], bestand: { u1: ["A_HRB_1"] }, offen: { A_HRB_1: null } });
+  const bestand = x.d.bestand;
+  x.d.bestand = async (a) => { if (a === "kaputt") throw new Error("master-data weg"); return bestand(a); };
+  await still(() => N.gesellschafterlistenNachholen(x.d, new Map()));
+  assert.deepEqual(x.anstoesse.map((a) => a.userId), ["u1"]);
+});
+
+// ---- SQL gegen ein eingebettetes Postgres ---------------------------------------------------------
+console.log("SQL gegen eingebettetes Postgres");
+let PGlite = null;
+try { ({ PGlite } = await import("@electric-sql/pglite")); } catch { /* nicht installiert */ }
+if (!PGlite) {
+  console.log("  --   uebersprungen: @electric-sql/pglite ist hier nicht installiert");
+} else {
+  const db = new PGlite();
+  const q = { query: async (text, params) => { const r = await db.query(text, params ?? []); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  await db.exec(`
+    CREATE TABLE "NutzerAktivitaet" ("actorId" TEXT PRIMARY KEY, "tenantId" TEXT, geraet TEXT NOT NULL DEFAULT 'Desktop', "appZuletztAt" TIMESTAMPTZ(6));
+    INSERT INTO "NutzerAktivitaet" ("actorId", "tenantId", "appZuletztAt") VALUES
+      ('online', 't1', NOW() - interval '2 minutes'), ('offline', 't1', NOW() - interval '3 hours'), ('ohneTenant', NULL, NOW()), ('nieApp', 't1', NULL);
+    CREATE TABLE "CompanyTombstone" ("userId" TEXT NOT NULL, "companyId" TEXT NOT NULL, "deletedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "companyId"));
+    INSERT INTO "CompanyTombstone" VALUES ('online', 'WEG_HRB_1', NOW()), ('andere', 'A_HRB_1', NOW());
+    CREATE TABLE "FirmenZustand" ("actorId" TEXT NOT NULL, "companyId" TEXT NOT NULL, zustand TEXT NOT NULL, PRIMARY KEY ("actorId", "companyId"));
+    INSERT INTO "FirmenZustand" VALUES ('online', 'RUHT_HRB_2', 'ruhend'), ('online', 'A_HRB_1', 'aktiv');
+    CREATE TABLE "VerflechtungKontext" (kontext TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL, "ursprungCompanyId" TEXT NOT NULL, "transactionId" TEXT NOT NULL, "quelleTransactionId" TEXT, "userId" TEXT, "maxTiefe" INT NOT NULL, "maxFirmen" INT NOT NULL, "ohneBremse" BOOLEAN NOT NULL DEFAULT FALSE, "erstelltAt" TIMESTAMP NOT NULL DEFAULT NOW());
+    CREATE TABLE "VerflechtungBesuch" (kontext TEXT NOT NULL REFERENCES "VerflechtungKontext"(kontext) ON DELETE CASCADE, "companyId" TEXT NOT NULL, tiefe INT NOT NULL, status TEXT NOT NULL, grund TEXT, gericht TEXT, art TEXT, nummer TEXT, zusatz TEXT, "aktualisiertAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY (kontext, "companyId"));
+    INSERT INTO "VerflechtungKontext" (kontext, "tenantId", "ursprungCompanyId", "transactionId", "maxTiefe", "maxFirmen") VALUES ('k1', 't1', 'W_HRB_9', 'verflechtungen:k1', 1, 200);
+    INSERT INTO "VerflechtungBesuch" (kontext, "companyId", tiefe, status) VALUES ('k1', '${ID}', 1, 'angestossen');
+    CREATE TABLE "VerflechtungErzwungen" ("companyId" TEXT PRIMARY KEY, bis TIMESTAMP NOT NULL);
+  `);
+  await pruefe("aktive Nutzer: nur AVA in den letzten 15 Minuten, mit Tenant", async () => {
+    assert.deepEqual(await N.aktiveNutzerAus(q), [{ actorId: "online", tenantId: "t1" }]);
+  });
+  await pruefe("Bestand ohne geloeschte und ruhende Firmen, Tombstones anderer zaehlen nicht", async () => {
+    const r = await N.bestandDesNutzers(q, "online", async () => [
+      { userId: "online", companyId: "A_HRB_1" }, { userId: "online", companyId: "WEG_HRB_1" }, { userId: "online", companyId: "RUHT_HRB_2" }, { userId: "online", companyId: "A_HRB_1" }, { userId: "online", companyId: "" },
+    ]);
+    assert.deepEqual(r, ["A_HRB_1"]);
+  });
+  await pruefe("nachListe mit FEHLER schliesst den offenen Besuch und legt keinen Kontext an", async () => {
+    await V.nachListe(q, { tenantId: "t1", companyId: ID, ursprungName: null, quelleTransactionId: null, firmen: [], ergebnis: "FEHLER" });
+    const b = (await db.query(`SELECT status, grund FROM "VerflechtungBesuch" WHERE "companyId" = $1`, [ID])).rows;
+    assert.deepEqual(b, [{ status: "erledigt", grund: "FEHLER" }]);
+    await V.nachListe(q, { tenantId: "t1", companyId: "NEU_HRB_1", ursprungName: null, quelleTransactionId: null, firmen: [], ergebnis: "FEHLER" });
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM "VerflechtungKontext"`)).rows[0].n, 1);
+  });
+  await pruefe("manuell gestartet: Eintrag wird verbraucht, kein master-data-Aufruf", async () => {
+    await V.erzwingen(q, ID);
+    const r = await V.listeFaellig(q, ID);
+    assert.deepEqual(r, { faellig: true, grund: "manuell gestartet" });
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM "VerflechtungErzwungen"`)).rows[0].n, 0);
+  });
+}
+
+console.log(fehler === 0 ? "\nalle Pruefungen bestanden" : `\n${fehler} Pruefung(en) fehlgeschlagen`);
+process.exit(fehler === 0 ? 0 : 1);

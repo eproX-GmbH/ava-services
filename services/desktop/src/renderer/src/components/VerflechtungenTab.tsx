@@ -436,14 +436,52 @@ function KonzernPanel({ id }: { id: string }) {
   );
 }
 
+// Gesellschafterliste: Hinweise je Stand (Befund 2026-12-13). Personengesellschaften (HRA) haben
+// keine Gesellschafterliste im Register; dort wird nichts versprochen und kein Stand abgewartet.
+const HRA_HINWEIS = "Personengesellschaft: Im Register gibt es keine Gesellschafterliste. Gesellschafter stehen im Registerauszug.";
+const HRB_OHNE_STAND = "Noch keine Gesellschafterliste gelesen. AVA holt sie im Hintergrund nach, solange die App läuft. Du kannst sie auch jetzt lesen lassen.";
+/** Fehler, die sich ohne Zutun nicht von selbst erledigen (kein automatischer neuer Versuch). */
+const OHNE_AUTOMATIK = /KI-Modell nicht freigegeben|nicht im Portal-Select|kein Download-Format/i;
+/** So lange nach "Jetzt lesen" wird der Stand regelmaessig neu geladen. */
+const NACH_ANSTOSS_MS = 15 * 60_000;
+const satz = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
+/** Laeuft ein mit "Jetzt lesen" angestossener Lauf noch (kein neuerer Stand, Frist nicht vorbei)? */
+function wartetAufLauf(leseAnstoss: number | null, stand: Stand | null | undefined, jetzt = Date.now()): boolean {
+  if (leseAnstoss === null || jetzt - leseAnstoss >= NACH_ANSTOSS_MS) return false;
+  return !(stand && Date.parse(stand.geprueftAt) > leseAnstoss);
+}
+
+/** Satz zum Stand der Liste (ohne die Tabelle). */
+function standText(stand: Stand): string {
+  const grund = (stand.fehler ?? "").trim();
+  if (stand.ergebnis === "LISTE") return `Liste vom ${datum(stand.listeDatum)}, gelesen am ${datum(stand.geprueftAt)}${stand.modell ? ` mit ${stand.modell}` : ""}.`;
+  if (stand.ergebnis === "KEINE") return `Im Registerordner liegt keine Gesellschafterliste (geprüft am ${datum(stand.geprueftAt)}).`;
+  // Verworfene Lesung: als UNSICHER gespeichert oder als FEHLER mit Praefix "UNSICHER:".
+  if (stand.ergebnis === "UNSICHER" || /^UNSICHER:/.test(grund)) {
+    const gruende = stand.gruende.slice(0, 3).join("; ") || grund.replace(/^UNSICHER:\s*/, "") || "Lesung unsicher";
+    return `${stand.listeDatum ? `Die Liste vom ${datum(stand.listeDatum)}` : "Die zuletzt gelesene Liste"} wurde nicht übernommen (${gruende}). Lieber keine Daten als falsche. Beim nächsten Registerlauf wird sie erneut gelesen.`;
+  }
+  return `Die Gesellschafterliste konnte am ${datum(stand.geprueftAt)} nicht gelesen werden: ${satz(grund || "ohne Angabe eines Grundes")}${OHNE_AUTOMATIK.test(grund) ? "" : " AVA versucht es automatisch erneut, solange die App läuft."}`;
+}
+
 export function VerflechtungenTab({ id, name }: { id: string; name: string | null }) {
   const qc = useQueryClient();
   const [tiefe, setTiefe] = useState(2);
   const [arten, setArten] = useState<Set<Kante["art"]>>(new Set(["BETEILIGUNG", "GESCHAEFTSFUEHRUNG", "ADRESSE"]));
   const [ohneBremse, setOhneBremse] = useState(false);
   const [bestaetigen, setBestaetigen] = useState(false);
+  const [leseAnstoss, setLeseAnstoss] = useState<number | null>(null);
+  const istHra = /^[A-Z0-9]+_HRA_/.test(id);
+  const istHrb = /^[A-Z0-9]+_HRB_/.test(id);
 
-  const gesellschafter = useQuery<Gesellschafter>({ queryKey: ["company", id, "shareholders"], queryFn: () => gatewayFetch<Gesellschafter>(`/v1/companies/${id}/shareholders`), retry: false });
+  const gesellschafter = useQuery<Gesellschafter>({
+    queryKey: ["company", id, "shareholders"],
+    queryFn: () => gatewayFetch<Gesellschafter>(`/v1/companies/${id}/shareholders`),
+    retry: false,
+    // Nach "Jetzt lesen" den Stand nachladen, bis der Lauf durch ist (Register plus zwei Lesungen).
+    refetchInterval: (q) => (wartetAufLauf(leseAnstoss, q.state.data?.stand) ? 20_000 : false),
+  });
   const netz = useQuery<Netz>({ queryKey: ["company", id, "network", tiefe], queryFn: () => gatewayFetch<Netz>(`/v1/companies/${id}/network?tiefe=${tiefe}`), retry: false });
   const kontexte = useQuery<{ items: Kontext[] }>({ queryKey: ["company", id, "verflechtungen-kontexte"], queryFn: () => gatewayFetch<{ items: Kontext[] }>(`/v1/verflechtungen/kontexte?companyId=${encodeURIComponent(id)}`), retry: false, refetchInterval: 60_000 });
   const vertiefen = useMutation({
@@ -453,9 +491,25 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
       void qc.invalidateQueries({ queryKey: ["company", id, "verflechtungen-kontexte"] });
     },
   });
-  useEffect(() => setBestaetigen(false), [id]);
+  // "Jetzt lesen": derselbe Weg wie "Tiefer verfolgen" (Chat: company_network_deepen), nur eine
+  // Ebene. Der Gateway hebt die 30-Tage-Sperre einmalig auf und stoesst den Registerlauf an.
+  const jetztLesen = useMutation({
+    mutationFn: () => gatewayFetch<{ kontext: string; angestossen: boolean; unbekannt: boolean }>("/v1/verflechtungen/kontexte", { method: "POST", body: { companyId: id, name: name ?? undefined, maxTiefe: 1 } }),
+    onSuccess: (r) => {
+      if (r.angestossen) setLeseAnstoss(Date.now());
+      void qc.invalidateQueries({ queryKey: ["company", id, "verflechtungen-kontexte"] });
+    },
+  });
+  useEffect(() => {
+    setBestaetigen(false);
+    setLeseAnstoss(null);
+    jetztLesen.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   const stand = gesellschafter.data?.stand ?? null;
+  const lesenAnbieten = istHrb && !gesellschafter.isLoading && (!stand || stand.ergebnis === "FEHLER" || stand.ergebnis === "UNSICHER");
+  const ohneStandHinweis = istHra ? HRA_HINWEIS : HRB_OHNE_STAND;
   const fehler = (e: unknown) => (e instanceof GatewayError && e.status === 404 ? null : e instanceof Error ? e.message : null);
   const laufend = (kontexte.data?.items ?? []).filter((k) => k.offen > 0);
 
@@ -504,14 +558,27 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
       <article className="panel">
         <h3 style={{ marginTop: 0 }}>Gesellschafter</h3>
         {gesellschafter.isLoading && <p>Lädt…</p>}
-        {gesellschafter.error && <p className="muted">{fehler(gesellschafter.error) ?? "Noch keine Gesellschafterliste gelesen."}</p>}
-        {stand && (
-          <p className="muted small">
-            {stand.ergebnis === "LISTE" && `Liste vom ${datum(stand.listeDatum)}, gelesen am ${datum(stand.geprueftAt)}${stand.modell ? ` mit ${stand.modell}` : ""}.`}
-            {stand.ergebnis === "KEINE" && `Im Registerordner liegt keine Gesellschafterliste (geprüft am ${datum(stand.geprueftAt)}).`}
-            {(stand.ergebnis === "UNSICHER" || stand.ergebnis === "FEHLER") &&
-              `${stand.listeDatum ? `Die Liste vom ${datum(stand.listeDatum)}` : "Die zuletzt gelesene Liste"} wurde nicht übernommen (${stand.gruende.slice(0, 3).join("; ") || stand.fehler || "Lesung unsicher"}). Lieber keine Daten als falsche. Beim nächsten Registerlauf wird sie erneut gelesen.`}
-          </p>
+        {/* 404 = Firma (noch) nicht in den Stammdaten: derselbe Hinweis wie ohne Stand, nur einmal. */}
+        {gesellschafter.error && <p className="muted">{fehler(gesellschafter.error) ?? ohneStandHinweis}</p>}
+        {stand && <p className="muted small">{standText(stand)}</p>}
+        {/* Ein gueltiger Stand bleibt nach einem gescheiterten Versuch stehen; der Versuch steht als Hinweis daneben. */}
+        {stand && (stand.ergebnis === "LISTE" || stand.ergebnis === "KEINE") && stand.fehler && <p className="muted small">{satz(stand.fehler)}</p>}
+        {lesenAnbieten && (
+          <div style={{ display: "flex", gap: "0.8rem", alignItems: "center", flexWrap: "wrap", margin: "0.4rem 0 0.8rem" }}>
+            <button type="button" className="secondary" onClick={() => jetztLesen.mutate()} disabled={jetztLesen.isPending || wartetAufLauf(leseAnstoss, stand)}>
+              {jetztLesen.isPending ? "Startet…" : "Jetzt lesen"}
+            </button>
+            {jetztLesen.data && (jetztLesen.data.unbekannt || !jetztLesen.data.angestossen || wartetAufLauf(leseAnstoss, stand)) && (
+              <span className="small">
+                {jetztLesen.data.unbekannt
+                  ? "Die Firma ist noch nicht in den Stammdaten. AVA trägt sie nach und liest die Liste danach."
+                  : jetztLesen.data.angestossen
+                    ? "Lesen gestartet. Das Ergebnis erscheint hier in einigen Minuten, solange die App läuft."
+                    : "Der Lauf wurde zurückgestellt, weil dein Kontingent gerade erschöpft ist."}
+              </span>
+            )}
+            {jetztLesen.error && <span className="error small">{(jetztLesen.error as Error).message}</span>}
+          </div>
         )}
         {gesellschafter.data && gesellschafter.data.gesellschafter.length > 0 ? (
           <div style={{ overflowX: "auto" }}>
@@ -541,7 +608,8 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
             </table>
           </div>
         ) : (
-          !gesellschafter.isLoading && !stand && <p className="muted">Noch keine Gesellschafterliste gelesen. Sie wird beim nächsten Registerlauf der Firma geholt.</p>
+          // Nur mit Antwort ohne Stand; bei einem Fehler (auch 404) steht der Hinweis schon oben.
+          gesellschafter.data && !stand && <p className="muted">{ohneStandHinweis}</p>
         )}
         {gesellschafter.data && gesellschafter.data.beteiligungen.length > 0 && (
           <>

@@ -470,7 +470,15 @@ companiesRouter.openapi(websiteRoute, async (c) => {
   // Stufe nach dem Namen neu und fand bei Radar-Firmen oft nur Verzeichnisse.
   if (!payload.websiteVorgabe && !payload.website && !payload.companySerp?.url) {
     try {
-      const name = (await resolveCompanyNames(getGatewayPool(), [companyId])).get(companyId) ?? null;
+      // Umsetzungskatalog 2026-12-13 (B2): Der Namens-Cache fuellt sich nur ueber die
+      // Firmen-Matrix und ist bei frisch aufgenommenen Firmen meist leer; dann den Namen
+      // aus den Stammdaten holen, sonst fiel der Namensweg genau dort aus.
+      let name = (await resolveCompanyNames(getGatewayPool(), [companyId])).get(companyId) ?? null;
+      if (!name) {
+        name = await callUpstream<{ name?: string }>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}`)
+          .then((m) => m?.name ?? null)
+          .catch(() => null);
+      }
       const radar = await websiteAusRadar(getGatewayPool(), companyId, name);
       if (radar) payload.websiteVorgabe = { url: radar.url, domain: radar.domain, updatedAt: new Date().toISOString(), quelle: "radar" };
     } catch (err) {
@@ -806,6 +814,8 @@ const webFirmaRoute = createRoute({
             domain: z.string(),
             neu: z.boolean(),
             konflikt: z.array(z.object({ companyId: z.string(), name: z.string().nullable() })).optional(),
+            /** Registerfirma ueber den Namen gefunden (nicht ueber die Website): Stufe und Hinweis. */
+            zuordnung: z.object({ stufe: z.string(), hinweis: z.string().nullable() }).optional(),
           }),
         },
       },
@@ -848,6 +858,22 @@ companiesRouter.openapi(webFirmaRoute, async (c) => {
     logger.warn({ err: err instanceof Error ? err.message : String(err), domain }, "[web-firma] Konfliktpruefung uebersprungen");
   }
   if (konflikt.length > 0) return c.json({ companyId: konflikt[0]!.companyId, domain, neu: false, konflikt }, 200);
+
+  // Umsetzungskatalog 2026-12-13 (B3): Schranke fuer ALLE Wege (Radar, Lead, Chat). Steht
+  // die Firma sicher im Register (gleiche Suche und Stufen wie die Zuordnung), gibt es
+  // keine Firma ohne Registereintrag, sondern die Registerfirma als Konflikt. Ein Fehler
+  // der Suche haelt die Anlage nicht auf (sie war vorher auch ohne diese Pruefung moeglich).
+  try {
+    const { zuordnen, istSicher } = await import("../../lib/firmen-zuordnung");
+    const { zuordnungsDienste } = await import("../../lib/firmen-zuordnung-dienste");
+    const z0 = await zuordnen({ name: e.name, ort: e.ort, land: e.land, website: e.website }, zuordnungsDienste(c));
+    if (istSicher(z0)) {
+      logger.info({ domain, companyId: z0.companyId, stufe: z0.stufe }, "[web-firma] Registerfirma gefunden, keine Anlage");
+      return c.json({ companyId: z0.companyId!, domain, neu: false, konflikt: [{ companyId: z0.companyId!, name: z0.name }], zuordnung: { stufe: z0.stufe!, hinweis: z0.hinweis } }, 200);
+    }
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err), domain }, "[web-firma] Registerpruefung uebersprungen");
+  }
 
   // Stammdaten: Zeile wie beim Register-Delta, nur mit WEB als Registerart.
   const { masterData, nameNormalisiert } = await import("../../lib/register-jobs");
@@ -921,6 +947,64 @@ companiesRouter.openapi(webFirmaRoute, async (c) => {
   }
   logger.info({ companyId, domain, neu, actorId: auth.actorId ?? null, konfidenz: e.urteil?.konfidenz ?? null }, "[web-firma] angelegt");
   return c.json({ companyId, domain, neu }, 200);
+});
+
+// ---- POST /v1/companies/zuordnen -------------------------------------------
+//
+// Umsetzungskatalog 2026-12-13 (B3): EINE Register-Zuordnung fuer Radar, Workflows,
+// LinkedIn-Leads und Chat, ueber dieselbe Suche wie das Suchfeld der App und feste
+// Stufen (lib/firmen-zuordnung.ts). Antwort je Firma: companyId + Stufe + Hinweis,
+// sonst Kandidaten zur Auswahl. Ein Suchfehler steht als `fehler` im Ergebnis und ist
+// nie ein stilles „nicht gefunden“.
+
+const ZuordnungShape = z.object({
+  companyId: z.string().nullable(),
+  name: z.string().nullable(),
+  ort: z.string().nullable(),
+  stufe: z.enum(["website", "exakt", "kernname", "aehnlich", "name_im_land", "kernname_im_land"]).nullable(),
+  mehrdeutig: z.array(z.object({ companyId: z.string(), name: z.string(), ort: z.string().nullable() })),
+  hinweis: z.string().nullable(),
+  fehler: z.string().optional(),
+});
+
+const zuordnenRoute = createRoute({
+  method: "post",
+  path: "/companies/zuordnen",
+  tags: [tag],
+  summary: "Registerfirma zu Name, Ort und Website finden (in Stufen, wie die Stammdaten-Suche)",
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            firmen: z
+              .array(
+                z.object({
+                  name: z.string().trim().min(2).max(300),
+                  ort: z.string().trim().max(200).nullable().optional(),
+                  land: z.enum(["DE", "AT", "CH", "UK", "NO", "FI"]).optional(),
+                  website: z.string().trim().max(300).nullable().optional(),
+                  discoveryId: z.string().trim().max(300).nullable().optional(),
+                }),
+              )
+              .min(1)
+              .max(50),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { content: { "application/json": { schema: z.object({ ergebnisse: z.array(ZuordnungShape) }) } }, description: "je Firma in der Reihenfolge der Anfrage" },
+    ...errorResponses,
+  },
+});
+
+companiesRouter.openapi(zuordnenRoute, async (c) => {
+  const { firmen } = c.req.valid("json");
+  const { zuordnenListe } = await import("../../lib/firmen-zuordnung-dienste");
+  const ergebnisse = await zuordnenListe(c, firmen, getGatewayPool());
+  return c.json({ ergebnisse }, 200);
 });
 
 // ---- POST /v1/companies/icp-felder -----------------------------------------

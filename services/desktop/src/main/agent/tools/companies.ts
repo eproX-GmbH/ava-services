@@ -173,7 +173,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     name: "company_shareholders",
     description:
       "Gesellschafter einer deutschen Firma aus der neuesten Gesellschafterliste des Handelsregisters (Personen mit Geburtsjahr und Wohnort, Firmen mit Registerangabe, Nennbetrag, Prozent) " +
-      "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen, mit Gruenden). " +
+      "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
+      "Bei LISTE oder KEINE mit `fehler` ist nur ein spaeterer Leseversuch gescheitert, die Liste bleibt gueltig. Kein `stand` bei einer HRB-Firma = noch nicht gelesen, AVA holt es im Hintergrund nach. " +
       "Nur fuer HRB-Firmen; HRA-Firmen haben keine Gesellschafterliste.",
     parameters: { type: "object", properties: { companyId: { type: "string" } }, required: ["companyId"] },
     schema: yup.object({ companyId: yup.string().trim().min(1).required() }).noUnknown(true),
@@ -207,7 +208,9 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     description:
       "Firmengeflecht ab einer deutschen HRB-Firma tiefer verfolgen: AVA liest die Gesellschafterliste der Firma und rekursiv die ihrer Firmen-Gesellschafter (Standard bis Tiefe 6, hoechstens 200 Firmen je Lauf). " +
       "Laeuft im Hintergrund auf diesem Rechner mit dem eigenen KI-Modell (Bild-Modell ab Stufe A noetig) und legt den Vorgang 'Verflechtungen <Firma>' an. " +
-      "`ohneBremse` hebt Tiefen- und Firmengrenze auf (grosse Konstrukte) und wird vom Nutzer bestaetigt. Der Standardlauf ohne Aufruf liest automatisch eine Ebene.",
+      "`ohneBremse` hebt Tiefen- und Firmengrenze auf (grosse Konstrukte) und wird vom Nutzer bestaetigt. Der Standardlauf ohne Aufruf liest automatisch eine Ebene. " +
+      "maxTiefe 1 = nur die Gesellschafterliste DIESER Firma jetzt neu lesen (z. B. 'lies die Gesellschafterliste jetzt' oder nach einem Fehler beim Lesen); das hebt die 30-Tage-Sperre einmalig auf. " +
+      "HRA-Firmen (KG, GmbH & Co. KG, OHG, e. K.) haben keine Gesellschafterliste, dafuer nicht aufrufen.",
     parameters: {
       type: "object",
       properties: {

@@ -36,6 +36,7 @@ import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
 import { versandStreng } from "../agent/versand";
 import { resultToItems } from "./runner-items";
 import { engstelleText, ersteEngstelle } from "./engstelle";
+import { liefertVorschau, mitWorkflowLauf, prueftDoppelSelbst } from "./lauf-kontext";
 import { buildCompanyContext, type CompanyContext, type CompanyScope } from "./context";
 import { applyPlaceholders, findPlaceholders, resolvePlaceholdersWithLlm } from "./placeholders";
 import { evaluate, resolveValue, type ExpressionContext } from "./expressions";
@@ -991,10 +992,23 @@ export class WorkflowRunner {
           return [zuItems(neu, befund, false)];
         }
         const minutes = Math.min(10080, Math.max(0, Number(resolveValue(node.parameters.minutes, wctx) ?? 0)));
+        // Umsetzungskatalog 2026-12-13 (B5): Auf einem Zweig, der in diesem Lauf nicht dran ist,
+        // kommt nichts an. Vorher schlief der Schritt trotzdem die volle Zeit (bis zu 7 Tage) und
+        // hielt den ganzen Lauf auf.
+        if (minutes > 0 && this.ohneEingabe(ctx, node, items)) return [[]];
         if (minutes > 0) await sleep(minutes * 60_000, ctx.signal);
         return [items];
       }
       case "stop": {
+        // Umsetzungskatalog 2026-12-13 (B5, PM-2026-0069): Schritte ohne Eingabe „laufen“ leer,
+        // damit Merges nicht haengen. „Abbrechen“ warf dabei immer, auch hinter einem if/switch/
+        // filter, dessen Zweig in diesem Lauf leer blieb, und brach so jeden Lauf ab. Abgebrochen
+        // wird nur noch, wenn wirklich ein Eintrag hier ankommt.
+        if (items.length === 0) {
+          const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+          if (run) (run.hinweise ??= []).push("Keine Eingabe-Items: Dieser Zweig war in diesem Lauf nicht dran, der Abbruch wurde nicht ausgelöst. Schritt übersprungen.");
+          return [[]];
+        }
         const msg = String(resolveValue(String(node.parameters.message ?? "Abgebrochen."), this.exprContext(ctx, node, items, 0)));
         throw new Error(msg);
       }
@@ -1007,6 +1021,8 @@ export class WorkflowRunner {
         // Schleife ueber Firmen (Items mit companyId/discoveryId); je Item
         // startet der Sub-Workflow mit EIGENEM Firmenkontext. allItems =
         // einmal mit allen Items (Firma des uebergeordneten Laufs).
+        // B5: ohne Eingabe kein Sub-Lauf (im Modus „einmal fuer alle“ lief er sonst mit leerer Liste).
+        if (this.ohneEingabe(ctx, node, items)) return [[]];
         const sub = this.deps.getDefinition(String(node.parameters.workflowId));
         if (!sub) throw new Error("Sub-Workflow nicht gefunden.");
         const perItem = (node.mode ?? "perItem") === "perItem";
@@ -1273,7 +1289,9 @@ export class WorkflowRunner {
     const mode = node.mode ?? "perItem";
     const outputPath = typeof node.parameters.outputPath === "string" ? node.parameters.outputPath : undefined;
     const itemKey = typeof node.parameters.itemKey === "string" ? node.parameters.itemKey : undefined;
-    const skipProcessed = node.parameters.skipProcessed !== false && kind !== "read";
+    // Umsetzungskatalog B4: heute_vormerken erkennt Doppel selbst (je Person und Firma); die Sperre
+    // am ersten Schluessel des Items (companyId) liesse sonst nur eine Person je Firma durch.
+    const skipProcessed = kind !== "read" && (prueftDoppelSelbst(toolName) ? node.parameters.skipProcessed === true : node.parameters.skipProcessed !== false);
     const processed = new Set(ctx.state.processedKeys[node.name] ?? []);
 
     // Vollmacht fuer Schreib-Nodes.
@@ -1283,6 +1301,18 @@ export class WorkflowRunner {
     const runOnce = async (ectx: ExpressionContext, pairedIndex: number, keyValue: string | null, argsVorlage: unknown = argsTemplate): Promise<WorkflowItem[]> => {
       const args = resolveValue(argsVorlage, ectx);
       if (ctx.execution.dryRun && kind !== "read") {
+        // Werkzeuge mit echter Vorschau (heute_vormerken) laufen im Trockenlauf und schreiben dabei
+        // nichts; sie zeigen, was der echte Lauf taete (angelegt, aufgefrischt, uebersprungen).
+        if (liefertVorschau(toolName)) {
+          let vorschau: unknown;
+          try {
+            vorschau = await withAbort(ctx.signal, tool.run(tool.parseArgs(args), this.toolContext(ctx, node, "none", kind, [])));
+          } catch (err) {
+            if (err instanceof Error && err.message === "aborted") throw err;
+            vorschau = { error: err instanceof Error ? err.message : String(err) };
+          }
+          return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, vorschau, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
+        }
         return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
       }
       if (isMail) {
@@ -1418,12 +1448,42 @@ export class WorkflowRunner {
       remoteAsk,
       level,
     );
-    return {
-      signal: ctx.signal,
-      log: (msg) => console.log(`[workflow ${ctx.def.name}/${node.name}] ${msg}`),
-      ui,
-      autonomousMode: true,
-    };
+    // Welcher Lauf ruft auf (heute_vormerken: Quelle, Link auf den Lauf, Trockenlauf).
+    return mitWorkflowLauf(
+      {
+        signal: ctx.signal,
+        log: (msg) => console.log(`[workflow ${ctx.def.name}/${node.name}] ${msg}`),
+        ui,
+        autonomousMode: true,
+      },
+      {
+        workflowId: ctx.def.id,
+        workflowName: ctx.def.name,
+        executionId: ctx.execution.id,
+        dryRun: ctx.execution.dryRun === true,
+        firmenName: (companyId) => this.firmenName(ctx, node, companyId),
+      },
+    );
+  }
+
+  /** Name einer Firma fuer Werkzeuge im Lauf: aus dem Firmenkontext oder company_get, je Lauf gemerkt. */
+  private async firmenName(ctx: RunContext, node: WorkflowNode, companyId: string): Promise<string | null> {
+    if (ctx.company?.scope.companyId === companyId && typeof ctx.company.json.name === "string") return ctx.company.json.name;
+    const namen = (ctx.firmenNamen ??= new Map());
+    if (namen.has(companyId)) return namen.get(companyId) ?? null;
+    let name: string | null = null;
+    const tool = this.deps.registry.get("company_get");
+    if (tool) {
+      try {
+        const r = (await withAbort(ctx.signal, tool.run(tool.parseArgs({ companyId }), this.toolContext(ctx, node, "none", "read", [])))) as Record<string, unknown> | null;
+        const n = r ? (r.name ?? r.legalName ?? (r.company as Record<string, unknown> | undefined)?.name) : null;
+        name = typeof n === "string" && n.trim() ? n.trim() : null;
+      } catch {
+        name = null;
+      }
+    }
+    namen.set(companyId, name);
+    return name;
   }
 
   private summarize(ctx: RunContext): string {
@@ -1473,6 +1533,8 @@ interface RunContext {
   itemKontexte: Map<string, CompanyContext | null>;
   /** Platzhalter-Werte je Firma (Item-Kontext). */
   itemPlatzhalter: Map<string, Record<string, unknown>>;
+  /** Firmennamen fuer Werkzeuge im Lauf (heute_vormerken), je companyId einmal nachgeschlagen. */
+  firmenNamen?: Map<string, string | null>;
 }
 
 /** Firmenbezug aus einem Item (companyId/discoveryId/name), sonst der Eltern-Scope. */

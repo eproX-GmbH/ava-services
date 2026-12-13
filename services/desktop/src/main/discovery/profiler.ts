@@ -16,7 +16,7 @@
 // profiledAt bleibt leer, ein spaeterer Lauf versucht es erneut.
 
 import { appWirdBeendet } from "../file-logger";
-import * as yup from "yup";
+import { miniProfilPruefen, type MiniProfile } from "./mini-profil";
 import { BrowserWindow } from "electron";
 import { platform } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
@@ -50,32 +50,9 @@ const SUBPAGE_RE =
 const PRIVACY_RE = /datenschutz|privacy|data-protection/i;
 const MAX_PRIVACY_TEXT = 10_000;
 
-const profileSchema = yup.object({
-  branche: yup.string().trim().min(2).max(120).required(),
-  kurzbeschreibung: yup.string().trim().min(20).max(500).required(),
-  // PM-2026-0046: eine leere Liste verwarf das ganze Profil (Berater, Freiberufler,
-  // knappe Startseiten); Branche und Kurzbeschreibung tragen das Profil auch allein.
-  leistungen: yup.array().of(yup.string().trim().min(2).max(120).required()).max(10).default([]),
-  zielkunden: yup.string().trim().max(300).default(""),
-  region: yup.string().trim().max(160).default(""),
-  groessenIndiz: yup.string().trim().max(200).default(""),
-  keywords: yup.array().of(yup.string().trim().min(2).max(60).required()).max(12).default([]),
-  /** T4 — eingesetzte Systeme/Dienstleister, ausschliesslich aus dem
-   *  Datenschutz-Abschnitt (CRM, Hosting, Marketing-Tools ...). */
-  systeme: yup.array().of(yup.string().trim().min(2).max(60).required()).max(12).default([]),
-  /** 2026-10-22 — Sitz laut Impressum/Kontakt: Kandidaten aus dem Personen-Radar kommen
-   *  ohne Ort an und waren dadurch nicht importierbar (Befund Patrick). */
-  ort: yup.string().trim().max(120).default(""),
-  plz: yup.string().trim().max(10).default(""),
-  /** docs/PLAN_STELLEN_SIGNALE.md — Leistungen fuer Beschaeftigte laut Karriereseite, woertlich
-   *  (nicht zu verwechseln mit `leistungen` = Angebot der Firma). */
-  mitarbeiterLeistungen: yup.array().of(yup.string().trim().min(2).max(80).required()).max(20).default([]),
-  /** PM-2026-0012 — gehoert die Website erkennbar zu dieser Firma? false = andere Firma,
-   *  Plattform, Verzeichnis oder Domain-Parkplatz: dann kein Profil (falsche Zuordnung). */
-  websitePasst: yup.boolean().default(true),
-});
-
-export type MiniProfile = yup.InferType<typeof profileSchema>;
+// Schema mit Vorverarbeitung (Listen kuerzen, zu kurze Eintraege weg, leere Branche → null):
+// Formfehler des Modells verwerfen das Profil nicht mehr (mini-profil.ts).
+export type { MiniProfile } from "./mini-profil";
 
 export interface ProfilerSummary {
   betrachtet: number;
@@ -420,7 +397,7 @@ export async function buildProfile(
       console.warn(`[discovery] Mini-Profil ${candidate.name}: ${letzterProfilFehler}`);
       return null;
     }
-    const profil = profileSchema.validateSync(parsed, { abortEarly: true });
+    const profil = miniProfilPruefen(parsed);
     if (!profil.websitePasst) {
       letzterProfilFehler = "Website gehört erkennbar nicht zu dieser Firma";
       console.warn(`[discovery] Mini-Profil ${candidate.name}: ${letzterProfilFehler}`);
@@ -454,7 +431,7 @@ export function profilFehlerGrund(): string {
 
 export function renderProfileText(name: string, city: string | null, p: MiniProfile): string {
   const lines = [
-    `${name}${city ? ` (${city})` : ""} — ${p.branche}.`,
+    `${name}${city ? ` (${city})` : ""}${p.branche ? ` — ${p.branche}` : ""}.`,
     p.kurzbeschreibung,
   ];
   if (p.leistungen.length > 0) lines.push(`Leistungen: ${p.leistungen.join(", ")}.`);
@@ -664,7 +641,7 @@ export async function runProfiler(
         if (res.saved) {
           summary.profiliert++;
           if (summary.beispiele.length < 5) {
-            summary.beispiele.push({ name: cand.name, branche: profile.branche });
+            summary.beispiele.push({ name: cand.name, branche: profile.branche ?? "Branche unbekannt" });
           }
         } else {
           summary.uebersprungenFrisch++;

@@ -234,7 +234,7 @@ await pruefe("Relevanz der Firma hebt den Rang", async () => {
 });
 
 console.log("Entscheidungen, Ergebnis, Einstellungen (H4 bis H6)");
-const STD = { an: true, startansicht: true, arten: { anruf: true, freigabe: true, lead: true, radar: true }, telegram: { an: false, uhrzeit: "07:30" } };
+const STD = { an: true, startansicht: true, arten: { anruf: true, freigabe: true, lead: true, radar: true, vorgemerkt: true }, telegram: { an: false, uhrzeit: "07:30" } };
 const entscheidungen = (leads = 3) => async () => [
   { schluessel: "freigabe:a1", art: "freigabe", titel: "Workflow „X“ wartet auf deine Freigabe", text: "Schritt „Mail“", ziel: "/workflows", anzahl: 1, seit: vor(0) },
   { schluessel: "lead", art: "lead", titel: `${leads} LinkedIn-Leads warten`, text: "", ziel: "/linkedin", anzahl: leads, seit: vor(1) },
@@ -475,6 +475,219 @@ console.log("Ablaeufe rund um jetzt");
     assert.equal(mit({ erlaubt: () => false }).ablaeufe().anstehend.length, 0);
     assert.equal(mit({ einstellungen: () => ({ ...D0.HEUTE_EINSTELLUNGEN_STANDARD, an: false, arten: {}, telegram: { an: false, uhrzeit: "07:30" }, startansicht: true }) }).ablaeufe().anstehend.length, 0);
     assert.equal(mit({ ablaeufe: () => { throw new Error("kaputt"); } }).ablaeufe().laufend.length, 0);
+  });
+}
+
+console.log("Vorgemerkte Anrufe (Umsetzungskatalog B4, heute_vormerken)");
+{
+  const WF = { art: "workflow", workflowId: "wf_ggf", workflowName: "GGF-Akquise", executionId: "ex_1" };
+  const zweiGf = [
+    { companyId: "F1", companyName: "Musterwerk GmbH", personName: "Hans Chef", rolle: "Geschäftsführer", linkedin: "linkedin.com/in/chef", anlass: "Gesellschafter-Geschäftsführer, passt zum Profil" },
+    { companyId: "F1", companyName: "Musterwerk GmbH", personId: "p1", personName: "Erika Beispiel", rolle: "Geschäftsführerin", anlass: "Gesellschafter-Geschäftsführerin, passt zum Profil" },
+  ];
+  const offeneVorgemerkte = (d) => d.liste().eintraege.filter((e) => e.signalArt === "vorgemerkt");
+
+  await pruefe("zwei Personen derselben Firma: zwei eigene Eintraege der Art anruf", async () => {
+    const { d } = dienst([]);
+    const r = await d.vormerken(zweiGf, WF);
+    assert.deepEqual(r.map((x) => x.status), ["angelegt", "angelegt"]);
+    const l = offeneVorgemerkte(d);
+    assert.equal(l.length, 2);
+    assert.ok(l.every((e) => e.art === "anruf" && e.companyId === "F1"));
+    assert.deepEqual(l.map((e) => e.person.name).sort(), ["Erika Beispiel", "Hans Chef"]);
+  });
+  await pruefe("Weg: mitgegebenes LinkedIn plus Zentrale aus den Firmendaten; Kontakt-ID liefert die Durchwahl", async () => {
+    const { d } = dienst([]);
+    await d.vormerken(zweiGf, WF);
+    const [hans] = offeneVorgemerkte(d).filter((e) => e.person.name === "Hans Chef");
+    assert.deepEqual(hans.kanal, { art: "zentrale", wert: "+49 5221 100 0" });
+    assert.deepEqual(hans.weitereKanaele, [{ art: "linkedin", wert: "https://linkedin.com/in/chef" }]);
+    const [erika] = offeneVorgemerkte(d).filter((e) => e.person.name === "Erika Beispiel");
+    assert.deepEqual(erika.kanal, { art: "durchwahl", wert: "+49 5221 100 12" });
+    assert.equal(erika.person.personId, "p1");
+    assert.equal(erika.grund, "Gesellschafter-Geschäftsführerin, passt zum Profil");
+    assert.equal(erika.einordnung, "Vorgemerkt vom Workflow „GGF-Akquise“.");
+    assert.deepEqual(erika.quellen, [{ url: "/workflows/wf_ggf?lauf=ex_1", titel: "Workflow „GGF-Akquise“" }]);
+    // Person ohne Kontakt und ohne mitgegebenen Weg: Zentrale, nach ihr fragen.
+    await d.vormerken([{ companyId: "F1", personName: "Neu Hier", rolle: "Prokurist", anlass: "Neu im Register" }], WF);
+    assert.equal(offeneVorgemerkte(d).find((e) => e.person.name === "Neu Hier").kanal.art, "zentrale");
+  });
+  await pruefe("Abhaken einer Person laesst die andere stehen", async () => {
+    const { d } = dienst([]);
+    await d.vormerken(zweiGf, WF);
+    const hans = offeneVorgemerkte(d).find((e) => e.person.name === "Hans Chef");
+    d.rueckmeldung(hans.id, { art: "erledigt", ergebnis: "erreicht" });
+    assert.deepEqual(offeneVorgemerkte(d).map((e) => e.person.name), ["Erika Beispiel"]);
+  });
+  await pruefe("erneuter Lauf legt keine Doppel an; Erledigtes kommt 90 Tage nicht wieder, danach schon", async () => {
+    const { d, zeit } = dienst([]);
+    await d.vormerken(zweiGf, WF);
+    const zweiter = await d.vormerken(zweiGf, { ...WF, executionId: "ex_2" });
+    assert.deepEqual(zweiter.map((x) => x.status), ["aufgefrischt", "aufgefrischt"]);
+    assert.equal(offeneVorgemerkte(d).length, 2);
+    assert.ok(offeneVorgemerkte(d).every((e) => e.quellen.some((q) => q.url.endsWith("ex_2"))), "Quelle zeigt auf den neuesten Lauf");
+    const hans = offeneVorgemerkte(d).find((e) => e.person.name === "Hans Chef");
+    d.rueckmeldung(hans.id, { art: "erledigt" });
+    zeit.jetzt = JETZT + 10 * TAG;
+    const dritter = await d.vormerken(zweiGf, { ...WF, executionId: "ex_3" });
+    assert.equal(dritter[0].status, "uebersprungen");
+    assert.match(dritter[0].grund, /schon erledigt/);
+    assert.equal(dritter[1].status, "aufgefrischt");
+    assert.equal(offeneVorgemerkte(d).length, 1);
+    zeit.jetzt = JETZT + 91 * TAG;
+    const vierter = await d.vormerken(zweiGf, { ...WF, executionId: "ex_4" });
+    assert.equal(vierter[0].status, "wieder_offen");
+    assert.equal(vierter[0].id, hans.id);
+    assert.equal(offeneVorgemerkte(d).filter((e) => e.person.name === "Hans Chef").length, 1);
+  });
+  await pruefe("dieselbe Person aus einem anderen Workflow oder nur mit Kontakt-ID: aufgefrischt, kein Doppel", async () => {
+    const { d } = dienst([]);
+    await d.vormerken(zweiGf, WF);
+    const r = await d.vormerken([{ companyId: "F1", personName: "Erika  Beispiel", anlass: "Anderer Workflow" }, { companyId: "F1", personId: "p1", anlass: "Nur mit Kontakt-ID" }], { ...WF, workflowId: "wf_anders", workflowName: "Anders" });
+    assert.deepEqual(r.map((x) => x.status), ["aufgefrischt", "aufgefrischt"]);
+    assert.equal(offeneVorgemerkte(d).length, 2);
+    // Im selben Aufruf doppelt: auch kein Doppel.
+    const { d: d2 } = dienst([]);
+    const r2 = await d2.vormerken([zweiGf[0], zweiGf[0]], WF);
+    assert.deepEqual(r2.map((x) => x.status), ["angelegt", "aufgefrischt"]);
+    assert.equal(offeneVorgemerkte(d2).length, 1);
+  });
+  await pruefe("Rang: unter frischen Signalen, ueber Radar-Treffern", async () => {
+    const { d } = dienst([meldung({ companyId: "F9", companyName: "Signal GmbH" })], {
+      kontakte: async (id) => (id === "F9" ? { firmenkontakt: { telefon: ["+49 30 9 0"] }, personen: [] } : kontakte),
+      entscheidungen: async () => (await entscheidungen()()).filter((x) => x.art === "radar" || x.art === "lead"),
+    });
+    await d.abgleichen();
+    await d.vormerken([zweiGf[0]], WF);
+    const l = d.liste().eintraege;
+    assert.deepEqual(l.map((e) => (e.signalArt === "vorgemerkt" ? "vorgemerkt" : e.art)), ["anruf", "lead", "vorgemerkt", "radar"]);
+    const rang = l.find((e) => e.signalArt === "vorgemerkt").rang;
+    assert.ok(rang > 40 && rang < 50, `Rang ${rang}`);
+  });
+  await pruefe("Faelligkeit und Ablauf: erst ab faelligAb, unbearbeitet nach 14 Tagen weg, Spaeter verschiebt den Ablauf", async () => {
+    const { d, zeit } = dienst([]);
+    await d.vormerken([{ ...zweiGf[0], faelligAb: "2026-12-10" }], WF);
+    assert.equal(offeneVorgemerkte(d).length, 0);
+    zeit.jetzt = Date.parse("2026-12-10T09:00:00");
+    assert.equal(offeneVorgemerkte(d).length, 1);
+    // Faellig ab 10.12., 8 Uhr; 14 Tage spaeter (24.12., 8 Uhr) laeuft der Eintrag ab.
+    zeit.jetzt = Date.parse("2026-12-24T07:30:00");
+    assert.equal(offeneVorgemerkte(d).length, 1, "am 14. Tag frueh noch da");
+    zeit.jetzt = Date.parse("2026-12-24T08:30:00");
+    assert.equal(offeneVorgemerkte(d).length, 0, "danach abgelaufen");
+    // Kuerzerer Ablauf und Verschieben.
+    const { d: d2, zeit: z2 } = dienst([]);
+    const [r] = await d2.vormerken([{ ...zweiGf[0], ablaufTage: 2 }], WF);
+    d2.rueckmeldung(r.id, { art: "spaeter", bis: new Date(JETZT + 5 * TAG).toISOString() });
+    z2.jetzt = JETZT + 5 * TAG + 1000;
+    assert.equal(offeneVorgemerkte(d2).length, 1, "nach Spaeter am gewaehlten Tag wieder da, obwohl der alte Ablauf vorbei ist");
+    z2.jetzt = JETZT + 8 * TAG;
+    assert.equal(offeneVorgemerkte(d2).length, 0);
+  });
+  await pruefe("uebersprungen: Firma nicht in Meine Firmen, Firma ruht, falsche Person; nichts angelegt", async () => {
+    const { d } = dienst([], { kontakte: async (id) => (id === "WEG" ? "nicht_im_bestand" : kontakte) });
+    const r = await d.vormerken([{ companyId: "WEG", personName: "A B", anlass: "x" }, { companyId: "F1", anlass: "" }, { companyId: "", anlass: "y" }], WF);
+    assert.deepEqual(r.map((x) => x.status), ["uebersprungen", "uebersprungen", "uebersprungen"]);
+    assert.match(r[0].grund, /nicht in „Meine Firmen“/);
+    assert.match(r[1].grund, /Anlass fehlt/);
+    assert.equal(offeneVorgemerkte(d).length, 0);
+    // Falsche Person auf einem vorgemerkten Eintrag: er ist zu, und die Person kommt nicht wieder.
+    await d.vormerken(zweiGf, WF);
+    const hans = offeneVorgemerkte(d).find((e) => e.person.name === "Hans Chef");
+    d.rueckmeldung(hans.id, { art: "passt_nicht", grund: "person" });
+    await d.fertig();
+    assert.deepEqual(offeneVorgemerkte(d).map((e) => e.person.name), ["Erika Beispiel"]);
+    const wieder = await d.vormerken([{ ...zweiGf[0] }], { ...WF, workflowId: "wf_anders" });
+    assert.match(wieder[0].grund, /falsche Person/);
+    // Firma passt nicht: die Firma ruht, auch fuer neue Vormerkungen.
+    d.rueckmeldung(offeneVorgemerkte(d)[0].id, { art: "passt_nicht", grund: "firma" });
+    const ruht = await d.vormerken([{ companyId: "F1", personName: "Dritte Person", anlass: "z" }], WF);
+    assert.match(ruht[0].grund, /ruht bis/);
+  });
+  await pruefe("Vorschau (Trockenlauf) speichert nichts und meldet trotzdem, was entstuende", async () => {
+    const { d, geaendert } = dienst([]);
+    const vorher = geaendert();
+    const r = await d.vormerken(zweiGf, WF, { nurVorschau: true });
+    assert.deepEqual(r.map((x) => x.status), ["angelegt", "angelegt"]);
+    assert.equal(r[0].kanal.art, "zentrale");
+    assert.equal(offeneVorgemerkte(d).length, 0);
+    assert.equal(geaendert(), vorher);
+    await d.vormerken(zweiGf, WF);
+    const r2 = await d.vormerken(zweiGf, WF, { nurVorschau: true });
+    assert.deepEqual(r2.map((x) => x.status), ["aufgefrischt", "aufgefrischt"]);
+    assert.equal(offeneVorgemerkte(d)[0].quellen[0].url, "/workflows/wf_ggf?lauf=ex_1", "Vorschau aendert vorhandene Eintraege nicht");
+  });
+  await pruefe("Chat: erledigter Eintrag oeffnet auf ausdruecklichen Wunsch wieder; eigene Quelle ohne Lauf-Link", async () => {
+    const { d } = dienst([]);
+    const [r] = await d.vormerken([zweiGf[0]], { art: "chat" });
+    assert.equal(offeneVorgemerkte(d)[0].einordnung, "Im Chat vorgemerkt.");
+    assert.deepEqual(offeneVorgemerkte(d)[0].quellen, []);
+    d.rueckmeldung(r.id, { art: "erledigt" });
+    const [w] = await d.vormerken([zweiGf[0]], { art: "chat" });
+    assert.equal(w.status, "wieder_offen");
+    assert.equal(offeneVorgemerkte(d).length, 1);
+  });
+  await pruefe("Schalter „vorgemerkt“ blendet nur die vorgemerkten aus; ohne Schalter bleiben Anrufe aus Meldungen", async () => {
+    let e = STD;
+    const { d } = dienst([meldung({ companyId: "F9", companyName: "Signal GmbH" })], { einstellungen: () => e });
+    await d.abgleichen();
+    await d.vormerken([zweiGf[0]], WF);
+    assert.equal(d.liste().eintraege.length, 2);
+    e = { ...STD, arten: { ...STD.arten, vorgemerkt: false } };
+    assert.deepEqual(d.liste().eintraege.map((x) => x.signalArt), ["contact-change"]);
+    assert.equal(d.vorgemerktAusgeblendet(), true);
+    e = { ...STD, arten: { ...STD.arten, anruf: false } };
+    assert.deepEqual(d.liste().eintraege.map((x) => x.signalArt), ["vorgemerkt"]);
+  });
+  await pruefe("Werkzeug im Chat: fragt vorher, legt erst nach Ja an; leere Felder aus Ausdruecken zaehlen nicht", async () => {
+    const H0 = await import("../src/main/agent/tools/heute.ts");
+    const H = H0.default ?? H0;
+    const { d } = dienst([]);
+    const werkzeug = H.buildHeuteTools({ get: () => d, settings: () => null, erlaubt: () => true }).find((t) => t.name === "heute_vormerken");
+    const fragen = [];
+    const kontext = (antwort) => ({ signal: new AbortController().signal, log: () => {}, ui: { confirmAction: async (x) => { fragen.push(x); return antwort; } } });
+    const args = werkzeug.parseArgs({ eintraege: [
+      { companyId: "F1", companyName: "Musterwerk GmbH", personName: "Hans  Chef", rolle: "Geschäftsführer", linkedin: "", telefon: null, anlass: "Neu im Register" },
+      { companyId: "F1", personName: ["Erika Beispiel"], email: "e@musterwerk.example", ablaufTage: "7", anlass: "Zweite Geschäftsführerin" },
+    ] });
+    assert.equal(args.eintraege[0].linkedin, undefined);
+    assert.equal(args.eintraege[0].personName, "Hans Chef");
+    assert.equal(args.eintraege[1].personName, "Erika Beispiel");
+    assert.equal(args.eintraege[1].ablaufTage, 7);
+    const nein = await werkzeug.run(args, kontext("nein"));
+    assert.equal(nein.abgebrochen, true);
+    assert.equal(offeneVorgemerkte(d).length, 0);
+    assert.equal(fragen[0].kind, "additive");
+    assert.match(fragen[0].prompt, /Auf die Heute-Liste setzen: 2 Anrufe, Hans Chef \(Musterwerk GmbH\)/);
+    const ja = await werkzeug.run(args, kontext("ja"));
+    assert.equal(ja.angelegt, 2);
+    assert.equal(offeneVorgemerkte(d).length, 2);
+    assert.ok(ja.eintraege.every((x) => x.id && x.statusText === "neu"));
+    // Einzelner Eintrag direkt in den Feldern; ohne companyId/anlass ein klarer Fehler.
+    const einzeln = await werkzeug.run(werkzeug.parseArgs({ companyId: "F1", personName: "Hans Chef", anlass: "Nochmal" }), kontext("ja"));
+    assert.equal(einzeln.aufgefrischt, 1);
+    assert.match((await werkzeug.run(werkzeug.parseArgs({ personName: "X Y" }), kontext("ja"))).error, /companyId und anlass/);
+  });
+  await pruefe("Speicher ueberlebt einen Neustart; Aufraeumen behaelt die 90-Tage-Sperre", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "heute-vormerken-"));
+    const zeit = { jetzt: JETZT };
+    const bau = () => new D.HeuteDienst({ dir, alerts: () => [], kontakte: async () => kontakte, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => undefined, jetzt: () => zeit.jetzt });
+    const a = bau();
+    const [r] = await a.vormerken([zweiGf[0]], WF);
+    // Am Tag 50 erledigt; am Tag 130 ist der Eintrag aelter als die uebliche Aufbewahrung (120 Tage),
+    // sperrt aber noch bis Tag 140.
+    zeit.jetzt = JETZT + 50 * TAG;
+    a.rueckmeldung(r.id, { art: "erledigt" });
+    zeit.jetzt = JETZT + 130 * TAG;
+    const b = bau();
+    await b.abgleichen();
+    const [r2] = await b.vormerken([zweiGf[0]], WF);
+    assert.equal(r2.status, "uebersprungen");
+    zeit.jetzt = JETZT + 141 * TAG;
+    await b.abgleichen();
+    const [r3] = await b.vormerken([zweiGf[0]], WF);
+    assert.ok(r3.status === "angelegt" || r3.status === "wieder_offen", r3.status);
+    assert.equal(b.liste().eintraege.filter((e) => e.signalArt === "vorgemerkt").length, 1);
   });
 }
 

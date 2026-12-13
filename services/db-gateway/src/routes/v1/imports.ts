@@ -502,8 +502,54 @@ const fromListIngestRoute = createRoute({
   },
 });
 
+/** Hoechstens so viele ungefundene Zeilen je Import durch die zentrale Zuordnung. */
+const VORAB_ZUORDNUNG_MAX = 200;
+
+/**
+ * Trockenlauf bei master-data (genauer Abgleich), dann fuer die nicht gefundenen Zeilen die
+ * zentrale Zuordnung; sicher zugeordnete Zeilen bekommen Registername und -ort. Best-effort:
+ * Jeder Fehler laesst die Eingabe unveraendert (der Import laeuft wie bisher).
+ */
+async function vorabZuordnen<R extends { name: string; city: string }>(
+  c: Parameters<typeof callUpstreamBinaryExpectJson>[0],
+  zeilen: R[],
+  txName: string,
+  country: string | undefined,
+): Promise<R[]> {
+  try {
+    const xlsx = buildXlsx({ headers: [COMPANY_HEADER, CITY_HEADER], rows: zeilen.map((z) => [z.name, z.city]) });
+    const { body } = await callUpstreamBinaryExpectJson(c, "masterData", "/api/v1/data-care", xlsx, {
+      contentType: "application/octet-stream",
+      query: { companyNameIdentifiers: COMPANY_HEADER, city: CITY_HEADER, name: txName, isFuzzy: "false", dryRun: "true", ...(country ? { country } : {}) },
+    });
+    const offen = new Set(((body as { unmatched?: Array<{ name: string; location: string }> }).unmatched ?? []).map((u) => `${u.name.trim().toLowerCase()}|${u.location.trim().toLowerCase()}`));
+    const idx = zeilen
+      .map((z, i) => ({ z, i }))
+      .filter(({ z }) => offen.has(`${z.name.trim().toLowerCase()}|${z.city.trim().toLowerCase()}`))
+      .slice(0, VORAB_ZUORDNUNG_MAX);
+    if (idx.length === 0) return zeilen;
+    const { zuordnenListe } = await import("../../lib/firmen-zuordnung-dienste");
+    const { istSicher } = await import("../../lib/firmen-zuordnung");
+    const z = await zuordnenListe(c, idx.map(({ z }) => ({ name: z.name, ort: z.city || null, land: country ?? "DE" })));
+    const out = [...zeilen];
+    let n = 0;
+    idx.forEach(({ i }, k) => {
+      const r = z[k];
+      if (r && istSicher(r) && r.name && r.ort) {
+        out[i] = { ...out[i]!, name: r.name, city: r.ort };
+        n++;
+      }
+    });
+    if (n > 0) logger.info({ zeilen: zeilen.length, offen: idx.length, zugeordnet: n }, "from-list: Zuordnung in Stufen");
+    return out;
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err) }, "from-list: Zuordnung in Stufen uebersprungen");
+    return zeilen;
+  }
+}
+
 importsRouter.openapi(fromListIngestRoute, async (c) => {
-  const { companies, transactionName, isFuzzy, dryRun, country, startpaket } = c.req.valid("json");
+  const { companies: eingabe, transactionName, isFuzzy, dryRun, country, startpaket } = c.req.valid("json");
   // P2/P10 — keine Vorabpruefung des ganzen Imports mehr: master-data entscheidet je Firma
   // (try-reserve), was nicht passt, wird ruhend (docs/PLAN_PRICING_TIERS.md P10).
   void dryRun;
@@ -511,13 +557,19 @@ importsRouter.openapi(fromListIngestRoute, async (c) => {
   // Q-track v0.1.137 — From-list ingest accepts unconditionally too.
   // Over-quota rows park in master-data's per-company publish step.
 
+  const effectiveTxName =
+    transactionName ?? `CRM import: ${eingabe.length} companies`;
+
+  // Umsetzungskatalog 2026-12-13 (B3): Zeilen, die master-data nicht genau findet, gehen
+  // durch die zentrale Zuordnung (Stammdaten-Suche wie im Suchfeld + Stufen). Sicher
+  // zugeordnete Zeilen tragen danach den Registernamen und -ort, damit master-data sie
+  // genau findet. So findet jeder Listenimport (Chat, CRM) dieselben Firmen wie die Suche.
+  const companies = await vorabZuordnen(c, eingabe, effectiveTxName, country);
+
   const xlsx = buildXlsx({
     headers: [COMPANY_HEADER, CITY_HEADER],
     rows: companies.map((c) => [c.name, c.city]),
   });
-
-  const effectiveTxName =
-    transactionName ?? `CRM import: ${companies.length} companies`;
 
   // v0.1.57 — dry-run preview path. Returns master-data's JSON envelope.
   if (dryRun) {
@@ -679,6 +731,11 @@ const byIdsRoute = createRoute({
             erzwingen: z.boolean().optional(),
             /** P10: ausdrueckliche Aktivierung — bei vollem Kontingent 402 statt ruhend. */
             aktivieren: z.boolean().optional(),
+            /** O4: Import des Start-Workflows zaehlt als Startpaket nicht aufs Kontingent (wie from-list). */
+            startpaket: z.boolean().optional(),
+            /** Umsetzungskatalog 2026-12-13 (B2/B3): Radar-Eintraege zu den Firmen; das Gateway merkt
+             *  sich die Zuordnung (masterCompanyId), damit u. a. die Radar-Website die Firma findet. */
+            discoveryIds: z.array(z.object({ discoveryId: z.string().trim().min(1).max(300), companyId: z.string().trim().min(1).max(64) })).max(500).optional(),
           }),
         },
       },
@@ -709,8 +766,17 @@ const byIdsRoute = createRoute({
 });
 
 importsRouter.openapi(byIdsRoute, async (c) => {
-  const { companyIds, transactionName, erzwingen, aktivieren } = c.req.valid("json");
+  const { companyIds, transactionName, erzwingen, aktivieren, startpaket, discoveryIds } = c.req.valid("json");
   const name = transactionName ?? `Liste: ${companyIds.length} ${companyIds.length === 1 ? "Firma" : "Firmen"}`;
+  if (discoveryIds && discoveryIds.length > 0) {
+    const pool = getGatewayPool();
+    for (const d of discoveryIds) {
+      if (!companyIds.includes(d.companyId)) continue;
+      await pool
+        .query(`UPDATE "DiscoveredCompany" SET "masterCompanyId" = $1 WHERE "discoveryId" = $2 AND "masterCompanyId" IS NULL`, [d.companyId, d.discoveryId])
+        .catch((err: unknown) => logger.warn({ err: err instanceof Error ? err.message : String(err), discoveryId: d.discoveryId }, "[imports] by-ids: Radar-Zuordnung nicht gemerkt"));
+    }
+  }
   // docs/PLAN_PRICING_TIERS.md P2/P10 — Vorabpruefung nur bei Neuverarbeitung (zaehlt wie eine
   // weitere Aufnahme) und ausdruecklicher Aktivierung; ein normaler Import teilt je Firma auf
   // (try-reserve: aktiv oder ruhend).
@@ -747,6 +813,17 @@ importsRouter.openapi(byIdsRoute, async (c) => {
   }
   if (!r?.transactionId) throw new HTTPException(502, { message: "upstream omitted transactionId" });
   setTransactionName(r.transactionId, name);
+  // O4 — Startpaket VOR dem Seed vormerken (der bucht bezahlte Konten sofort), wie bei from-list.
+  if (startpaket) {
+    try {
+      const auth = c.get("auth");
+      const billingAccountId = await resolveBillingAccountId(getGatewayPool(), { tenantId: auth.tenantId, actorId: auth.actorId ?? null });
+      const nicht = new Set(r.nichtGefunden ?? []);
+      await startpaketVormerken(getGatewayPool(), { billingAccountId, transactionId: r.transactionId, companyIds: companyIds.filter((id) => !nicht.has(id)) });
+    } catch (err) {
+      logger.warn({ transactionId: r.transactionId, err: err instanceof Error ? err.message : String(err) }, "by-ids: Startpaket nicht vorgemerkt");
+    }
+  }
   await seedEntityProgressForTransaction(c, r.transactionId);
   if (erzwingen && kontingentKonto) {
     const auth = c.get("auth");

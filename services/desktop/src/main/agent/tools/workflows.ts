@@ -135,6 +135,9 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "Soll nach dem Warten EIN Ergebnis ueber alle Firmen entstehen (eine Sammelmail, eine Rangliste, ein ai-Node mit mode allItems, „hoechstens N insgesamt“), setze am wait-Node sammeln: true: dann geht es erst weiter, wenn alle Firmen fertig sind (spaetestens nach maxDays), und alle kommen auf einmal. Ohne sammeln entstuenden mehrere Mails, und die Tagesgrenze fuer Mails braeche den Lauf ab. " +
       "Beispiel „Radar-Firmen importieren, danach je Firma Kurzuebersicht per Telegram“: Prime (scope none): discovery_candidates(allItems) → filter → discovery_decide(allItems, imported, confirmed) → wait(transactionId) → " +
       "tool company_search/transaction_entities → subworkflow(perItem) mit Sub: ai(Kurzuebersicht aus {{ $context }}) → telegram_send_message. " +
+      "RADAR „NUR NEUE FIRMEN“: discovery_candidates liefert inMeinerListe (gleichbedeutend bereitsInAva) = steht schon in Meine Firmen; Filter fuer neue Firmen: !$json.inMeinerListe. registerZugeordnet heisst nur, dass das Radar eine Firma im Handelsregister gefunden hat, und taugt NICHT als Filter fuer „neu“. " +
+      "AUF DIE HEUTE-LISTE: Wuenscht der Nutzer, dass Ergebnisse (Personen, Firmen) „auf die Heute-Liste“ kommen, ist das IMMER der Schritt tool heute_vormerken im Modus perItem: je Item ein eigener, einzeln abhakbarer Anruf-Eintrag (companyId Pflicht; personId oder personName + rolle; linkedin, telefon oder email, sonst nimmt AVA die Zentrale aus den Firmendaten; anlass als ein Satz; optional faelligAb, ablaufTage). Mehrere Personen je Firma = mehrere Items. " +
+      "Das laeuft ohne Freigabe dazwischen, ein erneuter Lauf legt keine Doppel an. NICHT mit einem human-Schritt (Sammelfreigabe) loesen; human nur, wenn der Nutzer ausdruecklich vorher freigeben will. " +
       "MEHRERE FIRMEN: entweder workflow_run mit firmen[] (je Firma ein Lauf) ODER Prime/Sub-Muster: ein Prime-Workflow (settings.scope 'none') erzeugt Items mit companyId/discoveryId " +
       "(z. B. discovery_candidates, company_search) und ruft einen subworkflow-Node im Modus perItem auf — jeder Sub-Lauf holt sich den vollen Kontext seiner Firma. " +
       "In Node-Parametern duerfen SEMANTISCHE PLATZHALTER stehen, frei benannt, z. B. $kassenbestand, $ansprechpartner_vertrieb, $umsatz_letztes_jahr — sie werden je Lauf per KI aus dem " +
@@ -163,7 +166,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "settings.scope 'none', wenn auch Meldungen ohne Firma (Erinnerungen) mitgehen sollen. NICHT per Zeitplan alerts_list ohne sinceMinutes/unreadOnly abfragen — das schickt dieselben Meldungen immer wieder. " +
       "Bei vielen Meldungen lieber sammeln: Zeitplan (z. B. taeglich 08:00, scope 'none') → alerts_list(sinceMinutes: 1440, kinds: [...], mode allItems) → ai (Zusammenfassung) → eine mail_send. " +
       "settings.scope: 'company' (Default, Lauf je Firma mit vollem Kontext) oder 'none' (ohne Firmenbezug, z. B. nur Radar starten). " +
-      "Nutze semantische Platzhalter mit Fallback ($kassenbestand ?? \"kein Kassenbestand bekannt\") statt fester Feldnamen. Zeigt den Entwurf und fragt vor dem Speichern nach.",
+      "Nutze semantische Platzhalter mit Fallback ($kassenbestand ?? \"kein Kassenbestand bekannt\") statt fester Feldnamen. Zeigt den Entwurf und fragt vor dem Speichern nach. " +
+      "feldHinweise im Ergebnis blockieren nichts, erklaeren aber leicht missverstandene Felder (z. B. registerZugeordnet statt inMeinerListe): pruefe, ob die Bedingung so gemeint ist, und sag es dem Nutzer.",
     parameters: {
       type: "object",
       required: ["name", "nodes", "connections"],
@@ -177,7 +181,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
             "Je Node: { name, type, parameters, mode?, confirmed? }. type ist einer von trigger|tool|filter|if|switch|transform|loop|merge|wait|human|stop|subworkflow|ai. " +
             "Katalog-Eintraege „tool:<name>“ werden als type \"tool\" mit parameters.tool = <name> angelegt. Beispiele: " +
             "{ name: 'Radar-Kandidaten', type: 'tool', mode: 'allItems', parameters: { tool: 'discovery_candidates', args: { limit: 200 } } } · " +
-            "{ name: 'Score-Filter', type: 'filter', parameters: { condition: \"{{ ($json.matchScore ?? 0) < 90 && !$json.bereitsInAva }}\" } } · " +
+            "{ name: 'Score-Filter', type: 'filter', parameters: { condition: \"{{ ($json.matchScore ?? 0) < 90 && !$json.inMeinerListe }}\" } } (inMeinerListe = steht schon in Meine Firmen; registerZugeordnet heisst nur „im Handelsregister gefunden“) · " +
+            "{ name: 'Auf die Heute-Liste', type: 'tool', mode: 'perItem', parameters: { tool: 'heute_vormerken', args: { companyId: '{{ $json.companyId }}', personName: '{{ $json.name }}', rolle: '{{ $json.rolle }}', linkedin: '{{ $json.linkedin }}', anlass: 'Neu in der Geschäftsführung, passt zum Idealkundenprofil' } } } (je Item ein einzeln abhakbarer Eintrag) · " +
             "{ name: 'Importieren', type: 'tool', mode: 'allItems', confirmed: true, parameters: { tool: 'discovery_decide', args: { decisions: \"{{ $input.all().map(i => ({ discoveryId: i.json.discoveryId, decision: 'imported' })) }}\" } } } · " +
             "{ name: 'Warten', type: 'wait', parameters: { transactionId: '{{ $json.transactionId }}' } } (liefert ein Item je Firma, sobald sie fertig ist) · " +
             "{ name: 'Kurzueberblick', type: 'ai', parameters: { prompt: '...', outputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } } } · " +
@@ -310,7 +315,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         ...(schreibend.length > 0 ? (selbststaendig ? { autonomous: true } : { autonomous: false, autonomy: "none" }) : {}),
       };
       try {
-        const { workflow, problems } = svc().save(
+        const { workflow, problems, hinweise } = svc().save(
           {
             ...(args.id ? { id: args.id } : {}),
             name: args.name,
@@ -324,7 +329,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
           },
           { createdBy: "agent" },
         );
-        return { workflow: kompakt(workflow), problems, ...(norm.hinweis ? { triggerHinweis: norm.hinweis } : {}), ...(normHinweise.length ? { normalisiert: normHinweise } : {}), hinweis: problems.length > 0 ? "Der Workflow ist gespeichert, kann aber erst laufen, wenn die Hinweise behoben sind (workflow_update)." : "Gespeichert. Mit workflow_run (dryRun=true) testen; unter Vorgaenge → Workflows ansehen." };
+        return { workflow: kompakt(workflow), problems, ...(hinweise.length ? { feldHinweise: hinweise } : {}), ...(norm.hinweis ? { triggerHinweis: norm.hinweis } : {}), ...(normHinweise.length ? { normalisiert: normHinweise } : {}), hinweis: problems.length > 0 ? "Der Workflow ist gespeichert, kann aber erst laufen, wenn die Hinweise behoben sind (workflow_update)." : "Gespeichert. Mit workflow_run (dryRun=true) testen; unter Vorgaenge → Workflows ansehen." };
       } catch (err) {
         return { error: `${err instanceof Error ? err.message : String(err)} — erhalten: trigger=${JSON.stringify(args.trigger ?? null).slice(0, 200)}, nodes=${nodes.length}` };
       }
@@ -431,9 +436,11 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       // Pausieren stoppt nur kuenftige Starts. Laeufe, die schon unterwegs sind, laufen weiter:
       // das dem Modell sagen, sonst haelt es „pausiert“ fuer „gestoppt“ (Befund Patrick 2026-12-04).
       const nochUnterwegs = args.enabled === false ? svc().unterwegs(w.id).length : 0;
+      const feldHinweise = svc().hinweise(w);
       return {
         workflow: kompakt(w),
         problems: svc().validate(w),
+        ...(feldHinweise.length > 0 ? { feldHinweise } : {}),
         ...(geaendert.length > 0 ? { geaenderteNodes: geaendert } : {}),
         ...(nochUnterwegs > 0 ? { nochUnterwegs, hinweis: `Der Workflow startet keine neuen Läufe mehr, aber ${nochUnterwegs === 1 ? "ein Lauf ist" : `${nochUnterwegs} Läufe sind`} noch unterwegs. Mit workflow_cancel brichst du sie ab.` } : {}),
       };
@@ -732,7 +739,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     schema: yup.object({ templateId: yup.string().trim().optional(), werkzeuge: freiesObjekt().optional() }).noUnknown(true),
     preview: (r: Record<string, any>) => (r.error as string | undefined) ?? (r.angelegt ? `angelegt: ${r.angelegt.join(", ")}` : `${r.vorlagen?.length ?? 0} Vorlagen`),
     run: async (args, c) => {
-      if (!args.templateId) return { vorlagen: svc().templates(), hinweis: "Vorlagen sind Startpunkte: Filter-Bedingungen (z. B. Score-Filter mit >= $vars.mindestScore) per workflow_update nodePatches an den Wunsch anpassen — fuer „unter 90“ die condition auf {{ ($json.matchScore ?? 0) < 90 && !$json.bereitsInAva }} setzen." };
+      if (!args.templateId) return { vorlagen: svc().templates(), hinweis: "Vorlagen sind Startpunkte: Filter-Bedingungen (z. B. Score-Filter mit >= $vars.mindestScore) per workflow_update nodePatches an den Wunsch anpassen — fuer „unter 90“ die condition auf {{ ($json.matchScore ?? 0) < 90 && !$json.inMeinerListe }} setzen (inMeinerListe = steht schon in Meine Firmen)." };
       const t = svc().templates().find((x) => x.id === args.templateId);
       if (!t) return { error: `Vorlage nicht gefunden: ${args.templateId}` };
       const value = await c.ui.confirmAction({ kind: "additive", prompt: `Vorlage „${t.name}“ als Workflow anlegen?${t.requires ? " (legt auch die Sub-Vorlage an)" : ""}`, confirmValue: "ja", options: [{ value: "ja", label: "Anlegen" }, { value: "nein", label: "Abbrechen" }] }, c.signal);

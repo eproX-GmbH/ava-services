@@ -8,7 +8,7 @@ import { rueckmeldungAusEingabe } from "../heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, type HeuteArt, type HeuteEinstellungen, type HeuteListe } from "../../shared/heute-types";
 
 const LEER: HeuteListe = { eintraege: [], wartend: 0, stand: null, startansicht: false };
-const ARTEN: HeuteArt[] = ["anruf", "freigabe", "lead", "radar"];
+const ARTEN: HeuteArt[] = ["anruf", "vorgemerkt", "freigabe", "lead", "radar"];
 
 /** `telegramBereit`: Telegram ist verbunden und in der Organisation erlaubt (sonst bleibt der Morgentext ausgeblendet). */
 export type HeuteEinstellungenAntwort = HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean };

@@ -83,6 +83,16 @@ internalQuotaRouter.post("/quota/try-reserve", async (c) => {
       return c.json({ granted: v.granted, used: v.used, limit: VORPRUEFUNG_MONATSLIMIT, parkedCount: 0, ...(v.granted ? {} : { reason: "vorpruefung_limit" }) });
     }
 
+    // Umsetzungskatalog 2026-12-13 (B1): Die Nachholung liest nur Register und Gesellschafterliste
+    // einer Firma neu, die schon im Bestand des Nutzers ist (Auswahl in
+    // lib/gesellschafterliste-nachholung.ts, nur ohne ruhende und geloeschte). Das zaehlt weder als
+    // neue aktive Firma noch gegen die Vorpruefungen der Kontaktstrecke. Der Zweck kommt nur aus
+    // dem Gateway selbst (interner, signierter Weg ueber master-data).
+    if (body.zweck === "nachholung") {
+      await client.query("COMMIT");
+      return c.json({ granted: true, used: 0, limit: UNLIMITED, parkedCount: 0 });
+    }
+
     // docs/PLAN_PRICING_TIERS.md P2 — Sitz-Modell: Kontingent je Nutzer bzw. Enterprise-
     // Firmen-Limit. Greift nur mit PRICING_TIERS=1 und nur fuer Konten im Modus sitz/enterprise;
     // alle anderen laufen unten den bisherigen Weg.

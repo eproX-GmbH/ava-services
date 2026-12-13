@@ -14,10 +14,42 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
-import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, HEUTE_TAGE, type HeuteAblaeufe, type HeuteArt, type HeuteEinstellungen, type HeuteEintrag, type HeuteListe, type HeuteRueckmeldung } from "../../shared/heute-types";
+import {
+  HEUTE_ABLAEUFE_LEER,
+  HEUTE_EINSTELLUNGEN_STANDARD,
+  HEUTE_TAGE,
+  HEUTE_VORMERKEN_ABLAUF_TAGE,
+  HEUTE_VORMERKEN_SPERRE_TAGE,
+  type HeuteAblaeufe,
+  type HeuteArt,
+  type HeuteEinstellungen,
+  type HeuteEintrag,
+  type HeuteKanal,
+  type HeuteListe,
+  type HeuteRueckmeldung,
+  type HeuteVormerkErgebnis,
+  type HeuteVormerkQuelle,
+  type HeuteVormerkung,
+} from "../../shared/heute-types";
 import { uhrzeitMinuten } from "./eingabe";
 import { morgentext } from "./text";
-import { ANRUF_ARTEN, bezugAusText, nurAbgang, personSchluessel, personUndWeg, staerke, waehle, wirksamAb, type GespeicherterEintrag, type KontakteFuerHeute } from "./auswahl";
+import {
+  ANRUF_ARTEN,
+  VORGEMERKT,
+  bezugAusText,
+  gleichePerson,
+  istVorgemerkt,
+  nochGueltig,
+  nurAbgang,
+  personSchluessel,
+  personUndWeg,
+  staerke,
+  waehle,
+  wegFuerVorgemerkt,
+  type GespeicherterEintrag,
+  type KontakteFuerHeute,
+  type Vormerkung,
+} from "./auswahl";
 
 const TAG_MS = 86_400_000;
 /** Aelter als das gilt der Abgleich als veraltet; die naechste Abfrage stoesst ihn an. */
@@ -43,7 +75,7 @@ const ENTSCHEIDUNGEN_ALT_MS = 10 * 60_000;
 export interface HeuteEntscheidung {
   /** Stabil je Sache: `freigabe:<id>`, `lead`, `radar`. */
   schluessel: string;
-  art: Exclude<HeuteArt, "anruf">;
+  art: Exclude<HeuteArt, "anruf" | "vorgemerkt">;
   titel: string;
   text: string;
   /** Seite, auf der entschieden wird, z. B. `/workflows`. */
@@ -73,7 +105,7 @@ export class HeuteEinstellungenStore {
       this.cache = {
         an: roh.an !== false,
         startansicht: roh.startansicht !== false,
-        arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false },
+        arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false, vorgemerkt: roh.arten?.vorgemerkt !== false },
         telegram: { an: roh.telegram?.an === true, uhrzeit: uhrzeitMinuten(roh.telegram?.uhrzeit) !== null ? String(roh.telegram!.uhrzeit).trim() : std.telegram.uhrzeit },
       };
     } catch {
@@ -226,7 +258,13 @@ export class HeuteDienst {
     const e = this.einstellung();
     if (this.deps.erlaubt?.() === false || !e.an) return { eintraege: [], wartend: 0 };
     const d = this.lade();
-    const anrufe = e.arten.anruf ? waehle(d.eintraege, jetzt, this.gesperrt(jetzt), this.gesperrteArt(jetzt)).oben.map((x) => fuerOberflaeche(x, x.rangWert)) : [];
+    // Anrufe aus Meldungen und vorgemerkte Anrufe haben je einen eigenen Schalter.
+    const anrufe =
+      e.arten.anruf || e.arten.vorgemerkt
+        ? waehle(d.eintraege, jetzt, this.gesperrt(jetzt), this.gesperrteArt(jetzt))
+            .oben.filter((x) => (istVorgemerkt(x) ? e.arten.vorgemerkt : e.arten.anruf))
+            .map((x) => fuerOberflaeche(x, x.rangWert))
+        : [];
     const entscheidungen = this.entscheidungen
       .filter((x) => e.arten[x.art] && x.anzahl > 0)
       .filter((x) => {
@@ -333,7 +371,7 @@ export class HeuteDienst {
       (e) =>
         (e.zustand === "offen" || e.zustand === "spaeter") &&
         !gesperrt.has(e.companyId) &&
-        jetzt - wirksamAb(e) <= HEUTE_TAGE * TAG_MS &&
+        nochGueltig(e, jetzt) &&
         // Kontaktwechsel aus aelteren Versionen einmal neu beurteilen (reiner Abgang ohne Ansprechpartner).
         (!e.bereit || !e.angereichertAt || jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS || (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
     );
@@ -358,6 +396,11 @@ export class HeuteDienst {
         if (!k) continue; // gerade nicht abrufbar: beim naechsten Abgleich erneut
         const ausschluss = new Set(d.personenAusschluss[companyId] ?? []);
         for (const e of eintraege) {
+          if (istVorgemerkt(e)) {
+            anreichernVorgemerkt(e, k, ausschluss, relevanz.get(companyId) ?? e.relevanz, jetzt);
+            fortschritt = true;
+            continue;
+          }
           const a = jeRef.get(e.sourceRef);
           const bezug = a?.bezug ?? bezugAusText(`${e.grund} ${e.einordnung}`, k);
           const w = personUndWeg(bezug, k, ausschluss);
@@ -390,7 +433,11 @@ export class HeuteDienst {
     }
 
     // 4. Aufraeumen und speichern.
-    d.eintraege = d.eintraege.filter((e) => jetzt - Date.parse(e.erstelltAt) < AUFBEWAHREN_TAGE * TAG_MS);
+    // Erledigte oder abgelehnte Vormerkungen bleiben, solange sie dieselbe Quelle sperren (90 Tage
+    // ab Erledigt), auch wenn sie aelter als die uebliche Aufbewahrung sind.
+    d.eintraege = d.eintraege.filter(
+      (e) => jetzt - Date.parse(e.erstelltAt) < AUFBEWAHREN_TAGE * TAG_MS || (istVorgemerkt(e) && (e.zustand === "erledigt" || e.zustand === "verworfen") && jetzt - Date.parse(e.geaendertAt) < HEUTE_VORMERKEN_SPERRE_TAGE * TAG_MS),
+    );
     for (const [companyId, bis] of Object.entries(d.firmenRuhe)) if (Date.parse(bis) <= jetzt) delete d.firmenRuhe[companyId];
     for (const [k, bis] of Object.entries(d.artRuhe)) if (Date.parse(bis) <= jetzt) delete d.artRuhe[k];
     d.stand = new Date(jetzt).toISOString();
@@ -427,12 +474,19 @@ export class HeuteDienst {
     const e = d.eintraege.find((x) => x.id === id);
     if (!e) return this.liste();
     e.geaendertAt = iso;
+    // Vorgemerkte Anrufe: wer verschiebt, verschiebt auch den Ablauf (wie die 14 Tage eines Signals ab „Spaeter“).
+    const ablaufNachSpaeter = (): void => {
+      if (!istVorgemerkt(e) || !e.faelligAb) return;
+      const neu = Date.parse(e.faelligAb) + (e.ablaufTage ?? HEUTE_VORMERKEN_ABLAUF_TAGE) * TAG_MS;
+      if (!e.ablaufAm || Date.parse(e.ablaufAm) < neu) e.ablaufAm = new Date(neu).toISOString();
+    };
     if (r.art === "erledigt" && r.ergebnis === "nicht_erreicht") {
       // Nicht erreicht: morgen noch einmal, der Anlass bleibt derselbe.
       e.zustand = "spaeter";
       e.faelligAb = new Date(jetzt + TAG_MS).toISOString();
       e.ergebnis = "nicht_erreicht";
       e.versuche = (e.versuche ?? 0) + 1;
+      ablaufNachSpaeter();
     } else if (r.art === "erledigt") {
       e.zustand = "erledigt";
       e.ergebnis = r.ergebnis ?? null;
@@ -440,12 +494,22 @@ export class HeuteDienst {
     } else if (r.art === "spaeter") {
       e.zustand = "spaeter";
       e.faelligAb = spaeterBis(r.bis);
+      ablaufNachSpaeter();
     } else if (r.grund === "person" && e.person) {
-      // Falsche Person: Anlass bleibt, beim naechsten Abgleich kommt die naechste Person.
+      // Falsche Person: bei Anrufen aus Meldungen bleibt der Anlass, beim naechsten Abgleich kommt
+      // die naechste Person. Ein vorgemerkter Anruf gilt genau dieser Person: er wird geschlossen.
       const liste = (d.personenAusschluss[e.companyId] ??= []);
       const schluessel = personSchluessel(e.person.name);
       if (!liste.includes(schluessel)) liste.push(schluessel);
-      for (const x of d.eintraege) if (x.companyId === e.companyId && (x.zustand === "offen" || x.zustand === "spaeter")) x.bereit = false;
+      for (const x of d.eintraege) {
+        if (x.companyId !== e.companyId || (x.zustand !== "offen" && x.zustand !== "spaeter")) continue;
+        if (!istVorgemerkt(x)) x.bereit = false;
+        else if (x.person && personSchluessel(x.person.name) === schluessel) {
+          x.zustand = "verworfen";
+          x.ablehnGrund = "person";
+          x.geaendertAt = iso;
+        }
+      }
       this.schreibe();
       this.deps.geaendert();
       this.anstossen();
@@ -461,6 +525,236 @@ export class HeuteDienst {
     this.schreibe();
     this.deps.geaendert();
     return this.liste();
+  }
+
+  /**
+   * Anrufe vormerken (Umsetzungskatalog 2026-12-13, B4; Werkzeug heute_vormerken). Je Eingabe ein
+   * eigener Eintrag der Art „anruf“ fuer genau eine Person einer Firma, einzeln abhakbar; mehrere
+   * Personen derselben Firma ergeben mehrere Eintraege.
+   *
+   * Gespeichert wird in denselben Zeilen wie jeder Anruf (signalArt „vorgemerkt“, kuenstlicher
+   * sourceRef `workflow:<workflowId>:<companyId>:<personId|name>` bzw. `chat:…`), damit Abhaken,
+   * Spaeter und „Passt nicht“ wie gewohnt wirken und die Web-App nichts Neues kennen muss.
+   *
+   * - Je Person und Firma hoechstens ein offener Eintrag: ein erneuter Lauf (auch eines anderen
+   *   Workflows) frischt ihn auf, statt einen zweiten anzulegen.
+   * - Erledigte oder abgelehnte Eintraege legt derselbe Workflow 90 Tage nicht neu an; im Chat
+   *   oeffnet ein ausdrueklicher Wunsch den alten Eintrag wieder.
+   * - Firmen, die ruhen (abgelehnt, schon in Kontakt), Firmen mit Statuswarnung und als falsch
+   *   abgelehnte Personen werden nicht vorgemerkt; Firmen ausserhalb von „Meine Firmen“ auch nicht.
+   * - Der Weg (Durchwahl, Zentrale, Mail, LinkedIn) kommt wie bei jedem Anruf aus den Kontakten;
+   *   mitgegebene Wege gehen vor.
+   *
+   * nurVorschau: nichts speichern, nur sagen, was geschehen wuerde (Trockenlauf eines Workflows).
+   */
+  async vormerken(eingaben: HeuteVormerkung[], quelle: HeuteVormerkQuelle, opt: { nurVorschau?: boolean } = {}): Promise<HeuteVormerkErgebnis[]> {
+    const d = this.lade();
+    const jetzt = this.jetzt();
+    const iso = new Date(jetzt).toISOString();
+    const vorschau = opt.nurVorschau === true;
+    const vorher = vorschau ? "" : this.fingerabdruck();
+    const alerts = this.deps.alerts();
+    // Statuswarnungen direkt aus den Meldungen: Vor dem ersten Abgleich ist die Sperrliste noch leer.
+    const status = new Set(alerts.filter((a) => a.kind === "status" && a.companyId && jetzt - Date.parse(a.createdAt) < STATUS_SPERRE_TAGE * TAG_MS).map((a) => a.companyId));
+    const namen = bekannteFirmennamen(d.eintraege, alerts);
+    const ergebnisse: HeuteVormerkErgebnis[] = [];
+    /** Je Ergebnis der Eintrag, den es betrifft (in der Vorschau eine Kopie). */
+    const ziele: Array<{ e: GespeicherterEintrag; neu: boolean } | null> = [];
+    const vorschauEintraege: GespeicherterEintrag[] = [];
+    const ueberspringen = (basis: Pick<HeuteVormerkErgebnis, "companyId" | "companyName" | "person">, grund: string): void => {
+      ergebnisse.push({ status: "uebersprungen", ...basis, grund });
+      ziele.push(null);
+    };
+
+    for (const v of eingaben) {
+      const companyId = (v.companyId ?? "").trim();
+      const name = sauber(v.personName, 160);
+      const personId = sauber(v.personId, 120);
+      const rolle = sauber(v.rolle, 160);
+      const companyName = sauber(v.companyName, 240) ?? namen.get(companyId) ?? companyId;
+      const basis = { companyId, companyName, person: name };
+      const anlass = sauber(v.anlass, 400);
+      if (!companyId) {
+        ueberspringen(basis, "Ohne companyId kann nichts vorgemerkt werden.");
+        continue;
+      }
+      if (!anlass) {
+        ueberspringen(basis, "Der Anlass fehlt: ein Satz, warum der Anruf jetzt dran ist.");
+        continue;
+      }
+      const ruhe = d.firmenRuhe[companyId];
+      if (ruhe && Date.parse(ruhe) > jetzt) {
+        ueberspringen(basis, `Die Firma ruht bis ${tagText(ruhe)}, weil du sie auf der Heute-Liste abgelehnt oder „schon in Kontakt“ gewählt hast.`);
+        continue;
+      }
+      if (status.has(companyId)) {
+        ueberspringen(basis, "Zu dieser Firma liegt eine Statuswarnung vor (Insolvenz, Löschung oder Liquidation).");
+        continue;
+      }
+      const artRuhe = d.artRuhe[`${companyId}|${VORGEMERKT}`];
+      if (artRuhe && Date.parse(artRuhe) > jetzt) {
+        ueberspringen(basis, `Vorgemerkte Anrufe bei dieser Firma ruhen bis ${tagText(artRuhe)} („Anlass uninteressant“).`);
+        continue;
+      }
+      if (name && (d.personenAusschluss[companyId] ?? []).includes(personSchluessel(name))) {
+        ueberspringen(basis, "Du hast diese Person bei dieser Firma als falsche Person abgelehnt.");
+        continue;
+      }
+
+      const kanaele = kanaeleAusVorgabe(v);
+      const faelligAb = faelligAbAus(v.faelligAb, jetzt);
+      const ablaufTage = Math.min(90, Math.max(1, Math.round(Number(v.ablaufTage ?? HEUTE_VORMERKEN_ABLAUF_TAGE)) || HEUTE_VORMERKEN_ABLAUF_TAGE));
+      const ablaufAm = new Date((faelligAb ? Date.parse(faelligAb) : jetzt) + ablaufTage * TAG_MS).toISOString();
+      const vormerkung: Vormerkung = { personId, name, rolle, kanaele, quelle };
+      const quellen = quellenFuer(quelle, v.quelleUrl);
+      const einordnung = quelle.art === "workflow" ? `Vorgemerkt vom Workflow „${quelle.workflowName}“.` : "Im Chat vorgemerkt.";
+      const sourceRef = `${quelle.art === "workflow" ? `workflow:${quelle.workflowId}` : "chat"}:${companyId}:${personId ?? (name ? personSchluessel(name) : "firma")}`;
+      const alle = [...d.eintraege, ...vorschauEintraege];
+
+      // 1. Schon ein offener Eintrag fuer diese Person bei dieser Firma (gleich aus welcher Quelle): auffrischen.
+      const offen = alle.find(
+        (x) =>
+          istVorgemerkt(x) &&
+          x.companyId === companyId &&
+          (x.zustand === "offen" || x.zustand === "spaeter") &&
+          gleichePerson({ personId: x.vormerkung?.personId ?? (x.vormerkung?.name ? x.person?.personId : null) ?? null, name: x.vormerkung?.name ?? null }, { personId, name }),
+      );
+      if (offen) {
+        const e = vorschau ? structuredClone(offen) : offen;
+        e.grund = anlass;
+        e.einordnung = einordnung;
+        e.quellen = quellen;
+        e.companyName = sauber(v.companyName, 240) ?? (e.companyName && e.companyName !== companyId ? e.companyName : companyName);
+        e.vormerkung = {
+          personId: personId ?? e.vormerkung?.personId ?? null,
+          name: name ?? e.vormerkung?.name ?? null,
+          rolle: rolle ?? e.vormerkung?.rolle ?? null,
+          kanaele: kanaeleMischen(kanaele, e.vormerkung?.kanaele ?? []),
+          quelle,
+        };
+        e.signalAm = iso;
+        // Hat der Nutzer den Eintrag selbst verschoben, bleibt es bei seinem Tag.
+        if (faelligAb && e.zustand === "offen") {
+          e.zustand = "spaeter";
+          e.faelligAb = faelligAb;
+        }
+        e.ablaufTage = ablaufTage;
+        if (!e.ablaufAm || Date.parse(e.ablaufAm) < Date.parse(ablaufAm)) e.ablaufAm = ablaufAm;
+        e.angereichertAt = null;
+        e.geaendertAt = iso;
+        ergebnisse.push({ status: "aufgefrischt", ...basis, companyName: e.companyName, id: e.id, faelligAb: e.zustand === "spaeter" ? e.faelligAb : null, ablaufAm: e.ablaufAm });
+        ziele.push({ e, neu: false });
+        continue;
+      }
+
+      // 2. Dieselbe Quelle hat diesen Eintrag schon gehabt und er ist erledigt oder abgelehnt:
+      //    ein Workflow legt ihn 90 Tage nicht neu an (wie „Firma passt nicht“).
+      const frueher = alle.find((x) => x.sourceRef === sourceRef);
+      const abgeschlossen = frueher && (frueher.zustand === "erledigt" || frueher.zustand === "verworfen");
+      if (frueher && abgeschlossen && quelle.art === "workflow" && jetzt - Date.parse(frueher.geaendertAt) < HEUTE_VORMERKEN_SPERRE_TAGE * TAG_MS) {
+        ueberspringen(
+          basis,
+          frueher.zustand === "erledigt"
+            ? `Am ${tagText(frueher.geaendertAt)} schon erledigt; dieser Workflow setzt den Anruf erst nach ${HEUTE_VORMERKEN_SPERRE_TAGE} Tagen wieder auf die Liste.`
+            : `Am ${tagText(frueher.geaendertAt)} als unpassend abgelehnt; dieser Workflow setzt den Anruf erst nach ${HEUTE_VORMERKEN_SPERRE_TAGE} Tagen wieder auf die Liste.`,
+        );
+        continue;
+      }
+
+      // 3. Neu anlegen oder den alten Eintrag derselben Quelle wieder oeffnen.
+      const eintrag: GespeicherterEintrag = {
+        id: frueher?.id ?? createHash("sha1").update(sourceRef).digest("hex").slice(0, 16),
+        sourceRef,
+        alertId: "",
+        companyId,
+        companyName,
+        signalArt: VORGEMERKT,
+        signalAm: iso,
+        grund: anlass,
+        einordnung,
+        quellen,
+        staerke: 0,
+        bereit: false,
+        angereichertAt: null,
+        person: name ? { personId, name, rolle } : null,
+        kanal: { art: "keiner", wert: null },
+        weitereKanaele: [],
+        relevanz: frueher?.relevanz ?? null,
+        zustand: faelligAb ? "spaeter" : "offen",
+        faelligAb,
+        ablehnGrund: null,
+        vormerkung,
+        ablaufAm,
+        ablaufTage,
+        erstelltAt: iso,
+        geaendertAt: iso,
+      };
+      let ziel: GespeicherterEintrag;
+      if (vorschau) {
+        ziel = eintrag;
+        vorschauEintraege.push(eintrag);
+      } else if (frueher) {
+        // Alter Eintrag derselben Quelle (aelter als die Sperre, entfallen, oder im Chat gewuenscht):
+        // dieselbe Id, frischer Inhalt; Ergebnis und Versuche des alten Anrufs gelten nicht mehr.
+        const platz = d.eintraege.indexOf(frueher);
+        if (platz >= 0) d.eintraege[platz] = eintrag;
+        else d.eintraege.push(eintrag);
+        ziel = eintrag;
+      } else {
+        d.eintraege.push(eintrag);
+        ziel = eintrag;
+      }
+      ergebnisse.push({ status: frueher ? "wieder_offen" : "angelegt", ...basis, id: eintrag.id, faelligAb, ablaufAm });
+      ziele.push({ e: ziel, neu: !frueher });
+    }
+
+    // Sofort anreichern (Kontakte je Firma einmal), damit der Eintrag gleich mit Weg erscheint.
+    // Nicht abrufbar: Mit mitgegebenen Wegen erscheint er trotzdem, der naechste Abgleich ergaenzt.
+    if (!vorschau && ziele.some(Boolean)) this.schreibe();
+    const firmen = [...new Set(ziele.filter((z): z is { e: GespeicherterEintrag; neu: boolean } => z !== null).map((z) => z.e.companyId))];
+    const relevanz = firmen.length > 0 ? await this.deps.relevanz(firmen).catch(() => new Map<string, number>()) : new Map<string, number>();
+    for (const companyId of firmen) {
+      const k = await this.deps.kontakte(companyId).catch(() => null);
+      const ausschluss = new Set(d.personenAusschluss[companyId] ?? []);
+      ziele.forEach((z, i) => {
+        if (!z || z.e.companyId !== companyId) return;
+        const r = ergebnisse[i]!;
+        if (k === "nicht_im_bestand") {
+          // Nur Firmen aus „Meine Firmen“: Neue Eintraege fallen weg, vorhandene entfallen wie bei Meldungen.
+          if (!vorschau) {
+            if (z.neu) d.eintraege = d.eintraege.filter((x) => x !== z.e);
+            else {
+              z.e.zustand = "entfallen";
+              z.e.geaendertAt = iso;
+            }
+          }
+          ergebnisse[i] = { status: "uebersprungen", companyId: r.companyId, companyName: r.companyName, person: r.person, grund: "Die Firma steht nicht in „Meine Firmen“. Vormerken lassen sich nur Firmen aus deiner Liste; nimm sie vorher auf (z. B. Import aus dem Radar)." };
+          ziele[i] = null;
+          return;
+        }
+        if (k) anreichernVorgemerkt(z.e, k, ausschluss, relevanz.get(companyId) ?? z.e.relevanz, jetzt);
+        else if (z.e.vormerkung && z.e.vormerkung.kanaele.length > 0 && !z.e.bereit) {
+          const [erster, ...rest] = z.e.vormerkung.kanaele;
+          z.e.kanal = erster!;
+          z.e.weitereKanaele = rest.filter((x) => x.art === "mail" || x.art === "linkedin");
+          z.e.bereit = true;
+        }
+        if (z.e.bereit) {
+          ergebnisse[i] = { ...r, person: z.e.person?.name ?? r.person, kanal: z.e.kanal };
+        }
+      });
+    }
+    if (!vorschau) {
+      this.schreibe();
+      if (this.fingerabdruck() !== vorher) this.deps.geaendert();
+    }
+    return ergebnisse;
+  }
+
+  /** Ist die Art „vorgemerkt“ in der Einstellung ausgeblendet? (Hinweis fuer das Werkzeug.) */
+  vorgemerktAusgeblendet(): boolean {
+    const e = this.einstellung();
+    return this.deps.erlaubt?.() === false || !e.an || !e.arten.vorgemerkt;
   }
 
   /** Was AVA gerade selbst tut: Ablaeufe, die gleich starten, laufen oder eben fertig wurden. */
@@ -533,6 +827,78 @@ function entscheidungFuerOberflaeche(x: HeuteEntscheidung): HeuteEintrag {
     alertId: "",
     rang: ENTSCHEIDUNG_RANG[x.art],
   };
+}
+
+// ---- Vorgemerkte Anrufe (B4) --------------------------------------------------
+
+/** Text aus Werkzeug oder Workflow: Leerraum zusammenziehen, leer heisst nicht angegeben. */
+function sauber(v: unknown, max: number): string | null {
+  if (typeof v === "number" && Number.isFinite(v)) v = String(v);
+  if (typeof v !== "string") return null;
+  const t = v.replace(/\s+/g, " ").trim();
+  return t ? t.slice(0, max) : null;
+}
+
+const tagText = (iso: string): string => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "numeric", year: "numeric" });
+
+/** Mitgegebene Wege pruefen: LinkedIn nur als Profiladresse, Mail nur als Adresse, Telefon mit genug Ziffern. */
+function kanaeleAusVorgabe(v: Pick<HeuteVormerkung, "telefon" | "email" | "linkedin">): HeuteKanal[] {
+  const out: HeuteKanal[] = [];
+  const tel = sauber(v.telefon, 60);
+  if (tel && tel.replace(/\D/g, "").length >= 6) out.push({ art: "durchwahl", wert: tel });
+  const mail = sauber(v.email, 200);
+  if (mail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) out.push({ art: "mail", wert: mail });
+  const li = sauber(v.linkedin, 400);
+  if (li && /(^|\.|\/\/)linkedin\.com\//i.test(li)) out.push({ art: "linkedin", wert: /^https?:\/\//i.test(li) ? li : `https://${li.replace(/^\/+/, "")}` });
+  return out;
+}
+
+/** Neue Wege gehen vor alten derselben Art; alte anderer Art bleiben. */
+function kanaeleMischen(neu: HeuteKanal[], alt: HeuteKanal[]): HeuteKanal[] {
+  const arten = new Set(neu.map((k) => k.art));
+  return [...neu, ...alt.filter((k) => !arten.has(k.art))];
+}
+
+/** Faelligkeit: JJJJ-MM-TT (dann 8 Uhr Ortszeit) oder ISO; Vergangenes heisst „sofort“, hoechstens 180 Tage voraus. */
+function faelligAbAus(v: unknown, jetzt: number): string | null {
+  const s = sauber(v, 40);
+  if (!s) return null;
+  const tag = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const t = tag ? new Date(Number(tag[1]), Number(tag[2]) - 1, Number(tag[3]), 8, 0, 0).getTime() : Date.parse(s);
+  if (!Number.isFinite(t) || t <= jetzt) return null;
+  return new Date(Math.min(t, jetzt + 180 * TAG_MS)).toISOString();
+}
+
+/** Quelle: die Fundstelle (falls mitgegeben) und der Lauf des Workflows, der vorgemerkt hat. */
+function quellenFuer(quelle: HeuteVormerkQuelle, quelleUrl: unknown): Array<{ url: string; titel: string }> {
+  const out: Array<{ url: string; titel: string }> = [];
+  const url = sauber(quelleUrl, 1000);
+  if (url && /^https?:\/\//i.test(url)) out.push({ url, titel: "Fundstelle" });
+  if (quelle.art === "workflow") {
+    out.push({ url: `/workflows/${encodeURIComponent(quelle.workflowId)}?lauf=${encodeURIComponent(quelle.executionId)}`, titel: `Workflow „${quelle.workflowName}“` });
+  }
+  return out;
+}
+
+/** Firmennamen, die AVA schon kennt (Eintraege, Meldungen), falls der Aufruf keinen mitgibt. */
+function bekannteFirmennamen(eintraege: GespeicherterEintrag[], alerts: Alert[]): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const a of alerts) if (a.companyId && a.companyName && a.companyName !== a.companyId) m.set(a.companyId, a.companyName);
+  for (const e of eintraege) if (e.companyName && e.companyName !== e.companyId) m.set(e.companyId, e.companyName);
+  return m;
+}
+
+/** Person und Weg eines vorgemerkten Anrufs aus den Kontakten der Firma bestimmen. */
+function anreichernVorgemerkt(e: GespeicherterEintrag, k: KontakteFuerHeute, ausschluss: ReadonlySet<string>, relevanz: number | null, jetzt: number): void {
+  const v = e.vormerkung ?? { personId: e.person?.personId ?? null, name: e.person?.name ?? null, rolle: e.person?.rolle ?? null, kanaele: [] };
+  const w = wegFuerVorgemerkt(v, k, ausschluss);
+  e.person = w.person;
+  e.kanal = w.kanal;
+  e.weitereKanaele = w.weitereKanaele;
+  e.ohneZiel = false;
+  e.relevanz = relevanz;
+  e.bereit = true;
+  e.angereichertAt = new Date(jetzt).toISOString();
 }
 
 function fuerOberflaeche(e: GespeicherterEintrag, rangWert: number): HeuteEintrag {

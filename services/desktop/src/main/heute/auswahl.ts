@@ -4,7 +4,20 @@
 // laden, nichts kosten und sich erklaeren lassen.
 
 import type { Alert, AlertKind } from "../../shared/types";
-import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteKanal, type HeutePerson, type HeuteZustand } from "../../shared/heute-types";
+import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteKanal, type HeutePerson, type HeuteSignalArt, type HeuteVormerkQuelle, type HeuteZustand } from "../../shared/heute-types";
+
+/** Signalart der Eintraege, die ein Workflow oder der Chat vorgemerkt hat (Umsetzungskatalog B4). */
+export const VORGEMERKT = "vorgemerkt" as const;
+
+/** Was zu einem vorgemerkten Eintrag gespeichert wird: die vorgegebene Person und die mitgegebenen Wege. */
+export interface Vormerkung {
+  personId: string | null;
+  name: string | null;
+  rolle: string | null;
+  /** Mitgegebene Wege (Telefon, Mail, LinkedIn); die Anreicherung ergaenzt Durchwahl oder Zentrale. */
+  kanaele: HeuteKanal[];
+  quelle: HeuteVormerkQuelle;
+}
 
 /** Meldungsarten, aus denen ein Anruf folgen kann. */
 export const ANRUF_ARTEN: ReadonlySet<AlertKind> = new Set<AlertKind>([
@@ -30,7 +43,7 @@ export interface GespeicherterEintrag {
   alertId: string;
   companyId: string;
   companyName: string;
-  signalArt: AlertKind;
+  signalArt: HeuteSignalArt;
   signalAm: string;
   grund: string;
   einordnung: string;
@@ -57,11 +70,19 @@ export interface GespeicherterEintrag {
    * beurteilt (Eintraege aus aelteren Versionen).
    */
   ohneZiel?: boolean;
+  /** Nur bei „vorgemerkt“: vorgegebene Person, Wege und Quelle. */
+  vormerkung?: Vormerkung;
+  /** Nur bei „vorgemerkt“: ISO, bis wann der Eintrag unbearbeitet stehen bleibt. */
+  ablaufAm?: string;
+  /** Nur bei „vorgemerkt“: Ablauf in Tagen ab Faelligkeit (fuer „Spaeter“ und „nicht erreicht“). */
+  ablaufTage?: number;
   erstelltAt: string;
   geaendertAt: string;
 }
 
 const TAG_MS = 86_400_000;
+
+export const istVorgemerkt = (e: Pick<GespeicherterEintrag, "signalArt">): boolean => e.signalArt === VORGEMERKT;
 
 const klein = (s: string): string =>
   s
@@ -129,7 +150,27 @@ export function wirksamAb(e: Pick<GespeicherterEintrag, "signalAm" | "zustand" |
   return e.zustand === "spaeter" && e.faelligAb ? Date.parse(e.faelligAb) : Date.parse(e.signalAm);
 }
 
+/**
+ * Rang vorgemerkter Anrufe (Umsetzungskatalog B4): ein eigenes Band zwischen den heissen
+ * Radar-Treffern (40) und den LinkedIn-Leads (50), also unter frischen Signalen und ueber
+ * Radar-Treffern. Sie altern nicht wie ein Signal (dafuer gibt es den Ablauf); die Relevanz
+ * der Firma verschiebt sie nur innerhalb des Bands.
+ */
+export const VORGEMERKT_RANG = 45;
+
+function rangVorgemerkt(e: Pick<GespeicherterEintrag, "relevanz">): number {
+  const rel = e.relevanz == null ? 0 : (Math.min(10, Math.max(1, e.relevanz)) - 5.5) * 0.8;
+  return Math.round((VORGEMERKT_RANG + rel) * 10) / 10;
+}
+
+/** Steht der Eintrag noch? Signale 14 Tage ab Signal (bzw. „Spaeter“), vorgemerkte bis zu ihrem Ablauf. */
+export function nochGueltig(e: Pick<GespeicherterEintrag, "signalArt" | "signalAm" | "zustand" | "faelligAb" | "ablaufAm">, jetzt: number): boolean {
+  if (istVorgemerkt(e) && e.ablaufAm) return Date.parse(e.ablaufAm) >= jetzt;
+  return jetzt - wirksamAb(e) <= HEUTE_TAGE * TAG_MS;
+}
+
 export function rang(e: GespeicherterEintrag, jetzt: number): number {
+  if (istVorgemerkt(e)) return rangVorgemerkt(e);
   const alter = (jetzt - wirksamAb(e)) / TAG_MS;
   const rel = e.relevanz == null ? 1 : 0.7 + 0.06 * Math.min(10, Math.max(1, e.relevanz));
   return Math.round(100 * e.staerke * frische(alter) * rel * ERREICHBAR[e.kanal.art] * 10) / 10;
@@ -195,13 +236,11 @@ export interface PersonUndWeg {
 }
 
 /**
- * Wen anrufen und wie. Reihenfolge der Person: die im Signal genannte (sofern
- * sie nicht gegangen ist), sonst die Geschaeftsfuehrung, sonst niemand
- * Bestimmtes. Reihenfolge des Wegs: eigene Durchwahl, Zentrale, Mail, LinkedIn.
+ * Wege in die Firma: Zentrale, eigene Nummer einer Person und der beste Weg zu ihr.
+ * Gemeinsam fuer Anrufe aus Meldungen und fuer vorgemerkte Anrufe.
  */
-export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, ausgeschlossen: ReadonlySet<string> = new Set()): PersonUndWeg {
+function wegeRechner(k: KontakteFuerHeute, gegangen: string[] = []) {
   const zentral = zentralNummern(k);
-  const gegangen = (bezug?.personen ?? []).filter((p) => p.richtung === "weg").map((p) => p.name);
   // Bei kleinen Firmen ist die Firmennummer oft das Handy einer Person. Ist genau diese
   // Person gegangen, fuehrt die Nummer zu ihr und nicht mehr in die Firma (Befund Joyce
   // 2026-12-04, KP2): solche Nummern gelten nicht als Zentrale.
@@ -213,8 +252,6 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
       .map(ziffern),
   );
   const zentrale = (k.firmenkontakt["telefon"] ?? []).find((n) => !nummernGegangener.has(ziffern(n))) ?? null;
-  const darf = (name: string): boolean => !ausgeschlossen.has(klein(name)) && !gegangen.some((g) => nameTrifft(name, g));
-
   const eigeneNummer = (p: Record<string, string | string[]>): string | null => {
     for (const feld of ["telefon", "mobil"]) {
       const n = text(p, feld);
@@ -234,7 +271,20 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
     const [erster, ...rest] = wege;
     return { kanal: erster ?? { art: "keiner", wert: null }, weitere: rest };
   };
-  const alsPerson = (p: Record<string, string | string[]>): HeutePerson => ({ personId: text(p, "personId"), name: text(p, "name") ?? "", rolle: text(p, "rolle") });
+  return { zentral, zentrale, eigeneNummer, weg };
+}
+
+const alsPerson = (p: Record<string, string | string[]>): HeutePerson => ({ personId: text(p, "personId"), name: text(p, "name") ?? "", rolle: text(p, "rolle") });
+
+/**
+ * Wen anrufen und wie. Reihenfolge der Person: die im Signal genannte (sofern
+ * sie nicht gegangen ist), sonst die Geschaeftsfuehrung, sonst niemand
+ * Bestimmtes. Reihenfolge des Wegs: eigene Durchwahl, Zentrale, Mail, LinkedIn.
+ */
+export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, ausgeschlossen: ReadonlySet<string> = new Set()): PersonUndWeg {
+  const gegangen = (bezug?.personen ?? []).filter((p) => p.richtung === "weg").map((p) => p.name);
+  const { eigeneNummer, weg } = wegeRechner(k, gegangen);
+  const darf = (name: string): boolean => !ausgeschlossen.has(klein(name)) && !gegangen.some((g) => nameTrifft(name, g));
 
   // 1. Die Person aus dem Signal, sofern sie bleibt oder neu ist.
   for (const b of (bezug?.personen ?? []).filter((p) => p.richtung !== "weg")) {
@@ -258,6 +308,56 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
   const beste = kandidaten[0]?.p ?? null;
   const w = weg(beste);
   return { person: beste ? alsPerson(beste) : null, kanal: w.kanal, weitereKanaele: w.weitere };
+}
+
+const KANAL_GUETE: Record<HeuteKanal["art"], number> = { durchwahl: 0, zentrale: 1, mail: 2, linkedin: 3, keiner: 4 };
+
+/**
+ * Person und Weg eines vorgemerkten Anrufs (Umsetzungskatalog B4). Die Person steht fest (der
+ * Workflow oder der Nutzer hat sie gewaehlt); die Kontakte liefern dazu Durchwahl, Mail und
+ * LinkedIn, und ohne eigene Nummer die Zentrale, wie bei Anrufen aus Meldungen. Mitgegebene
+ * Wege gehen vor gleichartigen aus den Kontakten. Ohne Person: die Leitung wie bei Meldungen.
+ */
+export function wegFuerVorgemerkt(v: Pick<Vormerkung, "personId" | "name" | "rolle" | "kanaele">, k: KontakteFuerHeute, ausgeschlossen: ReadonlySet<string> = new Set()): PersonUndWeg {
+  if (!v.personId && !v.name) {
+    const w = personUndWeg(null, k, ausgeschlossen);
+    return mitVorgaben(w, v.kanaele, wegeRechner(k).zentral);
+  }
+  const { zentral, weg } = wegeRechner(k);
+  const kontakt =
+    (v.personId ? k.personen.find((p) => text(p, "personId") === v.personId) : undefined) ??
+    (v.name ? k.personen.find((p) => text(p, "name") && nameTrifft(text(p, "name")!, v.name!)) : undefined) ??
+    null;
+  const w = weg(kontakt);
+  const person: HeutePerson = {
+    personId: (kontakt ? text(kontakt, "personId") : null) ?? v.personId ?? null,
+    name: v.name ?? (kontakt ? text(kontakt, "name") : null) ?? "",
+    rolle: v.rolle ?? (kontakt ? text(kontakt, "rolle") : null) ?? null,
+  };
+  return mitVorgaben({ person: person.name ? person : null, kanal: w.kanal, weitereKanaele: w.weitere }, v.kanaele, zentral);
+}
+
+/** Mitgegebene Wege einmischen: eine Nummer ist Zentrale, wenn die Firma sie als Zentrale fuehrt. */
+function mitVorgaben(w: PersonUndWeg, vorgaben: HeuteKanal[], zentral: ReadonlySet<string>): PersonUndWeg {
+  const eigene = vorgaben
+    .filter((x) => x.wert)
+    .map((x): HeuteKanal => (x.art === "durchwahl" && zentral.has(ziffern(x.wert!)) ? { art: "zentrale", wert: x.wert } : x));
+  const alle = [...eigene, w.kanal, ...w.weitereKanaele].filter((x) => x.art !== "keiner" && x.wert);
+  // Je Art ein Weg, der mitgegebene zuerst; mit eigener Nummer entfaellt die Zentrale.
+  const jeArt = new Map<HeuteKanal["art"], HeuteKanal>();
+  for (const x of alle) if (!jeArt.has(x.art)) jeArt.set(x.art, x);
+  if (jeArt.has("durchwahl")) jeArt.delete("zentrale");
+  const sortiert = [...jeArt.values()].sort((a, b) => KANAL_GUETE[a.art] - KANAL_GUETE[b.art]);
+  const [erster, ...rest] = sortiert;
+  // Neben dem Hauptweg zeigt die Liste nur Mail und LinkedIn als kleine Symbole.
+  return { person: w.person, kanal: erster ?? { art: "keiner", wert: null }, weitereKanaele: rest.filter((x) => x.art === "mail" || x.art === "linkedin") };
+}
+
+/** Dieselbe Person? Kontakt-IDs, wenn beide eine haben; sonst der Name (Titel und zweite Vornamen egal). */
+export function gleichePerson(a: { personId?: string | null; name?: string | null }, b: { personId?: string | null; name?: string | null }): boolean {
+  if (a.personId && b.personId) return a.personId === b.personId;
+  if (a.name && b.name) return nameTrifft(a.name, b.name);
+  return !a.personId && !a.name && !b.personId && !b.name;
 }
 
 // ---- Auswahl ----------------------------------------------------------------
@@ -285,18 +385,22 @@ export function waehle(
     const t = Date.parse(e.geaendertAt);
     if (t > (ruhtSeit.get(e.companyId) ?? 0)) ruhtSeit.set(e.companyId, t);
   }
+  // Anrufe aus Meldungen: einer je Firma. Vorgemerkte Anrufe (B4) stehen je Person auf der
+  // Liste: Mehrere Personen derselben Firma sind ausdruecklich gewollt, und das Abhaken einer
+  // Person laesst die anderen stehen (die Firma ruht nach „Erledigt“ nur fuer Meldungen).
   const jeFirma = new Map<string, GespeicherterEintrag & { rangWert: number }>();
   for (const e of alle) {
     if (!e.bereit || e.ohneZiel === true || gesperrt.has(e.companyId) || gesperrteArt.has(`${e.companyId}|${e.signalArt}`)) continue;
     const faellig = e.zustand === "offen" || (e.zustand === "spaeter" && e.faelligAb != null && Date.parse(e.faelligAb) <= jetzt);
     if (!faellig) continue;
-    const ab = wirksamAb(e);
-    if (jetzt - ab > HEUTE_TAGE * TAG_MS) continue;
-    if (Date.parse(e.signalAm) <= (ruhtSeit.get(e.companyId) ?? 0)) continue;
+    if (!nochGueltig(e, jetzt)) continue;
+    const vorgemerkt = istVorgemerkt(e);
+    if (!vorgemerkt && Date.parse(e.signalAm) <= (ruhtSeit.get(e.companyId) ?? 0)) continue;
     const rangWert = rang(e, jetzt);
     if (rangWert < MINDEST_RANG) continue;
-    const bisher = jeFirma.get(e.companyId);
-    if (!bisher || rangWert > bisher.rangWert) jeFirma.set(e.companyId, { ...e, rangWert });
+    const schluessel = vorgemerkt ? `v|${e.id}` : e.companyId;
+    const bisher = jeFirma.get(schluessel);
+    if (!bisher || rangWert > bisher.rangWert) jeFirma.set(schluessel, { ...e, rangWert });
   }
   // Alle faelligen Anlaesse nach Rang; die Obergrenze setzt der Dienst, weil
   // dort noch die wartenden Entscheidungen dazukommen.

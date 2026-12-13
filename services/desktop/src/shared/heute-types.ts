@@ -33,8 +33,16 @@ export type HeuteRueckmeldung =
   | { art: "spaeter"; bis: string }
   | { art: "passt_nicht"; grund?: HeuteAblehnGrund };
 
-/** Was auf der Liste stehen kann: ein Anruf oder eine Entscheidung, die schon wartet. */
-export type HeuteArt = "anruf" | "freigabe" | "lead" | "radar";
+/**
+ * Was auf der Liste stehen kann: ein Anruf oder eine Entscheidung, die schon wartet.
+ * „vorgemerkt“ (Umsetzungskatalog 2026-12-13, B4) sind Anrufe, die ein Workflow oder der Chat
+ * ausdruecklich auf die Liste gesetzt hat; sie erscheinen als Art „anruf“ und haben in der
+ * Einstellung einen eigenen Schalter.
+ */
+export type HeuteArt = "anruf" | "freigabe" | "lead" | "radar" | "vorgemerkt";
+
+/** Signalart eines Eintrags: die Art der Meldung oder „vorgemerkt“ (Workflow, Chat). */
+export type HeuteSignalArt = AlertKind | "vorgemerkt";
 
 /** Persoenliche Einstellung der Liste (userData/heute/settings.json). */
 export interface HeuteEinstellungen {
@@ -50,7 +58,7 @@ export interface HeuteEinstellungen {
 export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = {
   an: true,
   startansicht: true,
-  arten: { anruf: true, freigabe: true, lead: true, radar: true },
+  arten: { anruf: true, freigabe: true, lead: true, radar: true, vorgemerkt: true },
   telegram: { an: false, uhrzeit: "07:30" },
 };
 
@@ -71,8 +79,8 @@ export interface HeuteEintrag {
   grund: string;
   /** Die Einordnung der Meldung („warum fuer dich“), fuer „Mehr dazu“. */
   einordnung: string;
-  signalArt: AlertKind;
-  /** ISO: wann das Signal zur Meldung wurde. */
+  signalArt: HeuteSignalArt;
+  /** ISO: wann das Signal zur Meldung wurde (bei „vorgemerkt“: wann es zuletzt vorgemerkt wurde). */
   signalAm: string;
   quellen: Array<{ url: string; titel: string }>;
   alertId: string;
@@ -98,6 +106,54 @@ export interface AlertBezug {
 
 /** So lange bleibt ein unbearbeiteter Anlass auf der Liste (Messung H0). */
 export const HEUTE_TAGE = 14;
+
+// ---- Vorgemerkte Anrufe (Workflow-Schritt und Chat: heute_vormerken) --------
+// Umsetzungskatalog 2026-12-13, B4 (PM-2026-0068): je Person ein eigener, einzeln
+// abhakbarer Eintrag, ohne Sammelfreigabe dazwischen.
+
+/** Standard-Ablauf eines vorgemerkten Anrufs ab Faelligkeit, in Tagen. */
+export const HEUTE_VORMERKEN_ABLAUF_TAGE = 14;
+/** So lange legt dieselbe Quelle einen erledigten oder abgelehnten Eintrag nicht neu an. */
+export const HEUTE_VORMERKEN_SPERRE_TAGE = 90;
+
+/** Ein Eintrag, den ein Workflow-Schritt oder der Chat auf die Liste setzen will. */
+export interface HeuteVormerkung {
+  companyId: string;
+  companyName?: string | null;
+  personId?: string | null;
+  personName?: string | null;
+  rolle?: string | null;
+  linkedin?: string | null;
+  telefon?: string | null;
+  email?: string | null;
+  /** Ein Satz: warum dieser Anruf jetzt dran ist. */
+  anlass: string;
+  /** Fundstelle (z. B. Registerbekanntmachung, Post), wenn es eine gibt. */
+  quelleUrl?: string | null;
+  /** ISO: erst ab dann auf der Liste. */
+  faelligAb?: string | null;
+  /** Nach so vielen Tagen ab Faelligkeit verschwindet der Eintrag unbearbeitet (Standard 14). */
+  ablaufTage?: number | null;
+}
+
+/** Wer vorgemerkt hat: ein Workflow-Lauf oder der Nutzer im Chat. */
+export type HeuteVormerkQuelle = { art: "workflow"; workflowId: string; workflowName: string; executionId: string } | { art: "chat" };
+
+export interface HeuteVormerkErgebnis {
+  /** angelegt = neu; aufgefrischt = es gab schon einen offenen Eintrag fuer Person und Firma; wieder_offen = alter Eintrag neu geoeffnet; uebersprungen = siehe grund. */
+  status: "angelegt" | "aufgefrischt" | "wieder_offen" | "uebersprungen";
+  companyId: string;
+  companyName: string;
+  person: string | null;
+  /** Bei „uebersprungen“: warum, als Satz fuer den Nutzer. */
+  grund?: string;
+  /** Id des Eintrags auf der Heute-Liste (fuer heute_rueckmeldung). */
+  id?: string;
+  /** Bester Weg, sobald die Kontakte gelesen sind. */
+  kanal?: HeuteKanal;
+  faelligAb?: string | null;
+  ablaufAm?: string;
+}
 
 // ---- Ablaeufe (Workflows) rund um jetzt -------------------------------------
 // Neben den Handlungen zeigt die Liste, was AVA selbst gerade tut: was gleich

@@ -35,6 +35,7 @@
 // The remaining four are stubbed until the schemas are surveyed in §8.v3.2.
 
 import { RETRYABLE_ERROR_SQL_RE } from "./retry-policy";
+import { websiteAusRadar } from "./radar-website";
 import { AMQPClient, type CloudEvent } from "@ava/event";
 import { busStarten, type StartOptionen } from "./persist-start";
 import type pg from "pg";
@@ -71,7 +72,8 @@ import { transactionProgressBus } from "./event-bus";
 import { schreibeKonzernAngaben, type KonzernAngabenEingang } from "./konzern-angaben";
 import { featureEnabledForEventTenant } from "./policy-guard";
 import { masterData } from "./register-jobs";
-import { loeseFirmenAuf, nachListe } from "./verflechtungen";
+import { nachListe } from "./verflechtungen";
+import { gesellschafterlisteUebernehmen } from "./gesellschafterliste-persist";
 import { recordUsage } from "./billing";
 import { tierShouldWrite, type ModelTier } from "./tier";
 
@@ -467,6 +469,30 @@ function withFeatureGate(stage: ProducerName, feature: string, inner: ApplyFn): 
   };
 }
 
+/**
+ * Fehlertext der Website-Stufe ohne Treffer (Umsetzungskatalog 2026-12-13, B2). Zwei Faelle sind
+ * vorlaeufig und laufen ueber die automatische Wiederholung (Muster RETRYABLE_ERROR_SQL_RE):
+ *   - das Modell fuer das Urteil war nicht erreichbar (kein echtes „keine Website“),
+ *   - der Firmenradar kennt die Website (die Vorgabe greift beim naechsten Lauf).
+ * Sonst bleibt es beim endgueltigen „Keine Unternehmenswebseite gefunden“.
+ */
+export async function websiteFehlerText(companyId: string, urteil: string | null): Promise<string> {
+  if (urteil && /nicht erreichbar/i.test(urteil)) return "Website-Urteil: Modell nicht erreichbar, wird wiederholt";
+  try {
+    const radar = companyId ? await websiteAusRadar(getGatewayPool(), companyId, null) : null;
+    if (radar) return `Keine Unternehmenswebseite gefunden, Firmenradar kennt ${radar.domain} (wird nachgeholt)`;
+  } catch {
+    /* Radar nicht lesbar: endgueltiger Text */
+  }
+  return "Keine Unternehmenswebseite gefunden";
+}
+
+/** Traegt ein Website-Persist eine gefundene Website (eigene Seite oder Google-Profil-URL)? */
+export function websiteGefunden(event: unknown): boolean {
+  const r = (event as { data?: { result?: { website?: { url?: string | null }; serp?: { url?: string | null } } } } | undefined)?.data?.result;
+  return Boolean(r?.website?.url || r?.serp?.url);
+}
+
 function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
   return async (pool, event, log) => {
     const data = event.data as PersistEvent<{ companyId: string }> | undefined;
@@ -540,6 +566,14 @@ function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
     // happened.
     await inner(pool, event, log);
     if (VERBUCHTE_STUFEN.has(stage)) await aufnahmeNachProfil(event, stage, log);
+    // Umsetzungskatalog 2026-12-13 (B2): Ein Website-Lauf OHNE gefundene Website (auch wenn
+    // das Modell fuer das Urteil nicht erreichbar war) ist kein frischer Stand. Mit Stempel
+    // war die Firma 7 Tage gesperrt; Neustart, Heartbeat und Auffrischung liefen ins Leere,
+    // selbst wenn inzwischen die Radar-Website als Vorgabe bereitlag.
+    if (stage === "website" && !websiteGefunden(event)) {
+      log.info({ companyId }, "website persist: keine Website, kein Frische-Stempel (naechster Lauf darf neu suchen)");
+      return;
+    }
     try {
       // Non-LLM stages (structured-content, company-publication) clear
       // both tier and model so the row is unambiguously "scrape-only".
@@ -2354,57 +2388,18 @@ const stubApply: (producer: ProducerName) => ApplyFn = (producer) =>
 // ack the AMQP message — nothing to retry, the existing data is canonical.
 // Firmen-Verflechtungen (docs/PLAN_VERFLECHTUNGEN.md): structured-content hat
 // die Gesellschafterliste mit dem LLM des Nutzers ausgewertet; hier geht das
-// Ergebnis (LISTE, UNSICHER, KEINE) samt Beleg an master-data, wo der
-// Qualitaetsfilter erneut laeuft und Personen zusammengefuehrt werden.
+// Ergebnis (LISTE, UNSICHER, KEINE, FEHLER mit Grund) samt Beleg an master-data,
+// wo der Qualitaetsfilter erneut laeuft und Personen zusammengefuehrt werden.
+// Ablauf und Fehlerbehandlung: lib/gesellschafterliste-persist.ts.
 const applyShareholders: ApplyFn = async (_producerPool, event, log) => {
   // Die Verflechtungen-Tabellen (Kontext, Besuchsliste, Erzwungen) liegen in der Gateway-Datenbank,
   // nicht in der Producer-Datenbank, die der Bus dem Handler uebergibt.
   const pool = getGatewayPool();
-  const data = event.data as PersistEvent<Record<string, unknown>> | undefined;
-  if (!data?.result || typeof data.result.companyId !== "string") throw new Error("missing result.companyId");
-  const r = data.result as { companyId: string; ergebnis: string; listeDatum?: string; format?: string; liste?: Record<string, unknown> | null; gruende?: string[]; dokument?: Record<string, unknown> };
-  const quelleTransactionId = typeof (event as { transaction?: unknown }).transaction === "string" ? String((event as { transaction?: string }).transaction) : null;
-  const rekursion = async (firmen: Parameters<typeof nachListe>[1]["firmen"], ergebnis: "LISTE" | "KEINE" | "UNSICHER", ursprungName: string | null) => {
-    try {
-      await nachListe(pool, { tenantId: data.tenantId, companyId: r.companyId, ursprungName, quelleTransactionId, firmen, ergebnis });
-    } catch (err) {
-      log.warn({ companyId: r.companyId, err: (err as Error).message }, "[verflechtungen] Rekursion fehlgeschlagen");
-    }
-  };
-  if (r.ergebnis === "KEINE") {
-    await masterData("POST", "/internal/companies/shareholders", { companyId: r.companyId, ergebnis: "KEINE", gesehenAt: data.computedAt });
-    await rekursion([], "KEINE", null);
-  } else if (r.ergebnis === "LISTE" && r.liste) {
-    // Firmen-Gesellschafter zur companyId aufloesen (Original-Regel), master-data zieht die Kanten.
-    const { liste, firmen } = loeseFirmenAuf(r.liste as { gesellschafter?: Array<Record<string, unknown>> });
-    const antwort = await masterData<{ ergebnis: string; unbekannteFirmen?: string[]; firmenIds?: string[]; gruende?: string[] }>("POST", "/internal/companies/shareholders", {
-      liste: { ...liste, companyId: r.companyId },
-      format: r.format,
-      dokument: r.dokument,
-      gesehenAt: data.computedAt,
-    });
-    log.info({ companyId: r.companyId, ergebnis: antwort.ergebnis, firmen: firmen.length, unbekannt: antwort.unbekannteFirmen?.length ?? 0, gruende: antwort.gruende }, "[verflechtungen] Liste uebernommen");
-    const firmaName = (liste as { firma?: { name?: unknown } }).firma?.name;
-    // Kinder: von master-data aufgeloeste Firmen (auch per Namenshistorie) plus die per
-    // Registerangabe abgeleiteten, die master-data noch nicht kennt (Register-Refresh).
-    const bekannt = new Set(antwort.firmenIds ?? []);
-    const kinder = [
-      ...firmen.filter((f) => !bekannt.has(f.companyId) && (antwort.unbekannteFirmen ?? []).includes(f.companyId)),
-      ...[...bekannt].map((id) => firmen.find((f) => f.companyId === id) ?? { companyId: id, gericht: "", art: "", nummer: "", zusatz: "", name: "" }),
-    ];
-    await rekursion(kinder, antwort.ergebnis === "LISTE" ? "LISTE" : "UNSICHER", typeof firmaName === "string" ? firmaName : null);
-  } else {
-    await masterData("POST", "/internal/companies/shareholders", {
-      companyId: r.companyId,
-      ergebnis: "FEHLER",
-      fehler: `UNSICHER: ${(r.gruende ?? []).join("; ").slice(0, 400)}`,
-      listeDatum: r.listeDatum ?? null,
-      format: r.format,
-      gesehenAt: data.computedAt,
-    });
-    log.info({ companyId: r.companyId, gruende: r.gruende }, "[verflechtungen] Liste unsicher, verworfen");
-    await rekursion([], "UNSICHER", null);
-  }
+  await gesellschafterlisteUebernehmen(event as { transaction?: unknown; data?: unknown }, {
+    masterData,
+    nachListe: (p) => nachListe(pool, p),
+    log,
+  });
 };
 
 const BINDINGS: ProducerBinding[] = [
@@ -2724,7 +2719,7 @@ class PersistBus {
               const foundUrl = Boolean(r?.website?.url || r?.serp?.url);
               if (!foundUrl) {
                 progressState = "failed";
-                progressError = "Keine Unternehmenswebseite gefunden";
+                progressError = await websiteFehlerText(companyId, (event.data?.result as { judgment?: { reasoning?: string } } | undefined)?.judgment?.reasoning ?? null);
               } else if ((event.data as { rechercheFolgt?: boolean } | undefined)?.rechercheFolgt) {
                 // 2026-10-30 (Befund Joyce): Stellen/Expansionen laufen noch —
                 // die Stufe bleibt "laeuft" (Lebenszeichen des Producers) und

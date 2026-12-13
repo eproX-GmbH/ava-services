@@ -70,7 +70,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     nodes: [
       { name: "Start", type: "trigger", parameters: {} },
       { name: "Radar-Kandidaten", type: "tool", mode: "allItems", parameters: { tool: "discovery_candidates", args: { limit: 200 } } },
-      { name: "Score-Filter", type: "filter", parameters: { condition: "{{ ($json.matchScore ?? 0) >= $vars.mindestScore && !$json.bereitsInAva }}" } },
+      { name: "Score-Filter", type: "filter", parameters: { condition: "{{ ($json.matchScore ?? 0) >= $vars.mindestScore && !$json.inMeinerListe }}" } },
       {
         name: "Importieren",
         type: "tool",

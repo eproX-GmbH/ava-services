@@ -261,6 +261,18 @@ assert(validateDefinition({ ...def, connections: { ...def.connections, Filter: {
 assert(validateDefinition(def, (t) => t !== "discovery_candidates").some((p) => p.message.includes("nicht verfuegbar")), "unbekanntes Tool gemeldet");
 assert(validateDefinition({ ...def, nodes: [...def.nodes, { id: "n3", name: "X", type: "filter", position: [3, 0], parameters: { condition: "{{ $('Gibtsnicht').item }}" } }] }, () => true).some((p) => p.message.includes("unbekannten Node")), "Expression auf unbekannten Node gemeldet");
 
+console.log("Feld-Hinweise beim Speichern (Umsetzungskatalog B6)");
+{
+  const { feldHinweise } = await load("../src/main/workflows/feld-hinweise.ts");
+  const mitBedingung = (condition, extra = {}) => ({ ...def, nodes: [...def.nodes.slice(0, 2), { ...def.nodes[2], parameters: { condition }, ...extra }] });
+  const h = feldHinweise(mitBedingung("{{ ($json.matchScore ?? 0) >= 80 && !$json.registerZugeordnet }}"));
+  assert(h.length === 1 && h[0].node === "Filter" && /Handelsregister/.test(h[0].message) && /inMeinerListe/.test(h[0].message), `Bedingung auf registerZugeordnet bekommt einen Hinweis: ${JSON.stringify(h)}`);
+  assert(validateDefinition(mitBedingung("{{ !$json.registerZugeordnet }}"), () => true).length === 0, "der Hinweis blockiert den Lauf nicht (kein Problem)");
+  assert(feldHinweise(mitBedingung("{{ !$json.inMeinerListe }}")).length === 0, "inMeinerListe: kein Hinweis");
+  assert(feldHinweise(mitBedingung("{{ !$json.bereitsInAva }}")).length === 0, "bereitsInAva (gleiche Bedeutung wie inMeinerListe): kein Hinweis");
+  assert(feldHinweise(mitBedingung("{{ !$json.registerZugeordnet }}", { disabled: true })).length === 0, "abgeschalteter Schritt: kein Hinweis");
+}
+
 if (failures.length > 0) {
   console.error(`\n${failures.length} Fehler`);
   process.exit(1);

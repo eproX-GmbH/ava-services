@@ -628,7 +628,7 @@ export function DiscoveryRadar(): JSX.Element {
                         {r.bereitsInAva && (
                           <span
                             className="radar-badge radar-known"
-                            title="Diese Firma ist in AVA bereits bekannt"
+                            title="Diese Firma steht schon in Meine Firmen"
                           >
                             bekannt
                           </span>

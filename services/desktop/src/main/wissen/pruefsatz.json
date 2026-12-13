@@ -1683,5 +1683,45 @@
   {
     "frage": "ich möchte nicht den geschäftsführer sondern den einkaufsleiter anschreiben",
     "erwartet": "kontaktstrecke-kriterien"
+  },
+  {
+    "frage": "ava hat die firma als ohne register angelegt obwohl sie im handelsregister steht",
+    "erwartet": "firma-ohne-registereintrag"
+  },
+  {
+    "frage": "beim radar import gab es mehrere passende firmen welche nimmt ava",
+    "erwartet": "radar-uebernehmen-verwerfen"
+  },
+  {
+    "frage": "google findet die homepage sofort aber ava nicht",
+    "erwartet": "falsche-website"
+  },
+  {
+    "frage": "bei der gmbh und co kg fehlt die liste der gesellschafter",
+    "erwartet": "gesellschafter"
+  },
+  {
+    "frage": "die gesellschafterliste sofort neu einlesen",
+    "erwartet": "gesellschafter"
+  },
+  {
+    "frage": "die gefundenen gesellschafter sollen nach dem workflow auf heute erscheinen",
+    "erwartet": "workflow-heute-liste"
+  },
+  {
+    "frage": "zwei einträge derselben firma auf meiner heute liste",
+    "erwartet": "heute-liste"
+  },
+  {
+    "frage": "vorgemerkte anrufe ausblenden",
+    "erwartet": "heute-liste-einstellen"
+  },
+  {
+    "frage": "radar workflow nimmt nur firmen ohne register auf",
+    "erwartet": "workflow-vorlagen"
+  },
+  {
+    "frage": "abbrechen schritt im workflow löst aus obwohl nichts ankommt",
+    "erwartet": "workflow-testen"
   }
 ]

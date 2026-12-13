@@ -207,7 +207,9 @@ function Eintrag({
 
   if (e.art !== "anruf") return <Entscheidung e={e} neu={neu} melde={melde} />;
   const wer = e.person?.name ?? e.companyName;
-  const quelle = e.quellen[0] ?? null;
+  // Fundstelle im Netz und, bei vorgemerkten Anrufen, der Workflow-Lauf als Link innerhalb von AVA.
+  const quelle = e.quellen.find((q) => !q.url.startsWith("/")) ?? null;
+  const lauf = e.quellen.find((q) => q.url.startsWith("/")) ?? null;
   return (
     <li className={`heute__eintrag${neu ? " heute__eintrag--neu" : ""}`}>
       <FirmenLogoVon companyId={e.companyId} name={e.companyName} groesse={40} />
@@ -245,6 +247,12 @@ function Eintrag({
               Quelle
               <ExternIcon size={11} />
             </a>
+          )}
+          {lauf && (
+            <Link className="heute__quelle" to={lauf.url} title={lauf.titel}>
+              Lauf
+              <Workflow size={11} />
+            </Link>
           )}
         </p>
         {fragtErgebnis ? (

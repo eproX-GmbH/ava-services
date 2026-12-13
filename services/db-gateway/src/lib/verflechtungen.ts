@@ -104,7 +104,7 @@ export async function kurzwegAnstossen(p: {
    * Nutzers genommen. Sie zaehlen nicht als aktive Firma (eigener Zaehler je Monat) und
    * erscheinen nicht in seiner Firmenliste.
    */
-  zweck?: "vorpruefung";
+  zweck?: "vorpruefung" | "nachholung";
 }): Promise<Anstoss> {
   const marker = KURZWEG_MARKER.filter((m) => (p.marker ?? []).includes(m));
   return masterData<Anstoss>("POST", "/internal/verflechtungen/anstossen", {
@@ -160,13 +160,13 @@ async function anstossVerbuchen(q: Q, k: Kontext, a: Anstoss, firmen: Map<string
 }
 
 /**
- * Nach einer gespeicherten Liste (oder KEINE/UNSICHER): Besuch abschliessen und
+ * Nach einer gespeicherten Liste (oder KEINE/UNSICHER/FEHLER): Besuch abschliessen und
  * die Firmen-Gesellschafter als Kinder anstossen. Ohne offenen Besuch entsteht
  * ein Wurzelkontext mit AUTO_TIEFE (automatischer Lauf je Pool-Firma).
  */
 export async function nachListe(
   q: Q,
-  p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: "LISTE" | "KEINE" | "UNSICHER" },
+  p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER" },
 ): Promise<void> {
   // 1. Offener Besuch dieser Firma im Tenant?
   const offen = await q.query<{ kontext: string; tiefe: number }>(
@@ -341,6 +341,16 @@ export function startVerflechtungenCron(pool: pg.Pool): void {
     } catch (err) {
       logger.warn({ err: (err as Error).message }, "[verflechtungen] Cron-Tick fehlgeschlagen");
     }
+    // Gesellschafterlisten von HRB-Firmen ohne Stand oder mit gescheiterter Lesung nachholen
+    // (lib/gesellschafterliste-nachholung.ts). GESELLSCHAFTERLISTE_NACHHOLUNG_DISABLED=1 schaltet ab.
+    if (process.env.GESELLSCHAFTERLISTE_NACHHOLUNG_DISABLED !== "1") {
+      try {
+        const { nachholTakt } = await import("./gesellschafterliste-nachholung");
+        await nachholTakt(pool);
+      } catch (err) {
+        logger.warn({ err: (err as Error).message }, "[gesellschafterlisten] Nachholung fehlgeschlagen");
+      }
+    }
   };
   setTimeout(() => {
     void tick();
@@ -367,5 +377,29 @@ export async function listeFaellig(q: Q, companyId: string): Promise<{ faellig: 
   await q.query(`DELETE FROM "VerflechtungErzwungen" WHERE "bis" <= NOW()`).catch(() => undefined);
   const r = await masterData<{ companyIds: string[] }>("POST", "/internal/companies/shareholders/due", { companyIds: [companyId], aelterAlsTage: LISTE_SPERRE_TAGE });
   const faellig = r.companyIds.includes(companyId);
-  return { faellig, grund: faellig ? `letzte Pruefung aelter als ${LISTE_SPERRE_TAGE} Tage oder nie` : `innerhalb der ${LISTE_SPERRE_TAGE}-Tage-Sperre` };
+  if (faellig) return { faellig, grund: `keine gueltige Lesung in den letzten ${LISTE_SPERRE_TAGE} Tagen (nie gelesen, verworfen oder gescheitert)` };
+  return { faellig, grund: await sperrGrund(companyId) };
+}
+
+const tagDe = (d: Date) => d.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
+
+/**
+ * Warum die Liste nicht gelesen wird (Befund 2026-12-13): "innerhalb der Sperre" stand auch fuer
+ * Firmen, die master-data gar nicht als deutsche Registerfirma kennt. Die Sperre gilt nur nach
+ * einem Ergebnis (LISTE, KEINE); master-data ohne den Stand-Endpunkt liefert die allgemeine Fassung.
+ */
+export async function sperrGrund(companyId: string): Promise<string> {
+  try {
+    const r = await masterData<{ firmen?: Array<{ companyId: string; stand: { ergebnis: string; geprueftAt: string } | null }> }>("POST", "/internal/companies/shareholders/staende", { companyIds: [companyId] });
+    const f = (r.firmen ?? []).find((x) => x.companyId === companyId);
+    if (!f) return "Firma nicht als deutsche Registerfirma in den Stammdaten";
+    if (f.stand && (f.stand.ergebnis === "LISTE" || f.stand.ergebnis === "KEINE")) {
+      const am = new Date(f.stand.geprueftAt);
+      const ab = new Date(am.getTime() + LISTE_SPERRE_TAGE * 86_400_000);
+      return `letzte Lesung am ${tagDe(am)} ergab ${f.stand.ergebnis}; erneut ab ${tagDe(ab)} (${LISTE_SPERRE_TAGE}-Tage-Sperre)`;
+    }
+    return `nicht faellig, Stand ${f.stand?.ergebnis ?? "keiner"}`;
+  } catch {
+    return `letzte Lesung (Liste oder keine Liste) juenger als ${LISTE_SPERRE_TAGE} Tage, oder die Firma ist nicht als deutsche Registerfirma bekannt`;
+  }
 }

@@ -211,6 +211,7 @@ const addCandidatesRoute = createRoute({
 async function resolveMasterIds(
   c: Parameters<typeof callUpstreamBinaryExpectJson>[0],
   candidates: CandidateInput[],
+  land = "DE",
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const rows = candidates.map((cand) => [cand.name, cand.city ?? ""]);
@@ -251,8 +252,34 @@ async function resolveMasterIds(
   } catch (err) {
     logger.warn({ err }, "discovery: master-data dedup dry-run failed (best-effort, skipping)");
   }
+  // Umsetzungskatalog 2026-12-13 (B3): Der exakte Abgleich oben kennt nur gleichen Namen
+  // UND gleichen Ort. Google Places nennt aber oft Ortsteil oder Betriebsstaette
+  // („Hilter am Teutoburger Wald“ gegen „Hilter a.T.W.“) oder einen laengeren Namen.
+  // Fuer den Rest dieselbe Zuordnung wie beim Import (Stammdaten-Suche + Stufen),
+  // nur sichere Stufen, gedeckelt je Aufruf, damit der Scan nicht ausbremst.
+  const offen = candidates.filter((cand) => {
+    const id = discoveryIdFor(cand);
+    return id && !out.has(id) && !cand.masterCompanyId;
+  }).slice(0, ZUORDNUNG_JE_AUFRUF);
+  if (offen.length > 0) {
+    try {
+      const { zuordnenListe } = await import("../../lib/firmen-zuordnung-dienste");
+      const { istSicher } = await import("../../lib/firmen-zuordnung");
+      const z = await zuordnenListe(c, offen.map((cand) => ({ name: cand.name, ort: cand.city ?? null, land, website: cand.domain })));
+      offen.forEach((cand, i) => {
+        const r = z[i];
+        const id = discoveryIdFor(cand);
+        if (r && id && istSicher(r)) out.set(id, r.companyId!);
+      });
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "discovery: Register-Zuordnung in Stufen uebersprungen");
+    }
+  }
   return out;
 }
+
+/** Hoechstens so viele Kandidaten je Aufruf durch die Zuordnung in Stufen (je bis zu drei Suchen). */
+const ZUORDNUNG_JE_AUFRUF = 60;
 
 discoveryRouter.openapi(addCandidatesRoute, async (c) => {
   const auth = c.get("auth");
@@ -262,7 +289,11 @@ discoveryRouter.openapi(addCandidatesRoute, async (c) => {
   const { scanId } = c.req.valid("param");
   const { candidates } = c.req.valid("json");
 
-  const masterIds = await resolveMasterIds(c, candidates);
+  const scanLand = await getGatewayPool()
+    .query<{ country: string | null }>(`SELECT country FROM "DiscoveryScan" WHERE "scanId" = $1`, [scanId])
+    .then((r) => r.rows[0]?.country ?? "DE")
+    .catch(() => "DE");
+  const masterIds = await resolveMasterIds(c, candidates, scanLand);
   const result = await addCandidates(getGatewayPool(), {
     scanId,
     tenantId: auth.tenantId,
@@ -498,6 +529,9 @@ const CandidateRowShape = z
     profileJson: z.record(z.string(), z.unknown()).nullable().optional(),
     profileText: z.string().nullable().optional(),
     embedding: z.array(z.number()).nullable().optional(),
+    /** Umsetzungskatalog 2026-12-13 (B6): Registerfirma steht in „Meine Firmen“ des
+     *  Nutzers. Nur mit meineListe=1 (kostet einen Abruf des Bestands je Anfrage). */
+    inMeinerListe: z.boolean().optional(),
   })
   .openapi("DiscoveryCandidate");
 
@@ -545,16 +579,30 @@ const listRoute = createRoute({
       /** docs/PLAN_LINKEDIN_LEADS.md L2: Kandidaten dieser Quelle ausblenden (Radar-Liste
        *  zeigt keine Post-Firmen mehr; sie leben im Bereich LinkedIn-Leads). */
       ohneQuelle: z.string().max(40).optional(),
+      /** Umsetzungskatalog 2026-12-13 (B7): seitenweise ueber ALLE Kandidaten, geordnet nach
+       *  discoveryId. "" = erste Seite, sonst `naechsteSeite` der vorigen Antwort. Ohne die
+       *  Angabe bleibt alles wie bisher (neueste zuerst, hoechstens `limit`). */
+      nach: z.string().max(300).optional(),
+      /** Umsetzungskatalog 2026-12-13 (B6): je Kandidat `inMeinerListe` mitliefern. */
+      meineListe: z.enum(["0", "1", "true", "false"]).optional(),
     }),
   },
   responses: {
     200: {
       content: {
         "application/json": {
-          schema: z.object({ candidates: z.array(CandidateRowShape) }),
+          schema: z.object({
+            candidates: z.array(CandidateRowShape),
+            /** Nur beim Seitenabruf: discoveryId fuer die naechste Seite, null = letzte Seite. */
+            naechsteSeite: z.string().nullable().optional(),
+          }),
         },
       },
-      description: "Kandidatenliste, neueste zuerst",
+      description: "Kandidatenliste, neueste zuerst (beim Seitenabruf nach discoveryId)",
+    },
+    400: {
+      content: { "application/json": { schema: ErrorShape } },
+      description: "Seitenabruf mit Profil-Filtern ist nicht vorgesehen",
     },
     401: {
       content: { "application/json": { schema: ErrorShape } },
@@ -568,21 +616,45 @@ discoveryRouter.openapi(listRoute, async (c) => {
   if (!auth?.tenantId) {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
-  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle } =
+  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle, nach, meineListe } =
     c.req.valid("query");
-  const candidates = await listCandidates(getGatewayPool(), {
-    userId: auth.actorId,
-    lat,
-    lon,
-    radiusKm,
-    limit,
-    includeDecided,
-    withProfiles,
-    withoutProfiles,
-    country,
-    excludeSource: ohneQuelle,
-  });
-  return c.json({ candidates }, 200);
+  const pool = getGatewayPool();
+  // Eigenes Modul fuer Seitenabruf und „Meine Firmen“ (Umsetzungskatalog 2026-12-13, B6/B7).
+  const K = await import("../../lib/discovery-kandidaten");
+  let candidates: Array<Awaited<ReturnType<typeof listCandidates>>[number] & { inMeinerListe?: boolean }>;
+  let naechsteSeite: string | null | undefined;
+  if (nach !== undefined) {
+    // Profil-Worker und Match-Lauf brauchen ihre eigenen Fenster (updatedAt, Profile mit Embedding).
+    if (withProfiles || withoutProfiles) {
+      throw new HTTPException(400, { message: "SEITENABRUF: nach= ist nur ohne withProfiles/withoutProfiles vorgesehen." });
+    }
+    const s = await K.kandidatenSeite(pool, { userId: auth.actorId, limit, nach, includeDecided, country, excludeSource: ohneQuelle, lat, lon, radiusKm });
+    candidates = s.candidates;
+    naechsteSeite = s.naechsteSeite;
+  } else {
+    candidates = await listCandidates(pool, {
+      userId: auth.actorId,
+      lat,
+      lon,
+      radiusKm,
+      limit,
+      includeDecided,
+      withProfiles,
+      withoutProfiles,
+      country,
+      excludeSource: ohneQuelle,
+    });
+  }
+  if (meineListe === "1" || meineListe === "true") {
+    // Ein Abruf des Bestands je Anfrage, nicht je Zeile. Ist er nicht moeglich, fehlt das Feld
+    // (der Desktop faellt dann auf die Registerzuordnung zurueck) statt die Liste zu verweigern.
+    try {
+      candidates = K.mitInMeinerListe(candidates, await K.meineFirmenMenge(pool, auth.actorId));
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "discovery: Meine Firmen fuer inMeinerListe nicht lesbar");
+    }
+  }
+  return c.json({ candidates, ...(naechsteSeite !== undefined ? { naechsteSeite } : {}) }, 200);
 });
 
 // ---- GET /discovery/register-candidates ------------------------------------
