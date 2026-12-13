@@ -523,7 +523,9 @@ Gepflegt während des Baus. Stand 2026-12-12 (Abend): **Kandidat v0.1.1006** get
 Produktion erst mit Freigabe in der Konsole). Konsole und Web-App liegen auf ihren Zweigen `staging`.
 **master-data f362fb3 ist seit 2026-12-13 in Produktion** (Fly v135, von Hand ausgerollt: Der
 GitHub-Lauf „Fly Deploy“ scheitert seit September ohne Token, ein Push auf `main` rollt also
-NICHT aus). Die Vorprüfung zählt damit nicht mehr als aktive Firma. „Getestet“ heißt: eigene
+NICHT aus). Die Vorprüfung zählt damit nicht mehr als aktive Firma. Seit 13.12. 16:11 läuft
+master-data `34cc82a` (Fly v136, Nachholung der Gesellschafterlisten, siehe
+`docs/UMSETZUNGSKATALOG_2026-12-13.md`). „Getestet“ heißt: eigene
 Prüfskripte grün und Typprüfung sauber; gegen Produktivsysteme, echte Postfächer und das echte
 Registerportal ist noch nichts gelaufen. Kürzel: `G` = `services/db-gateway/src`,
 `D` = `services/desktop/src/main`, `SC` = Submodul `structured-content`, `MD` = Submodul `master-data`.

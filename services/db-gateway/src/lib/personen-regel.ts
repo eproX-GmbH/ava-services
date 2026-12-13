@@ -1,0 +1,147 @@
+// Eine Regel fuer "ist das dieselbe Person?" (Umsetzungskatalog 2026-12-13, B11).
+//
+// Vorher verglich jeder Weg Namen auf eigene Art: die Kontaktstrecke ueber personSchluessel, das
+// Buying Center ueber falteName (mit einem Titel-Regex ohne Wortende: "Markus" wurde "rkus",
+// "Maria Hemmen" und "Ria Hemmen" galten als dieselbe Person), die Meldungen ebenso. Dieselbe
+// Person war je Weg zugeordnet oder nicht. Diese Datei haelt die Bausteine an einer Stelle:
+//
+//   * Namensteile: Titel als ganze Woerter entfernt, Akzente und Umlaut-Schreibweisen gefaltet
+//     (Müller = Mueller = Muller), einmal sortiert (Reihenfolge egal) und einmal in Lesefolge.
+//   * Geburtsdatum: der Platzhalter 1970-01-01 aelterer Registerabrufe ist "unbekannt", nie ein Datum.
+//   * personenVergleich: mit Geburtsdatum auf beiden Seiten sicher oder nein, sonst moeglich.
+//   * gleicherName: Vergleich zweier voller Namen OHNE Geburtsdatum (Kontakt gegen Registerperson);
+//     bewusst vorsichtig, weil in Familienunternehmen Vater und Sohn aehnlich heissen.
+//
+// master-data fuehrt Personen ueber eine eigene Kopie derselben Gedanken zusammen
+// (master-data/src/application/germany/verflechtungen/personenname.ts).
+
+import { istKeinePerson, personSchluessel } from "./stammdaten-vergleich";
+import { rollenArtAus } from "./register-rolle";
+
+/** Platzhalter aelterer Registerabrufe fuer ein unbekanntes Geburtsdatum. */
+export const GEBURT_PLATZHALTER = "1970-01-01";
+
+/** Geburtsdatum als JJJJ-MM-TT; Platzhalter, Unsinn und leere Werte werden null. */
+export function geburtsdatumOderNull(v: unknown): string | null {
+  let roh = "";
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null;
+    // Ortszeit des Prozesses: eine Datumsspalte ohne Zeitzone kommt als lokale Mitternacht an;
+    // toISOString() wuerde sie westlich von UTC um einen Tag verschieben.
+    roh = `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  } else if (typeof v === "string") roh = v.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(roh)) return null;
+  if (roh === GEBURT_PLATZHALTER) return null;
+  const jahr = Number(roh.slice(0, 4));
+  return jahr >= 1900 && jahr <= new Date().getFullYear() ? roh : null;
+}
+
+/** Geburtsjahr aus Datum, Jahr oder Text; Platzhalterjahr 1970 nur, wenn das ganze Datum der Platzhalter ist. */
+export function geburtsjahrOderNull(v: unknown): number | null {
+  if (typeof v === "number") return Number.isInteger(v) && v >= 1900 && v <= new Date().getFullYear() ? v : null;
+  const d = geburtsdatumOderNull(v);
+  return d ? Number(d.slice(0, 4)) : null;
+}
+
+/** Namensteile ohne Titel, Akzente und Schreibvarianten (wie personSchluessel), sortiert. */
+export function namensTeile(vor: string | null | undefined, nach?: string | null): string[] {
+  const k = personSchluessel({ firstName: vor ?? "", lastName: nach ?? "" });
+  return k ? k.split(" ") : [];
+}
+
+/** Dieselben Teile in Lesefolge ("Markus Heinrich Hemmen" → markus, heinrich, hemmen); "Hemmen, Markus" wird gedreht. */
+export function namensTeileGeordnet(name: string | null | undefined): string[] {
+  const roh = (name ?? "").replace(/\s+/g, " ").trim();
+  if (!roh) return [];
+  const komma = roh.indexOf(",");
+  // "Nachname, Vorname": nur drehen, wenn hinter dem Komma kein Titel-Anhaengsel steht ("Max Müller, MBA").
+  const gedreht = komma > 0 && namensTeile(roh.slice(komma + 1)).length > 0 ? `${roh.slice(komma + 1)} ${roh.slice(0, komma)}` : roh.replace(/,/g, " ");
+  const aus: string[] = [];
+  for (const wort of gedreht.split(/[\s\-–]+/)) {
+    const t = namensTeile(wort);
+    // Ein Wort kann in mehrere Teile zerfallen ("O'Neil"); Reihenfolge innerhalb des Worts bleibt.
+    if (t.length === 1) aus.push(t[0]!);
+    else if (t.length > 1) aus.push(...namensTeile(wort.replace(/[^\p{L}]+/gu, "")));
+  }
+  return aus.filter(Boolean);
+}
+
+export function laengstes(teileListe: string[]): string {
+  return [...teileListe].sort((a, b) => b.length - a.length)[0] ?? "";
+}
+
+export interface NamensTraeger {
+  teile: string[];
+  geburtsdatum: string | null;
+}
+
+/**
+ * Passen zwei Namen zusammen? „gleich“ = dieselben Teile; „teil“ = der kuerzere Name steckt
+ * ganz im laengeren (Rufname, zweiter Vorname) und der Nachname stimmt. Geburtsdaten
+ * entscheiden: gleich = sicher, verschieden = nein, eines fehlt = moeglich.
+ */
+export function personenVergleich(register: NamensTraeger & { hauptNach: string }, anderer: NamensTraeger): "sicher" | "moeglich" | "nein" {
+  const a = register.teile;
+  const b = anderer.teile;
+  if (a.length === 0 || b.length === 0) return "nein";
+  const gleich = a.join(" ") === b.join(" ");
+  let teil = false;
+  if (!gleich && a.length >= 2 && b.length >= 2 && register.hauptNach && b.includes(register.hauptNach)) {
+    const [klein, gross] = a.length <= b.length ? [a, b] : [b, a];
+    teil = klein.every((x) => gross.includes(x));
+  }
+  if (!gleich && !teil) return "nein";
+  if (register.geburtsdatum && anderer.geburtsdatum) return register.geburtsdatum === anderer.geburtsdatum ? "sicher" : "nein";
+  return "moeglich";
+}
+
+/**
+ * Zwei volle Namen ohne Geburtsdatum: gleich, in anderer Reihenfolge ("Rafflenbeul Joyce"), oder
+ * mit Zweitnamen ("Michael Erwin Basler" im Register, "Michael Basler" bei LinkedIn). Beim
+ * Zweitnamen muessen ERSTER Vorname und Nachname uebereinstimmen: "Heinrich Hemmen" ist nicht
+ * "Markus Heinrich Hemmen" (Vater und Sohn). Mindestens zwei Namensteile, damit "Meier" nicht
+ * jeden Meier trifft.
+ */
+export function gleicherName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ta = namensTeileGeordnet(a);
+  const tb = namensTeileGeordnet(b);
+  if (ta.length === 0 || tb.length === 0) return false;
+  if (ta.join(" ") === tb.join(" ")) return true;
+  if (ta.length < 2 || tb.length < 2) return false;
+  if ([...ta].sort().join(" ") === [...tb].sort().join(" ")) return true;
+  if (ta[0] !== tb[0] || ta[ta.length - 1] !== tb[tb.length - 1]) return false;
+  const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  return kurz.every((t) => lang.includes(t));
+}
+
+/** Vergleichsform eines vollen Namens (Titel weg, gefaltet, Lesefolge), z. B. als Schluessel einer Map. */
+export function nameGefaltet(v: string | null | undefined): string {
+  return namensTeileGeordnet(v).join(" ");
+}
+
+// ── Spiegel der Registerpersonen nach master-data ────────────────────────────
+
+export interface SpiegelPerson { vorname: string; nachname: string; geburtsdatum: string | null; wohnort: string | null }
+
+/**
+ * Personen des Registerblatts fuer den Spiegel nach master-data: Organe (Geschaeftsfuehrer,
+ * Vorstand, Inhaber; auch Personen ohne bekannte Rolle aus aelteren Abrufen) und Prokuristen
+ * getrennt. Sonstige Rollen und Nicht-Personen ("Amtsgericht Hamburg") bleiben draussen.
+ */
+export function registerRollenFuerSpiegel(
+  mds: ReadonlyArray<{ firstName?: string | null; lastName?: string | null; birthDay?: unknown; city?: string | null; rolle?: string | null }>,
+): { organe: SpiegelPerson[]; prokuristen: SpiegelPerson[]; rollenBekannt: boolean } {
+  const organe: SpiegelPerson[] = [];
+  const prokuristen: SpiegelPerson[] = [];
+  let rollenBekannt = false;
+  for (const m of mds) {
+    const nachname = (m.lastName ?? "").trim();
+    if (!nachname || istKeinePerson({ firstName: m.firstName ?? "", lastName: nachname })) continue;
+    const art = rollenArtAus(m.rolle);
+    if (art !== null) rollenBekannt = true;
+    const person: SpiegelPerson = { vorname: (m.firstName ?? "").trim(), nachname, geburtsdatum: geburtsdatumOderNull(m.birthDay), wohnort: m.city ?? null };
+    if (art === "prokura") prokuristen.push(person);
+    else if (art === null || art === "organ") organe.push(person);
+  }
+  return { organe, prokuristen, rollenBekannt };
+}

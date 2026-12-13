@@ -187,6 +187,10 @@ console.log("Abhaengigkeiten");
   eq(nodeRequirements(ai).map((r) => r.stage).sort(), ["companyPublication", "structuredContent"], "Node-Anforderungen");
   eq(nodeRequirements({ ...ai, dependsOn: ["website"] }).map((r) => r.stage).sort(), ["companyPublication", "structuredContent", "website"], "dependsOn ergaenzt");
   eq(nodeRequirements({ name: "x", type: "filter", parameters: { condition: "{{ $json.a > 1 }}" } }), [], "keine Anforderung");
+  // Werkzeuge, deren Ergebnis an Stufen haengt: der Tool-Node wartet auf Register (samt Gesellschafterliste) und Kontakte.
+  eq(nodeRequirements({ name: "GGF", type: "tool", parameters: { tool: "company_entscheider", args: { companyId: "{{ $json.companyId }}", nur: "ggf" } } }).map((r) => r.stage).sort(), ["companyContact", "structuredContent"], "company_entscheider braucht Register und Kontakte");
+  eq(nodeRequirements({ name: "G", type: "tool", parameters: { tool: "company_shareholders", args: { companyId: "X" } } }).map((r) => r.stage), ["structuredContent"], "company_shareholders braucht das Register");
+  eq(nodeRequirements({ name: "H", type: "tool", parameters: { tool: "heute_vormerken", args: { companyId: "X" } } }), [], "Werkzeug ohne Stufenbezug");
   const def = { ...basis, nodes: [
     { id: "n0", name: "Start", type: "trigger", position: [0, 0], parameters: {} },
     { id: "n1", name: "Warten", type: "wait", position: [1, 0], parameters: { transactionId: "{{ $json.transactionId }}" } },

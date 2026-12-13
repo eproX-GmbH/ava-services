@@ -11,6 +11,8 @@ fragen:
   - gesellschafterliste jetzt lesen
   - die gesellschafterliste konnte nicht gelesen werden
   - noch keine gesellschafterliste gelesen
+  - warum steht beim anteil gerechnet
+  - die liste nennt keinen prozentsatz
 schlagworte: [jetzt lesen, nachholen, personengesellschaft, kg, firmengeflecht, grafik, zoomen, gesellschafter, gesellschafterliste, eigentümer, anteile, beteiligung, nennbetrag, prozent, handelsregister, hrb, registerordner, verflechtungen]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wer sind die Gesellschafter dieser Firma und welche Beteiligungen hat sie?", label: "Gesellschafter zeigen" }
@@ -20,8 +22,10 @@ Frag mich „Wem gehört die Firma?“. Ich nenne dir die Gesellschafter aus der
 
 In der App: Firmenseite → Verflechtungen → Gesellschafter. Dort steht auch, von wann die Liste ist und wann sie gelesen wurde.
 
+Nennt eine Liste nur Nennbeträge und keine Quote, rechne ich den Anteil aus Nennbetrag und Stammkapital aus. Neben der Zahl steht dann „gerechnet“.
+
 Darüber zeigt das Firmengeflecht alle Verbindungen als Grafik: die Firma in der Mitte, Gesellschafter und Geschäftsführung ringsum, weitere Ebenen außen. Zoomen geht mit zwei Fingern auf dem Trackpad, mit ⌘ und Mausrad oder über die Knöpfe oben rechts; „Einpassen“ holt alles zurück ins Bild. Fläche und Knoten lassen sich verschieben, ein Klick öffnet Firma oder Person.
 
 Ist noch keine Liste gelesen, hole ich sie im Hintergrund nach, solange AVA läuft. Sofort geht es mit dem Knopf „Jetzt lesen“ im Reiter oder im Chat mit „Lies die Gesellschafterliste jetzt“. Scheitert eine Lesung, steht der Grund im Reiter, etwa „Registerportal nicht erreichbar“, und ich versuche es nach einigen Stunden von selbst erneut. Eine gültige Liste bleibt stehen, auch wenn ein späterer Versuch scheitert; der Versuch steht dann als Hinweis darunter.
 
-Grenzen: Das geht nur für deutsche Firmen mit HRB-Eintrag, etwa GmbH oder AG. Personengesellschaften im HRA (KG, GmbH & Co. KG, OHG, e. K.) haben keine Gesellschafterliste; ihre Gesellschafter stehen im Registerauszug, und das steht auch so im Reiter. Liegt im Registerordner keine Liste, steht das so da. War die Lesung unsicher, übernehme ich sie nicht und lese sie beim nächsten Registerlauf erneut; lieber keine Daten als falsche. Gelesen wird mit deinem KI-Modell. Die Funktion gibt es nur, falls deine Organisation Verflechtungen freigeschaltet hat.
+Grenzen: Das geht nur für deutsche Firmen mit HRB-Eintrag, etwa GmbH oder AG. Personengesellschaften im HRA (KG, GmbH & Co. KG, OHG, e. K.) haben keine Gesellschafterliste; ihre Gesellschafter stehen im Registerauszug, und das steht auch so im Reiter. Liegt im Registerordner keine Liste, steht das so da. War die Lesung unsicher, übernehme ich sie nicht; lieber keine Daten als falsche. Gelesen wird mit deinem KI-Modell. Die Funktion gibt es nur, falls deine Organisation Verflechtungen freigeschaltet hat.

@@ -1723,5 +1723,37 @@
   {
     "frage": "abbrechen schritt im workflow löst aus obwohl nichts ankommt",
     "erwartet": "workflow-testen"
+  },
+  {
+    "frage": "welcher geschäftsführer ist auch gesellschafter",
+    "erwartet": "geschaeftsfuehrende-gesellschafter"
+  },
+  {
+    "frage": "ggf mit linkedin profil je firma",
+    "erwartet": "geschaeftsfuehrende-gesellschafter"
+  },
+  {
+    "frage": "der chef hält die firma über seine holding, erkennst du das",
+    "erwartet": "geschaeftsfuehrende-gesellschafter"
+  },
+  {
+    "frage": "wer von der geschäftsführung hält anteile",
+    "erwartet": "geschaeftsfuehrende-gesellschafter"
+  },
+  {
+    "frage": "warum steht beim anteil gerechnet",
+    "erwartet": "gesellschafter"
+  },
+  {
+    "frage": "gesellschafterliste wartet auf das registerportal",
+    "erwartet": "gesellschafterliste-wartet"
+  },
+  {
+    "frage": "wieso ist beim workflow die gesellschafterliste noch nicht gelesen",
+    "erwartet": "gesellschafterliste-wartet"
+  },
+  {
+    "frage": "handelsregister steht ewig auf läuft",
+    "erwartet": "gesellschafterliste-wartet"
   }
 ]

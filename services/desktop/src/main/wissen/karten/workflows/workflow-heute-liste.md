@@ -16,6 +16,8 @@ stand: 2026-12-13
 ---
 Ein Workflow kann seine Ergebnisse direkt auf deine Heute-Liste setzen. Sag mir zum Beispiel „Setz am Ende alle geschäftsführenden Gesellschafter mit eindeutigem LinkedIn-Profil auf meine Heute-Liste“, dann baue ich den Schritt „Auf die Heute-Liste“ ein.
 
+Wer geschäftsführender Gesellschafter ist, ermittle ich in einem eigenen Schritt aus Registerblatt, Gesellschafterliste und Kontakten, auch wenn jemand über eine Holding beteiligt ist. Der Schritt wartet, bis diese Daten zur Firma fertig sind.
+
 Jede Person steht als eigener Eintrag da, auch mehrere aus derselben Firma, mit Firma, Rolle, LinkedIn-Profil oder Telefonnummer und einem Satz zum Anlass. Über „Lauf“ kommst du zum Workflow-Lauf, aus dem der Eintrag stammt. Du hakst jede Person einzeln ab; die anderen bleiben stehen.
 
 Der Schritt braucht keine Freigabe und legt keine Doppel an: Läuft der Workflow erneut, frische ich einen offenen Eintrag auf, statt einen zweiten anzulegen. Was du erledigt oder als unpassend abgelehnt hast, setzt derselbe Workflow 90 Tage nicht wieder auf die Liste. Ein Eintrag bleibt 14 Tage stehen, wenn der Workflow nichts anderes vorgibt. Es kommen nur Firmen aus „Meine Firmen“ auf die Liste; was ich auslasse, nenne ich im Lauf mit Grund. Der Trockenlauf zeigt nur die Vorschau und legt nichts an.

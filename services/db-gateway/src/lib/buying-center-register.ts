@@ -12,20 +12,36 @@ import { getGatewayPool, getProducerPool } from "./producer-pools";
 import { callUpstream } from "./upstream";
 import { loadFeatures } from "./policy-guard";
 import { logger } from "./logger";
-import { gleicherName, type RegisterPerson } from "./buying-center-vorschlag";
+import { type RegisterPerson } from "./buying-center-vorschlag";
+import { geburtsjahrOderNull, gleicherName } from "./personen-regel";
+import { rollenArtAus } from "./register-rolle";
+import { istKeinePerson } from "./stammdaten-vergleich";
+import { zeilenMitAnteil } from "./gesellschafter-anteil";
 
-interface Beteiligung { typ: "PERSON" | "FIRMA"; personName: string | null; prozent: number | null; listeDatum: string }
+interface Gesellschafter { typ: "PERSON" | "FIRMA"; personName: string | null; prozent: number | null; nennbetragEur?: number | null; geburtsjahr?: number | null; listeDatum: string }
+
+/** Gleicher Name UND kein Widerspruch im Geburtsjahr (Vater und Sohn heissen oft gleich). */
+function selbePerson(a: { name: string; jahr: number | null }, b: { name: string; jahr: number | null }): boolean {
+  if (!gleicherName(a.name, b.name)) return false;
+  return !(a.jahr !== null && b.jahr !== null && a.jahr !== b.jahr);
+}
 
 export async function registerPersonenLaden(c: Context | null, tenantId: string, companyId: string): Promise<RegisterPerson[]> {
-  const aus: RegisterPerson[] = [];
-  const md = await getProducerPool("structured-content").query<{ firstName: string; lastName: string }>(
-    `SELECT "firstName", "lastName" FROM "ManagingDirector" WHERE "companyId" = $1 ORDER BY id`,
+  const aus: Array<RegisterPerson & { jahr: number | null }> = [];
+  const md = await getProducerPool("structured-content").query<{ firstName: string; lastName: string; birthDay: Date | string | null; rolle: string | null }>(
+    `SELECT "firstName", "lastName", "birthDay", "rolle" FROM "ManagingDirector" WHERE "companyId" = $1 ORDER BY id`,
     [companyId],
   );
   for (const r of md.rows) {
+    if (istKeinePerson({ firstName: r.firstName, lastName: r.lastName })) continue;
+    // Das Registerblatt fuehrt auch Prokuristen; als "Geschaeftsfuehrer" zaehlt nur, wer ein Organ
+    // ist oder dessen Rolle ein aelterer Abruf noch nicht kennt (Umsetzungskatalog 2026-12-13, B11).
+    const art = rollenArtAus(r.rolle);
+    if (art === "prokura" || art === "sonstige") continue;
     const name = `${r.firstName ?? ""} ${r.lastName ?? ""}`.replace(/\s+/g, " ").trim();
-    if (!name || aus.some((x) => gleicherName(x.name, name))) continue;
-    aus.push({ name, geschaeftsfuehrer: true, gesellschafter: null });
+    const jahr = geburtsjahrOderNull(r.birthDay);
+    if (!name || aus.some((x) => selbePerson(x, { name, jahr }))) continue;
+    aus.push({ name, geschaeftsfuehrer: true, gesellschafter: null, jahr });
   }
 
   // Gesellschafter nur mit Feature — und nie ein Fehler nach aussen: Ohne
@@ -34,19 +50,33 @@ export async function registerPersonenLaden(c: Context | null, tenantId: string,
     try {
       const feats = await loadFeatures(getGatewayPool(), tenantId);
       if (feats["verflechtungen"] !== false) {
-        const u = await callUpstream<{ beteiligungen?: Beteiligung[] }>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}/shareholders`);
-        for (const b of u.beteiligungen ?? []) {
+        // `gesellschafter` = wer die Firma haelt. (Bis 2026-12-13 las diese Stelle `beteiligungen`,
+        // also die Firmen, an denen die Firma selbst beteiligt ist; natuerliche Gesellschafter
+        // kamen deshalb nie im Buying Center an.)
+        const u = await callUpstream<{ gesellschafter?: Gesellschafter[]; stand?: { ergebnis?: string; stammkapitalEur?: number | null } | null }>(
+          c,
+          "masterData",
+          `/api/germany/v1/companies/${encodeURIComponent(companyId)}/shareholders`,
+        );
+        const zeilen = !u.stand || u.stand.ergebnis === "LISTE" ? zeilenMitAnteil(u.gesellschafter ?? [], u.stand?.stammkapitalEur) : [];
+        for (const b of zeilen) {
           if (b.typ !== "PERSON" || !b.personName?.trim()) continue;
           const name = b.personName.replace(/\s+/g, " ").trim();
-          const gesellschafter = { prozent: typeof b.prozent === "number" ? b.prozent : null, listeDatum: b.listeDatum ?? null };
-          const vorhanden = aus.find((x) => gleicherName(x.name, name));
-          if (vorhanden) vorhanden.gesellschafter = vorhanden.gesellschafter ?? gesellschafter;
-          else aus.push({ name, geschaeftsfuehrer: false, gesellschafter });
+          const jahr = geburtsjahrOderNull(b.geburtsjahr ?? null);
+          const prozent = typeof b.prozent === "number" ? b.prozent : null;
+          const vorhanden = aus.find((x) => selbePerson(x, { name, jahr }));
+          if (vorhanden) {
+            // Mehrere Zeilen derselben Person (mehrere Geschaeftsanteile): Quoten addieren.
+            if (vorhanden.gesellschafter) {
+              const alt = vorhanden.gesellschafter.prozent;
+              vorhanden.gesellschafter.prozent = alt !== null && prozent !== null ? Math.round((alt + prozent) * 100) / 100 : null;
+            } else vorhanden.gesellschafter = { prozent, listeDatum: b.listeDatum ?? null };
+          } else aus.push({ name, geschaeftsfuehrer: false, gesellschafter: { prozent, listeDatum: b.listeDatum ?? null }, jahr });
         }
       }
     } catch (err) {
       logger.warn({ err: err instanceof Error ? err.message : String(err), companyId }, "buying-center: gesellschafterliste nicht lesbar");
     }
   }
-  return aus;
+  return aus.map(({ jahr: _jahr, ...rest }) => rest);
 }

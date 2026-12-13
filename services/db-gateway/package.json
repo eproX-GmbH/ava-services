@@ -26,6 +26,7 @@
     "test:nutzer-aktivitaet": "node scripts/test-nutzer-aktivitaet.mjs",
     "test:teilen-knopf": "node scripts/test-teilen-knopf.mjs",
     "test:buying-center": "node scripts/test-buying-center.mjs",
+    "test:personen": "node scripts/test-personen.mjs",
     "test:ausgeschieden": "node scripts/test-ausgeschieden.mjs",
     "test:bestelldatum": "node scripts/test-bestelldatum.mjs",
     "test:persist-reconnect": "node scripts/test-persist-reconnect.mjs",

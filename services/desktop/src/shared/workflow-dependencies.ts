@@ -50,6 +50,18 @@ const KEYWORDS: Array<{ stage: PipelineStage; re: RegExp }> = [
   { stage: "website", re: /(website|webseite|homepage|impressum|produkt|dienstleistung|leistung|referenz|karriere|stellen)/i },
 ];
 
+/**
+ * Werkzeuge, deren Ergebnis an Producer-Stufen haengt: Ein Tool-Node wartet auf diese Stufen, wenn
+ * die Firma noch in einem Vorgang steckt, und ein Warten-Node davor bezieht sie ein. Die
+ * Gesellschafterliste gehoert seit 2026-12-13 zur Stufe Handelsregister (sie gilt erst mit dem
+ * Ergebnis der Liste als fertig).
+ */
+const TOOL_STAGES: Record<string, PipelineStage[]> = {
+  company_entscheider: ["structuredContent", "companyContact"],
+  company_shareholders: ["structuredContent"],
+  company_contacts: ["companyContact"],
+};
+
 const PH_RE = /\$([A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß]*)(?!\s*\()/g;
 const COMPANY_PATH_RE = /\$(?:company|firma)\s*\.\s*([A-Za-z_]\w*)/g;
 const RESERVED = new Set(["json", "input", "vars", "company", "firma", "context", "kontext", "now", "today", "run", "itemIndex"]);
@@ -77,6 +89,10 @@ export function nodeRequirements(node: WorkflowNode): NodeRequirement[] {
   if (node.type === "trigger" || node.type === "note" || node.disabled) return [];
   if (Array.isArray(node.dependsOn)) {
     for (const d of node.dependsOn) if (isPipelineStage(d) && !out.has(d)) out.set(d, "festgelegt");
+  }
+  if (node.type === "tool") {
+    const tool = (node.parameters as { tool?: unknown } | undefined)?.tool;
+    for (const stage of (typeof tool === "string" ? TOOL_STAGES[tool] : undefined) ?? []) if (!out.has(stage)) out.set(stage, `Werkzeug ${tool as string}`);
   }
   scanStrings(node.parameters, (s) => {
     for (const m of s.matchAll(COMPANY_PATH_RE)) {

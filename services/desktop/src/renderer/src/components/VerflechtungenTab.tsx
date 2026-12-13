@@ -15,7 +15,7 @@ import { FirmaUebernehmen, useIstUebernommen } from "../routes/firma-uebernehmen
 type Knoten = { id: string; typ: "FIRMA" | "PERSON"; name: string; land?: string | null; registerStatus?: string | null; insolvencyStatus?: string | null; geburtsjahr?: number | null; wohnort?: string | null; tiefe: number };
 type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRUNG" | "ADRESSE"; prozent?: number | null; nennbetragEur?: number | null; aktuell: boolean; seit?: string | null; bis?: string | null; quelle: string };
 type Netz = { companyId: string; tiefe: number; knoten: Knoten[]; kanten: Kante[]; abgeschnitten: boolean };
-type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; veraenderung: string | null; konfidenz: number; unsicher: boolean };
+type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean };
 type Stand = { geprueftAt: string; listeDatum: string | null; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; format: string | null; modell: string | null; fehler: string | null; gruende: string[]; dokumentId: number | null };
 type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[] };
 // K4: Angaben laut juengstem Konzernabschluss (Gateway /konzern-angaben).
@@ -600,7 +600,10 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
                     </td>
                     <td>{g.typ === "FIRMA" ? "Firma" : "Person"}</td>
                     <td style={{ textAlign: "right" }}>{g.nennbetragEur != null ? eur.format(g.nennbetragEur) : "–"}</td>
-                    <td style={{ textAlign: "right" }}>{g.prozent != null ? `${g.prozent.toLocaleString("de-DE", { maximumFractionDigits: 2 })} %` : "–"}</td>
+                    <td style={{ textAlign: "right" }} title={g.prozentGerechnet ? "Die Liste nennt nur Nennbeträge. Der Anteil ist aus Nennbetrag und Stammkapital gerechnet." : undefined}>
+                      {g.prozent != null ? `${g.prozent.toLocaleString("de-DE", { maximumFractionDigits: 2 })} %` : "–"}
+                      {g.prozentGerechnet ? <span className="muted small"> gerechnet</span> : null}
+                    </td>
                     <td className="muted small">{g.anteileNummern ?? "–"}</td>
                   </tr>
                 ))}

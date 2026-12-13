@@ -10,6 +10,9 @@ import { getGatewayPool } from "../../lib/producer-pools";
 import { requireFeature } from "../../lib/policy-guard";
 import { ErrorShape, CompanyIdParam } from "./schemas";
 import { listeKonzernAngaben } from "../../lib/konzern-angaben";
+import { antwortMitAnteilen } from "../../lib/gesellschafter-anteil";
+import { entscheiderAus } from "../../lib/entscheider";
+import { ladeFelder } from "../../lib/kontaktstrecke/felder-lader";
 
 export const companiesVerflechtungenRouter = new OpenAPIHono();
 companiesVerflechtungenRouter.use("*", requireScope("company:read"));
@@ -32,7 +35,8 @@ companiesVerflechtungenRouter.openapi(shareholdersRoute, async (c) => {
   await requireFeature(getGatewayPool(), c.get("auth"), "verflechtungen");
   const { companyId } = c.req.valid("param");
   const u = await callUpstream<Record<string, unknown>>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}/shareholders`);
-  return c.json(u, 200);
+  // Quote ausrechnen, wenn die Liste nur Nennbetraege nennt (prozentGerechnet).
+  return c.json(antwortMitAnteilen(u), 200);
 });
 
 const networkRoute = createRoute({
@@ -64,6 +68,27 @@ companiesVerflechtungenRouter.openapi(personRoute, async (c) => {
   const { id } = c.req.valid("param");
   const u = await callUpstream<Record<string, unknown>>(c, "masterData", `/api/germany/v1/persons/${encodeURIComponent(id)}`);
   return c.json(u, 200);
+});
+
+// Entscheider einer Firma (Umsetzungskatalog 2026-12-13, B11): Registerblatt, Gesellschafterliste
+// (unmittelbar und ueber Holdings) und Kontakte je Person zusammengefuehrt, mit derselben Regel
+// wie die Kontaktstrecke. Organisationsvorgaben (verflechtungen, kontakte) wirken im Lader: ist
+// eine Funktion abgeschaltet, bleiben ihre Felder leer mit Grund. Ohne eigene Sperre, wie die
+// Geschwister-Routen /shareholders und /contacts.
+const entscheiderRoute = createRoute({
+  method: "get",
+  path: "/companies/{companyId}/entscheider",
+  tags: [tag],
+  summary: "Entscheider: Personen des Registerblatts mit Rolle, Beteiligung (unmittelbar, mittelbar) und zugeordnetem Kontakt",
+  request: { params: CompanyIdParam },
+  responses: { 200: { content: { "application/json": { schema: z.record(z.string(), z.unknown()) } }, description: "Entscheider" }, 401: err[401], 404: err[404] },
+});
+companiesVerflechtungenRouter.openapi(entscheiderRoute, async (c) => {
+  const { companyId } = c.req.valid("param");
+  const a = c.get("auth") as { actorId: string; tenantId: string };
+  const daten = (await ladeFelder([companyId], { bisStufe: 4, actorId: a.actorId, tenantId: a.tenantId })).get(companyId);
+  if (!daten) return c.json({ error: "not_found", message: "Die Firma ist nicht bekannt." }, 404);
+  return c.json(entscheiderAus(daten) as unknown as Record<string, unknown>, 200);
 });
 
 // K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter, Konzernmutter und

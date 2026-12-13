@@ -6,13 +6,15 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (13.12. mittags: Kandidat v0.1.1007)
+## Stand der Umsetzung (13.12.: Kandidat v0.1.1007; B10–B12 gebaut, nicht committet)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
 Nummern vertauscht: Firmenabgleich ist hier B3, Gesellschafterliste B1) und `6a73ba3f`
-(v0.1.1007), master-data `34cc82a` (auf `main`, noch nicht ausgerollt, Produktion weiter v135),
-structured-content `dc3e988`.
+(v0.1.1007), master-data `34cc82a`, structured-content `dc3e988`. Alle drei Builds des
+Kandidaten grün. **master-data `34cc82a` ist seit 13.12. 16:11 in Produktion** (Fly v136, von Hand
+ausgerollt, ohne Migration, Health 200). Damit kann die Freigabe von v0.1.1007 in der Konsole
+folgen; vorher behandelte v135 die Nachholung als normalen Import mit Kontingent.
 
 Protokolle aus PM-2026-0068/0069 ausgewertet (Patricks letzte 16 Firmen): 4 Firmen ohne
 Registereintrag, davon 3 zu Unrecht (Schomaker: Ort abgekürzt; Löseke & Marx: langer Name bei
@@ -32,6 +34,9 @@ Neu dazu **B9**: 58 von 120 Mini-Profil-Warnungen in drei Tagen waren Formfehler
 | B7 | Rangliste über alle offenen Kandidaten bis 5.000, Ausgabe bis 1.000 | – |
 | B8 | – | Secrets im master-data-Repo (Joyce) |
 | B9 | Mini-Profil-Schema tolerant (kürzen statt verwerfen) | – |
+| B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 verworfene Listen einmal neu lesen |
+| B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
+| B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -381,6 +386,224 @@ von Hand ausgerollt.
 2. `fly-deploy.yml` um `--build-secret npm_token=${{ secrets.NPM_TOKEN }}` ergänzen.
 3. Alternativ bewusst auf „nur von Hand“ stellen und den Lauf entfernen, damit ein
    Push auf main nicht nach Ausrollen aussieht.
+
+## B10 Gesellschafterliste: richtig gelesene Personen fallen weg (Sprachnachrichten 13.12. mittags)
+
+Stand 13.12. abends: **G1–G5 gebaut und getestet, nicht committet** (Freigabe Joyce
+„Ja, A und B“). G6 ist offen. Die Regel „lieber keine Daten als falsche Daten“
+bleibt. Jede Maßnahme prüft strenger oder gleich streng wie vorher, nur an einer
+besseren Stelle.
+
+Wo: G1 `G/lib/gesellschafter-anteil.ts` (in `/shareholders`, also Reiter, Chat,
+MCP; der Reiter zeigt „gerechnet“). G2–G5 `SC/application/verflechtungen/
+{liste-pruefung,auswertung}.ts` (`entscheideLesungen`, `kopfPasstZuFirma`,
+`nameLautRegister`); der Producer reicht Stammkapital und Geschäftsführer des
+Registerblatts durch. Strenger als geplant: Gehen die Nennbeträge nicht im
+Register-Kapital auf, ist das auch bei vollständigen Prozentangaben ein Grund (so
+fällt eine fehlende Zeile auf, deren Quoten das Modell selbst errechnet hat). Die
+dritte Lesung muss den Streitpunkt ausdrücklich bestätigen. Prüfung: 118 Tests im
+Producer, `test:personen` im Gateway.
+
+**Belege** (die acht HRB-Firmen aus Patricks Liste, am 13.12. über die Firmenansicht
+gelesen; drei davon stehen nicht in der gelesenen Firmenliste und zeigen keinen Stand):
+
+| Firma | Stand | Was auffällt |
+|---|---|---|
+| NEUERO Farm- und Fördertechnik (`OSNABRUECK_HRB_16167`) | Liste gelesen, 3 Personen | Die Liste nennt nur Nennbeträge (363.500 + 16.000 + 157.500 = 537.000 €, genau das Stammkapital im Register). Das Feld Prozent ist leer: Der Reiter zeigt „–“, Chat und Workflow bekommen `prozent: null`. |
+| Abacus Maschinenbau (`OSNABRUECK_HRB_16854`) | verworfen | „weder Stammkapital noch vollständige Prozentangaben“. Das Register nennt das Stammkapital (26.000 €), die Prüfung benutzt es nicht. |
+| Kohlstädt (`BADOEYNHAUSEN_HRB_940`) | verworfen | Die zwei Lesungen lasen den Firmennamen im Kopf verschieden („Kohlstadt“ / „Konstadt“). Die Gesellschafter selbst waren nicht strittig. |
+| exacta Präzisionstechnik (`LEMGO_HRB_4466`, laut Protokoll) | verworfen | Eine Zeile wich zwischen den zwei Lesungen ab. |
+| MB Anlagenbau (`LEMGO_HRB_5131`) | Liste gelesen | in Ordnung, Prozent vorhanden |
+| huw Roboter (`LEMGO_HRB_6079`) | keine Liste im Registerordner | in Ordnung |
+
+Zahlen über den ganzen Bestand fehlen: Der lesende Zugriff auf die Datenbank von
+master-data war in dieser Sitzung nicht erlaubt. Abfrage dafür:
+`ShareholderListCheck` nach `ergebnis` und nach Art des Grundes in `fehler`/`gruende`.
+
+**Ursachen am Code:**
+1. **Prozent wird nie ausgerechnet.** `/v1/companies/:id/shareholders` reicht die
+   Zeilen von master-data durch (`G/routes/v1/companies-verflechtungen.ts:34`). Nennt
+   die Liste nur Nennbeträge, bleibt `prozent` leer. Nur die Kontaktstrecke rechnet
+   selbst (`G/lib/kontaktstrecke/felder-lader.ts:928`). Reiter, `company_shareholders`,
+   MCP und damit jeder Workflow sehen keinen Anteil.
+2. **Das Stammkapital aus dem Register bleibt ungenutzt.** `pruefeListe`
+   (`SC/application/verflechtungen/liste-pruefung.ts:260–274`) kennt nur das
+   Stammkapital, das das Modell in der Liste gelesen hat. Ältere Listen nennen es
+   oft nicht. Der Producer hat das Register-Stammkapital an beiden Aufrufstellen
+   zur Hand (`compute-worker.ts`, `canonical`/`scraped`).
+3. **Der Kopf wird Lesung gegen Lesung verglichen** (`auswertung.ts:113`,
+   Ähnlichkeit unter 0,85 verwirft). Der Kopf wird nicht gespeichert, er soll nur
+   das falsche Dokument erkennen. Dafür gibt es schon die Registernummer und den
+   Abgleich mit dem Registernamen (`liste-pruefung.ts:246–255`).
+4. **Die dritte Lesung entscheidet nur über Namens-Verleser** (`auswertung.ts:261`).
+   Weicht eine Zeile anders ab (Geburtsdatum, Betrag, fehlende Zeile), ist die Liste
+   sofort verworfen.
+5. **Verworfene Listen liest niemand neu.** Die Nachholung lässt `UNSICHER` aus
+   (`G/lib/gesellschafterliste-nachholung.ts:39`, „gleiche Liste, gleiches Urteil“).
+   Nach den Änderungen unten stimmt das nicht mehr.
+
+**Umsetzung:**
+1. **G1 Anteil ausrechnen** (Gateway, wirkt in Reiter, Chat, Workflow, MCP): fehlt
+   `prozent` und gibt es einen Nennbetrag, dann `Nennbetrag / Stammkapital`, markiert
+   als `prozentGerechnet`. Basis ist das Stammkapital des Stands, sonst die Summe
+   der Nennbeträge, wenn jede Zeile einen hat. Der Reiter zeigt den Wert mit dem
+   Zusatz „gerechnet“. Reine Rechnung auf geprüften Zahlen.
+2. **G2 Stammkapital aus dem Register als Prüfsumme** (Producer): Nennt die Liste
+   keines, nimmt der Leser das Stammkapital aus dem Registerblatt und vermerkt das
+   als Hinweis. Die Liste gilt nur, wenn die Nennbeträge darauf aufgehen (±1 %).
+   Das ist eine zweite amtliche Quelle, also strenger als heute. Listen in D-Mark
+   (Summe = Stammkapital × 1,95583) werden erkannt und umgerechnet, mit Hinweis.
+3. **G3 Kopf nur gegen das Register prüfen:** Der Firmenname im Kopf muss zum
+   Registernamen passen (mindestens eine Lesung), die Registernummer in beiden
+   Lesungen. Zwei verschiedene Verleser im Kopf verwerfen die Liste nicht mehr.
+4. **G4 Dritte Lesung auch bei Zeilenabweichungen:** Die Liste gilt, wenn zwei von
+   drei unabhängigen Lesungen vollständig übereinstimmen. Sonst bleibt sie
+   verworfen. Kostet einen Modellaufruf mehr, nur im Streitfall.
+5. **G5 Register-Geschäftsführer als Anker:** Liest eine Lesung einen Gesellschafter
+   mit Namen und Geburtsdatum eines eingetragenen Geschäftsführers, ist diese
+   Schreibweise belegt und entscheidet einen Namensstreit ohne dritte Lesung.
+6. **G6 Verworfene Listen einmal neu lesen:** Der Stand bekommt die Version des
+   Lesers. Die Nachholung greift verworfene Listen einer älteren Version einmal
+   wieder auf (Portalabrufe und Modellaufrufe beim Nutzer, mit dem bestehenden
+   Stundenbudget).
+7. **Nicht empfohlen: Teilübernahme einzelner Zeilen.** Eine Liste mit fehlenden
+   Gesellschaftern sieht aus wie eine vollständige und führt zu falschen Schlüssen
+   („beherrschend“, Anteile). Erst G1–G6 ausrollen und messen, was dann noch
+   wegfällt.
+
+## B11 Geschäftsführer × Gesellschafter × LinkedIn-Kontakt
+
+Stand 13.12. abends: **M1–M8 gebaut und getestet, nicht committet.** M9 und die
+Korrektur des Altbestands sind offen.
+
+Wo: gemeinsame Regel `G/lib/personen-regel.ts` (Buying Center, Meldungen,
+Kontaktstrecke; Platzhalter-Geburtsdatum; Spiegel der Registerrollen mit Prokuristen
+als eigene Rolle). M1 `G/lib/buying-center-register.ts`. M6
+`D/agent/person-recherche.ts` und `contact_linkedin_lookup` (Rufname plus Nachname;
+heißt die Firma wie die Person, zählt nur der ganze Firmenname als Beleg). M7
+`G/lib/kontaktstrecke/mittelbar.ts` und vier neue Felder (`person.mittelbarBeteiligt`,
+`person.anteilMittelbarProzent`, `person.beteiligt`, `person.anteilGesamtProzent`);
+die bisherigen Felder meinen weiter die unmittelbare Beteiligung. M8
+`G/lib/entscheider.ts`, Route `GET /v1/companies/:id/entscheider`, Werkzeug
+`company_entscheider` (Parameter `nur`: alle, organe, ggf), MCP-Bereich
+`entscheider`. Ein Tool-Schritt im Workflow wartet jetzt auf seine Stufen
+(`shared/workflow-dependencies.ts`). Lösungskarten `geschaeftsfuehrende-gesellschafter`
+und `gesellschafterliste-wartet`. master-data ist unverändert, es braucht keinen
+Deploy von Hand.
+
+Bewusst nicht gebaut: master-data vergleicht den Wohnort weiter als ganzen Text
+(„Fontanestraße 16, 32257 Bünde“ gegen „Bünde“) und liefert das Stammkapital des
+Stands nicht aus. Beides wäre ein eigener Deploy von Hand.
+
+**Befunde:**
+1. **Fehler: Das Buying Center liest das falsche Feld.**
+   `G/lib/buying-center-register.ts:37–38` liest `beteiligungen` (Firmen, an denen
+   die Firma beteiligt ist) statt `gesellschafter`. Natürliche Gesellschafter
+   kommen dort nie an, „Geschäftsführer ist auch Gesellschafter“ wird nie erkannt.
+2. **Fehler: Der Namensvergleich des Buying Centers schneidet Namensanfänge ab.**
+   `falteName` (`G/lib/buying-center-vorschlag.ts:126`) entfernt Titel ohne
+   Wortende: „Markus“ wird „rkus“, „Ingrid“ wird „rid“, „Maria Hemmen“ und
+   „Ria Hemmen“ gelten als dieselbe Person. Betrifft auch die Meldungen zu
+   Geschäftsführerwechseln (`G/routes/v1/alerts-neuheiten.ts:465`).
+3. **Fehler: Platzhalter-Geburtsdatum 1970-01-01.** Ältere Registerabrufe tragen es
+   (Beispiel Abacus: beide Geschäftsführer). Nur die Kontaktstrecke filtert es
+   (`felder-lader.ts:788`). Der Spiegel nach master-data
+   (`G/lib/persist-bus.ts:1411–1420`, `G/lib/gf-rollen-nachtrag.ts:95`) schickt es
+   als echtes Datum. Folge: Geschäftsführer und Gesellschafter derselben Person
+   werden zwei Personen (verpasst), gleichnamige Geschäftsführer ohne Datum eine
+   Person (falsch).
+4. **Fehler: Der Spiegel macht jede Registerperson zum Geschäftsführer**, auch
+   Prokuristen (kein Filter auf die Rolle). Ein Lauf ohne Personen schließt alle
+   offenen Rollen der Firma (`rollenSetzen`, `notIn []`).
+5. **Vier Namensregeln nebeneinander:** master-data (`personenPassen`),
+   Kontaktstrecke (`passt`/`personSchluessel`), Buying Center (`gleicherName`),
+   Einzelsuche (alle Namensteile im Profil). Dieselbe Person kann je Weg zugeordnet
+   sein oder nicht.
+6. **Die LinkedIn-Einzelsuche verlangt jeden Vornamen** (`D/agent/person-recherche.ts:84`
+   und `:150`, `contact_linkedin_lookup`). „Markus Heinrich Hemmen“ aus dem Register
+   findet das Profil „markus-hemmen“ nicht.
+7. **Mittelbare Beteiligung wird nirgends ausgewertet** (Patricks Holding-Fall).
+   Hält der Geschäftsführer die Firma über seine Holding, gilt er als nicht
+   beteiligt (`felder-lader.ts:970`: „eine mittelbare Beteiligung ist nicht
+   geprüft“). Die Daten sind da: Die Holding steht mit `gesellschafterCompanyId` in
+   der Liste, ihre eigene Liste liest der Verflechtungs-Lauf. Die Person ist
+   Geschäftsführer der Zielfirma und arbeitet dort, also wird ihr LinkedIn-Profil
+   mit der Zielfirma gesucht, nicht mit der Holding.
+8. **Kein fertiges Ergebnis für Chat und Workflow.** Nur die Kontaktstrecke führt
+   Register, Liste und Kontakt je Person zusammen (`bildeFirmenDaten`). Im Workflow
+   verbindet das Sprachmodell drei Werkzeug-Ergebnisse über Namen und bekommt vom
+   Gesellschafter nur das Geburtsjahr.
+9. **„Kontakte nicht verarbeitet“ ist unsichtbar.** Ohne Website startet die
+   Kontakt-Stufe nie. Eine übersprungene Stufe zählt als fertig
+   (`G/lib/verarbeitungsstand.ts:64–96`). `company_contacts` meldet keinen Stand,
+   „nie gelaufen“ und „niemand gefunden“ sehen gleich aus.
+
+**Umsetzung:**
+1. **M1–M4 Fehler beheben:** richtiges Feld im Buying Center; Titel nur als ganzes
+   Wort entfernen; Platzhalter-Datum an beiden Spiegel-Stellen als „unbekannt“
+   schicken; nur Geschäftsführung, Vorstand und Inhaber spiegeln; ein leerer Lauf
+   schließt keine Rollen. Der Altbestand in master-data (Personen mit 1970-01-01,
+   Prokuristen als Geschäftsführer) braucht eine Korrektur, die in Produktion
+   schreibt: eigener Schritt mit Freigabe.
+2. **M5 Eine Personen-Regel für alle Wege:** ein Modul im Gateway (Titel, Umlaute,
+   Rufname gegen alle Vornamen, Doppelnamen, Geburtsdatum, Wohnort nur als Ort),
+   mit den Stufen sicher / möglich / nein. Buying Center, Kontaktstrecke und
+   Meldungen benutzen es; master-data bekommt dieselben Regeln als Kopie.
+3. **M6 Einzelsuche mit Rufname:** zuerst voller Name, dann erster Vorname plus
+   Nachname; im Profil müssen Nachname und ein Vorname stehen, die Firma bleibt
+   Pflicht.
+4. **M7 Mittelbare Beteiligung:** Kette Firma → Firmen-Gesellschafter → Person bis
+   Tiefe 3 durchrechnen (Anteile multipliziert). Ergebnis je Person: unmittelbar,
+   mittelbar über welche Firma, Anteil, oder „Kette nicht vollständig gelesen“.
+   Fehlt die Liste der Holding, wird sie angestoßen.
+5. **M8 Ein Werkzeug „Entscheider einer Firma“** für Chat, Workflow und MCP auf der
+   Logik der Kontaktstrecke: je Person Rolle laut Register, Gesellschafter
+   (unmittelbar oder mittelbar, Anteil), zugeordneter Kontakt mit LinkedIn, wie
+   sicher die Zuordnung ist. Mehrdeutige Fälle kommen als Auswahl zurück statt
+   leer. Lösungskarte und Prüfsatz dazu.
+6. **M9 Stand der Kontakt-Stufe mitliefern:** `company_contacts` und das neue
+   Werkzeug sagen „Kontakte noch nicht gelaufen (keine Website)“ statt einer leeren
+   Liste; „übersprungen, weil frisch“ bleibt fertig, „nie gelaufen“ nicht.
+
+**Reihenfolge:** Paket A = G1–G5 und M1–M4 (klein, klar umrissen). Paket B = M5–M8
+(der eigentliche Hebel für Patricks Workflow). Paket C = G6 und M9 sowie die
+Korrektur des Altbestands (Wirkung in Produktion, je Schritt Freigabe).
+
+## B12 Gesellschafterliste als Teil der Registerstufe (Joyce, 13.12. abends)
+
+**Befund:** Patrick betont, dass die Gesellschafterlisten beim Workflow-Lauf nicht
+vorliegen. Am Code: Der Producer las die Liste zwar im selben Lauf, aber NACH dem
+Persist-Ereignis des Registerinhalts. Der Gateway meldete die Stufe „Handelsregister“
+damit fertig, bevor die Liste da war, und der Warten-Schritt eines Workflows lief
+weiter. Hatte das Stundenfenster des Portals (60 Abfragen, rund 6 je Liste) keinen
+Platz, endete die Liste als FEHLER und kam erst mit der Nachholung nach Stunden.
+
+**Umgesetzt (nicht committet):**
+1. **Vorprüfung vor dem Persist-Ereignis:** Der Producer klärt zuerst, ob die Liste
+   in diesem Lauf fällig ist (`listeVorpruefen`, genau eine Abfrage). Dann trägt das
+   Ereignis `gesellschafterlisteFolgt`.
+2. **Stufe bleibt offen:** Der Gateway schließt die Registerstufe mit diesem Merkmal
+   nicht (`G/lib/persist-bus.ts`, wie `rechercheFolgt` bei der Website), auch nicht
+   im Frisch-Pfad. Geschlossen wird sie mit dem Ergebnis der Liste. Eine nicht
+   gelesene oder verworfene Liste steht als Hinweis an der grünen Stufe.
+3. **Warteschlange statt Abbruch:** Ohne Platz im Stundenfenster wartet die Liste
+   (`SC/…/gesellschafterliste-warteschlange.ts`). Der Handler kehrt zurück, weitere
+   Firmen laufen weiter; eine Pumpe liest die wartenden Listen der Reihe nach. Die
+   Stufe zeigt „läuft · Gesellschafterliste wartet auf das Registerportal“.
+4. **Sicher geschlossen:** Ohne Ergebnis-Ereignis schließt der Producer die Stufe
+   selbst. Endet die App vorher, schließt das spätere Listenergebnis (Nachholung,
+   „Jetzt lesen“) die wartenden Stufen anderer Vorgänge derselben Firma, erkennbar
+   am Vermerk der Stufe.
+5. **Abwärtsverträglich:** Ältere Producer senden das Merkmal nicht, ein älterer
+   Gateway übergeht es. In beiden Fällen bleibt es beim alten Verhalten.
+
+**Folge für Laufzeiten:** Ein Workflow, der auf die Verarbeitung wartet, wartet
+jetzt auch auf die Listen. Bei 20 GmbHs sind das wegen der Portalgrenze rund drei
+Stunden; Website, Profil und Kontakte sind früher fertig.
+
+**Offen:** Die Liste einer Holding wird weiter eine Ebene tief automatisch
+angestoßen, gehört aber nicht zur Stufe der Zielfirma. `company_entscheider` sagt
+dann „mittelbare Beteiligung noch nicht geprüft“ statt Nein.
 
 ## Reihenfolge
 

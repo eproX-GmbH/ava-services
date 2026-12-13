@@ -67,6 +67,10 @@ export const FELDER: FeldDefinition[] = [
   f("person.istGesellschafter", "Person ist Gesellschafter", "ja_nein", 2, "Laut Gesellschafterliste"),
   f("person.anteilProzent", "Anteil der Person in Prozent", "zahl", 2, "Laut Gesellschafterliste"),
   f("person.beherrschend", "Beherrschende Beteiligung", "ja_nein", 2, "Anteil über 50 Prozent"),
+  f("person.mittelbarBeteiligt", "Person ist mittelbar beteiligt", "ja_nein", 2, "Über eine zwischengeschaltete Firma (Holding) laut deren Gesellschafterliste"),
+  f("person.anteilMittelbarProzent", "Mittelbarer Anteil der Person in Prozent", "zahl", 2, "Durchgerechnet über die Gesellschafterlisten der beteiligten Firmen"),
+  f("person.beteiligt", "Person ist beteiligt (unmittelbar oder mittelbar)", "ja_nein", 2, "Selbst Gesellschafter oder über eine eigene Firma beteiligt"),
+  f("person.anteilGesamtProzent", "Gesamtanteil der Person in Prozent", "zahl", 2, "Unmittelbarer plus mittelbarer Anteil"),
   f("firma.gesellschafter", "Zahl der Gesellschafter", "zahl", 2, "Laut Gesellschafterliste"),
   f("firma.gesellschafterlisteSicher", "Gesellschafterliste sicher gelesen", "ja_nein", 2, "Zwei unabhängige Lesungen stimmen überein"),
   // Stufe 3: Jahresabschluss

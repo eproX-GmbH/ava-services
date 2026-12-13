@@ -41,6 +41,9 @@ import { eigenkapitalquote, ergebnisPositiv, type BilanzJahr, type BilanzKennzah
 import { RECHTSFORMEN, type FeldStufe, type FeldWert, type FeldWerte, type FirmenDaten, type PersonKandidat, type PersonenQuelle, type QuellenStand } from "./felder";
 import { amtWiderspricht, istRollenArt, rollenArtAus, rollenVerbinden, type RollenArt } from "../register-rolle";
 import { heuteBerlin } from "./logik";
+// Namensvergleich aus der gemeinsamen Personen-Regel (Umsetzungskatalog 2026-12-13, B11).
+import { GEBURT_PLATZHALTER, laengstes, namensTeile, personenVergleich as passt, type NamensTraeger } from "../personen-regel";
+import { KETTEN_TIEFE, mittelbareBeteiligung } from "./mittelbar";
 
 /** Hoechstzahl der Firmen je Aufruf (so viele nimmt auch /internal/companies/by-ids). */
 export const MAX_FIRMEN = 200;
@@ -54,8 +57,8 @@ export const LAEUFT_HOECHSTENS_TAGE = 7;
 export const ROLLE_REGULAER_TAGE = 30;
 /** So viele aktuelle Kontakte mit Position werden je Firma hoechstens als Ansprechpartner betrachtet. */
 export const KONTAKTE_JE_FIRMA = 300;
-/** Schreibt der Registerabruf, wenn der Auszug kein Geburtsdatum nennt (new Date(null)). */
-export const GEBURT_PLATZHALTER = "1970-01-01";
+/** Schreibt der Registerabruf, wenn der Auszug kein Geburtsdatum nennt (new Date(null)). Quelle: lib/personen-regel.ts. */
+export { GEBURT_PLATZHALTER };
 
 const TAG_MS = 86_400_000;
 
@@ -262,6 +265,9 @@ export interface Rohdaten {
   veraltet?: VeraltetZeile[];
   listenStand?: ListenStandZeile[];
   beteiligungen?: BeteiligungZeile[];
+  /** Listen der Firmen-Gesellschafter (Holdings) bis KETTEN_TIEFE, fuer die mittelbare Beteiligung. */
+  kettenStand?: ListenStandZeile[];
+  kettenBeteiligungen?: BeteiligungZeile[];
   besuche?: BesuchZeile[];
   abschluesse?: Map<string, BilanzJahr[]>;
   kontaktFirmen?: KontaktFirmaZeile[];
@@ -480,40 +486,7 @@ const LIQUIDATION_RE = /[\s,(](?:i\.\s?l\.?|in liquidation|i\.\s?liqu?\.?|in abw
 
 // ── Namen vergleichen ────────────────────────────────────────────────────────
 
-/** Namensteile ohne Titel, Akzente und Schreibvarianten (wie personSchluessel), sortiert. */
-function namensTeile(vor: string | null | undefined, nach?: string | null): string[] {
-  const k = personSchluessel({ firstName: vor ?? "", lastName: nach ?? "" });
-  return k ? k.split(" ") : [];
-}
-
-function laengstes(teileListe: string[]): string {
-  return [...teileListe].sort((a, b) => b.length - a.length)[0] ?? "";
-}
-
-interface NamensTraeger {
-  teile: string[];
-  geburtsdatum: string | null;
-}
-
-/**
- * Passen zwei Namen zusammen? „gleich“ = dieselben Teile; „teil“ = der kuerzere Name steckt
- * ganz im laengeren (Rufname, zweiter Vorname) und der Nachname stimmt. Geburtsdaten
- * entscheiden: gleich = sicher, verschieden = nein, eines fehlt = moeglich.
- */
-function passt(register: NamensTraeger & { hauptNach: string }, anderer: NamensTraeger): "sicher" | "moeglich" | "nein" {
-  const a = register.teile;
-  const b = anderer.teile;
-  if (a.length === 0 || b.length === 0) return "nein";
-  const gleich = a.join(" ") === b.join(" ");
-  let teil = false;
-  if (!gleich && a.length >= 2 && b.length >= 2 && register.hauptNach && b.includes(register.hauptNach)) {
-    const [klein, gross] = a.length <= b.length ? [a, b] : [b, a];
-    teil = klein.every((x) => gross.includes(x));
-  }
-  if (!gleich && !teil) return "nein";
-  if (register.geburtsdatum && anderer.geburtsdatum) return register.geburtsdatum === anderer.geburtsdatum ? "sicher" : "nein";
-  return "moeglich";
-}
+// namensTeile, laengstes und passt (= personenVergleich) kommen aus lib/personen-regel.ts.
 
 // ── Mail-Adresse: Pruefstand und Herkunft ────────────────────────────────────
 // Dieselbe Regel wie im Desktop (services/desktop/src/main/agent/tools/kontakte-kompakt.ts):
@@ -616,7 +589,7 @@ const H_LISTE_NUR_HRB = "Gesellschafterlisten gibt es nur für deutsche Firmen i
 const H_ABSCHLUSS_NUR_DE = "Jahresabschlüsse liegen nur für deutsche Registerfirmen vor.";
 
 const FELDER_LISTE_FIRMA = ["firma.gesellschafter", "firma.gesellschafterlisteSicher"];
-const FELDER_LISTE_PERSON = ["person.istGesellschafter", "person.anteilProzent", "person.beherrschend"];
+const FELDER_LISTE_PERSON = ["person.istGesellschafter", "person.anteilProzent", "person.beherrschend", "person.mittelbarBeteiligt", "person.anteilMittelbarProzent", "person.beteiligt", "person.anteilGesamtProzent"];
 const FELDER_FINANZEN = [
   "finanzen.geschaeftsjahr",
   "finanzen.umsatz",
@@ -654,6 +627,9 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
   const veraltet = einzeln(roh.veraltet);
   const listenStand = einzeln(roh.listenStand);
   const beteiligungen = gruppiere(roh.beteiligungen);
+  // Ketten ueber Firmen-Gesellschafter: Stand und Zeilen aller geladenen Listen (Zielfirmen und Holdings).
+  const kettenStand = einzeln([...(roh.listenStand ?? []), ...(roh.kettenStand ?? [])]);
+  const kettenZeilen = gruppiere([...(roh.beteiligungen ?? []), ...(roh.kettenBeteiligungen ?? [])]);
   const besuche = gruppiere(roh.besuche);
   const kontaktFirmen = einzeln(roh.kontaktFirmen);
   const kontaktPersonen = gruppiere(roh.kontaktPersonen);
@@ -939,19 +915,57 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
           const w = kandidaten[i]!.werte;
           const sicher: BeteiligungZeile[] = [];
           let moeglich = 0;
-          for (const z of zeilen) {
-            if (z.typ !== "PERSON") continue;
-            if (p.personId && z.personId === p.personId) {
-              sicher.push(z);
-              continue;
-            }
-            const wie = passt(p, {
+          // Ist diese Zeile einer Liste die Person? Kennung aus den Stammdaten, sonst Name plus Geburtsdatum.
+          const zeileIst = (z: BeteiligungZeile): "sicher" | "moeglich" | "nein" => {
+            if (p.personId && z.personId === p.personId) return "sicher";
+            return passt(p, {
               teile: z.nachname ? namensTeile(z.vorname, z.nachname) : namensTeile(z.personName),
               geburtsdatum: (teile(z.geburtsdatum) ? z.geburtsdatum! : teile(z.personGeburtsdatum) ? z.personGeburtsdatum! : "").slice(0, 10) || null,
             });
+          };
+          for (const z of zeilen) {
+            if (z.typ !== "PERSON") continue;
+            const wie = zeileIst(z);
             if (wie === "sicher") sicher.push(z);
             else if (wie === "moeglich") moeglich++;
           }
+          // Mittelbare Beteiligung ueber Firmen-Gesellschafter (Holding), siehe mittelbar.ts.
+          const mittel =
+            firmenHalter > 0
+              ? mittelbareBeteiligung({
+                  companyId,
+                  zeilenVon: (id) => kettenZeilen.get(id) ?? [],
+                  standVon: (id) => kettenStand.get(id),
+                  istPerson: (z) => zeileIst(z as BeteiligungZeile),
+                })
+              : { beteiligt: false as boolean | null, anteilProzent: 0 as number | null, ueber: [] as string[], offen: [] as string[], moeglich: false };
+          const qKette = "Gesellschafterlisten der beteiligten Firmen";
+          const liste = (namen: string[]): string => (namen.length <= 3 ? namen.join(", ") : `${namen.slice(0, 3).join(", ")} und ${namen.length - 3} weitere`);
+          const mittelHinweis =
+            mittel.beteiligt === true
+              ? `Mittelbar beteiligt über ${liste(mittel.ueber)}${mittel.anteilProzent === null ? "; die Quote lässt sich nicht durchrechnen" : ""}${mittel.offen.length > 0 ? `. Nicht geprüft: ${liste(mittel.offen)}` : ""}.`
+              : mittel.beteiligt === null
+                ? mittel.moeglich
+                  ? "In der Liste einer beteiligten Firma steht jemand gleichen Namens, ein Geburtsdatum zum Abgleich fehlt."
+                  : `Mittelbare Beteiligung noch nicht geprüft: Die Gesellschafterliste von ${liste(mittel.offen)} ist nicht gelesen.`
+                : firmenHalter > 0
+                  ? "Auch über die beteiligten Firmen nicht beteiligt."
+                  : null;
+          w["person.mittelbarBeteiligt"] = fw(mittel.beteiligt, firmenHalter > 0 ? qKette : qListe, { hinweis: mittelHinweis });
+          w["person.anteilMittelbarProzent"] = fw(mittel.beteiligt === true || mittel.beteiligt === false ? mittel.anteilProzent : null, firmenHalter > 0 ? qKette : qListe, { hinweis: mittelHinweis });
+          /** Unmittelbar oder mittelbar beteiligt, mit Gesamtquote (wird unten je Fall gesetzt). */
+          const gesamt = (direkt: boolean | null, direktProzent: number | null): void => {
+            const beteiligt = direkt === true || mittel.beteiligt === true ? true : direkt === false && mittel.beteiligt === false ? false : null;
+            const summe =
+              beteiligt === false
+                ? 0
+                : direktProzent !== null && mittel.anteilProzent !== null && mittel.beteiligt !== null && direkt !== null
+                  ? Math.round((direktProzent + mittel.anteilProzent) * 100) / 100
+                  : null;
+            const q = mittel.beteiligt === true ? `${qListe} und ${qKette}` : qListe;
+            w["person.beteiligt"] = fw(beteiligt, q, { hinweis: mittelHinweis });
+            w["person.anteilGesamtProzent"] = fw(summe, q, { hinweis: mittelHinweis });
+          };
           if (sicher.length > 0) {
             const lese = sicher.some((z) => z.unsicher) ? "Die Zeile der Liste trägt einen Lesehinweis; bitte am Dokument prüfen." : null;
             w["person.istGesellschafter"] = fw(true, qListe, { hinweis: lese });
@@ -961,16 +975,21 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
               const gerechnet = anteile.some((a) => a!.gerechnet) ? "Aus Nennbetrag und Stammkapital gerechnet." : null;
               w["person.anteilProzent"] = fw(summe, qListe, { hinweis: hinweise(gerechnet, lese) });
               w["person.beherrschend"] = fw(summe > 50, qListe, { hinweis: hinweise(gerechnet, lese) });
+              gesamt(true, summe);
             } else {
               alle(w, ["person.anteilProzent", "person.beherrschend"], fw(null, qListe, { hinweis: "Die Liste nennt zu dieser Person weder Prozent noch einen umrechenbaren Nennbetrag." }));
+              gesamt(true, null);
             }
           } else if (moeglich > 0) {
             alle(w, FELDER_LISTE_PERSON, fw(null, qListe, { hinweis: "Die Liste führt einen Gesellschafter gleichen Namens, ein Geburtsdatum zum Abgleich fehlt. Die Zuordnung ist nicht sicher." }));
           } else {
-            const firmen = firmenHalter > 0 ? `Nicht unmittelbar beteiligt. ${firmenHalter === 1 ? "Ein Gesellschafter ist eine Firma" : `${firmenHalter} Gesellschafter sind Firmen`}; eine mittelbare Beteiligung ist nicht geprüft.` : null;
+            // Die drei Felder unten meinen die UNMITTELBARE Beteiligung; die mittelbare steht in
+            // person.mittelbarBeteiligt, beide zusammen in person.beteiligt.
+            const firmen = firmenHalter > 0 ? `Nicht unmittelbar beteiligt. ${firmenHalter === 1 ? "Ein Gesellschafter ist eine Firma" : `${firmenHalter} Gesellschafter sind Firmen`}. ${mittelHinweis ?? ""}`.trim() : null;
             w["person.istGesellschafter"] = fw(false, qListe, { hinweis: firmen });
             w["person.anteilProzent"] = fw(0, qListe, { hinweis: firmen });
             w["person.beherrschend"] = fw(false, qListe, { hinweis: firmen });
+            gesamt(false, 0);
           }
         });
       } else if (ergebnis === "UNSICHER") {
@@ -1347,6 +1366,43 @@ export async function ladeRohdaten(companyIds: string[], opts: { bisStufe: FeldS
           [ids],
         )
       ).rows;
+      // Mittelbare Beteiligung: Listen der Firmen-Gesellschafter (Holdings) nachladen, Ebene fuer
+      // Ebene. Gleiche Abfragen wie oben, nur fuer die Firmen, die in den Listen als Halter stehen.
+      const bekannt = new Set(ids);
+      const kStand: ListenStandZeile[] = [];
+      const kZeilen: BeteiligungZeile[] = [];
+      let ebene: BeteiligungZeile[] = roh.beteiligungen;
+      for (let tiefe = 0; tiefe < KETTEN_TIEFE && ebene.length > 0; tiefe++) {
+        const naechste = [...new Set(ebene.filter((z) => z.typ !== "PERSON" && z.gesellschafterCompanyId).map((z) => z.gesellschafterCompanyId as string))].filter((id) => !bekannt.has(id)).slice(0, 300);
+        if (naechste.length === 0) break;
+        for (const id of naechste) bekannt.add(id);
+        const st = (
+          await db.query<ListenStandZeile>(
+            `SELECT "companyId", ergebnis, to_char("listeDatum", 'YYYY-MM-DD') AS "listeDatum", "geprueftAt", "stammkapitalEur"::text AS "stammkapitalEur"
+               FROM "ShareholderListCheck" WHERE "companyId" = ANY($1::text[])`,
+            [naechste],
+          )
+        ).rows;
+        const ze = (
+          await db.query<BeteiligungZeile>(
+            `SELECT b."companyId", to_char(b."listeDatum", 'YYYY-MM-DD') AS "listeDatum", b.typ, b."personId", b."personName",
+                    to_char(b.geburtsdatum, 'YYYY-MM-DD') AS geburtsdatum, p.vorname, p.nachname,
+                    to_char(p.geburtsdatum, 'YYYY-MM-DD') AS "personGeburtsdatum",
+                    b."gesellschafterCompanyId", b."gesellschafterFirmaText",
+                    b."nennbetragEur"::text AS "nennbetragEur", b.prozent::text AS prozent, b.unsicher
+               FROM "Shareholding" b
+               JOIN "ShareholderListCheck" c ON c."companyId" = b."companyId" AND c."listeDatum" = b."listeDatum" AND c.ergebnis = 'LISTE'
+               LEFT JOIN "Person" p ON p.id = b."personId"
+              WHERE b."companyId" = ANY($1::text[])`,
+            [naechste],
+          )
+        ).rows;
+        kStand.push(...st);
+        kZeilen.push(...ze);
+        ebene = ze;
+      }
+      roh.kettenStand = kStand;
+      roh.kettenBeteiligungen = kZeilen;
     })(),
     (async () => {
       if (s < 1) return;

@@ -25,6 +25,7 @@
 import { logger } from "./logger";
 import { getGatewayPool, getProducerPool } from "./producer-pools";
 import { masterData } from "./register-jobs";
+import { registerRollenFuerSpiegel, type SpiegelPerson } from "./personen-regel";
 
 /** Firmen je Durchgang. 200/Minute → der Bestand ist in gut drei Stunden durch. */
 const JE_LAUF = 200;
@@ -78,25 +79,19 @@ export async function runGfRollenNachtragOnce(): Promise<{ firmen: number; ferti
 
   const ids = firmen.rows.map((r) => r.companyId);
   const personenRows = await sc.query<{
-    companyId: string; firstName: string | null; lastName: string | null; birthDay: Date | null; city: string | null;
+    companyId: string; firstName: string | null; lastName: string | null; birthDay: Date | null; city: string | null; rolle: string | null;
   }>(
-    `SELECT "companyId", "firstName", "lastName", "birthDay", "city"
+    `SELECT "companyId", "firstName", "lastName", "birthDay", "city", "rolle"
        FROM "ManagingDirector" WHERE "companyId" = ANY($1::text[])`,
     [ids],
   );
 
-  const jeFirma = new Map<string, Array<Record<string, unknown>>>();
-  for (const r of personenRows.rows) {
-    if (!r.lastName?.trim()) continue;
-    const liste = jeFirma.get(r.companyId) ?? [];
-    liste.push({
-      vorname: r.firstName ?? "",
-      nachname: r.lastName,
-      geburtsdatum: r.birthDay ? r.birthDay.toISOString().slice(0, 10) : null,
-      wohnort: r.city ?? null,
-    });
-    jeFirma.set(r.companyId, liste);
-  }
+  // Gleiche Regeln wie der laufende Spiegel (lib/personen-regel.ts): Platzhalter-Geburtsdatum
+  // 1970-01-01 gilt als unbekannt, Prokuristen und Nicht-Personen werden keine Geschaeftsfuehrer.
+  const zeilenJeFirma = new Map<string, typeof personenRows.rows>();
+  for (const r of personenRows.rows) zeilenJeFirma.set(r.companyId, [...(zeilenJeFirma.get(r.companyId) ?? []), r]);
+  const jeFirma = new Map<string, SpiegelPerson[]>();
+  for (const [companyId, zeilen] of zeilenJeFirma) jeFirma.set(companyId, registerRollenFuerSpiegel(zeilen).organe);
 
   let getan = 0;
   for (const companyId of ids) {

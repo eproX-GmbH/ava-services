@@ -13,7 +13,7 @@ import { verarbeitungsstand, type MatrixZeile } from "../verarbeitungsstand";
 import { pruefeFirmenDomain } from "../../firmen-web/domain-gate";
 import { gateHinweis } from "./firma-finden";
 import { isProcessingPaused, PROCESSING_PAUSED_MESSAGE } from "../../processing-control";
-import { auswerten, domainVon, suchAnfragen, trefferBewerten, type SuchTreffer } from "../person-recherche";
+import { auswerten, domainVon, namenZerlegen, namensBeleg, suchAnfragen, trefferBewerten, zusatzAnfrage, zusatzAnfrageNoetig, type Fund, type SuchTreffer } from "../person-recherche";
 
 /** P10 — Felder des Steckbriefs (Register-Grunddaten), die auch fuer ruhende Firmen sichtbar sind. */
 const STECKBRIEF_FELDER = ["id", "name", "legalName", "legalForm", "registerType", "registerNumber", "districtCourt", "location", "city", "street", "zipCode", "country", "registerStatus", "closedAt", "insolvencyStatus", "insolvencyAt", "uid"] as const;
@@ -172,10 +172,10 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
   const shareholders = defineTool({
     name: "company_shareholders",
     description:
-      "Gesellschafter einer deutschen Firma aus der neuesten Gesellschafterliste des Handelsregisters (Personen mit Geburtsjahr und Wohnort, Firmen mit Registerangabe, Nennbetrag, Prozent) " +
+      "Gesellschafter einer deutschen Firma aus der neuesten Gesellschafterliste des Handelsregisters (Personen mit Geburtsjahr und Wohnort, Firmen mit Registerangabe, Nennbetrag, Prozent; `prozentGerechnet` = die Liste nennt nur Nennbetraege, die Quote ist aus Nennbetrag und Stammkapital gerechnet) " +
       "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
       "Bei LISTE oder KEINE mit `fehler` ist nur ein spaeterer Leseversuch gescheitert, die Liste bleibt gueltig. Kein `stand` bei einer HRB-Firma = noch nicht gelesen, AVA holt es im Hintergrund nach. " +
-      "Nur fuer HRB-Firmen; HRA-Firmen haben keine Gesellschafterliste.",
+      "Nur fuer HRB-Firmen; HRA-Firmen haben keine Gesellschafterliste. Wer von den Geschaeftsfuehrern beteiligt ist (auch ueber eine Holding) und welches LinkedIn-Profil dazugehoert, liefert company_entscheider fertig zusammengefuehrt.",
     parameters: { type: "object", properties: { companyId: { type: "string" } }, required: ["companyId"] },
     schema: yup.object({ companyId: yup.string().trim().min(1).required() }).noUnknown(true),
     run: async (args, c) =>
@@ -184,6 +184,45 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       const g = ((r as { gesellschafter?: unknown[] }).gesellschafter ?? []).length;
       const st = (r as { stand?: { ergebnis?: string } | null }).stand?.ergebnis ?? "ungeprueft";
       return `${g} Gesellschafter, Stand ${st}`;
+    },
+  });
+
+  // Entscheider (Umsetzungskatalog 2026-12-13, B11): Registerblatt, Gesellschafterliste (auch ueber
+  // Holdings) und Kontakte je Person fertig zusammengefuehrt, mit derselben Regel wie die
+  // Kontaktstrecke. Vorher verband das Sprachmodell drei Werkzeug-Ergebnisse selbst ueber Namen.
+  const entscheider = defineTool({
+    name: "company_entscheider",
+    description:
+      "Entscheider einer Firma in EINEM Ergebnis: jede Person des Registerblatts mit Rolle (`istOrgan` = Geschaeftsfuehrer, Vorstand, Inhaber; Prokuristen nicht), " +
+      "Beteiligung laut Gesellschafterliste (`istGesellschafter` und `anteilProzent` = selbst eingetragen; `mittelbarBeteiligt` und `anteilMittelbarProzent` = ueber eine zwischengeschaltete Firma wie eine Holding, deren Liste AVA durchrechnet; `beteiligt` und `anteilGesamtProzent` = beides zusammen) " +
+      "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt. " +
+      "Jede Angabe ist true, false oder null; null heisst nicht entscheidbar, der Grund steht in `hinweise` der Person (z. B. Liste der Holding noch nicht gelesen, Geburtsdatum fehlt, Kontakte nicht verarbeitet). Nie aus null ein Nein machen. " +
+      "`stand` sagt, ob Register, Gesellschafterliste und Kontakte da sind, laufen oder fehlen; `hinweise` der Firma nennt den naechsten Schritt. " +
+      "Fuer Fragen und Workflows zu geschaeftsfuehrenden Gesellschaftern, Inhabern oder 'wer entscheidet und haelt Anteile' IMMER dieses Werkzeug nehmen, statt Register, company_shareholders und company_contacts selbst ueber Namen zu verbinden. " +
+      "`nur`: 'ggf' = nur geschaeftsfuehrende Gesellschafter, 'organe' = nur Geschaeftsleitung, sonst alle Personen des Registerblatts. " +
+      "Fehlt nur das LinkedIn-Profil einer Person, person_recherche mit ihrem Namen und DIESER Firma aufrufen (nicht mit der Holding: die Person arbeitet bei dieser Firma). Nur deutsche Registerfirmen; die Beteiligung gibt es nur bei HRB-Firmen mit freigeschalteten Verflechtungen.",
+    parameters: {
+      type: "object",
+      properties: { companyId: { type: "string" }, nur: { type: "string", enum: ["alle", "organe", "ggf"], description: "Standard alle" } },
+      required: ["companyId"],
+    },
+    schema: yup.object({ companyId: yup.string().trim().min(1).required(), nur: yup.string().oneOf(["alle", "organe", "ggf"]).optional() }).noUnknown(true),
+    run: async (args, c) => {
+      const r = await gateway.request<{ personen?: Array<{ istOrgan?: boolean | null; geschaeftsfuehrenderGesellschafter?: boolean | null }> } & Record<string, unknown>>(
+        `/v1/companies/${encodeURIComponent(args.companyId)}/entscheider`,
+        { signal: c.signal },
+      );
+      const alle = r.personen ?? [];
+      const personen = args.nur === "ggf" ? alle.filter((p) => p.geschaeftsfuehrenderGesellschafter === true) : args.nur === "organe" ? alle.filter((p) => p.istOrgan === true) : alle;
+      // Wer nicht entscheidbar ist, faellt bei 'ggf' nicht still weg: die Zahl steht daneben.
+      const offen = alle.filter((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null).length;
+      return { ...r, personen, ...(args.nur === "ggf" && offen > 0 ? { nichtEntscheidbar: offen } : {}) };
+    },
+    preview: (r) => {
+      const x = r as { personen?: Array<{ geschaeftsfuehrenderGesellschafter?: boolean | null }>; nichtEntscheidbar?: number };
+      const p = x.personen ?? [];
+      const ggf = p.filter((q) => q.geschaeftsfuehrenderGesellschafter === true).length;
+      return `${p.length} Person${p.length === 1 ? "" : "en"}, ${ggf} geschäftsführende Gesellschafter${x.nichtEntscheidbar ? `, ${x.nichtEntscheidbar} nicht entscheidbar` : ""}`;
     },
   });
 
@@ -1304,7 +1343,12 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "(companyId + fullName noetig; Firmenname verbessert die Suche). " +
       "Bei mehreren plausiblen Treffern werden die Kandidaten " +
       "zurueckgegeben — dann per ask_user_choice klaeren lassen und mit " +
-      "chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage. Ist das Profil " +
+      "chosenUrl erneut aufrufen. Kostet 1 SERP-Abfrage, bei mehreren " +
+      "Vornamen hoechstens 2. Zweitvornamen aus dem Register werden " +
+      "beruecksichtigt: Fuehrt das Profil nur ersten Vornamen und Nachnamen " +
+      "(\"Markus Hemmen\" zu \"Markus Heinrich Hemmen\"), zaehlt es als Treffer " +
+      "(`nameVoll: false`); ein Profil mit nur einem anderen Vornamen " +
+      "(`andererVorname`) wird nie von selbst gespeichert. Ist das Profil " +
       "schon bekannt (der Nutzer hat es genannt): direkt mit chosenUrl " +
       "aufrufen, optional `title` fuer die Rolle; die Person wird dann als " +
       "Kontakt angelegt, auch wenn sie noch nicht an der Firma steht.",
@@ -1343,7 +1387,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       return "Kein plausibles Profil gefunden";
     },
     run: async (args, c) => {
-      const persist = async (url: string): Promise<unknown> => {
+      const persist = async (url: string): Promise<Record<string, unknown>> => {
         const value = await c.ui.confirmAction(
           {
             kind: "additive",
@@ -1382,48 +1426,82 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         return persist(norm);
       }
 
-      const q = args.companyName
-        ? `site:linkedin.com/in "${args.fullName}" "${args.companyName}"`
-        : `site:linkedin.com/in "${args.fullName}"`;
-      const body = await gateway.request<{
-        organic_results?: Array<{ link?: string; title?: string }>;
-      }>("/v1/proxy/valueserp", {
-        method: "POST",
-        body: { q, num: 10 },
-        signal: c.signal,
-      });
-
-      // Plausibilitaet: alle Namens-Tokens (>=3 Zeichen) muessen im
-      // gefalteten Slug vorkommen (WL0-Befund: bei echten Treffern
-      // traegt der Slug den Namen; Umlaut-/ae-ue-Falten beidseitig).
-      const tokens = foldName(args.fullName)
-        .split("-")
-        .filter((t) => t.length >= 3);
+      // Plausibilitaet: Nachname und ERSTER Vorname (Teile >=3 Zeichen)
+      // muessen im gefalteten Slug vorkommen (WL0-Befund: bei echten
+      // Treffern traegt der Slug den Namen; Umlaut-/ae-ue-Falten
+      // beidseitig). Zweitvornamen aus dem Register fehlen im Profil
+      // meist ("Markus Heinrich Hemmen" → markus-hemmen): keine Pflicht,
+      // `nameVoll` haelt fest, ob sie dastehen. Steht nur ein ANDERER
+      // Vorname im Slug (heinrich-hemmen, vielleicht der Vater), ist das
+      // kein Treffer: nur zur Auswahl, nie von selbst gespeichert.
+      const z = namenZerlegen(args.fullName);
+      const lang = (teile: string[]) => teile.map(foldName).filter((t) => t.length >= 3);
+      const teile = { nachnameTeile: lang(z.nachnameTeile), vornamenTeile: z.vornamenTeile.map(lang) };
+      const pflicht = teile.nachnameTeile.length + (teile.vornamenTeile[0]?.length ?? 0);
+      type Profil = { url: string; titel: string | null; nameVoll: boolean; andererVorname?: true };
       const seen = new Set<string>();
-      const plausibel: Array<{ url: string; titel: string | null }> = [];
-      for (const r of body.organic_results ?? []) {
-        const url = profileFromSerpUrl(r.link);
-        if (!url || seen.has(url)) continue;
-        seen.add(url);
-        const slugFold = foldName(decodeURIComponent(url.split("/in/")[1] ?? ""));
-        if (tokens.length > 0 && tokens.every((t) => slugFold.includes(t))) {
-          plausibel.push({ url, titel: r.title ?? null });
+      const plausibel: Profil[] = [];
+      const fraglich: Profil[] = [];
+      const suchen = async (name: string): Promise<void> => {
+        const q = args.companyName
+          ? `site:linkedin.com/in "${name}" "${args.companyName}"`
+          : `site:linkedin.com/in "${name}"`;
+        const body = await gateway.request<{
+          organic_results?: Array<{ link?: string; title?: string }>;
+        }>("/v1/proxy/valueserp", {
+          method: "POST",
+          body: { q, num: 10 },
+          signal: c.signal,
+        });
+        for (const r of body.organic_results ?? []) {
+          const url = profileFromSerpUrl(r.link);
+          if (!url || seen.has(url)) continue;
+          seen.add(url);
+          const slugFold = foldName(decodeURIComponent(url.split("/in/")[1] ?? ""));
+          const beleg = pflicht > 0 ? namensBeleg(teile, (t) => slugFold.includes(t)) : null;
+          if (beleg === "anderer_vorname") fraglich.push({ url, titel: r.title ?? null, nameVoll: false, andererVorname: true });
+          else if (beleg) plausibel.push({ url, titel: r.title ?? null, nameVoll: beleg === "voll" });
         }
-      }
+      };
 
-      if (plausibel.length === 0) {
+      await suchen(args.fullName);
+      // Zweite Abfrage nur bei mehreren Vornamen und nur, wenn der volle
+      // Name nichts Passendes brachte: erster Vorname + Nachname.
+      if (plausibel.length === 0 && z.vornamen.length > 1) await suchen(z.kurzname);
+
+      // Voller Name hat Vorrang vor Rufname + Nachname.
+      const voll = plausibel.filter((p) => p.nameVoll);
+      const beste = voll.length > 0 ? voll : plausibel;
+      if (beste.length === 1) {
+        const treffer = beste[0]!;
+        return {
+          ...(await persist(treffer.url)),
+          nameVoll: treffer.nameVoll,
+          ...(treffer.nameVoll ? {} : { namensHinweis: `Das Profil führt nur „${z.kurzname}“ (erster Vorname und Nachname), nicht den vollen Namen „${args.fullName}“. Dem Nutzer so nennen.` }),
+        };
+      }
+      if (beste.length === 0 && fraglich.length === 0) {
         return {
           saved: false,
           hinweis:
             "Kein Profil gefunden, dessen Slug plausibel zum Namen passt — nichts gespeichert (kein Raten).",
         };
       }
-      if (plausibel.length === 1) return persist(plausibel[0]!.url);
+      if (beste.length === 0) {
+        return {
+          saved: false,
+          kandidaten: fraglich,
+          hinweis:
+            `Kein Profil mit dem ersten Vornamen gefunden. Die Profile unter kandidaten tragen nur einen anderen Vornamen aus „${args.fullName}“ (möglicherweise ein Verwandter) — nichts gespeichert. ` +
+            "Den Nutzer fragen, ob eines davon die Person ist; nur dann mit chosenUrl erneut aufrufen.",
+        };
+      }
       return {
         saved: false,
-        kandidaten: plausibel,
+        kandidaten: [...voll, ...plausibel.filter((p) => !p.nameVoll), ...fraglich],
         hinweis:
-          "Mehrere plausible Profile — lass den Nutzer per ask_user_choice waehlen und rufe das Tool mit chosenUrl erneut auf.",
+          "Mehrere plausible Profile — lass den Nutzer per ask_user_choice waehlen und rufe das Tool mit chosenUrl erneut auf." +
+          (fraglich.length > 0 ? " Einträge mit andererVorname tragen nur einen anderen Vornamen (möglicherweise ein Verwandter)." : ""),
       };
     },
   });
@@ -1436,7 +1514,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "EINE Person gezielt recherchieren (Name + Firma): LinkedIn, XING, Firmenwebsite und Web durchsuchen, Zugehoerigkeit pruefen, als Kontakt anlegen.",
     category: "kontakte person recherche suchen finden linkedin xing einzelperson ansprechpartner",
     description:
-      "Sucht gezielt nach einer einzelnen Person bei einer Firma (hoechstens 4 Suchabfragen) und zaehlt nur Treffer, in denen Name UND Firma belegt sind. " +
+      "Sucht gezielt nach einer einzelnen Person bei einer Firma (hoechstens 4 Suchabfragen, 5 bei mehreren Vornamen) und zaehlt nur Treffer, in denen Name UND Firma belegt sind. " +
       "Genau ein Profil oder nur Fundstellen → legt die Person nach Bestaetigung als Kontakt an (Rolle, Profil, Beleg). Mehrere Profile → `kandidaten`: per ask_user_choice " +
       "waehlen lassen und mit `linkedinUrl` erneut aufrufen. Nichts gefunden → ehrlich sagen, mit `geprueft`. " +
       "IMMER dieses Werkzeug, wenn der Nutzer nach EINER Person fragt, die nicht unter den Kontakten steht; dafuer NIE die Ansprechpartner-Recherche der ganzen Firma " +
@@ -1520,10 +1598,16 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         return { stand: "eindeutig", linkedinUrl: norm, ...(await anlegen({ linkedinUrl: norm, xingUrl: null, belegUrl: null, rolle: args.title ?? null })) };
       }
 
-      const anfragen = suchAnfragen({ name: args.fullName, firma: firma.name, domain, ort: firma.location ?? null });
+      const ziel = { name: args.fullName, firma: firma.name, domain };
+      const zusatz = zusatzAnfrage(ziel);
+      const alle = suchAnfragen({ ...ziel, ort: firma.location ?? null });
+      const anfragen: string[] = [];
       const treffer: SuchTreffer[] = [];
       let gescheitert = 0;
-      for (const q of anfragen) {
+      for (const q of alle) {
+        // Erster Vorname + Nachname kostet nur dann eine Abfrage, wenn der volle Name kein LinkedIn-Profil brachte.
+        if (q === zusatz && !zusatzAnfrageNoetig(trefferBewerten(treffer, ziel))) continue;
+        anfragen.push(q);
         try {
           // Frist je Suche: Eine haengende Abfrage beim Suchdienst darf den Chat nicht blockieren.
           const frist = AbortSignal.timeout(25_000);
@@ -1533,7 +1617,10 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           gescheitert++;
         }
       }
-      const a = auswerten(trefferBewerten(treffer, { name: args.fullName, firma: firma.name, domain }));
+      const a = auswerten(trefferBewerten(treffer, ziel));
+      // nameVoll false = Profil fuehrt nur ersten Vornamen + Nachname; andererVorname = nur ein anderer Vorname, nie zugeordnet.
+      const zurWahl = (k: Fund) => ({ url: k.url, titel: k.titel, rolle: k.rolle, nameVoll: k.nameVoll, ...(k.andererVorname ? { andererVorname: true } : {}) });
+      const andere = a.kandidaten.filter((k) => k.andererVorname).length;
       const geprueft = `${anfragen.length - gescheitert} von ${anfragen.length} Suchen (LinkedIn, XING${domain ? `, ${domain}` : ""}, Web), ${treffer.length} Treffer gelesen`;
       const belege = a.belege.map((b) => ({ art: b.art, url: b.url, titel: b.titel }));
       if (gescheitert === anfragen.length) return { error: "Die Suche ist gerade nicht erreichbar. Bitte in ein paar Minuten erneut versuchen." };
@@ -1541,7 +1628,12 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         return { stand: a.stand, angelegt: false, geprueft, hinweis: `Kein Treffer, der ${args.fullName} UND ${firma.name} belegt. Nichts angelegt. Hat der Nutzer ein Profil oder eine Fundstelle, mit linkedinUrl erneut aufrufen.` };
       }
       if (a.stand === "mehrdeutig") {
-        return { stand: a.stand, angelegt: false, geprueft, kandidaten: a.kandidaten.map((k) => ({ url: k.url, titel: k.titel, rolle: k.rolle })), hinweis: "Mehrere Profile passen zu Name und Firma: per ask_user_choice waehlen lassen, dann mit linkedinUrl erneut aufrufen. Nichts automatisch zuordnen." };
+        const hinweis =
+          andere === a.kandidaten.length
+            ? `Kein Profil mit dem ersten Vornamen gefunden. Die Profile unter kandidaten gehören zu ${firma.name}, tragen aber nur einen anderen Vornamen aus „${args.fullName}“ (möglicherweise ein Verwandter). Nichts angelegt, nichts zuordnen: den Nutzer fragen, ob eines davon die Person ist, erst dann mit linkedinUrl erneut aufrufen.`
+            : "Mehrere Profile passen zu Name und Firma: per ask_user_choice waehlen lassen, dann mit linkedinUrl erneut aufrufen. Nichts automatisch zuordnen." +
+              (andere > 0 ? " Einträge mit andererVorname tragen nur einen anderen Vornamen (möglicherweise ein Verwandter)." : "");
+        return { stand: a.stand, angelegt: false, geprueft, kandidaten: a.kandidaten.map(zurWahl), hinweis };
       }
       const rolle = args.title ?? a.rolle;
       const ergebnis = await anlegen({ linkedinUrl: a.linkedinUrl, xingUrl: a.xingUrl, belegUrl: a.belegUrl, rolle });
@@ -1550,6 +1642,14 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         ...ergebnis,
         linkedinUrl: a.linkedinUrl,
         xingUrl: a.xingUrl,
+        ...(a.nameVoll === null ? {} : { nameVoll: a.nameVoll }),
+        ...(a.nameVoll === false ? { namensHinweis: `Das Profil führt nur „${namenZerlegen(args.fullName).kurzname}“ (erster Vorname und Nachname), nicht den vollen Namen „${args.fullName}“; die Firma ist belegt. Dem Nutzer so nennen.` } : {}),
+        ...(a.kandidaten.length > 0
+          ? {
+              unsichereProfile: a.kandidaten.map(zurWahl),
+              unsichereProfileHinweis: "Diese Profile gehören zur Firma, tragen aber nur einen anderen Vornamen (möglicherweise ein Verwandter). Nicht zugeordnet: nur nach Rückfrage beim Nutzer mit linkedinUrl nachtragen.",
+            }
+          : {}),
         rolle,
         ...(a.email ? { email: a.email, emailHerkunft: "veröffentlicht (im Suchtreffer genannt)" } : {}),
         belege,
@@ -1854,6 +1954,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     kundenUmkehrsuche,
     firmenEreignisse,
     shareholders,
+    entscheider,
     network,
     networkDeepen,
     verflechtungenPerson,

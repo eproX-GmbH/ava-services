@@ -68,6 +68,7 @@ import {
 import { registerStandFelder, schreibeRegisterSnapshot, type RegisterStand } from "./register-verlauf";
 import { istKeinePerson, personSchluessel, stammdatenEingangBereinigen } from "./stammdaten-vergleich";
 import { amtWiderspricht, istRollenArt, rolleBereinigt, rollenArtAus, rollenCodeBereinigt, rollenVerbinden, type RollenArt } from "./register-rolle";
+import { registerRollenFuerSpiegel } from "./personen-regel";
 import { transactionProgressBus } from "./event-bus";
 import { schreibeKonzernAngaben, type KonzernAngabenEingang } from "./konzern-angaben";
 import { featureEnabledForEventTenant } from "./policy-guard";
@@ -493,6 +494,81 @@ export function websiteGefunden(event: unknown): boolean {
   return Boolean(r?.website?.url || r?.serp?.url);
 }
 
+/**
+ * Gesellschafterliste als Teil der Registerstufe (Joyce 2026-12-13, Befund Patrick: "die Listen
+ * liegen zum Zeitpunkt des Workflow-Laufs nicht vor"). Traegt ein Register-Persist dieses
+ * Merkmal, liest der Producer die Liste in diesem Lauf noch (sofort oder, ohne Platz im
+ * Stundenfenster des Portals, aus seiner Warteschlange). Die Stufe gilt erst mit dem Ergebnis der
+ * Liste als fertig (tenant.persist.shareholders.v1), damit "Verarbeitung abgeschlossen" fuer
+ * Workflows und Chat auch die Gesellschafter einschliesst. Aeltere Producer senden das Merkmal
+ * nicht; fuer sie aendert sich nichts.
+ */
+export function gesellschafterlisteFolgt(event: unknown): boolean {
+  return (event as { data?: { gesellschafterlisteFolgt?: unknown } } | undefined)?.data?.gesellschafterlisteFolgt === true;
+}
+
+/**
+ * Vermerk an einer offenen Registerstufe, die nur noch auf die Gesellschafterliste wartet. Der
+ * Producer sendet ihn mit seinen Lebenszeichen ("Gesellschafterliste wartet auf das
+ * Registerportal …"). Am Praefix erkennt wartendeRegisterstufenSchliessen, welche offenen Stufen
+ * ein Listenergebnis schliessen darf; ein gerade laufender Registerabruf traegt ihn nicht.
+ */
+export const LISTE_FOLGT_VERMERK = "Gesellschafterliste wird gelesen";
+const LISTE_VERMERK_MUSTER = "Gesellschafterliste%";
+
+/** Offene Registerstufe als "wartet auf die Liste" kennzeichnen (nur solange sie offen ist). Wirft nie. */
+async function listeFolgtVermerken(transactionId: string, companyId: string, log: typeof logger): Promise<void> {
+  if (!transactionId || !companyId) return;
+  try {
+    await getGatewayPool().query(
+      `UPDATE "EntityProgress" SET "errorMessage" = $3
+        WHERE "transactionId" = $1 AND "companyId" = $2 AND producer = 'structured-content' AND state = 'in_progress'
+          AND ("errorMessage" IS NULL OR "errorMessage" NOT LIKE $4)`,
+      [transactionId, companyId, LISTE_FOLGT_VERMERK, LISTE_VERMERK_MUSTER],
+    );
+  } catch (err) {
+    log.warn({ companyId, err: err instanceof Error ? err.message : String(err) }, "[verflechtungen] Vermerk an der offenen Registerstufe nicht gesetzt");
+  }
+}
+
+/** Hinweis an der Registerstufe, wenn die Liste nicht gelesen oder nicht uebernommen wurde (Stufe bleibt gruen). */
+export function listenHinweis(event: unknown): string | null {
+  const r = (event as { data?: { result?: { ergebnis?: unknown; fehler?: unknown; gruende?: unknown } } } | undefined)?.data?.result;
+  if (!r) return null;
+  if (r.ergebnis === "FEHLER") {
+    const f = typeof r.fehler === "string" && r.fehler.trim() ? r.fehler.trim() : "ohne Angabe eines Grundes";
+    return `Gesellschafterliste nicht gelesen: ${f}`.slice(0, 500);
+  }
+  if (r.ergebnis === "UNSICHER") {
+    const g = Array.isArray(r.gruende) ? r.gruende.filter((x): x is string => typeof x === "string").join("; ") : "";
+    return `Gesellschafterliste gelesen, aber nicht übernommen${g ? `: ${g}` : ""}`.slice(0, 500);
+  }
+  return null;
+}
+
+/**
+ * Ein Listenergebnis schliesst auch Registerstufen ANDERER Vorgaenge, die noch auf die Liste
+ * dieser Firma warten (App beendet, bevor die Warteschlange des Producers dran war; die Liste
+ * kam spaeter ueber die Nachholung oder "Jetzt lesen"). Nur Stufen mit dem Vermerk "wartet auf die
+ * Liste": Ein Registerabruf, der gerade erst laeuft, bleibt offen. Wirft nie.
+ */
+async function wartendeRegisterstufenSchliessen(companyId: string, ausserTransaktion: string, hinweis: string | null, log: typeof logger): Promise<void> {
+  if (!companyId) return;
+  try {
+    const r = await getGatewayPool().query<{ transactionId: string }>(
+      `SELECT "transactionId" FROM "EntityProgress"
+        WHERE producer = 'structured-content' AND "companyId" = $1 AND state = 'in_progress' AND "transactionId" <> $2
+          AND "errorMessage" LIKE $3
+        ORDER BY "updatedAt" DESC LIMIT 20`,
+      [companyId, ausserTransaktion, LISTE_VERMERK_MUSTER],
+    );
+    for (const z of r.rows) await recordEntityProgress("structured-content", z.transactionId, companyId, "completed", hinweis, log);
+    if (r.rows.length > 0) log.info({ companyId, vorgaenge: r.rows.length }, "[verflechtungen] wartende Registerstufen mit dem Listenergebnis geschlossen");
+  } catch (err) {
+    log.warn({ companyId, err: err instanceof Error ? err.message : String(err) }, "[verflechtungen] wartende Registerstufen nicht geschlossen");
+  }
+}
+
 function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
   return async (pool, event, log) => {
     const data = event.data as PersistEvent<{ companyId: string }> | undefined;
@@ -548,6 +624,10 @@ function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
       // stays as-is — that's the canonical provenance. F3 cascades from
       // cached data inherit this naturally: a downstream producer's
       // pre-check skip leaves the original model in place.
+      if (stage === "structured-content" && gesellschafterlisteFolgt(event)) {
+        // Die Stufe bleibt offen, bis das Ergebnis der Gesellschafterliste da ist.
+        return;
+      }
       await recordEntityProgress(
         stage,
         transactionId,
@@ -1409,15 +1489,19 @@ export async function spiegleStructuredContentNachMasterData(
 ): Promise<void> {
   // Gleiche Bereinigung wie beim Schreiben (kein „Amtsgericht Hamburg“ im Rollen-Netz).
   result = stammdatenEingangBereinigen(result).wert;
-  const personen = (result.managingDirectors ?? [])
-    .filter((m) => m.lastName?.trim())
-    .map((m) => ({
-      vorname: m.firstName ?? "",
-      nachname: m.lastName,
-      geburtsdatum: typeof m.birthDay === "string" && /^\d{4}-\d{2}-\d{2}/.test(m.birthDay) ? m.birthDay.slice(0, 10) : null,
-      wohnort: m.city ?? null,
-    }));
-  await masterData("POST", "/internal/companies/roles", { companyId: result.companyId, rolle: "GESCHAEFTSFUEHRER", personen, quelle, gesehenAt });
+  // Umsetzungskatalog 2026-12-13 (B11), drei Fehler dieser Stelle:
+  //   * Der Platzhalter 1970-01-01 aelterer Abrufe ging als echtes Geburtsdatum mit. In master-data
+  //     wurden Geschaeftsfuehrer und Gesellschafter derselben Person so zwei Personen.
+  //   * Jede Person des Registerblatts wurde Geschaeftsfuehrer, auch Prokuristen.
+  //   * Ein Ergebnis ohne Personen schloss alle offenen Rollen der Firma.
+  const { organe, prokuristen, rollenBekannt } = registerRollenFuerSpiegel(result.managingDirectors ?? []);
+  if (organe.length > 0) {
+    await masterData("POST", "/internal/companies/roles", { companyId: result.companyId, rolle: "GESCHAEFTSFUEHRER", personen: organe, quelle, gesehenAt });
+  }
+  // Prokuristen nur, wenn der Abruf Rollen kennt; dann auch die leere Liste (schliesst Ausgeschiedene).
+  if (rollenBekannt && (organe.length > 0 || prokuristen.length > 0)) {
+    await masterData("POST", "/internal/companies/roles", { companyId: result.companyId, rolle: "PROKURIST", personen: prokuristen, quelle, gesehenAt });
+  }
   // Adresse normalisiert ablegen (Kante ADRESSE im Netz): Original bleibt als Anzeige.
   if (result.street || result.zipCode) {
     await masterData("POST", "/internal/companies/address", {
@@ -2727,6 +2811,17 @@ class PersistBus {
                 log.info({ companyId }, "website persist: Recherche folgt, Stufe bleibt offen");
                 return;
               }
+            } else if (binding.routingKey === "tenant.persist.structured-content.v1") {
+              if (gesellschafterlisteFolgt(event)) {
+                log.info({ companyId }, "structured-content persist: Gesellschafterliste folgt, Stufe bleibt offen");
+                await listeFolgtVermerken(txId, companyId, log);
+                return;
+              }
+            } else if (binding.routingKey === "tenant.persist.shareholders.v1") {
+              // Registerinhalt ist gespeichert, die Stufe wird gruen; eine nicht gelesene oder
+              // verworfene Liste steht als Hinweis an der Zelle.
+              progressError = listenHinweis(event);
+              await wartendeRegisterstufenSchliessen(companyId, txId, progressError, log);
             } else if (binding.routingKey === "tenant.persist.website-research.v1") {
               const d = event.data as { fehler?: string[]; result?: { jobPostings?: unknown; deepResearches?: unknown; karriere?: unknown } } | undefined;
               const etwas = Array.isArray(d?.result?.jobPostings) || Array.isArray(d?.result?.deepResearches) || Boolean(d?.result?.karriere) || Array.isArray((d?.result as { themen?: unknown } | undefined)?.themen);

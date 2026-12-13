@@ -119,38 +119,10 @@ export function ohneKontakt(mitglieder: Array<{ name: string; kontakt: string | 
   return mitglieder.filter((m) => m.kontakt === null || m.kontakt === "0").map((m) => m.name);
 }
 
-/** Namen vergleichbar machen: Titel weg, Umlaute aufloesen, nur Buchstaben. */
-export function falteName(v: string | null | undefined): string {
-  return (v ?? "")
-    .toLowerCase()
-    .replace(/\b(dr|prof|dipl|ing|mba|ba|ma|msc|bsc)\.?\s*/g, "")
-    .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
-    .normalize("NFD").replace(/\p{M}+/gu, "")
-    .replace(/[^a-z\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
- * BC5 — Verknuepfen freier Personen mit dem Bestand: gleicher Name, auch
- * in anderer Reihenfolge ("Rafflenbeul Joyce"). Nur bei mindestens zwei
- * Namensteilen, damit "Meier" nicht jeden Meier trifft.
- */
-export function gleicherName(a: string, b: string): boolean {
-  const fa = falteName(a), fb = falteName(b);
-  if (!fa || !fb) return false;
-  if (fa === fb) return true;
-  const ta = fa.split(" "), tb = fb.split(" ");
-  if (ta.length < 2 || tb.length < 2) return false;
-  if ([...ta].sort().join(" ") === [...tb].sort().join(" ")) return true;
-  // Zweitnamen: Das Register fuehrt "Michael Erwin Basler", LinkedIn
-  // "Michael Basler". Erster und letzter Name gleich, und die kuerzere
-  // Schreibweise steckt ganz in der laengeren → dieselbe Person. Kein
-  // Duplikat im Buying Center, wenn beide Quellen sie kennen.
-  if (ta[0] !== tb[0] || ta[ta.length - 1] !== tb[tb.length - 1]) return false;
-  const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
-  return kurz.every((t) => lang.includes(t));
-}
+// Namensvergleich: seit dem Umsetzungskatalog 2026-12-13 (B11) aus lib/personen-regel.ts, damit
+// Buying Center, Meldungen und Kontaktstrecke dieselbe Regel benutzen. Die alte Fassung hier
+// entfernte Titel ohne Wortende ("Markus" wurde "rkus", "Maria Hemmen" = "Ria Hemmen").
+export { gleicherName, nameGefaltet as falteName } from "./personen-regel";
 
 // ---- Handelsregister und Gesellschafterliste ---------------------------------
 //
