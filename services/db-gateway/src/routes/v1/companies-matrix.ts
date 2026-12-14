@@ -13,7 +13,8 @@
 // level so a single view answers that question for every company.
 //
 // Aggregation logic, per (companyId, producer):
-//   - latest by updatedAt wins (DISTINCT ON / ORDER BY DESC)
+//   - der aktuelle Stand nach lib/stufen-stand.ts: ein Lauf mit frischem Lebenszeichen,
+//     sonst der neueste Endzustand ("uebersprungen" nach "fertig" bleibt "fertig")
 //   - state matches EntityProgress: completed | failed | skipped |
 //     in_progress | pending. If no row exists for a stage, we default
 //     to "pending" since the company has been dispatched (otherwise
@@ -33,6 +34,7 @@ import { tombstonedSubset } from "../../lib/company-tombstones";
 import { cacheCompanyNames } from "../../lib/company-names";
 import { PROGRESS_PRODUCER_NAMES } from "../../lib/db-urls";
 import { ErrorShape } from "./schemas";
+import { aktuelleStufenZeile } from "../../lib/stufen-stand";
 
 export const companiesMatrixRouter = new OpenAPIHono();
 
@@ -188,19 +190,12 @@ companiesMatrixRouter.openapi(matrixRoute, async (c) => {
 
   // ---- 2. gateway: latest per-stage state for those companies ----
   //
-  // v0.1.279 — Terminal-State-Preference. Vorher: ORDER BY updatedAt DESC.
-  // Problem: ein stuck "in_progress"-Eintrag (z. B. abgebrochener Producer-
-  // Run, Race in der persist-bus) ließ die Stage-Pille permanent gelb,
-  // obwohl historisch schon ein "completed" da war. Dieselbe Firma sah
-  // in der Transactions-Detail-Ansicht (die per-Transaction state-aware
-  // rechnet) komplett grün aus — Mismatch zwischen den beiden Views.
-  //
-  // Neue Reihenfolge: terminale States (completed/failed/skipped) gewinnen
-  // gegen non-terminale (in_progress/pending), sekundär updatedAt DESC.
-  // Heißt: wenn eine Firma jemals einen Producer komplett durchlaufen
-  // hat, sieht man das in der Matrix, auch wenn ein späterer Re-Run
-  // mittendrin abgewürgt wurde. "Aktuelle Re-Run-Progress"-Info gehört
-  // zur Transactions-Ansicht, nicht zum Globale-Firmen-Überblick.
+  // Welche Zeile den aktuellen Stand zeigt, entscheidet lib/stufen-stand.ts (Umsetzungskatalog
+  // 2026-12-13, B13): ein Lauf mit frischem Lebenszeichen gewinnt, sonst der neueste Endzustand.
+  // Bis v0.1.1008 gewann jedes fruehere "fertig" (v0.1.279, gegen haengende gelbe Punkte); beim
+  // Neu-Verarbeiten blieb der Punkt deshalb gruen, und ein spaeterer Fehler war nie zu sehen. Der
+  // Schutz gegen haengendes Gelb bleibt: Ein "laeuft" ohne Lebenszeichen in den letzten
+  // 30 Minuten zaehlt nicht.
   let stageRows: Array<{
     companyId: string;
     producer: string;
@@ -212,24 +207,28 @@ companiesMatrixRouter.openapi(matrixRoute, async (c) => {
   if (companyIds.length > 0) {
     const pool = getGatewayPool();
     const res = await pool.query(
-      `SELECT DISTINCT ON ("companyId", producer)
+      // Je Firma, Stufe und Zustand die juengste Zeile (hoechstens fuenf je Stufe); die Auswahl
+      // daraus trifft aktuelleStufenZeile.
+      `SELECT DISTINCT ON ("companyId", producer, state)
          "companyId", producer, state, "errorMessage", "updatedAt",
          "transactionId"
        FROM "EntityProgress"
        WHERE "companyId" = ANY($1::text[])
-       ORDER BY "companyId", producer,
-         CASE state
-           WHEN 'completed'   THEN 0
-           WHEN 'failed'      THEN 1
-           WHEN 'skipped'     THEN 2
-           WHEN 'in_progress' THEN 3
-           WHEN 'pending'     THEN 4
-           ELSE 5
-         END,
-         "updatedAt" DESC`,
+       ORDER BY "companyId", producer, state, "updatedAt" DESC`,
       [companyIds],
     );
-    stageRows = res.rows as typeof stageRows;
+    const jeStufe = new Map<string, typeof stageRows>();
+    for (const r of res.rows as typeof stageRows) {
+      const k = `${r.companyId}\u0000${r.producer}`;
+      const liste = jeStufe.get(k);
+      if (liste) liste.push(r);
+      else jeStufe.set(k, [r]);
+    }
+    const jetzt = Date.now();
+    for (const liste of jeStufe.values()) {
+      const z = aktuelleStufenZeile(liste, jetzt);
+      if (z) stageRows.push(z);
+    }
   }
 
   // ---- 3. assemble the matrix shape ----

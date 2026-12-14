@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (13.12. abends: Kandidat v0.1.1008 mit B10–B12)
+## Stand der Umsetzung (14.12.: Kandidat v0.1.1009 mit B13, davor v0.1.1008 mit B10–B12)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -32,7 +32,17 @@ der Nachholung und las beide Listen mit dem neuen Code aus dem Registerportal:
 100 %) und gleich danach deren Liste `BADOEYNHAUSEN_HRB_18811` (drei
 Gesellschafter), jeweils zwei übereinstimmende Lesungen. Nicht im Echtbetrieb
 gesehen: die Warteschlange bei vollem Stundenfenster, die dritte Lesung, die offene
-Stufe (das Produktiv-Gateway kennt das Merkmal erst nach der Freigabe).
+Stufe (das Produktiv-Gateway kennt das Merkmal erst nach der Freigabe). Alle drei
+Builds von v0.1.1008 grün (Release mit 12 Dateien).
+
+**v0.1.1009 (14.12. vormittags):** B13, company-contact `5b2623b`, company-publication
+`e397f1a`, website `adc94bd`, dazu Gateway, Lösungskarte und dieser Katalog in
+ava-services. master-data unverändert. Lokale Probe gegen das Staging-Gateway
+(v0.1.1008): alle drei Producer neu gebaut, sauber gestartet und an ihre
+Warteschlangen gebunden, sieben Seiten ohne Fehler, App zweimal sauber beendet.
+**Kein echter Lauf durch den neuen Producer-Code:** In beiden Starts kam kein Auftrag
+bei den Producern an (siehe B14). Das Zusammenspiel mit dem neuen Gateway ist erst im
+Staging mit v0.1.1009 zu sehen.
 
 | Nr. | Umgesetzt | Offen |
 |---|---|---|
@@ -48,6 +58,8 @@ Stufe (das Produktiv-Gateway kennt das Merkmal erst nach der Freigabe).
 | B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 verworfene Listen einmal neu lesen |
 | B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
 | B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
+| B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (Kandidat v0.1.1009) | Firmenliste nach Organisation trennen; echter Lauf im Staging |
+| B14 | – | Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., Ursache nicht belegt) |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -615,6 +627,97 @@ Stunden; Website, Profil und Kontakte sind früher fertig.
 **Offen:** Die Liste einer Holding wird weiter eine Ebene tief automatisch
 angestoßen, gehört aber nicht zur Stufe der Zielfirma. `company_entscheider` sagt
 dann „mittelbare Beteiligung noch nicht geprüft“ statt Nein.
+
+## B13 Statuspunkt wird zu früh grün (Joyce, 13.12. abends)
+
+Stand 14.12.: Befund am Code geprüft, danach **umgesetzt und getestet, im Kandidaten v0.1.1009** (Joyce: „Ja, umsetzen“, danach „Ja, so machen“). Die Tabelle zeigt den Befund vor der Umsetzung.
+
+**So entsteht der Status:** Gelb meldet der Producer selbst beim Start, dazu alle
+5 Minuten ein Lebenszeichen. Grün setzt der Gateway nach JEDEM Persist-Ereignis
+eines Producers (`G/lib/persist-bus.ts`, allgemeiner Konsument). Ein späteres „läuft“
+überschreibt einen gespeicherten Endzustand nie (`G/lib/event-bus.ts`).
+
+| Stufe | Befund | Belege |
+|---|---|---|
+| Kontakte | **Zu früh grün.** Ein Lauf sendet viele Persist-Ereignisse (je Website-Seite, Personen-Seiten, Datenschutz, Kunden, Apify, Suche, LinkedIn-Einzelsuche, Profil-Prüfung, Aufräumen). Grün steht nach dem ersten; der Rest läuft Minuten, mit Apify und Profil-Prüfung grob bis 20–30 Minuten (Dauer geschätzt). Es gibt keine Ausnahme wie bei Website und Handelsregister. | `company-contact/…/compute-worker.ts:244`, `:601`–`:1146`, Ende `:1180` |
+| Website | Im normalen Lauf richtig seit 30.10. (`rechercheFolgt`). Rest: Im Frisch-Pfad steht „übersprungen“, danach läuft der Logo-Nachlauf (Sekunden). Zwei Pfade bleiben für immer gelb: Adresse auf der Sperrliste (`return` ohne Endzustand) und ein gescheitertes Senden des Recherche-Ergebnisses. | `website/…/compute-worker.ts:330`, `:442`, `:538`, `:719` |
+| Jahresabschlüsse | Grün nach der Hauptarbeit. Danach noch die Block-Stapel für die Suche und ein Folgeereignis (in der Regel Sekunden). Block-Ereignisse tragen keinen Vorgang; scheitert ihr Speichern, zeigt das kein Status. | `company-publication/…/compute-worker.ts:403`, `:414`–`:443` |
+| Firmenprofil | Richtig. | `company-profile/…/compute-worker.ts:198`–`:253` |
+| E-Mail-Adressen | Richtig: meldet „fertig“ selbst am Ende. | `packages/company-email/src/worker.ts:160` |
+| Handelsregister | War wegen der Gesellschafterliste zu früh grün; behoben mit B12 (v0.1.1008). | siehe B12 |
+
+**Zwei Befunde in der Anzeige:**
+1. **Liste „Meine Firmen“:** Je Firma und Stufe gewinnt ein früheres „fertig“ immer,
+   auch gegen einen laufenden Neu-Lauf und gegen einen späteren Fehler (bewusste
+   Entscheidung v0.1.279 gegen hängende gelbe Punkte). Beim Neu-Verarbeiten, bei der
+   Auffrischung und bei der Nachholung bleibt der Punkt also grün. Die Abfrage
+   unterscheidet auch nicht nach Organisation (`G/routes/v1/companies-matrix.ts:215`).
+2. **Offene Vorgangsansicht:** Die Live-Meldung „läuft“ geht ungeprüft an die
+   Oberfläche, gespeichert wird sie nicht. Während eines Kontakt-Laufs springt die
+   Zelle deshalb zwischen Grün (jedes Persist) und Gelb (Lebenszeichen); nach dem
+   Neuladen ist sie grün (`G/lib/event-bus.ts:188`; Verhalten in der App nicht getestet).
+
+**Umgesetzt (Kandidat v0.1.1009):** eine Regel für alle Producer: Grün nur mit dem
+letzten Ergebnis eines Laufs.
+1. **Gateway:** Ein Persist-Ereignis mit `zwischenstand: true` wird gespeichert,
+   schließt die Stufe aber nicht (`G/lib/persist-bus.ts`, `istZwischenstand`; gilt
+   auch im Frisch-Pfad des Gateways). Ältere Producer senden das Merkmal nicht, für
+   sie bleibt es beim alten Verhalten.
+2. **Kontakte:** Jeder Persist außer dem letzten (Aufräum-Ereignis) ist ein
+   Zwischenstand. Die offene Stufe zeigt, woran gearbeitet wird („läuft · LinkedIn-
+   Profile werden geprüft“).
+3. **Jahresabschlüsse:** Die Textblöcke werden vor dem Hauptereignis vorbereitet.
+   Folgen Stapel, ist das Hauptereignis ein Zwischenstand, und der letzte Stapel
+   schließt die Stufe. Scheitert das Übertragen oder Speichern der Blöcke, wird die
+   Stufe grün mit Hinweis (die Abschlüsse sind gespeichert).
+4. **Website:** Adresse auf der Sperrliste endet als „keine eigene
+   Unternehmenswebseite gefunden“ statt für immer gelb; ein nicht gesendetes
+   Recherche-Ergebnis schließt die Stufe mit Hinweis; im Frisch-Pfad kommt
+   „übersprungen“ erst nach dem Logo-Nachlauf.
+5. **Firmenliste:** `G/lib/stufen-stand.ts`. Ein Lauf mit Lebenszeichen der letzten
+   30 Minuten zeigt gelb, sonst gilt der neueste Endzustand (ein neuerer Fehler zeigt
+   rot). „Übersprungen“ nach einem früheren „fertig“ bleibt „fertig“. Ein
+   abgebrochener Lauf ohne Lebenszeichen hängt nicht gelb fest.
+6. **Live-Anzeige:** Ein „läuft“ nach einem gespeicherten Endzustand wird nicht mehr
+   an die Oberfläche gereicht (`G/lib/event-bus.ts`).
+
+Prüfung: `test:stufen-stand` im Gateway, Typprüfung in Gateway und allen drei
+Producern. Die Abläufe in den Producern selbst (Kontakte, Jahresabschlüsse, Website)
+sind nicht durch eigene Tests abgedeckt und erst im Staging mit dem neuen Gateway
+ganz zu sehen.
+
+**Folgen:** Ein Workflow, der auf „Kontakte fertig“ wartet, wartet jetzt bis zum
+echten Ende des Kontakt-Laufs (bisher bis zur ersten ausgewerteten Seite). Die
+Firmenliste zeigt nach einem gescheiterten Neu-Lauf rot, auch wenn ältere Daten da
+sind. Offen: Die Abfrage der Firmenliste unterscheidet weiter nicht nach
+Organisation.
+
+## B14 Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., nicht gebaut)
+
+Gesehen in der lokalen Probe zu v0.1.1009, zweimal hintereinander; Ursache nicht
+belegt, in der installierten App nicht geprüft.
+
+**Ablauf laut Protokoll (UTC):** Die App stößt beim Start hängende Schritte neu an
+(`D/main/producer-resume.ts`, `POST …/retry`). Start 1: „resumed 5 stage(s)“ um
+08:33:22–23 für `BADOEYNHAUSEN_HRB_18811` (Publikation, Website, Profil, Kontakt,
+E-Mail). Die Producer melden „Bound queue + listener“ erst um 08:33:23,5–23,8 und
+werden um 08:33:26 noch einmal neu gestartet („credentials changed (betreiber-spuren)
+— cycling producers“). In den Producer-Protokollen steht danach sechs Minuten lang
+kein Auftrag. Start 2 (08:40): ein Schritt neu angestoßen (Kontakt), wieder vor dem
+Binden der Warteschlangen, wieder kein Auftrag.
+
+**Wirkung:** Der Gateway setzt die Schritte beim Anstoßen auf „läuft“. Die Firma
+zeigt in „Meine Firmen“ vier gelbe Punkte, obwohl niemand daran arbeitet. Das ist
+dieselbe Klage wie in B13, nur von der anderen Seite: Gelb ohne Arbeit.
+
+**Zwei mögliche Ursachen, beide offen:** (a) Das Ereignis wird veröffentlicht, bevor
+die Warteschlange des Producers gebunden ist, und geht verloren. (b) Die erste
+Producer-Instanz nimmt den Auftrag an und wird drei Sekunden später durch den
+Neustart wegen geänderter Zugangsdaten beendet.
+
+**Vorschlag:** erst belegen (Reihenfolge in der installierten App, Haltbarkeit der
+Warteschlangen, Bestätigung der Nachricht erst nach der Arbeit), dann die
+Wiederaufnahme erst nach dem Binden und nach dem Zugangsdaten-Neustart laufen lassen.
 
 ## Reihenfolge
 

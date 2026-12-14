@@ -125,6 +125,25 @@ async function writeEntityProgressFromEvent(
   }
 }
 
+/** Endzustaende einer Stufe: ein spaeteres "laeuft" aendert sie nicht mehr. */
+export function istEndzustand(state: string | null | undefined): boolean {
+  return state === "completed" || state === "failed" || state === "skipped";
+}
+
+/** Steht die Stufe dieses Vorgangs schon in einem Endzustand? Lesefehler zaehlen als "nein". */
+async function istEndzustandGespeichert(payload: TransactionProgressPayload): Promise<boolean> {
+  if (!payload?.transactionId || !payload?.companyId || !payload?.service) return false;
+  try {
+    const r = await getGatewayPool().query<{ state: string }>(
+      `SELECT state FROM "EntityProgress" WHERE "transactionId" = $1 AND "companyId" = $2 AND producer = $3`,
+      [payload.transactionId, payload.companyId, payload.service],
+    );
+    return istEndzustand(r.rows[0]?.state);
+  } catch {
+    return false;
+  }
+}
+
 /** Ereigniszeit aus der Nutzlast, hoechstens jetzt; sonst jetzt. */
 function ereignisZeit(roh: unknown): string {
   const jetzt = Date.now();
@@ -185,7 +204,19 @@ class TransactionProgressBus {
           // Dispatch SSE first — keeps the live matrix update path
           // tight even if the DB write below stalls. The persist
           // happens out-of-band; SSE subscribers never wait on it.
-          this.dispatch(event.data);
+          //
+          // Ausnahme (Umsetzungskatalog 2026-12-13, B13): Ein "laeuft" nach einem gespeicherten
+          // Endzustand wird nicht gespeichert (Waechter unten) und jetzt auch nicht mehr live
+          // angezeigt. Sonst sprang die Zelle in der offenen Vorgangsansicht bei jedem
+          // Lebenszeichen zurueck auf Gelb und stand erst nach dem Neuladen wieder richtig.
+          const p = event.data;
+          if (p?.state === ("in_progress" as unknown as typeof p.state)) {
+            void istEndzustandGespeichert(p)
+              .then((spaet) => {
+                if (!spaet) this.dispatch(p);
+              })
+              .catch(() => this.dispatch(p));
+          } else this.dispatch(p);
           // Persist the state so a reload of the matrix shows the
           // same thing the live SSE just showed. Fire-and-forget;
           // the helper logs its own failures.

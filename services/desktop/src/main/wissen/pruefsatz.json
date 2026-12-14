@@ -1755,5 +1755,13 @@
   {
     "frage": "handelsregister steht ewig auf läuft",
     "erwartet": "gesellschafterliste-wartet"
+  },
+  {
+    "frage": "der punkt ist grün aber ava arbeitet noch an der firma",
+    "erwartet": "meine-firmen-liste"
+  },
+  {
+    "frage": "ab wann ist ein verarbeitungsschritt grün",
+    "erwartet": "meine-firmen-liste"
   }
 ]

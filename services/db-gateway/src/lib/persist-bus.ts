@@ -495,6 +495,19 @@ export function websiteGefunden(event: unknown): boolean {
 }
 
 /**
+ * Zwischenstand (Joyce 2026-12-13, Umsetzungskatalog B13: "der gruene Punkt kommt zu frueh"):
+ * Ein Producer, der in einem Lauf mehrere Ergebnisse sendet, kennzeichnet alle bis auf das letzte
+ * mit `zwischenstand: true`. Die Stufe bleibt dann offen ("laeuft") und wird erst mit dem letzten
+ * Ergebnis des Laufs geschlossen. Regel fuer alle Producer: Gruen erst, wenn der Producer mit der
+ * Firma fertig ist. Vorher schloss jedes Ergebnis die Stufe; die Kontakt-Stufe stand nach der
+ * ersten ausgewerteten Website-Seite auf "fertig", waehrend Apify, Suche und Profil-Pruefung noch
+ * Minuten liefen. Aeltere Producer senden das Merkmal nicht; fuer sie aendert sich nichts.
+ */
+export function istZwischenstand(event: unknown): boolean {
+  return (event as { data?: { zwischenstand?: unknown } } | undefined)?.data?.zwischenstand === true;
+}
+
+/**
  * Gesellschafterliste als Teil der Registerstufe (Joyce 2026-12-13, Befund Patrick: "die Listen
  * liegen zum Zeitpunkt des Workflow-Laufs nicht vor"). Traegt ein Register-Persist dieses
  * Merkmal, liest der Producer die Liste in diesem Lauf noch (sofort oder, ohne Platz im
@@ -624,8 +637,9 @@ function withTierGate(stage: ProducerName, inner: ApplyFn): ApplyFn {
       // stays as-is — that's the canonical provenance. F3 cascades from
       // cached data inherit this naturally: a downstream producer's
       // pre-check skip leaves the original model in place.
-      if (stage === "structured-content" && gesellschafterlisteFolgt(event)) {
-        // Die Stufe bleibt offen, bis das Ergebnis der Gesellschafterliste da ist.
+      if (istZwischenstand(event) || (stage === "structured-content" && gesellschafterlisteFolgt(event))) {
+        // Die Stufe bleibt offen, bis das letzte Ergebnis des Laufs (bzw. das der
+        // Gesellschafterliste) da ist.
         return;
       }
       await recordEntityProgress(
@@ -2791,6 +2805,8 @@ class PersistBus {
             // gefunden wurde — sichtbarer Fehlerzustand + die Folge-Stages
             // werden im Pipeline-Read als `skipped` abgeleitet (siehe
             // transactions.ts / companies-matrix.ts).
+            // Zwischenstand eines Laufs: gespeichert, aber die Stufe bleibt offen (siehe istZwischenstand).
+            if (istZwischenstand(event)) return;
             let progressState: "completed" | "failed" = "completed";
             let progressError: string | null = null;
             if (binding.routingKey === "tenant.persist.website.v1") {
@@ -2843,6 +2859,12 @@ class PersistBus {
             );
           } catch (err) {
             log.error({ err }, "persist handler failed");
+            if (binding.routingKey === "tenant.persist.company-publication-blocks.v1") {
+              // Die Textbloecke sind der Suchkorpus zu den Abschluessen. Die Abschluesse selbst sind
+              // mit dem Hauptereignis gespeichert: Stufe schliessen, den Fehler als Hinweis zeigen.
+              await recordEntityProgress(binding.producer, txId, companyId, "completed", `Textblöcke für die Suche nicht gespeichert: ${err instanceof Error ? err.message : String(err)}`, log);
+              return;
+            }
             await recordEntityProgress(
               binding.producer,
               txId,
