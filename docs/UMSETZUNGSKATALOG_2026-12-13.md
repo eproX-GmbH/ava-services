@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (14.12.: Kandidat v0.1.1009 mit B13, davor v0.1.1008 mit B10–B12)
+## Stand der Umsetzung (14.12.: v0.1.1009 mit B10–B13 in Produktion, Kandidat v0.1.1010 mit B15)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -41,8 +41,35 @@ ava-services. master-data unverändert. Lokale Probe gegen das Staging-Gateway
 (v0.1.1008): alle drei Producer neu gebaut, sauber gestartet und an ihre
 Warteschlangen gebunden, sieben Seiten ohne Fehler, App zweimal sauber beendet.
 **Kein echter Lauf durch den neuen Producer-Code:** In beiden Starts kam kein Auftrag
-bei den Producern an (siehe B14). Das Zusammenspiel mit dem neuen Gateway ist erst im
-Staging mit v0.1.1009 zu sehen.
+bei den Producern an (siehe B14).
+
+**Echter Lauf 14.12. mittags (Joyce: „Ja, eine Firma“):** Schirmer Maschinen GmbH
+komplett neu verarbeitet, lokale App im Stand v0.1.1009 gegen das Staging-Gateway
+(`c2aa06d9`). Die neuen Producer liefen ohne Fehler durch, jeder Lauf endete mit einem
+schließenden Ereignis, die Firmenliste zeigte den neuen Lauf. **Der Kern (Grün erst am
+Ende) war dabei nicht zu sehen und ist im Staging grundsätzlich nicht prüfbar:** Die
+Persist-Ereignisse verarbeitet nur das Prod-Gateway, und das steht bis zur Freigabe auf
+v0.1.1007. Einzelheiten und Zeiten im Abschnitt B13.
+
+**Freigabe 14.12., 13:44 Uhr (Joyce: „Ja, freigeben“):** v0.1.1009 über den Knopf in der
+Konsole freigegeben, enthält v0.1.1008. Probelauf `49288854439` und Freigabe-Lauf
+`49289036407` grün; Prod-Gateway meldet Commit `c2aa06d9`, Persist-Bus in Ordnung mit
+zehn aktiven Bindungen, Desktop v0.1.1009 ist „Latest“. **Kontroll-Lauf am Nachmittag
+(Joyce: „Ja, Schirmer“):** Das Gateway lässt die Stufe bei einem Zwischenstand jetzt
+offen, direkt gesehen an den Jahresabschlüssen; für die Kontakte fehlt die direkte
+Beobachtung, und der Lauf hat einen neuen Befund gebracht (B15). Einzelheiten im
+Abschnitt B13. Der Gateway-Teil von B12 kam nicht zum Zug (Liste war vom Mittag frisch). Die Web-Apps
+sind nicht mit ausgerollt: `WEB_FREIGABE_PAT` fehlt weiter, der Schritt endet grün mit
+Warnung; ava-app liegt drei, ava-admin zwei Commits hinter ihrem Staging-Zweig, darunter
+Änderungen früherer Freigaben (Heute-Liste, Ansicht „Strecken“, Kontaktstrecken in der
+Konsole).
+
+**v0.1.1010 (14.12. nachmittags, Joyce: „Ja, B15 bauen“, „Ja, taggen“):** B15, dazu
+company-contact `ae054fd` (Vorprüfung nennt den eigenen Lauf) und die Leseroute im Gateway.
+master-data und die übrigen Producer unverändert. Vor dem Tag: Kontakt-Producer mit
+`fetch-producers` wie im Release gebaut, lokale Probe mit allen sechs Producern
+(gebunden, sieben Seiten ohne Fehler, sauber beendet). In der Probe kam kein
+Kontakt-Auftrag an; der neue Weg ist also nur durch Test und Typprüfung belegt.
 
 | Nr. | Umgesetzt | Offen |
 |---|---|---|
@@ -58,8 +85,9 @@ Staging mit v0.1.1009 zu sehen.
 | B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 verworfene Listen einmal neu lesen |
 | B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
 | B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
-| B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (Kandidat v0.1.1009) | Firmenliste nach Organisation trennen; echter Lauf im Staging |
-| B14 | – | Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., Ursache nicht belegt) |
+| B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse) | Kontakte unter dem neuen Gateway nicht direkt beobachtet (Lauf unterbrochen); Frische-Stempel beim Zwischenstand (B15); Firmenliste nach Organisation trennen |
+| B14 | – (Ursache belegt 14.12., Vorschlag im Abschnitt) | Wiederaufnahme stößt nie geplante Stufen an und läuft vor dem Binden der Warteschlangen; Gateway meldet „läuft“ ohne Empfänger. Am Broker offen: Ablauf der Warteschlangen nach 6 Stunden |
+| B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (Kandidat v0.1.1010) | Lauf im Staging mit Abbruch und Neustart; anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -601,7 +629,7 @@ damit fertig, bevor die Liste da war, und der Warten-Schritt eines Workflows lie
 weiter. Hatte das Stundenfenster des Portals (60 Abfragen, rund 6 je Liste) keinen
 Platz, endete die Liste als FEHLER und kam erst mit der Nachholung nach Stunden.
 
-**Umgesetzt (Kandidat v0.1.1008):**
+**Umgesetzt (v0.1.1008, in Produktion mit v0.1.1009 seit 14.12.):**
 1. **Vorprüfung vor dem Persist-Ereignis:** Der Producer klärt zuerst, ob die Liste
    in diesem Lauf fällig ist (`listeVorpruefen`, genau eine Abfrage). Dann trägt das
    Ereignis `gesellschafterlisteFolgt`.
@@ -657,7 +685,7 @@ eines Producers (`G/lib/persist-bus.ts`, allgemeiner Konsument). Ein späteres �
    Zelle deshalb zwischen Grün (jedes Persist) und Gelb (Lebenszeichen); nach dem
    Neuladen ist sie grün (`G/lib/event-bus.ts:188`; Verhalten in der App nicht getestet).
 
-**Umgesetzt (Kandidat v0.1.1009):** eine Regel für alle Producer: Grün nur mit dem
+**Umgesetzt (v0.1.1009, in Produktion seit 14.12.):** eine Regel für alle Producer: Grün nur mit dem
 letzten Ergebnis eines Laufs.
 1. **Gateway:** Ein Persist-Ereignis mit `zwischenstand: true` wird gespeichert,
    schließt die Stufe aber nicht (`G/lib/persist-bus.ts`, `istZwischenstand`; gilt
@@ -683,8 +711,84 @@ letzten Ergebnis eines Laufs.
 
 Prüfung: `test:stufen-stand` im Gateway, Typprüfung in Gateway und allen drei
 Producern. Die Abläufe in den Producern selbst (Kontakte, Jahresabschlüsse, Website)
-sind nicht durch eigene Tests abgedeckt und erst im Staging mit dem neuen Gateway
-ganz zu sehen.
+sind nicht durch eigene Tests abgedeckt; der echte Lauf unten zeigt sie.
+
+**Was das Staging prüfen kann und was nicht (Befund 14.12.):** Das Staging-Gateway
+bedient nur Anfragen. Die Ergebnisse der Producer (Persist-Ereignisse) verarbeitet
+allein das Prod-Gateway (`G/index.ts`: Persist-Bus nur bei Rolle prod; `/health/persist`
+im Staging meldet keine Bindung), und auch der Stufenstand wird nur dort gespeichert
+(`G/lib/event-bus.ts`). Punkt 1 oben, der Gateway-Teil von B12 und jede andere Änderung
+an `persist-bus.ts` laufen deshalb in keinem Kandidaten, sondern erst nach der Freigabe.
+Im Staging prüfbar sind die Anfragewege (Punkte 5 und 6) und die Producer in der App
+(Punkte 2 bis 4). Für Staging-Konten gilt bis zur Freigabe: neue Producer, altes
+Gateway, also das alte Verhalten.
+
+**Echter Lauf 14.12. (Schirmer Maschinen GmbH, `GUETERSLOH_HRB_4013`, Vorgang
+`d8046d3b`, „Neu verarbeiten“ um 13:16:40):** lokale App im Stand v0.1.1009,
+Staging-Gateway `c2aa06d9`, Prod-Gateway `6a73ba3f` (v0.1.1007). Zeiten aus den
+Protokollen der Producer und aus der Abfrage der Firmenliste.
+
+| Stufe | Producer | Grün mit dem alten Prod-Gateway | Grün mit dem neuen Gateway |
+|---|---|---|---|
+| Jahresabschlüsse | Start 13:16:40, Hauptereignis 13:18:52, fünf Textblock-Stapel direkt danach | 13:18:53 (Hauptereignis) | 13:18:56: der letzte Stapel trägt den Vorgang und hat die Stufe nachweislich geschlossen |
+| Handelsregister | Start 13:18:55, Registerinhalt 13:19:45, Gesellschafterliste gelesen 13:20:21 | 13:19:47 (Registerinhalt) | 13:20:22 (Liste gespeichert, B12) |
+| Website | Start 13:19:46, erstes Ergebnis 13:19:56 („Recherche folgt“), Recherche 13:21:19 | 13:21:19 | unverändert |
+| Firmenprofil | 13:19:56 bis 13:20:04 | 13:20:04 | unverändert |
+| Kontakte | Start 13:19:56, neun Zwischenstände von 13:20:00 bis 13:23:25 (darunter LinkedIn-Abruf 13:22:14 mit 49 Personen), Aufräum-Ereignis 13:23:25 | **13:20:02**, nach der ersten Seite | **13:23:53**, wenn das Aufräum-Ereignis verarbeitet ist: 3 min 51 s später |
+| E-Mail-Adressen | nicht gelaufen (siehe unten) | – | – |
+
+Belegt:
+- Die neuen Producer (Kontakte, Jahresabschlüsse, Website) verarbeiten eine echte Firma
+  ohne Fehlerzeile, auch gegen das alte Prod-Gateway.
+- Jeder Lauf endet mit einem schließenden Ereignis: Kontakte mit dem Aufräum-Ereignis,
+  Jahresabschlüsse mit dem letzten Stapel, Handelsregister mit der Liste. Im selben
+  Protokoll meldet der Producer auch eine nicht lesbare Liste als Fehler, statt zu
+  schweigen (`BADOEYNHAUSEN_HRB_4330`, Registerportal ohne Dokumentenbaum). Im Code hat
+  der Kontakt-Lauf nur drei Ausgänge: übersprungen, Aufräum-Ereignis, Fehler.
+- Der Vermerk steht am gelben Punkt („Website wird nach Ansprechpartnern durchsucht“),
+  solange die Stufe offen ist; mit dem alten Gateway also nur bis zum ersten Persist.
+- Die Firmenliste zeigt den neuen Lauf: „läuft“ trotz eines früheren „fertig“.
+
+Nicht belegt: dass das Gateway die Stufe bei einem Zwischenstand offen lässt. Der Code
+dafür ist eine Abfrage nach dem Speichern (`if (istZwischenstand(event)) return;`) und
+derselbe Zweig im Frisch-Pfad; ein echter Lauf dazu geht erst nach der Freigabe
+(erfolgt am 14.12. um 13:44 Uhr).
+
+**Kontroll-Lauf nach der Freigabe (14.12., Schirmer Maschinen GmbH, Vorgang `7943a63c`,
+„Neu verarbeiten“ um 14:26:27):** lokale App im Stand v0.1.1009, diesmal mit
+E-Mail-Producer (`fetch-producers --name=company-email`), Prod-Gateway `c2aa06d9`. Der
+Lauf war gestört: Netzabriss auf dem Rechner von etwa 14:27 bis 14:29 Uhr (die App
+pausierte daraufhin den Publikations-Producer, die Verbindung des Struktur-Producers riss
+zweimal ab), danach ein Neustart der App um 14:39 Uhr.
+
+| Stufe | Was zu sehen war | Urteil |
+|---|---|---|
+| Jahresabschlüsse | Hauptereignis 14:55:36,4 (Zwischenstand, fünf Stapel folgen). Die Liste zeigt um 14:55:38 weiter „läuft“, „fertig“ erst mit dem letzten Stapel um 14:55:40. Mittags, mit dem alten Gateway: „fertig“ 0,4 s nach dem Hauptereignis. | **Belegt:** Das Gateway lässt die Stufe beim Zwischenstand offen, der letzte Stapel schließt sie. |
+| Kontakte | Lauf begann 14:39:00, zwei Zwischenstände (14:39:13 und 14:39:24), dann beendete mein Neustart die App. Die neu zugestellten Aufträge wurden als „bereits verarbeitet vor 0 Tagen“ übersprungen. | Nicht direkt beobachtet. Der Weg im Gateway ist derselbe wie bei den Jahresabschlüssen; die Ereignisfolge des Producers ist vom Mittag belegt. Neuer Befund: B15. |
+| Handelsregister | Gesellschafterliste wurde nicht neu gelesen (Lesung vom Mittag ergab die Liste), deshalb „fertig“ gleich mit dem Registerinhalt um 14:40:12. | Gateway-Teil von B12 nicht ausgelöst. |
+| E-Mail-Adressen | 14:53:33 „läuft“, 14:53:56 „fertig“. Auch die mittags abgelaufene Stufe des Vorgangs `d8046d3b` wurde nachgeholt (14:57:18). | In Ordnung. |
+
+Endstand in „Meine Firmen“: alle sechs Stufen „fertig“.
+
+Am Rand des Kontroll-Laufs:
+- Für die Jahresabschlüsse lagen zwei Aufträge vor (Import und Wiederaufnahme). Der
+  zweite wurde als frisch übersprungen, während die Stapel des ersten noch gespeichert
+  wurden; die Liste zeigte für etwa eine Sekunde den Stand des Mittagslaufs, dann
+  „fertig“ (siehe B14 und B15).
+- Nach dem Netzabriss bestätigte der Struktur-Producer eine Nachricht der alten
+  Verbindung; der Broker schloss den Kanal (406, unknown delivery tag), der Producer
+  verband sich neu. Im Kontakt-Producer dieselbe Lage als unbehandelte Ablehnung in
+  `@ava/event` (`client.js:146`, „reading 'ack'“). Beide liefen weiter; nicht untersucht.
+
+Am Rand:
+- Der lokale Entwicklungs-Build startet keinen E-Mail-Producer („company-email not
+  vendored“). Die E-Mail-Stufe blieb offen; die Wiederaufnahme setzte sie um 13:29:34 auf
+  „läuft“, ohne dass jemand sie bearbeitet (siehe B14). Die installierte AVA hat den
+  E-Mail-Producer; ob ihre Wiederaufnahme die Stufe nachholt, ist nicht geprüft.
+- Stufen, die noch in der Warteschlange stehen, zeigen in der Firmenliste bis zum Start
+  des Producers den Stand des vorigen Laufs („fertig“).
+- Die Liste lädt alle 30 Sekunden neu, aber nur in einem sichtbaren Fenster; im
+  verdeckten Fenster der Probe stand sie deshalb minutenlang.
 
 **Folgen:** Ein Workflow, der auf „Kontakte fertig“ wartet, wartet jetzt bis zum
 echten Ende des Kontakt-Laufs (bisher bis zur ersten ausgewerteten Seite). Die
@@ -692,32 +796,345 @@ Firmenliste zeigt nach einem gescheiterten Neu-Lauf rot, auch wenn ältere Daten
 sind. Offen: Die Abfrage der Firmenliste unterscheidet weiter nicht nach
 Organisation.
 
-## B14 Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., nicht gebaut)
+## B14 Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., Ursache belegt, nicht gebaut)
 
-Gesehen in der lokalen Probe zu v0.1.1009, zweimal hintereinander; Ursache nicht
-belegt, in der installierten App nicht geprüft.
+Stand 14.12. nachmittags: am Code und am Protokoll der App geprüft. Nichts gebaut,
+keine App gestartet. Protokoll: `~/Library/Logs/@ava/desktop/ava-main.log` mit vier
+Vorgängern (ab 05.11.; enthält Starts der installierten App und des Arbeitsstands).
+Kürzel: `D/` = `services/desktop/src`, `G/` = `services/db-gateway/src`. Nicht
+eingesehen: der Broker und die Protokolle von Gateway und master-data; was daran
+hängt, steht unter „Offen“.
 
-**Ablauf laut Protokoll (UTC):** Die App stößt beim Start hängende Schritte neu an
-(`D/main/producer-resume.ts`, `POST …/retry`). Start 1: „resumed 5 stage(s)“ um
-08:33:22–23 für `BADOEYNHAUSEN_HRB_18811` (Publikation, Website, Profil, Kontakt,
-E-Mail). Die Producer melden „Bound queue + listener“ erst um 08:33:23,5–23,8 und
-werden um 08:33:26 noch einmal neu gestartet („credentials changed (betreiber-spuren)
-— cycling producers“). In den Producer-Protokollen steht danach sechs Minuten lang
-kein Auftrag. Start 2 (08:40): ein Schritt neu angestoßen (Kontakt), wieder vor dem
-Binden der Warteschlangen, wieder kein Auftrag.
+**Ergebnis:**
+1. Die gelben Punkte vom 14.12. erzeugt die Wiederaufnahme selbst. Sie stößt Stufen
+   an, die es in dem Vorgang nie gab: `verflechtungen:BADOEYNHAUSEN_HRB_3739:mxm9f72n`
+   ist ein Register-Vorgang. Publikation, Website, Profil, Kontakt und E-Mail waren
+   für die Holding `BADOEYNHAUSEN_HRB_18811` nie geplant.
+2. Der Gateway setzt eine Stufe auf „läuft“, sobald sein Veröffentlichen keinen
+   Fehler wirft. Ob jemand das Ereignis bekommt, prüft niemand; die App zählt jede
+   Antwort als „neu angestoßen“.
+3. Die Wiederaufnahme wartet auf nichts. Sie veröffentlicht bei jedem Start, bevor
+   die Producer ihre Warteschlangen gebunden haben, und rund 5 Sekunden nach der
+   Anmeldung startet die App alle Producer ein zweites Mal.
+4. Vermutung (b) trifft nicht zu: Ein vom Neustart beendeter Producer verliert
+   keinen Auftrag. Vermutung (a) trifft nur zu, wenn die Warteschlange nicht mehr
+   existiert; das ist für den 14.12. die einzige Erklärung im Code, am Broker aber
+   nicht nachgesehen.
 
-**Wirkung:** Der Gateway setzt die Schritte beim Anstoßen auf „läuft“. Die Firma
-zeigt in „Meine Firmen“ vier gelbe Punkte, obwohl niemand daran arbeitet. Das ist
-dieselbe Klage wie in B13, nur von der anderen Seite: Gelb ohne Arbeit.
+**Der Start vom 14.12., 08:33 UTC, Stufe für Stufe** (Arbeitsstand; die Sitzung davor
+endete am 13.12. um 19:54:02, also 12 h 39 min Pause; Anmeldung 08:33:21,0;
+Protokollzeilen 74518–74562):
 
-**Zwei mögliche Ursachen, beide offen:** (a) Das Ereignis wird veröffentlicht, bevor
-die Warteschlange des Producers gebunden ist, und geht verloren. (b) Die erste
-Producer-Instanz nimmt den Auftrag an und wird drei Sekunden später durch den
-Neustart wegen geänderter Zugangsdaten beendet.
+| Stufe | „resumed“ | Warteschlange gebunden | Was geschah |
+|---|---|---|---|
+| Publikation | 22,925 | 23,692 | Über master-data veröffentlicht, 0,8 s vor dem Binden. Nie zugestellt. Stufe „läuft“. |
+| Website | 23,260 | 23,534 | Vom Gateway veröffentlicht, 0,3 s vor dem Binden. Nie zugestellt. Stufe „läuft“. |
+| Profil | 23,560 | 23,774 | Zwei Ereignisse geplant: das eine braucht eine Website-Adresse (fehlt bei der Holding), das andere hat keinen Empfänger (siehe Frage 4). Stufe „läuft“. |
+| Kontakt | 23,840 | 23,502 (davor) | Warteschlange war gebunden, trotzdem kein Auftrag: Der Gateway hatte nichts zu veröffentlichen (keine Website-Adresse). Stufe bleibt „offen“, die App meldet „resumed“ und stößt beim zweiten Start (08:40:04) wieder an. |
+| E-Mail | 24,137 | – | Veröffentlicht. Im Arbeitsstand gibt es den Producer nicht („company-email not vendored“, 08:33:19,2). Stufe „läuft“. |
 
-**Vorschlag:** erst belegen (Reihenfolge in der installierten App, Haltbarkeit der
-Warteschlangen, Bestätigung der Nachricht erst nach der Arbeit), dann die
-Wiederaufnahme erst nach dem Binden und nach dem Zugangsdaten-Neustart laufen lassen.
+Das ergibt die vier gelben Punkte (Publikation, Website, Profil, E-Mail). Am 14.12.
+steht bis 08:41 bei keinem Producer ein „received runId“. Der Zähler der App
+bestätigt das Bild: Kontakt 2 Anstöße, die anderen vier je 1 (`auto-neustarts.json`).
+Bei Profil und Kontakt ist das Verhalten des Gateways aus dem Ausbleiben des Auftrags
+und aus dem Code geschlossen; die Antwort des Gateways steht nicht im Protokoll.
+
+**Die sechs Fragen:**
+
+1. **Wann läuft die Wiederaufnahme, worauf wartet sie?** `maybeRunResumeSweep`
+   (`D/core/bootstrap.ts:303`–`313`) prüft nur „angemeldet“. Aufgerufen wird sie
+   direkt hinter der Schleife, die die Producer startet, ohne auf deren Start zu
+   warten: beim Anmelde-Ereignis (`:400`, `:412`) und nach dem Datenbankstart
+   (`:4865`, `:4881`); die stille Anmeldung (`:4822`) gewinnt. Der Satz im Dateikopf
+   („after the producer supervisors are healthy“, `D/main/producer-resume.ts:9`) ist
+   nicht umgesetzt. Ihr Vorsprung ist nur die Dauer ihrer eigenen Leseanfragen
+   (Vorgangsliste, dann je Vorgang die Stufenmatrix, `producer-resume.ts:204`, `:247`),
+   im Protokoll 1,5 bis 5 Sekunden. Auch „ready“ des Supervisors hieße nicht
+   „gebunden“: Er prüft nur, ob der HTTP-Port antwortet
+   (`D/main/producer-supervisor.ts:646`, `:896`–`:922`). Die Producer melden HTTP
+   rund 0,5 s vor dem Binden (08:33:22,995 gegen 23,502); auch ihre
+   Bereitschaftsprobe steht schon beim HTTP-Start (`website/src/web/api/server.ts:29`).
+2. **Was löst „credentials changed (betreiber-spuren)“ aus?** Nach der Anmeldung
+   wartet `organisation.ts` 4 Sekunden (`D/main/organisation.ts:256`–`:262`), fragt
+   dann `whoami` und `/v1/tenants/me` ab (`:98`, `:211`) und ruft `onOrgProviders`
+   (`:218`). Dort lädt die App die Betreiber-Spuren und vergleicht sie mit dem Stand
+   im Speicher (`bootstrap.ts:578`–`:588`, `:4114`). Der Stand beginnt bei jedem
+   Start mit `null` (`:576`), das erste Laden gilt also immer als Änderung. Folge:
+   0,5 s später werden alle Producer beendet und neu gestartet (`:3557`–`:3594`).
+   Im Protokoll bei 172 von 172 Starts seit 05.11., im Median 4,7 s nach der
+   Anmeldung (höchstens 9,2 s). In der installierten App gilt derselbe Ablauf: Der
+   Weg hat keine Abzweigung für die verpackte App, und die installierten Starts im
+   Protokoll zeigen ihn genauso (siehe Gegenproben).
+3. **Warteschlangen und Bestätigung.** Alle fünf Producer legen ihre Warteschlange
+   über dieselbe Datei an (`…/infrastructure/utils/per-user-routing.ts:58`–`:61`,
+   `:87`; in allen fünf Submodulen gleich): Name `upsert-<producer>-<Nutzer>`, ohne
+   weitere Angaben, also dauerhaft, nicht exklusiv, kein Löschen beim Trennen. Dazu
+   `x-expires` und `x-message-ttl` von je 6 Stunden: Die Warteschlange verschwindet,
+   wenn sie 6 Stunden niemand nutzt, mit ihr die Bindung. Aufrufe:
+   `company-publication/…/compute-worker.ts:155`, `website/…:182`,
+   `company-contact/…:206`, `structured-content/…:387`, `company-profile/…:105`.
+   Der Austausch ist vom Typ „topic“, je Kanal ein Auftrag gleichzeitig
+   (`packages/events/src/amqp/client.ts:44`, `:123`), Abholen ohne automatische
+   Bestätigung (`:182`). Bestätigt wird erst nach der Arbeit, im `finally` des
+   Handlers: `company-publication/…:575`, `website/…:762`, `company-contact/…:1199`,
+   `structured-content/…:981`, `company-profile/…:275`. Endet der Prozess vorher,
+   stellt der Broker den Auftrag wieder zu. Die Producer laufen mit einer etwas
+   neueren gebauten Fassung der Bibliothek (`node_modules/@ava/event/dist`); in den
+   genannten Punkten ist sie gleich.
+4. **Veröffentlichen beim `/retry`.** Die Route (`G/routes/v1/transactions.ts:1575`)
+   schickt Register und Publikation an master-data (`:1508`, `:1509`, `:1697`;
+   dort `master-data/…/retry-stage/retry-stage-command.ts:116`–`:131`) und
+   veröffentlicht die übrigen selbst (`G/lib/retry-publish.ts:159`, `:178`, `:230`,
+   `:257`, `:338`), jeweils mit dem Nutzer am Schlüssel
+   (`G/lib/per-user-routing.ts:13`). Veröffentlicht wird ohne „mandatory“, ohne
+   Bestätigung des Brokers (`packages/events/src/amqp/client.ts:142`–`:163`). Ist
+   keine Warteschlange gebunden, verwirft der Broker das Ereignis ohne Meldung.
+   Danach setzt die Route „läuft“, wenn mindestens ein Ziel keinen Fehler warf
+   (`transactions.ts:1793`–`:1829`), und antwortet immer mit 202, das Ergebnis steht
+   nur im Feld `ok` (`:1900`). Die App liest das Feld nicht
+   (`producer-resume.ts:331`–`:345`). Zwei Ziele können nie ankommen: Für das Profil
+   veröffentlicht der Gateway zusätzlich `structuredContent.createCompanyProfile`
+   (`transactions.ts:1525`–`:1528`, `retry-publish.ts:163`–`:179`); diesen Schlüssel
+   bindet kein Producer (company-profile bindet nur `website.createCompanyProfile`,
+   `company-profile/…:108`). Und alle Retry-Ereignisse tragen die volle Dienstliste
+   (`retry-publish.ts:45`–`:51`, `retry-stage-command.ts:37`–`:43`); der Marker
+   „verflechtungen“ (`master-data/…/companies-internal-controller.ts:195`) geht
+   dabei verloren.
+5. **Welche Ursache?** Eine dritte, davor und darüber: Die Wiederaufnahme hält
+   Stufen für hängend, die nie begonnen haben. Für einen Register-Vorgang gibt es
+   nur beim Register eine Zeile; die Matrix meldet die anderen Stufen als „offen“
+   ohne Zeitstempel (`transactions.ts:1227`–`:1230`), und genau das gilt der App als
+   hängend (`producer-resume.ts:40`, `:263`–`:267`). Ein normaler Import legt dagegen
+   für jede Stufe eine Zeile an (`G/lib/entity-progress-seed.ts`, aufgerufen aus
+   `G/routes/v1/imports.ts:238`, `:435`, `:671`, `:827`). Seit 03.12. waren 71 von 85
+   Wiederaufnahmen solche nie geplanten Stufen (51 aus Verflechtungen, 20 aus der
+   Nachholung `gesellschafterlisten:…`). (a) gilt am 14.12. für Publikation und Website:
+   veröffentlicht vor dem Binden, nie zugestellt. (b) ist widerlegt, siehe
+   Gegenproben.
+6. **Was fängt es heute auf?** Zwei Dinge, beide nach rund 30 Minuten. Der Lauf alle
+   15 Minuten (`bootstrap.ts:326`, `:334`–`:357`) startet den Producer neu und stößt
+   erneut an, wenn „läuft“ älter als 15 Minuten ist (`producer-resume.ts:66`,
+   `:270`–`:289`, `:308`). Beim ersten Lauf nach dem Start fehlen dafür ein bis zwei
+   Sekunden (gleiche 15 Minuten für Takt und Schwelle), er greift also erst beim
+   zweiten. Höchstens zwei Anstöße je Stufe, der Anstoß beim Start zählt schon mit
+   (`:76`, `:275`, `:342`). Unabhängig davon setzt der Gateway alles, was 30 Minuten
+   ohne Lebenszeichen „läuft“, auf „fehlgeschlagen“ („Zeitüberschreitung …“,
+   `G/lib/stuck-progress-reaper.ts:62`–`:74`, alle 5 Minuten). Aus dem falschen Gelb
+   wird so ein falsches Rot. Nicht beobachtet (die App lief am 14.12. nur gut 6 Minuten
+   und gut 1 Minute), aus dem Code abgeleitet.
+
+**Gegenproben aus dem Protokoll:**
+
+| Start (UTC) | Pause davor | Was es zeigt |
+|---|---|---|
+| 13.12. 19:48, Arbeitsstand | 2 h 31 min | Website für `…BIELEFELD_HRB_39145` angestoßen 19:48:38,87, gebunden 39,30, „received“ 39,37: Das Ereignis lag in der Warteschlange. Neustart 39,51, zweite Instanz gebunden 41,87, „received“ desselben Auftrags 41,94: Der Broker stellt nach dem Beenden neu zu. |
+| 13.12. 17:11, installiert (v0.1.1007) | 28 min | Anmeldung 17:12:00,26, Anstöße 02,38–03,94, Bindung 03,25–04,09, Neustart 04,91, danach nehmen Kontakt, Website und Profil ihre Aufträge ein zweites Mal an (06,93–07,22). Gleiche Reihenfolge wie im Arbeitsstand. |
+| 13.12. 08:26, installiert (v0.1.1006) | 11 h 23 min | Wiederaufnahme fertig 08:26:46,85 (nichts anzustoßen), Neustart 47,20, erste Bindung überhaupt 49,66 bis 54,95. Ein Anstoß wäre hier 3 bis 8 Sekunden vor dem Binden gekommen. |
+| 16.11. 07:30, installiert (v0.1.969) | 44 h 47 min | Spricht gegen das Ablaufen: Register und Publikation angestoßen 07:30:28,3/28,6, gebunden erst 33,6/33,9, beide Aufträge kamen 0,05 s nach dem Binden an. |
+
+Über alle 14 Starts seit 10.11., bei denen etwas angestoßen wurde (8 installiert,
+6 Arbeitsstand): Jedes Mal ging mindestens ein Anstoß vor dem ersten Binden raus.
+Bei 10 nahmen die Producer in den ersten zwei Minuten trotzdem Aufträge an. Leer
+blieben vier Starts, alle im Arbeitsstand: 19.11., 01.12. und zweimal 14.12.
+
+**Nachtrag 14.12. mittags, echter Lauf der Hauptsitzung** (Arbeitsstand v0.1.1009,
+Start 12:14:26 UTC, Protokollzeilen 74968 ff.). Er bestätigt drei Punkte direkt:
+- **Reihenfolge:** Wiederaufnahme fertig 12:14:31,92 („no stuck stages“), erste
+  Bindung 32,39, Neustart 33,91.
+- **„Läuft“ ohne Empfänger, ganz ohne Frage der Reihenfolge:** Der 15-Minuten-Lauf
+  stieß um 12:29:31–39 16 Stufen an (Zeilen 75568–75621), 15 davon nie geplant: fünf
+  für die Holding `GUETERSLOH_HRB_4020` aus `verflechtungen:GUETERSLOH_HRB_4013:mxn8qhbd`,
+  zehn für zwei Firmen aus der Nachholung. Alle Warteschlangen waren gebunden. Für
+  die Holding kamen Publikation und Website an (beide „übersprungen: bereits
+  verarbeitet“, Website ohne Adresse). Profil und Kontakt kamen nicht an. Laut
+  Hauptsitzung zeigt die Liste Profil und E-Mail danach gelb, ohne dass jemand
+  arbeitet. Das deckt sich mit dem Schluss vom Morgen zu Profil und Kontakt.
+- **Echte Arbeit für nie geplante Stufen:** Für die beiden Firmen der Nachholung hat
+  der Kontakt-Producer die Website neu durchsucht, `BADOEYNHAUSEN_HRB_7986` mit
+  6 Seiten und 7 Personen in 66 s, `BADOEYNHAUSEN_HRB_4330` mit 10 Seiten und
+  38 Personen in 3 min 19 s (Zeilen 75764, 76014). Der Vorgang sollte nur die
+  Gesellschafterliste nachholen.
+
+Die 16. Stufe war eine E-Mail-Stufe eines normalen Imports; sie hängt im Arbeitsstand
+nur, weil er keinen E-Mail-Producer startet.
+
+**Betrifft das die installierte App?** Ja, in drei von vier Punkten sicher: die
+Reihenfolge (Wiederaufnahme vor dem Binden), der zweite Producer-Start bei jedem
+Start und das Anstoßen nie geplanter Stufen samt „läuft“ ohne Empfänger. Nicht
+gezeigt ist für die installierte App der Verlust eines Ereignisses. Das hängt an der
+Frage, ob die Warteschlange nach 6 Stunden wirklich weg ist (14.12. spricht dafür,
+16.11. dagegen). Nur der Arbeitsstand hat zusätzlich keinen E-Mail-Producer.
+
+**Schlimmer als das Gelb:** Kommen die Ereignisse an, verarbeiten die Producer die
+nie geplanten Stufen wirklich. Am 13.12. um 19:48 nahmen Website- und
+Publikations-Producer die Holding `BIELEFELD_HRB_39145` aus einem
+Verflechtungs-Vorgang an, am 13.12. um 17:12 liefen für `ARNSBERG_HRB_12408` aus
+der Nachholung alle fünf Folgestufen. Der Plan sagt für Firmen-Gesellschafter das
+Gegenteil (nur Register, kein Modellverbrauch;
+`structured-content/…/compute-worker.ts:428`–`:431`). Am 14.12. um 12:29 lief so für
+zwei Firmen der Nachholung ein voller Kontaktlauf (siehe Nachtrag). Was das an
+Modell- und Suchkosten ausmacht, ist nicht gemessen.
+
+**Vorschlag, in dieser Reihenfolge:**
+
+1. **Nur anstoßen, was zum Vorgang gehört (zuerst).** Gateway: Vorgänge, die er
+   selbst als Register-Vorgang anlegt (Verflechtungen, Nachholung, Vorprüfung, alle
+   über `kurzwegAnstossen`, `G/lib/verflechtungen.ts:95`, `:132`,
+   `G/lib/gesellschafterliste-nachholung.ts:112`), lassen in `/retry` nur das
+   Register zu; die Route ist die gemeinsame Stelle aller Auslöser
+   (`transactions.ts:1594`). Die Matrix meldet die übrigen Stufen dort als
+   „übersprungen“ statt „offen“. App: Stufen ohne eigene Zeile (offen ohne
+   Zeitstempel) nicht anstoßen; das wirkt auch gegen ein älteres Gateway. Aufwand:
+   Gateway ein halber bis ein Tag, App ein halber Tag mit Test.
+2. **„Läuft“ nur, wenn jemand zuhören kann; Antwort ehrlich auswerten.** Das
+   Profil-Ziel ohne Empfänger streichen oder nicht als Erfolg zählen. Die App zählt
+   nur `ok: true` als angestoßen, erhöht nur dann den Zähler und schreibt den Grund
+   ins Protokoll. Aufwand: ein halber Tag. Gründlicher, getrennt zu entscheiden: Der
+   Gateway veröffentlicht mit „mandatory“ und Rückmeldung des Brokers und setzt
+   „läuft“ nur bei Zustellung. Das deckt auch Anstöße ab, während die App zu ist.
+   Aufwand: etwa ein Tag, weil die Ereignis-Bibliothek das nicht anbietet; der Weg
+   über master-data (Register, Publikation) bliebe zunächst ohne.
+3. **Reihenfolge im Start.** (a) Betreiber-Spuren vor dem ersten Producer-Start
+   laden, mit kurzer Frist als Rückfall. Dann entfällt der zweite Start bei jedem
+   App-Start; heute startet jeder Producer zweimal und verwirft die ersten Sekunden
+   Arbeit. (b) Wiederaufnahme erst, wenn kein Zugangsdaten-Neustart aussteht und
+   jeder betroffene Producer „gebunden“ gemeldet hat. Signal: die Zeile „Bound queue
+   + listener for …“, die der Supervisor schon mitliest
+   (`producer-supervisor.ts:614`–`:624`), oder sauberer die Bereitschaftsprobe erst
+   nach dem Binden setzen. Stufen, deren Producer lokal nicht läuft (nicht
+   installiert, pausiert, Register nicht erreichbar, Worker-Modus), nicht anstoßen.
+   Höchstens etwa 60 Sekunden warten. Dieselbe Bedingung für den Neustart im
+   15-Minuten-Lauf. Aufwand: ein bis anderthalb Tage.
+4. **Bestätigung erst nach der Arbeit:** ist in allen fünf Producern schon so,
+   nichts zu tun.
+5. **Auffangregel schärfen (klein):** Schwelle knapp unter den Takt legen (14 statt
+   15 Minuten), damit der erste Lauf greift. Ein bis zwei Stunden.
+
+Zusammen drei bis vier Tage, Gateway und Desktop über einen Kandidaten; master-data
+und die Producer bleiben unberührt, solange „mandatory“ und die Bereitschaftsprobe
+nicht gewählt werden.
+
+**Risiken:**
+- Schritt 3 ohne Schritt 1 vergrößert den Schaden: Dann kommen die Aufträge für nie
+  geplante Stufen zuverlässig an, und jede Holding aus den Verflechtungen wird nach
+  dem nächsten Start voll verarbeitet. Deshalb Schritt 1 zuerst oder im selben
+  Kandidaten.
+- Schritt 1 in der App verlässt sich darauf, dass ein Import für jede Stufe eine
+  Zeile anlegt. Das Anlegen läuft nach bestem Bemühen (`entity-progress-seed.ts`,
+  Fehler werden nur protokolliert). Scheitert es, nähme die App die Stufen dieses
+  Imports nicht mehr auf; dann zeigt die Matrix sie weiter als „offen“.
+- `/retry` antwortet künftig öfter mit „nicht Teil des Vorgangs“ oder „kein
+  Empfänger“. Das trifft alle Auslöser (Chat-Werkzeug, Auffrischung, Heartbeat,
+  MCP); Lösungskarte und Prüfsatz mitziehen.
+- Schritt 3a macht den ersten Producer-Start von einem weiteren Gateway-Aufruf
+  abhängig; mit Frist bleibt es beim heutigen Verhalten, wenn der Gateway nicht
+  antwortet.
+- Altbestand: Stufen, die heute schon fälschlich „läuft“ oder „fehlgeschlagen“
+  zeigen, verschwinden nicht von selbst. Bereinigen hieße in Prod schreiben, nur
+  nach Freigabe.
+
+**Offen, nur am laufenden System zu belegen:**
+- Existieren die Warteschlangen eines Nutzers nach mehr als 6 Stunden noch? In der
+  Broker-Verwaltung nachsehen (Liste `upsert-*-<Nutzer>` morgens vor dem ersten
+  Start). Das entscheidet, ob am 14.12. Publikation und Website daran verloren
+  gingen, und klärt den 16.11. (bis 23.11. gab es noch `headless-ava` auf Fly; ob
+  sie lief und mit welchem Konto, ist nicht geprüft).
+- Antworten des Gateways vom 14.12., 08:33:22–24 und 08:40:04 (Feld `dispatched`):
+  bestätigt oder widerlegt die Schlüsse zu Profil und Kontakt für den Morgen. Für
+  eine andere Holding ist dasselbe Verhalten mittags direkt beobachtet (Nachtrag).
+- Hat die Holding `BADOEYNHAUSEN_HRB_18811` eine Zeile in `Website`? (Lesende
+  Abfrage; angenommen ist „nein“.)
+- Stand der vier Stufen nach 30 Minuten: Erwartet ist „fehlgeschlagen“ mit
+  „Zeitüberschreitung“.
+- Vorprüfung der Kontaktstrecke: gleicher Mechanismus laut Code, im Protokoll kein
+  Fall.
+
+## B15 Ein abgebrochener Lauf gilt als verarbeitet (Befund 14.12., umgesetzt im Kandidaten v0.1.1010)
+
+**Beobachtet im Kontroll-Lauf (Schirmer Maschinen GmbH, Vorgang `7943a63c`):** Der
+Kontakt-Lauf begann um 14:39:00 und sendete zwei Zwischenstände (Datenschutz 14:39:13,
+Referenzen 14:39:24, beide ohne Personen). Dann wurde die App beendet. Nach dem Neustart
+kam der Auftrag zweimal neu an (14:39:50 und 14:40:12) und wurde beide Male übersprungen:
+„bereits verarbeitet vor 0 Tag(en) (Frist 7 Tage)“. Die Schritte nach den beiden
+Zwischenständen (LinkedIn-Abruf, Websuche, Profil-Prüfung, Aufräumen) liefen in diesem
+Lauf nicht. Bei Schirmer ohne Schaden, weil der Mittagslauf vollständig war.
+
+**Zweiter Fall im Protokoll des Kontakt-Producers (13./14.12. durchsucht):**
+`AUGSBURG_HRB_37716` aus der Nachholung der Gesellschafterlisten. Der Lauf begann am
+13.12. um 20:53 Uhr, sendete fünf Zwischenstände und endete ohne Aufräum-Ereignis; ein
+neuer Kontakt-Auftrag für die Firma kam seitdem nicht an. Ob dort Kontakte fehlen, ist
+nicht geprüft. Weitere Fälle gibt es in den beiden Tagen nicht.
+
+**Ursache:** Der Gateway stempelt die Frische einer Stufe nach JEDEM gespeicherten
+Persist-Ereignis (`G/lib/persist-bus.ts`, `recordFreshness` im Rahmen um jeden Konsumenten),
+auch nach einem Zwischenstand. Die Vorprüfung der Producer liest genau diesen Stempel
+(`/v1/companies/:id/state`, `company-contact/…/fresh-skip.ts`). Ein Lauf, der nach dem
+ersten Zwischenstand endet (App geschlossen, Rechner zugeklappt, Absturz, Netz weg), gilt
+deshalb sieben Tage lang als verarbeitet.
+
+**Einordnung:** Das Verhalten ist älter als B13 (vorher stand zusätzlich der Punkt nach
+dem ersten Persist auf Grün). Mit B13 bleibt der Punkt richtig gelb, der Stempel aber
+behauptet weiter „verarbeitet“. Betroffen sind alle Stufen mit Zwischenständen: Kontakte
+(Minuten zwischen erstem und letztem Ereignis, also das größte Fenster),
+Jahresabschlüsse (Sekunden). „Neu verarbeiten“ löscht die Stempel und hilft im
+Einzelfall; ein neu zugestellter oder wieder aufgenommener Auftrag wird dagegen von der
+Vorprüfung übersprungen (so beobachtet).
+
+**Erster Vorschlag, geprüft und verworfen:** den Stempel nur mit dem schließenden Ereignis
+setzen. Der frühe Stempel ist heute der einzige Schutz gegen doppelte Arbeit: Kommt
+derselbe Auftrag zweimal an (Import und Wiederaufnahme, siehe B14; am 14.12. bei fast
+jedem Lauf), überspringt die Vorprüfung den zweiten nur, weil der erste schon gestempelt
+hat. Ohne frühen Stempel liefe der zweite Auftrag vollständig, samt LinkedIn-Abruf. Dazu
+kommt: Die Schranke des Gateways lässt die weiteren Ereignisse eines Laufs nur durch,
+weil der Stempel dessen Lauf-ID trägt (`gatePersist`, „same run“).
+
+**Umgesetzt (Kandidat v0.1.1010): der unterbrochene eigene Lauf wird erkannt.**
+Der Stempel bleibt, wie er ist.
+1. **Gateway, Leseroute** `G/routes/v1/company-state.ts` mit `?runId=`: Nennt der
+   Producer seinen Lauf und hat genau dieser Lauf den Stempel gesetzt, ohne dass seine
+   Stufe im Vorgang abgeschlossen wurde, meldet die Route `eigenerLauf`. „unterbrochen“:
+   Stufe gescheitert oder seit mehr als 6,5 Minuten ohne Lebenszeichen (Producer melden
+   sich alle 5 Minuten). „unklar“: das letzte Zeichen ist jünger. Regel in
+   `G/lib/eigener-lauf.ts`. Der Stempel eines fremden Laufs zählt wie bisher; ohne
+   `?runId=` ändert sich nichts.
+2. **Kontakt-Producer** (`company-contact`): Die Vorprüfung läuft jetzt vor dem ersten
+   „läuft“ und nennt den eigenen Lauf. „unterbrochen“: Der Lauf setzt neu an. „unklar“:
+   Er fragt bis zu 8 Minuten lang alle 30 Sekunden nach; meldet sich der Lauf weiter,
+   lebt er an anderer Stelle (zweite Instanz desselben Kontos), und der Auftrag wird
+   ohne Meldung verworfen.
+3. **Doppelter Auftrag nach dem Ende eines Laufs:** Der Prozess merkt sich 30 Minuten
+   lang, welche Läufe er selbst abgeschlossen hat, und verwirft einen zweiten Auftrag
+   dafür ohne Meldung. Bisher meldete der zweite „übersprungen“, bevor der Gateway die
+   letzten Ergebnisse gespeichert hatte. Am 14.12. stand die Kontakt-Stufe von
+   `BERLINCHARLOTTENBURG_HRB_53230` deshalb 66 Sekunden lang auf „übersprungen“, während
+   50 LinkedIn-Personen noch in der Warteschlange lagen. „Übersprungen“ zählt für
+   Workflows als fertig (`D/main/transaction-pipeline.ts`); ein wartender Schritt wäre
+   in dieser Zeit weitergelaufen. Ein erzwungener Neustart der Stufe läuft weiter durch,
+   weil er den Stempel löscht.
+
+**Deckt ab:** Neuzustellung nach dem Schließen oder Absturz der App, Wiederaufnahme
+desselben Vorgangs, neuer Versuch nach einem gescheiterten Lauf. Nach einem Neustart
+dauert es bis zu 6,5 Minuten ab dem letzten Lebenszeichen, bis der Lauf neu ansetzt.
+
+**Deckt nicht ab:**
+- Ein unterbrochener Lauf, dessen Vorgang nie wieder aufgenommen wird, und danach ein
+  ANDERER Vorgang für dieselbe Firma innerhalb von sieben Tagen: weiter „frisch“.
+  Dafür müsste auch die Schranke im Persist-Bus den toten Stempel erkennen.
+- Website (Recherche folgt) und Handelsregister (Gesellschafterliste folgt): dieselbe
+  Lage, andere Mechanik (Recherche und Liste führen eigenen Stand). Die Gateway-Regel
+  ist allgemein, die Producer müssten nur ihren Lauf nennen.
+- Jahresabschlüsse: Das Fenster zwischen Hauptereignis und letztem Stapel sind
+  Millisekunden; der doppelte Auftrag meldet dort weiter kurz „übersprungen“.
+- Läuft dieselbe Firma gleichzeitig in zwei Vorgängen, meldet der zweite weiter
+  „übersprungen“, während der erste noch arbeitet.
+
+**Prüfung:** `test:eigener-lauf` im Gateway (zwölf Fälle, darunter die beiden Befunde),
+Typprüfung in Gateway und Kontakt-Producer. Anders als Änderungen am Persist-Bus ist
+die Leseroute **im Staging prüfbar**: Kontakt-Lauf anstoßen, App nach dem ersten
+Zwischenstand beenden, neu starten; der Lauf muss nach der Wartezeit neu ansetzen und
+bis zum Ende durchlaufen. Steht aus (braucht einen Kandidaten und eine Verarbeitung).
+Die Karte „AVA richtig beenden“ sagt schon zu, dass begonnene Schritte nach dem Start
+fortgesetzt werden; für die Kontakte stimmt das erst mit dieser Änderung.
 
 ## Reihenfolge
 

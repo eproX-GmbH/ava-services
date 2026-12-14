@@ -16,6 +16,7 @@ import { HTTPException } from "hono/http-exception";
 import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
 import { ErrorShape } from "./schemas";
 import { CompanyIdParam } from "./schemas";
+import { eigenerLaufStand, laufBasis, vorgangAusLauf, type EigenerLauf } from "../../lib/eigener-lauf";
 
 export const companyStateRouter = new OpenAPIHono();
 
@@ -35,6 +36,12 @@ const StageStateShape = z
      *  Producer neu laeuft. */
     veraltetSeit: z.string().nullable().optional(),
     veraltetGrund: z.string().nullable().optional(),
+    /** Umsetzungskatalog 2026-12-13 (B15): nur mit ?runId=. Der Stempel stammt vom
+     *  Lauf des Fragenden, dessen Stufe aber nie abgeschlossen wurde. "unterbrochen" =
+     *  neu ansetzen; "unklar" = der Lauf zeigte eben noch ein Lebenszeichen, warten. */
+    eigenerLauf: z.enum(["unterbrochen", "unklar"]).optional(),
+    /** Juengstes Zeichen dieses Laufs (Stempel oder Fortschrittszeile), fuer das Protokoll. */
+    eigenerLaufZeichen: z.string().optional(),
   })
   .openapi("StageState");
 
@@ -54,7 +61,13 @@ const stateRoute = createRoute({
   tags: ["companies"],
   summary:
     "Per-stage freshness snapshot for one company. Used by producer pre-check to skip already-fresh work.",
-  request: { params: CompanyIdParam },
+  request: {
+    params: CompanyIdParam,
+    query: z.object({
+      /** Lauf des fragenden Producers ("<Vorgang>:<Firma>"), siehe lib/eigener-lauf.ts. */
+      runId: z.string().max(400).optional(),
+    }),
+  },
   responses: {
     200: {
       content: { "application/json": { schema: CompanyStateResponseShape } },
@@ -82,14 +95,16 @@ companyStateRouter.openapi(stateRoute, async (c) => {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
   const { companyId } = c.req.valid("param");
+  const eigeneRunId = laufBasis(c.req.valid("query").runId);
 
   const res = await getGatewayPool().query<{
     stage: string;
     llmTier: number | null;
     llmModel: string | null;
     updatedAt: Date;
+    runId: string | null;
   }>(
-    `SELECT stage, "llmTier", "llmModel", "updatedAt"
+    `SELECT stage, "llmTier", "llmModel", "updatedAt", "runId"
        FROM "ContentFreshness"
       WHERE "companyId" = $1`,
     [companyId],
@@ -99,7 +114,7 @@ companyStateRouter.openapi(stateRoute, async (c) => {
   // index without optional-chaining. Missing rows surface as nulls.
   const stages: Record<
     string,
-    { updatedAt: string | null; llmTier: number | null; llmModel: string | null; veraltetSeit?: string | null; veraltetGrund?: string | null }
+    { updatedAt: string | null; llmTier: number | null; llmModel: string | null; veraltetSeit?: string | null; veraltetGrund?: string | null; eigenerLauf?: EigenerLauf; eigenerLaufZeichen?: string }
   > = {};
   for (const stage of KNOWN_STAGES) {
     stages[stage] = { updatedAt: null, llmTier: null, llmModel: null };
@@ -126,6 +141,27 @@ companyStateRouter.openapi(stateRoute, async (c) => {
     const alt = cell.updatedAt ? Date.parse(cell.updatedAt) : 0;
     if (st.seit.getTime() > alt) {
       stages["structured-content"] = { ...cell, updatedAt: null, veraltetSeit: st.seit.toISOString(), veraltetGrund: st.grund };
+    }
+  }
+
+  // Umsetzungskatalog 2026-12-13 (B15): Hat der Lauf des Fragenden den Stempel selbst gesetzt,
+  // ohne dass seine Stufe abgeschlossen wurde, ist der Stempel sein eigener Zwischenstand.
+  // Eine Abfrage mit Primaerschluessel-Anfang (Vorgang, Firma); ohne ?runId= entfaellt sie.
+  const vorgang = eigeneRunId ? vorgangAusLauf(eigeneRunId, companyId) : null;
+  const eigene = vorgang ? res.rows.filter((r) => laufBasis(r.runId) === eigeneRunId) : [];
+  if (vorgang && eigene.length > 0) {
+    const fortschritt = await getGatewayPool().query<{ producer: string; state: string; updatedAt: Date }>(
+      `SELECT producer, state, "updatedAt" FROM "EntityProgress" WHERE "transactionId" = $1 AND "companyId" = $2`,
+      [vorgang, companyId],
+    );
+    const jeStufe = new Map(fortschritt.rows.map((r) => [r.producer, r]));
+    for (const row of eigene) {
+      const f = jeStufe.get(row.stage);
+      const zeichen = Math.max(row.updatedAt.getTime(), f?.updatedAt?.getTime() ?? 0);
+      const stand = eigenerLaufStand({ stempelRunId: row.runId, eigeneRunId, laufStand: f?.state ?? null, letztesZeichen: zeichen });
+      if (stand && stages[row.stage]) {
+        stages[row.stage] = { ...stages[row.stage], eigenerLauf: stand, eigenerLaufZeichen: new Date(zeichen).toISOString() };
+      }
     }
   }
 
