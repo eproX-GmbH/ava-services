@@ -246,10 +246,13 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           }
         }
         const start = Date.now();
+        // Steht noch jemand ohne Urteil da? Nach einem Anstoss wegen fehlender Rollen ist das im
+        // Anlauf der einzige Hinweis, dass der Abruf noch aussteht (entscheider-warten.ts).
+        const unentschieden = (a: Antwort): boolean => (a.personen ?? []).some((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null);
         // Lange warten nur, wo niemand davorsitzt (Workflow-Lauf); im Chat und ueber die
         // Fernbedienung kommt die Antwort nach kurzer Frist mit dem Hinweis auf den laufenden Abruf.
         const bis = start + warteFristMs(args.warteMinuten, c.autonomousMode !== true);
-        while (nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start) && Date.now() < bis && !c.signal.aborted) {
+        while (nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start, unentschieden(r)) && Date.now() < bis && !c.signal.aborted) {
           await new Promise<void>((weiter) => {
             const zeit = setTimeout(weiter, TAKT_MS);
             c.signal.addEventListener("abort", () => { clearTimeout(zeit); weiter(); }, { once: true });
@@ -257,7 +260,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           if (c.signal.aborted) break;
           r = await gateway.request<Antwort>(pfad, { signal: c.signal });
         }
-        unterwegs = nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start);
+        unterwegs = nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start, unentschieden(r));
       }
 
       const alle = r.personen ?? [];

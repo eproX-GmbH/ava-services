@@ -45,12 +45,26 @@ export function hatLuecke(l: EntscheiderLuecken | undefined | null): boolean {
  *   * Ein Abruf fuer die Firma selbst ist offen: ja.
  *   * Fuer eine angestossene Firma der Kette ist ein Lauf offen und ihre Liste fehlt noch: ja.
  *   * Eben angestossen, die Luecke besteht noch, der Lauf ist noch nicht sichtbar: ja, im Anlauf.
+ *   * Die Firma selbst eben angestossen und jemand ist noch unentschieden: ja, im Anlauf, auch
+ *     ohne gemeldete Luecke. Nach einem Anstoss wegen fehlender Rollen vermerkt der Gateway die
+ *     Anforderung; bis der Lauf sichtbar ist, meldet die Leseroute weder Luecke noch "laeuft"
+ *     (derselbe Stand wie nach einem Abruf, der keine Rolle brachte). Befund der Staging-Probe
+ *     vom 2026-12-15: Das Werkzeug gab in diesem Fenster sofort "nicht entscheidbar" zurueck.
  *   * Sonst nein: Der Lauf ist zu Ende. Besteht die Luecke weiter, ist der Abruf gescheitert,
  *     und weiteres Warten aendert daran nichts.
+ *
+ * `unentschieden`: Steht im Ergebnis noch eine Person ohne Urteil? Ohne Angabe gilt ja.
  */
-export function nochOffen(l: EntscheiderLuecken | undefined | null, companyId: string, angestossen: ReadonlySet<string>, seitAnstossMs: number): boolean {
+export function nochOffen(
+  l: EntscheiderLuecken | undefined | null,
+  companyId: string,
+  angestossen: ReadonlySet<string>,
+  seitAnstossMs: number,
+  unentschieden = true,
+): boolean {
   if (!l) return false;
   if (l.laeuft === true) return true;
+  if (unentschieden && angestossen.has(companyId) && seitAnstossMs < ANLAUF_MS) return true;
   const kette = (l.kette ?? []).map((k) => k.companyId);
   const laeuft = new Set(l.ketteLaeuft ?? []);
   if (kette.some((id) => angestossen.has(id) && laeuft.has(id))) return true;

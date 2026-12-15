@@ -44,12 +44,22 @@ pruefe("eben angestoßen, Lauf noch nicht sichtbar: ja, aber nur im Anlauf", () 
   assert.equal(nochOffen({ gesellschafterliste: true }, ZIEL, an(ZIEL), 5_000), true);
   assert.equal(nochOffen({ gesellschafterliste: true }, ZIEL, an(ZIEL), ANLAUF_MS + 1), false);
 });
+pruefe("Rollen angefordert, Lauf noch nicht sichtbar, keine Lücke gemeldet: im Anlauf warten, solange jemand unentschieden ist", () => {
+  const fenster = { register: false, gesellschafterliste: false, kette: [], laeuft: false };
+  assert.equal(nochOffen(fenster, ZIEL, an(ZIEL), 5_000, true), true);
+  assert.equal(nochOffen(fenster, ZIEL, an(ZIEL), 5_000), true, "ohne Angabe gilt: unentschieden");
+  assert.equal(nochOffen(fenster, ZIEL, an(ZIEL), ANLAUF_MS + 1, true), false, "nach dem Anlauf zeigt ein Lauf sich als „läuft“");
+  assert.equal(nochOffen(fenster, ZIEL, an(ZIEL), 5_000, false), false, "alle entschieden: fertig, nicht den Anlauf absitzen");
+  assert.equal(nochOffen(fenster, ZIEL, an(), 5_000, true), false, "nichts angestoßen: nicht warten");
+  assert.equal(nochOffen(fenster, ZIEL, an(HOLDING), 5_000, true), false, "nur die Holding angestoßen und ihre Liste ist da: fertig");
+});
 pruefe("Lücke ohne Anstoß (ausgelassen): nicht warten", () => {
   assert.equal(nochOffen({ gesellschafterliste: true }, ZIEL, an(), 1_000), false);
   assert.equal(nochOffen({ kette: [{ companyId: HOLDING }] }, ZIEL, an(), 1_000), false);
 });
 pruefe("Lauf zu Ende und die Liste ist da: fertig", () => {
   assert.equal(nochOffen({ register: false, gesellschafterliste: false, kette: [], laeuft: false }, ZIEL, an(ZIEL), 120_000), false);
+  assert.equal(nochOffen({ register: false, gesellschafterliste: false, kette: [], laeuft: false }, ZIEL, an(ZIEL), 20_000, false), false);
 });
 pruefe("Lauf zu Ende, die Lücke besteht weiter (Abruf gescheitert): nicht bis zur Frist warten", () => {
   assert.equal(nochOffen({ gesellschafterliste: true, laeuft: false }, ZIEL, an(ZIEL), ANLAUF_MS + 30_000), false);
