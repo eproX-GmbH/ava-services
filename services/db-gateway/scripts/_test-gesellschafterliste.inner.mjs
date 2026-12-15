@@ -207,6 +207,46 @@ await pruefe("dauerhafte Fehler und UNSICHER werden nicht nachgeholt", () => {
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerlauf gescheitert, die Liste wurde nicht geladen: x", 10)), false);
   assert.equal(N.istDauerhafterFehler(null), false);
 });
+await pruefe("G6: eine Verwerfung von vor dem Stand des Lesers ist fuer den neuen Leser nicht dauerhaft", () => {
+  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: "2026-12-13T10:00:00Z" };
+  const neu = { ...alt, geprueftAt: "2026-12-15T09:00:00Z" };
+  assert.equal(N.istUeberholteVerwerfung(alt), true);
+  assert.equal(N.istUeberholteVerwerfung(neu), false, "nach dem Stand geprueft: das Urteil des neuen Lesers gilt");
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: "2026-12-14T22:59:59Z" }), true, "Grenze in Berliner Zeit");
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: "2026-12-14T23:00:00Z" }), false);
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, fehler: "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB" }), false, "nur Verwerfungen");
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, ergebnis: "LISTE", fehler: null }), false);
+  assert.equal(N.istUeberholteVerwerfung(null), false);
+  assert.equal(N.istDauerhafterFehler(alt), true, "ohne neuen Leser bleibt es dabei");
+  assert.equal(N.istDauerhafterFehler(alt, true), false);
+  assert.equal(N.istDauerhafterFehler(neu, true), true);
+  assert.equal(N.istDauerhafterFehler({ ...alt, fehler: "KI-Modell nicht freigegeben" }, true), true, "andere dauerhafte Fehler bleiben dauerhaft");
+});
+await pruefe("G6: neuer Leser ab der Version aus LESER_STAND; unbekannte Version zaehlt nicht", () => {
+  assert.equal(N.LESER_STAND.version, "0.1.1008");
+  for (const v of ["0.1.1008", "0.1.1012", "v0.1.1010", "0.2.0", "1.0.0"]) assert.equal(N.hatNeuenLeser(v), true, v);
+  for (const v of ["0.1.1007", "0.1.999", "", null, undefined, "Desktop", "abc"]) assert.equal(N.hatNeuenLeser(v), false, String(v));
+});
+await pruefe("G6 im Takt: ueberholte Verwerfung wird nur beim Nutzer mit neuem Leser nachgeholt, eine frische nie", async () => {
+  const offen = {
+    ALT_HRB_1: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: "2026-12-10T10:00:00Z" },
+    FRISCH_HRB_2: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: "2026-12-15T09:00:00Z" },
+  };
+  const bestand = { u1: ["ALT_HRB_1", "FRISCH_HRB_2"] };
+  const spaeter = () => new Date("2026-12-15T20:00:00Z");
+  for (const [version, erwartet] of [["0.1.1012", [["ALT_HRB_1"]]], ["0.1.1007", []], [null, []], [undefined, []]]) {
+    const x = nachholAbh({ nutzer: [{ actorId: "u1", tenantId: "t1", version }], bestand, offen });
+    x.d.jetzt = spaeter;
+    await N.gesellschafterlistenNachholen(x.d, new Map());
+    assert.deepEqual(x.anstoesse.map((a) => a.companyIds), erwartet, `Version ${version}`);
+  }
+});
+await pruefe("G6: die Abfrage der aktiven Nutzer liefert die App-Version mit", async () => {
+  const gesehen = [];
+  const q = { query: async (sql, werte) => { gesehen.push({ sql, werte }); return { rows: [{ actorId: "u1", tenantId: "t1", version: "0.1.1012" }] }; } };
+  assert.deepEqual(await N.aktiveNutzerAus(q), [{ actorId: "u1", tenantId: "t1", version: "0.1.1012" }]);
+  assert.match(gesehen[0].sql, /SELECT "actorId", "tenantId", version FROM "NutzerAktivitaet"/);
+});
 await pruefe("Gedaechtnis: dieselbe Firma fruehestens nach 6 Stunden, nach drei Anstoessen taeglich", async () => {
   const g = new Map();
   const x = nachholAbh({ bestand: { u1: ["A_HRB_1"] }, offen: { A_HRB_1: null } });

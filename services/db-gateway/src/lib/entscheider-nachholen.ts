@@ -21,6 +21,11 @@
 // (Gedaechtnis im Prozess, wie die Nachholung); eine Liste, deren Lesung eben erst gescheitert ist
 // oder dauerhaft scheitert, wird nicht erneut verlangt. Das Stundenfenster des Registerportals
 // verwaltet der Producer selbst (Warteschlange, Umsetzungskatalog B12).
+//
+// Eine Liste, die der alte Leser verworfen hat, gilt hier als lesbar (G6, LESER_STAND in
+// gesellschafterliste-nachholung.ts): Diese Route ruft nur das Werkzeug company_entscheider, und
+// das gibt es erst in Apps mit dem neuen Leser. Befund Horstmann 2026-12-15: am 13.12. verworfen
+// ("weder Stammkapital noch vollstaendige Prozentangaben"), danach von niemandem neu gelesen.
 
 import type { EntscheiderLuecken } from "./entscheider";
 import { istDauerhafterFehler, istGesperrt, nachholVorgang, NACHHOL_VORGANG_NAME, type Gedaechtnis, type ListenStand } from "./gesellschafterliste-nachholung";
@@ -95,7 +100,7 @@ export async function entscheiderNachholen(
   // fehlt. Fehlt ihr das Registerblatt oder die Rolle, laeuft der Abruf unabhaengig vom Listenstand.
   const listeGefragt = [...(wunsch.ziel && wunsch.zielNurListe ? [companyId] : []), ...wunsch.kette];
   const offen = listeGefragt.length > 0 ? await abh.offeneListen(listeGefragt) : [];
-  const listeLesbar = (id: string): boolean => offen === null || offen.some((o) => o.companyId === id && !istDauerhafterFehler(o.stand));
+  const listeLesbar = (id: string): boolean => offen === null || offen.some((o) => o.companyId === id && !istDauerhafterFehler(o.stand, true));
 
   const nachholung: string[] = [];
   const vorpruefung: string[] = [];

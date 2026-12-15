@@ -10,6 +10,8 @@
 //     nicht nachgeholt werden verworfene Lesungen (UNSICHER, gleiche Liste, gleiches Urteil)
 //     und Fehler, die sich ohne Zutun des Nutzers wiederholen (Modell nicht freigegeben,
 //     Gericht nicht im Portal, kein Download-Format);
+//   * Ausnahme (G6): Eine Verwerfung, die aelter ist als der Stand des Lesers (LESER_STAND),
+//     wird einmal neu gelesen, aber nur bei Nutzern, deren App den neuen Leser hat;
 //   * hoechstens NACHHOL_JE_NUTZER Firmen je Nutzer und Takt (Portalgrenze 60 Abfragen je
 //     Stunde, eine Liste kostet rund 8 samt Registerinhalt) und NACHHOL_JE_LAUF insgesamt;
 //   * dieselbe Firma wird fruehestens nach 6 Stunden erneut angestossen, nach drei Anstoessen
@@ -21,6 +23,7 @@
 // in die Firmenliste genommen. Kein LLM im Gateway: hier laufen nur Auswahl und Anstoss.
 
 import type pg from "pg";
+import { versionVergleich } from "./kanal";
 import { logger } from "./logger";
 import { masterData } from "./register-jobs";
 import { kurzwegAnstossen, type Anstoss } from "./verflechtungen";
@@ -37,12 +40,36 @@ export const NACHHOL_VORGANG_NAME = "Gesellschafterlisten nachholen";
 
 /** Fehler, die ein erneuter Lauf ohne Zutun des Nutzers nur wiederholt. */
 const DAUERHAFT = /^UNSICHER:|KI-Modell nicht freigegeben|nicht im Portal-Select|kein Download-Format/i;
+/** Verworfene Lesung, wie gesellschafterliste-persist.ts sie vermerkt. */
+const VERWORFEN = /^UNSICHER:/i;
+
+/**
+ * Stand des Listen-Lesers (Umsetzungskatalog 2026-12-13, B10 G6).
+ *
+ * "Gleiche Liste, gleiches Urteil" gilt nur fuer denselben Leser. Seit G2 bis G5 (Stammkapital
+ * aus dem Register als Pruefsumme, Kopf nur gegen das Register, dritte Lesung bei abweichenden
+ * Zeilen, Register-Geschaeftsfuehrer als Anker) kommt der Leser bei Listen zu einem Ergebnis, die
+ * er vorher verwerfen musste. Eine Verwerfung, die aelter ist als `seit`, gilt deshalb wieder als
+ * offen. Sie wird EINMAL neu gelesen: Das neue Urteil traegt ein neues Pruefdatum und ist damit
+ * wieder endgueltig. Ohne Schema-Aenderung, das Pruefdatum genuegt.
+ *
+ *   version  erste App-Version mit diesem Leser. Gelesen wird beim Nutzer; hat seine App den
+ *            Leser noch nicht, kaeme dasselbe Urteil heraus und der eine Versuch waere verbraucht.
+ *   seit     ab hier war diese Version fuer alle freigegeben (v0.1.1009 und v0.1.1010 am
+ *            14.12.2026). Eine Verwerfung vom 14.12. kann schon vom neuen Leser stammen und wird
+ *            dann einmal zu viel gelesen; das kostet einen Abruf und aendert kein Ergebnis.
+ *
+ * Wird der Leser wieder besser, beide Werte anheben: Dann gelten alle aelteren Verwerfungen
+ * erneut als offen.
+ */
+export const LESER_STAND = { version: "0.1.1008", seit: "2026-12-15T00:00:00+01:00" } as const;
 
 export type ListenStand = { ergebnis: string; fehler: string | null; geprueftAt: string } | null;
 export type Gedaechtnis = Map<string, { am: number; mal: number }>;
 
 export interface NachholAbhaengigkeiten {
-  aktiveNutzer: () => Promise<Array<{ actorId: string; tenantId: string }>>;
+  /** `version` = zuletzt gemeldete App-Version des Nutzers (NutzerAktivitaet), null wenn unbekannt. */
+  aktiveNutzer: () => Promise<Array<{ actorId: string; tenantId: string; version?: string | null }>>;
   verflechtungenErlaubt: (tenantId: string) => Promise<boolean>;
   bestand: (actorId: string) => Promise<string[]>;
   /** null = master-data kennt den Stand-Endpunkt noch nicht (aelterer Stand). */
@@ -54,8 +81,26 @@ export interface NachholAbhaengigkeiten {
 
 export type NachholBericht = { nutzer: number; kandidaten: number; angestossen: number; geparkt: number; unbekannt: number; masterDataAlt: boolean };
 
-export function istDauerhafterFehler(stand: ListenStand): boolean {
-  return stand?.ergebnis === "FEHLER" && DAUERHAFT.test(stand.fehler ?? "");
+/** Hat diese App-Version den Leser nach LESER_STAND? Unbekannte Version: nein. */
+export function hatNeuenLeser(version: string | null | undefined): boolean {
+  const v = (version ?? "").trim();
+  return /^v?\d+\.\d+\.\d+/.test(v) && versionVergleich(v, LESER_STAND.version) >= 0;
+}
+
+/** Verworfene Lesung von vor dem Stand des Lesers: Der neue Leser kann anders urteilen. */
+export function istUeberholteVerwerfung(stand: ListenStand): boolean {
+  if (stand?.ergebnis !== "FEHLER" || !VERWORFEN.test(stand.fehler ?? "")) return false;
+  const am = Date.parse(stand.geprueftAt);
+  return Number.isFinite(am) && am < Date.parse(LESER_STAND.seit);
+}
+
+/**
+ * Wiederholt ein erneuter Lauf diesen Fehler nur? `neuerLeser`: Der Lauf faende beim neuen Leser
+ * statt; dann ist eine ueberholte Verwerfung nicht dauerhaft (G6).
+ */
+export function istDauerhafterFehler(stand: ListenStand, neuerLeser = false): boolean {
+  if (stand?.ergebnis !== "FEHLER" || !DAUERHAFT.test(stand.fehler ?? "")) return false;
+  return !(neuerLeser && istUeberholteVerwerfung(stand));
 }
 
 export function istGesperrt(eintrag: { am: number; mal: number } | undefined, jetzt: number): boolean {
@@ -84,6 +129,7 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
       const ids = [...new Set(await d.bestand(u.actorId))].filter((id) => /^[A-Z0-9]+_HRB_/.test(id) && !gesehen.has(id) && !istGesperrt(gedaechtnis.get(id), t));
       if (ids.length === 0) continue;
       const gefragt = new Set(ids);
+      const neuerLeser = hatNeuenLeser(u.version);
       bericht.nutzer++;
       const kandidaten: Array<{ companyId: string; stand: ListenStand }> = [];
       for (let i = 0; i < ids.length && kandidaten.length < NACHHOL_JE_NUTZER; i += BUENDEL) {
@@ -92,7 +138,7 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
           bericht.masterDataAlt = true;
           return bericht;
         }
-        kandidaten.push(...r.filter((f) => gefragt.has(f.companyId) && !istDauerhafterFehler(f.stand)));
+        kandidaten.push(...r.filter((f) => gefragt.has(f.companyId) && !istDauerhafterFehler(f.stand, neuerLeser)));
       }
       // Zuerst Firmen ohne jeden Stand, dann die aeltesten Fehler.
       kandidaten.sort((a, b) => (a.stand ? Date.parse(a.stand.geprueftAt) : 0) - (b.stand ? Date.parse(b.stand.geprueftAt) : 0));
@@ -127,9 +173,9 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
 
 type Q = { query: pg.Pool["query"] };
 
-export async function aktiveNutzerAus(q: Q, minuten = APP_ONLINE_MINUTEN): Promise<Array<{ actorId: string; tenantId: string }>> {
-  const r = await q.query<{ actorId: string; tenantId: string }>(
-    `SELECT "actorId", "tenantId" FROM "NutzerAktivitaet"
+export async function aktiveNutzerAus(q: Q, minuten = APP_ONLINE_MINUTEN): Promise<Array<{ actorId: string; tenantId: string; version: string | null }>> {
+  const r = await q.query<{ actorId: string; tenantId: string; version: string | null }>(
+    `SELECT "actorId", "tenantId", version FROM "NutzerAktivitaet"
       WHERE "appZuletztAt" > NOW() - ($1::int * interval '1 minute') AND "tenantId" IS NOT NULL
       ORDER BY "appZuletztAt" DESC LIMIT 500`,
     [minuten],

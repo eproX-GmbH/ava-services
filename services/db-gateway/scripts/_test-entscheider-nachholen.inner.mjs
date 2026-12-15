@@ -159,6 +159,22 @@ await pruefe("dauerhafter Fehler (Gericht nicht im Portal): nicht erneut", async
   assert.deepEqual(r.ausgelassen, [{ companyId: ZIEL, grund: "liste_nicht_lesbar" }]);
   assert.equal(aufrufe.length, 0);
 });
+await pruefe("G6, Befund Horstmann: vom alten Leser verworfene Liste wird neu gelesen, eine frisch verworfene nicht", async () => {
+  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: "2026-12-13T10:00:00Z" };
+  const a = aufbau({ offeneListen: [{ companyId: ZIEL, stand: alt }] });
+  const r = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ gesellschafterliste: true }), a.abh);
+  assert.deepEqual(r, { angestossen: [ZIEL], ausgelassen: [] });
+  assert.equal(a.aufrufe[0].zweck, "nachholung");
+  const frisch = { ...alt, geprueftAt: "2026-12-15T09:00:00Z" };
+  const b = aufbau({ offeneListen: [{ companyId: ZIEL, stand: frisch }] });
+  const s = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ gesellschafterliste: true }), b.abh);
+  assert.deepEqual(s.ausgelassen, [{ companyId: ZIEL, grund: "liste_nicht_lesbar" }]);
+  assert.equal(b.aufrufe.length, 0);
+  // Auch die Holding in der Kette: ihre alte Verwerfung haelt die Vorpruefung nicht mehr auf.
+  const c = aufbau({ offeneListen: [{ companyId: HOLDING, stand: alt }] });
+  const k = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ kette: [{ companyId: HOLDING, name: "Holding" }] }), c.abh);
+  assert.deepEqual(k.angestossen, [HOLDING]);
+});
 await pruefe("master-data ohne Stand-Endpunkt: jede Liste gilt als offen", async () => {
   const { abh } = aufbau({ offeneListen: null });
   const r = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ gesellschafterliste: true }), abh);
