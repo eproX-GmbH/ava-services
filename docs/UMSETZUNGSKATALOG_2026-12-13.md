@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12.: v0.1.1010 mit B10–B15 in Produktion seit 14.12., 17:50 Uhr)
+## Stand der Umsetzung (15.12.: v0.1.1010 mit B10–B15 in Produktion seit 14.12., Kandidat v0.1.1011 mit B16)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -96,6 +96,7 @@ zwei Commits hinter Staging).
 | B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse am Nachmittag, Kontakte am Abend in der B15-Probe) | Firmenliste nach Organisation trennen; Gateway-Teil der Gesellschafterliste (B12) noch in keinem Lauf ausgelöst |
 | B14 | – (Ursache belegt 14.12., Vorschlag im Abschnitt) | Wiederaufnahme stößt nie geplante Stufen an und läuft vor dem Binden der Warteschlangen; Gateway meldet „läuft“ ohne Empfänger. Am Broker offen: Ablauf der Warteschlangen nach 6 Stunden |
 | B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (v0.1.1010, in Produktion seit 14.12.). Probe mit Abbruch und Neustart bestanden (14.12.) | anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
+| B16 | Das Werkzeug für geschäftsführende Gesellschafter holt fehlende Rollen und Listen (auch der Holding) selbst nach und wartet darauf; Angabe „beherrschend“ (Kandidat v0.1.1011) | Echter Lauf im Staging; Messung an 50 bis 200 GmbHs; Patricks Workflow neu bauen; Antwort an Patrick |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -1177,6 +1178,110 @@ Daneben beobachtet, nicht Teil von B15:
   ein Struktur-Producer als verwaister Prozess zurück (von Hand beendet).
 Die Karte „AVA richtig beenden“ sagt schon zu, dass begonnene Schritte nach dem Start
 fortgesetzt werden; für die Kontakte stimmt das erst mit dieser Änderung.
+
+## B16 Geschäftsführender Gesellschafter: da, aber meist „nicht entscheidbar“ (Sprachnachrichten Patrick, 15.12., zu v0.1.1010; umgesetzt im Kandidaten v0.1.1011)
+
+**Was Patrick sagt (zwei Sprachnachrichten, 14:25 und 14:26 Uhr):**
+- Die Gesellschafterliste ist nach den ersten Versuchen besser geworden; für ein Urteil
+  sind es zu wenige Versuche.
+- Ob AVA feststellt, wer geschäftsführender Gesellschafter ist, oder ob das der Workflow
+  tun muss, scheint noch nicht bearbeitet. Sein Wunsch: AVA stellt es fest und liefert
+  es als Datenpunkt; dann kann der Workflow es einfach abfragen. Ohne das hält er
+  weiteres Testen des Workflows für sinnlos und rechnet mit keinem erfolgreichen
+  Durchlauf.
+- Der Abgleich sei einfach: derselbe Mensch mit demselben Geburtsdatum ist
+  Geschäftsführer und steht als Gesellschafter in der Liste. Anteil und „beherrschend“
+  wären gut, sind aber nachrangig: Im Zweifel soll die Person trotzdem als
+  geschäftsführender Gesellschafter gelten.
+- Zeitdruck: Alessandro erwartet am 7.1. Ergebnisse, bis dahin muss der Workflow in
+  seiner Grundfunktion stabil laufen.
+
+**Geprüft am Code:** Den Datenpunkt gibt es seit v0.1.1008 (B11 M8), in Produktion seit
+14.12.: `G/lib/entscheider.ts`, Route `GET /v1/companies/:id/entscheider`, Werkzeug
+`company_entscheider` mit `nur: 'ggf'` (`D/main/agent/tools/companies.ts`), MCP-Bereich
+`entscheider`, Bauanleitung für Workflows (`D/main/agent/tools/workflows.ts`) und
+Lösungskarte. Je Person: `geschaeftsfuehrenderGesellschafter` (Organ UND beteiligt),
+`anteilProzent`, `anteilGesamtProzent`, mittelbare Beteiligung über Holdings. Patricks
+Regel (Name und Geburtsdatum in Register und Liste) ist der unmittelbare Fall davon.
+Ein Merkmal „beherrschend“ gibt es nicht. Ein vor dem 13.12. gespeicherter Workflow
+ruft das Werkzeug nicht von selbst auf; seine Schritte bleiben, wie sie gebaut wurden.
+
+**Geprüft an sieben Firmen aus dem Bestand (15.12., Leseabruf über den Bereich
+`entscheider`):** Nur eine liefert einen geschäftsführenden Gesellschafter.
+
+| Firma | Ergebnis | Grund laut Hinweis |
+|---|---|---|
+| betzemeier automotive software Verwaltungs-GmbH | **ja**: Clemens Betzemeier, 52 % über C. B. Holding, LinkedIn-Profil da | – |
+| Schirmer Maschinen GmbH | nicht entscheidbar | Liste der Holding (AFS Holding GmbH) nicht gelesen |
+| Horstmann Anlagentechnik GmbH | nicht entscheidbar | Gesellschafterliste nicht gelesen, obwohl die Firma als vollständig verarbeitet gilt |
+| betzemeier GmbH | nicht entscheidbar | Gesellschafterliste nicht gelesen (Leseversuch am 14.12. am Registerportal gescheitert) |
+| BAKE Immobilien GmbH | nicht entscheidbar | Gesellschafterliste nicht gelesen |
+| ATB WATER GmbH | nicht entscheidbar für die mittelbar zu 100 % Beteiligte | gespeicherter Registerabruf (03.12.) enthält die Rolle nicht |
+| QUIKK Software GmbH | nicht entscheidbar für die Alleingesellschafterin | gespeicherter Registerabruf enthält die Rolle nicht |
+
+Patricks Eindruck stimmt also in der Wirkung: Die Regel ist da, aber ihr fehlen die
+Eingaben. Drei Lücken:
+1. **Gesellschafterliste fehlt** bei Firmen, deren Registerstufe vor v0.1.1008 lief. Sie
+   kommt nur über die Nachholung (Registerportal: rund zehn Listen je Stunde, am 14.12.
+   mehrere Fehlversuche „Baumknoten fehlt: Dokumente zur Registernummer“).
+2. **Rolle fehlt** in Registerabrufen von vor dem 12.12. Der Hinweis sagt „kommt mit dem
+   nächsten regulären Abruf“, also erst nach Ablauf der Frische.
+3. **Liste der Holding fehlt** (B12, offener Punkt): Sie gehört nicht zur Stufe der
+   Zielfirma.
+
+**Ursache im Aufbau:** Die Route liest nur (`ladeFelder` ohne `rolleNachholen`, ohne
+Anstoßen). Nachholen kann bisher allein die Lead-Prüfung der Kontaktstrecke
+(`pruefeLead`, `anstossen`, Rolle einmal in 30 Tagen). Der Workflow-Schritt wartet auf
+die Stufen Handelsregister und Kontakte; bei Altbestand sind beide „fertig“, also
+wartet er nicht und bekommt „nicht entscheidbar“.
+
+**Umgesetzt (15.12., Joyce: „Ja, B16 bauen“; Kandidat v0.1.1011):**
+1. **Die Leseroute nennt, was fehlt.** `GET /v1/companies/:id/entscheider` liefert
+   `luecken`: Registerblatt fehlt oder nennt die Rollen nicht, Gesellschafterliste der
+   Firma fehlt, Firmen der Beteiligungskette ohne gelesene Liste (`kette`), ein Abruf
+   läuft. Ein „läuft“ zählt nur, wenn sich der Lauf in den letzten 45 Minuten gemeldet
+   hat (`G/lib/entscheider.ts`, `lueckenNachLaufStand`); der Felder-Lader nennt einen
+   offenen Lauf sonst bis zu sieben Tage so, und ein abgebrochener Lauf hätte das
+   Nachholen tagelang blockiert. Je Person kommt `beherrschend` dazu (Gesamtanteil über
+   50 %), als Zusatzangabe.
+2. **Nachholen** über `POST /v1/companies/:id/entscheider/nachholen`
+   (`G/lib/entscheider-nachholen.ts`, Recht wie ein Import): Die Firma selbst wird nur
+   aus dem Bestand des Nutzers nachgeholt, als „Nachholung“ ohne Kontingent im
+   Monats-Vorgang der Gesellschafterlisten. Bis zu drei Firmen der Kette je Aufruf: im
+   Bestand ebenso, sonst als Vorprüfung (eigener Zähler der Organisation, kein Eintrag
+   in der Firmenliste). Der Weg ist der Register-Kurzabruf der Kontaktstrecke, samt
+   neuem Registerabruf bei fehlenden Rollen (einmal in 30 Tagen je Firma).
+3. **Bremsen:** dieselbe Firma frühestens nach sechs Stunden erneut, nach drei
+   Anstößen einmal am Tag; eine Liste, deren Lesung eben erst gescheitert ist oder
+   dauerhaft scheitert, wird nicht erneut verlangt. Was ausgelassen wird, steht mit
+   Grund in der Antwort. Das Stundenfenster des Registerportals verwaltet weiter der
+   Producer (Warteschlange aus B12).
+4. **Das Werkzeug** `company_entscheider` stößt das Nachholen selbst an und fragt alle
+   15 Sekunden nach: im Chat bis 90 Sekunden, im Workflow bis 15 Minuten je Firma
+   (`warteMinuten` ändert das, `nachholen: false` liest nur). Es wartet nicht bis zur
+   Frist, wenn der Lauf zu Ende ist und die Lücke bleibt
+   (`D/main/agent/entscheider-warten.ts`). Das Ergebnis nennt `nachgeholt` und, falls
+   der Abruf noch läuft, `wartet`.
+5. **Bauanleitung für Workflows und Lösungskarte** sagen, dass der Schritt Fehlendes
+   selbst holt; kein eigener Schritt zum Nachladen nötig.
+
+Gegenüber einem älteren Gateway liest das Werkzeug wie bisher (keine `luecken`, die
+Nachhol-Route fehlt); ein älteres Werkzeug übergeht die neuen Angaben.
+
+**Nicht gebaut:** die Messung an 50 bis 200 GmbHs, eine Antwort an Patrick und der
+Umbau seines gespeicherten Workflows. Kontakte ohne gefundene Website holt der Schritt
+nicht nach (dafür braucht es die volle Verarbeitung). Über die Fernanbindung (MCP) wird
+nur gelesen.
+
+**Prüfung:** `test:entscheider-nachholen` im Gateway (18 Fälle, darunter Horstmann,
+ATB WATER und Schirmer), `test:entscheider-warten` im Desktop (10 Fälle),
+Gesamtprüfung des Desktops, Kartensuche (389 von 394 im Volltext, 384 von 394 mit
+Vektoren; die beiden neuen Fragen treffen). Dabei drei vorhandene Tests berichtigt:
+`test:personen` (neues Feld), `test:felder-lader` (hing seit v0.1.1008 am alten
+Wortlaut eines Hinweises) und `test:kontaktstrecke` (hing am Tagesdatum und kippte seit
+dem 14.12. von selbst). **Offen:** ein echter Lauf. Die neue Route läuft erst im
+Staging; dort an Horstmann (Liste fehlt), ATB WATER (Rolle fehlt) und Schirmer (Liste
+der Holding fehlt) prüfen.
 
 ## Reihenfolge
 

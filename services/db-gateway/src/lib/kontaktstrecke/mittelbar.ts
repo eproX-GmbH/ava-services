@@ -37,6 +37,13 @@ export interface MittelbarErgebnis {
   ueber: string[];
   /** Firmen der Kette, deren Liste fehlt oder die keiner Registerfirma zugeordnet sind. */
   offen: string[];
+  /**
+   * Teilmenge von `offen`, die sich nachholen laesst (Umsetzungskatalog 2026-12-13, B16): eine
+   * zugeordnete Registerfirma innerhalb der Tiefe, deren Liste nie gelesen wurde oder deren
+   * Lesung gescheitert ist. Nicht darin: Firmen ohne Zuordnung, Listen mit endgueltigem Urteil
+   * (keine Liste im Registerordner, verworfen) und alles jenseits der Tiefe.
+   */
+  offenFirmen?: Array<{ companyId: string; name: string }>;
   /** In einer Liste der Kette steht jemand gleichen Namens, ein Geburtsdatum zum Abgleich fehlt. */
   moeglich: boolean;
 }
@@ -74,6 +81,7 @@ export function mittelbareBeteiligung(a: {
   let summe: number | null = 0;
   const ueber = new Set<string>();
   const offen = new Set<string>();
+  const offenFirmen = new Map<string, string>();
   const aufPfad = new Set<string>([a.companyId]);
 
   const gehe = (firmaId: string, faktor: number | null, tiefe: number, erste: string | null): void => {
@@ -103,6 +111,7 @@ export function mittelbareBeteiligung(a: {
       const hStand = a.standVon(h);
       if (tiefe >= maxTiefe || !hStand || hStand.ergebnis !== "LISTE") {
         offen.add(name);
+        if (tiefe < maxTiefe && (!hStand || (hStand.ergebnis ?? "").toUpperCase() === "FEHLER")) offenFirmen.set(h, name);
         continue;
       }
       const q = quoteDerZeile(z, zeilen, stand);
@@ -113,7 +122,8 @@ export function mittelbareBeteiligung(a: {
   };
   gehe(a.companyId, 100, 0, null);
 
-  if (gefunden) return { beteiligt: true, anteilProzent: summe === null ? null : Math.round(summe * 100) / 100, ueber: [...ueber], offen: [...offen], moeglich };
-  if (moeglich || offen.size > 0) return { beteiligt: null, anteilProzent: null, ueber: [], offen: [...offen], moeglich };
-  return { beteiligt: false, anteilProzent: 0, ueber: [], offen: [], moeglich: false };
+  const nachholbar = [...offenFirmen].map(([companyId, name]) => ({ companyId, name }));
+  if (gefunden) return { beteiligt: true, anteilProzent: summe === null ? null : Math.round(summe * 100) / 100, ueber: [...ueber], offen: [...offen], offenFirmen: nachholbar, moeglich };
+  if (moeglich || offen.size > 0) return { beteiligt: null, anteilProzent: null, ueber: [], offen: [...offen], offenFirmen: nachholbar, moeglich };
+  return { beteiligt: false, anteilProzent: 0, ueber: [], offen: [], offenFirmen: [], moeglich: false };
 }

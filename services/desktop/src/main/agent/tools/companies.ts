@@ -14,6 +14,7 @@ import { pruefeFirmenDomain } from "../../firmen-web/domain-gate";
 import { gateHinweis } from "./firma-finden";
 import { isProcessingPaused, PROCESSING_PAUSED_MESSAGE } from "../../processing-control";
 import { auswerten, domainVon, namenZerlegen, namensBeleg, suchAnfragen, trefferBewerten, zusatzAnfrage, zusatzAnfrageNoetig, type Fund, type SuchTreffer } from "../person-recherche";
+import { hatLuecke, nochOffen, TAKT_MS, warteFristMs, wartenHinweis, type EntscheiderLuecken } from "../entscheider-warten";
 
 /** P10 — Felder des Steckbriefs (Register-Grunddaten), die auch fuer ruhende Firmen sichtbar sind. */
 const STECKBRIEF_FELDER = ["id", "name", "legalName", "legalForm", "registerType", "registerNumber", "districtCourt", "location", "city", "street", "zipCode", "country", "registerStatus", "closedAt", "insolvencyStatus", "insolvencyAt", "uid"] as const;
@@ -195,7 +196,9 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     description:
       "Entscheider einer Firma in EINEM Ergebnis: jede Person des Registerblatts mit Rolle (`istOrgan` = Geschaeftsfuehrer, Vorstand, Inhaber; Prokuristen nicht), " +
       "Beteiligung laut Gesellschafterliste (`istGesellschafter` und `anteilProzent` = selbst eingetragen; `mittelbarBeteiligt` und `anteilMittelbarProzent` = ueber eine zwischengeschaltete Firma wie eine Holding, deren Liste AVA durchrechnet; `beteiligt` und `anteilGesamtProzent` = beides zusammen) " +
-      "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt. " +
+      "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt; `beherrschend` = haelt zusammen mehr als die Haelfte (Zusatzangabe, kein Teil des Urteils). " +
+      "Fehlt fuer das Urteil etwas (Registerblatt ohne Rollen, Gesellschafterliste der Firma oder einer Holding nie gelesen), holt das Werkzeug es SELBST nach und wartet auf das Ergebnis: im Chat kurz, im Workflow bis zu 15 Minuten (`warteMinuten` aendert das, 0 = nicht warten; `nachholen: false` = nur lesen). " +
+      "`nachgeholt` nennt, was angestossen und was ausgelassen wurde (mit Grund), `wartet` sagt, wenn der Abruf noch laeuft; dann spaeter erneut fragen. Nur Firmen aus dem Bestand des Nutzers werden nachgeholt. " +
       "Jede Angabe ist true, false oder null; null heisst nicht entscheidbar, der Grund steht in `hinweise` der Person (z. B. Liste der Holding noch nicht gelesen, Geburtsdatum fehlt, Kontakte nicht verarbeitet). Nie aus null ein Nein machen. " +
       "`stand` sagt, ob Register, Gesellschafterliste und Kontakte da sind, laufen oder fehlen; `hinweise` der Firma nennt den naechsten Schritt. " +
       "Fuer Fragen und Workflows zu geschaeftsfuehrenden Gesellschaftern, Inhabern oder 'wer entscheidet und haelt Anteile' IMMER dieses Werkzeug nehmen, statt Register, company_shareholders und company_contacts selbst ueber Namen zu verbinden. " +
@@ -203,26 +206,79 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Fehlt nur das LinkedIn-Profil einer Person, person_recherche mit ihrem Namen und DIESER Firma aufrufen (nicht mit der Holding: die Person arbeitet bei dieser Firma). Nur deutsche Registerfirmen; die Beteiligung gibt es nur bei HRB-Firmen mit freigeschalteten Verflechtungen.",
     parameters: {
       type: "object",
-      properties: { companyId: { type: "string" }, nur: { type: "string", enum: ["alle", "organe", "ggf"], description: "Standard alle" } },
+      properties: {
+        companyId: { type: "string" },
+        nur: { type: "string", enum: ["alle", "organe", "ggf"], description: "Standard alle" },
+        nachholen: { type: "boolean", description: "Standard true: fehlende Registerdaten selbst abrufen. false = nur lesen." },
+        warteMinuten: { type: "number", minimum: 0, maximum: 60, description: "So lange auf nachgeholte Daten warten. Standard: im Chat 1,5, im Workflow 15." },
+      },
       required: ["companyId"],
     },
-    schema: yup.object({ companyId: yup.string().trim().min(1).required(), nur: yup.string().oneOf(["alle", "organe", "ggf"]).optional() }).noUnknown(true),
+    schema: yup
+      .object({
+        companyId: yup.string().trim().min(1).required(),
+        nur: yup.string().oneOf(["alle", "organe", "ggf"]).optional(),
+        nachholen: yup.boolean().optional(),
+        warteMinuten: yup.number().min(0).max(60).optional(),
+      })
+      .noUnknown(true),
     run: async (args, c) => {
-      const r = await gateway.request<{ personen?: Array<{ istOrgan?: boolean | null; geschaeftsfuehrenderGesellschafter?: boolean | null }> } & Record<string, unknown>>(
-        `/v1/companies/${encodeURIComponent(args.companyId)}/entscheider`,
-        { signal: c.signal },
-      );
+      type Antwort = { personen?: Array<{ istOrgan?: boolean | null; geschaeftsfuehrenderGesellschafter?: boolean | null }>; luecken?: EntscheiderLuecken } & Record<string, unknown>;
+      const pfad = `/v1/companies/${encodeURIComponent(args.companyId)}/entscheider`;
+      let r = await gateway.request<Antwort>(pfad, { signal: c.signal });
+
+      // Umsetzungskatalog 2026-12-13 (B16): Fehlendes selbst nachholen und darauf warten. Vorher
+      // kam bei Firmen aus dem Altbestand sofort "nicht entscheidbar" zurueck (Liste nie gelesen,
+      // Registerabruf ohne Rollen, Liste der Holding fehlt), und der Workflow lief damit weiter.
+      let nachgeholt: { angestossen: string[]; ausgelassen: Array<{ companyId: string; grund: string; hinweis?: string }> } | null = null;
+      let unterwegs = false;
+      if (args.nachholen !== false && (hatLuecke(r.luecken) || r.luecken?.laeuft === true)) {
+        const angestossen = new Set<string>();
+        if (hatLuecke(r.luecken)) {
+          try {
+            const n = await gateway.request<{ angestossen?: string[]; ausgelassen?: Array<{ companyId: string; grund: string; hinweis?: string }>; ergebnis?: Antwort }>(`${pfad}/nachholen`, { method: "POST", signal: c.signal });
+            nachgeholt = { angestossen: n.angestossen ?? [], ausgelassen: n.ausgelassen ?? [] };
+            for (const id of nachgeholt.angestossen) angestossen.add(id);
+            if (n.ergebnis) r = n.ergebnis;
+          } catch (err) {
+            // Aelterer Gateway ohne die Route oder fehlendes Recht: es bleibt beim Leseergebnis.
+            c.log(`company_entscheider: Nachholen nicht moeglich (${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        const start = Date.now();
+        // Lange warten nur, wo niemand davorsitzt (Workflow-Lauf); im Chat und ueber die
+        // Fernbedienung kommt die Antwort nach kurzer Frist mit dem Hinweis auf den laufenden Abruf.
+        const bis = start + warteFristMs(args.warteMinuten, c.autonomousMode !== true);
+        while (nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start) && Date.now() < bis && !c.signal.aborted) {
+          await new Promise<void>((weiter) => {
+            const zeit = setTimeout(weiter, TAKT_MS);
+            c.signal.addEventListener("abort", () => { clearTimeout(zeit); weiter(); }, { once: true });
+          });
+          if (c.signal.aborted) break;
+          r = await gateway.request<Antwort>(pfad, { signal: c.signal });
+        }
+        unterwegs = nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start);
+      }
+
       const alle = r.personen ?? [];
       const personen = args.nur === "ggf" ? alle.filter((p) => p.geschaeftsfuehrenderGesellschafter === true) : args.nur === "organe" ? alle.filter((p) => p.istOrgan === true) : alle;
       // Wer nicht entscheidbar ist, faellt bei 'ggf' nicht still weg: die Zahl steht daneben.
       const offen = alle.filter((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null).length;
-      return { ...r, personen, ...(args.nur === "ggf" && offen > 0 ? { nichtEntscheidbar: offen } : {}) };
+      const wartet = args.nachholen !== false ? wartenHinweis(r.luecken, unterwegs) : null;
+      return {
+        ...r,
+        personen,
+        ...(args.nur === "ggf" && offen > 0 ? { nichtEntscheidbar: offen } : {}),
+        ...(nachgeholt && (nachgeholt.angestossen.length > 0 || nachgeholt.ausgelassen.length > 0) ? { nachgeholt } : {}),
+        ...(wartet ? { wartet } : {}),
+      };
     },
     preview: (r) => {
-      const x = r as { personen?: Array<{ geschaeftsfuehrenderGesellschafter?: boolean | null }>; nichtEntscheidbar?: number };
+      const x = r as { personen?: Array<{ geschaeftsfuehrenderGesellschafter?: boolean | null }>; nichtEntscheidbar?: number; nachgeholt?: { angestossen?: string[] }; wartet?: string };
       const p = x.personen ?? [];
       const ggf = p.filter((q) => q.geschaeftsfuehrenderGesellschafter === true).length;
-      return `${p.length} Person${p.length === 1 ? "" : "en"}, ${ggf} geschäftsführende Gesellschafter${x.nichtEntscheidbar ? `, ${x.nichtEntscheidbar} nicht entscheidbar` : ""}`;
+      const geholt = x.nachgeholt?.angestossen?.length ?? 0;
+      return `${p.length} Person${p.length === 1 ? "" : "en"}, ${ggf} geschäftsführende Gesellschafter${x.nichtEntscheidbar ? `, ${x.nichtEntscheidbar} nicht entscheidbar` : ""}${geholt ? `, Registerdaten für ${geholt} Firma${geholt === 1 ? "" : "en"} nachgeholt` : ""}${x.wartet ? ", Abruf läuft noch" : ""}`;
     },
   });
 

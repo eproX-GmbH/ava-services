@@ -11,7 +11,7 @@ import { requireFeature } from "../../lib/policy-guard";
 import { ErrorShape, CompanyIdParam } from "./schemas";
 import { listeKonzernAngaben } from "../../lib/konzern-angaben";
 import { antwortMitAnteilen } from "../../lib/gesellschafter-anteil";
-import { entscheiderAus } from "../../lib/entscheider";
+import { entscheiderAus, LAUF_FRISCH_MINUTEN, lueckenNachLaufStand, type EntscheiderErgebnis } from "../../lib/entscheider";
 import { ladeFelder } from "../../lib/kontaktstrecke/felder-lader";
 
 export const companiesVerflechtungenRouter = new OpenAPIHono();
@@ -86,9 +86,81 @@ const entscheiderRoute = createRoute({
 companiesVerflechtungenRouter.openapi(entscheiderRoute, async (c) => {
   const { companyId } = c.req.valid("param");
   const a = c.get("auth") as { actorId: string; tenantId: string };
-  const daten = (await ladeFelder([companyId], { bisStufe: 4, actorId: a.actorId, tenantId: a.tenantId })).get(companyId);
+  // rolleNachholen wirkt hier nur auf die Auskunft: Fehlt allen Personen die Rolle und laesst
+  // sie sich neu holen, meldet der Stand das Registerblatt als offen (B16). Angestossen wird
+  // nichts; das tut die Route darunter.
+  const daten = (await ladeFelder([companyId], { bisStufe: 4, actorId: a.actorId, tenantId: a.tenantId, rolleNachholen: true })).get(companyId);
   if (!daten) return c.json({ error: "not_found", message: "Die Firma ist nicht bekannt." }, 404);
-  return c.json(entscheiderAus(daten) as unknown as Record<string, unknown>, 200);
+  return c.json((await mitLaufStand(entscheiderAus(daten))) as unknown as Record<string, unknown>, 200);
+});
+
+/**
+ * Gleicht die Luecken mit dem tatsaechlichen Stand der Registerlaeufe ab (B16): fuer die Firma
+ * selbst und die Firmen der Kette je ein frischer offener Lauf oder keiner. Daran entscheidet
+ * sich, ob nachgeholt wird und ob sich Warten lohnt. Dieselbe Abfrageform wie im Felder-Lader,
+ * hoechstens ein paar Firmen; ein Fehler hier laesst das Ergebnis unveraendert.
+ */
+async function mitLaufStand(e: EntscheiderErgebnis): Promise<EntscheiderErgebnis> {
+  const ids = [e.companyId, ...e.luecken.kette.map((k) => k.companyId).slice(0, 20)];
+  try {
+    const r = await getGatewayPool().query<{ companyId: string }>(
+      `SELECT "companyId"
+         FROM "EntityProgress"
+        WHERE "companyId" = ANY($1::text[]) AND producer = 'structured-content'
+        GROUP BY "companyId"
+       HAVING MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) > NOW() - ($2::int * INTERVAL '1 minute')
+          AND COALESCE(MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) >= MAX("updatedAt") FILTER (WHERE state IN ('completed', 'skipped', 'failed')), TRUE)`,
+      [ids, LAUF_FRISCH_MINUTEN],
+    );
+    return { ...e, luecken: lueckenNachLaufStand(e, new Set(r.rows.map((z) => z.companyId))) };
+  } catch {
+    return e;
+  }
+}
+
+// Umsetzungskatalog 2026-12-13 (B16): Was fuer das Urteil "geschaeftsfuehrender Gesellschafter"
+// fehlt, gezielt nachholen: Registerblatt oder Rollen, die Gesellschafterliste der Firma, die
+// Listen der Firmen in der Beteiligungskette. Regeln und Bremsen in lib/entscheider-nachholen.ts.
+// Die Antwort nennt, was angestossen und was ausgelassen wurde, dazu den Stand danach.
+const gedaechtnisNachholen: import("../../lib/gesellschafterliste-nachholung").Gedaechtnis = new Map();
+// Stoesst Registerlaeufe an, braucht also dasselbe Recht wie ein Import.
+companiesVerflechtungenRouter.use("/companies/:companyId/entscheider/nachholen", requireScope("import:write"));
+const entscheiderNachholenRoute = createRoute({
+  method: "post",
+  path: "/companies/{companyId}/entscheider/nachholen",
+  tags: [tag],
+  summary: "Entscheider: fehlendes Registerblatt, Rollen und Gesellschafterlisten (auch der Holdings) nachholen",
+  request: { params: CompanyIdParam },
+  responses: { 200: { content: { "application/json": { schema: z.record(z.string(), z.unknown()) } }, description: "Angestossen und ausgelassen, Stand danach" }, 401: err[401], 404: err[404] },
+});
+companiesVerflechtungenRouter.openapi(entscheiderNachholenRoute, async (c) => {
+  const { companyId } = c.req.valid("param");
+  const a = c.get("auth") as { actorId: string; tenantId: string };
+  const lade = async () => (await ladeFelder([companyId], { bisStufe: 4, actorId: a.actorId, tenantId: a.tenantId, rolleNachholen: true })).get(companyId);
+  const vorher = await lade();
+  if (!vorher) return c.json({ error: "not_found", message: "Die Firma ist nicht bekannt." }, 404);
+  const { entscheiderNachholen, ausgelassenText } = await import("../../lib/entscheider-nachholen");
+  const { bestandDesNutzers, offeneListenAusMasterData } = await import("../../lib/gesellschafterliste-nachholung");
+  const { registerKurzabrufAnstossen } = await import("../../lib/kontaktstrecke/register-kurzabruf");
+  const { masterData } = await import("../../lib/register-jobs");
+  const pool = getGatewayPool();
+  const r = await entscheiderNachholen(a, companyId, (await mitLaufStand(entscheiderAus(vorher))).luecken, {
+    bestand: async () =>
+      new Set(await bestandDesNutzers(pool, a.actorId, async (userIds) => (await masterData<{ rows?: Array<{ userId: string; companyId: string }> }>("POST", "/internal/transactions/companies-by-users", { userIds })).rows ?? [])),
+    offeneListen: offeneListenAusMasterData,
+    anstossen: (e) => registerKurzabrufAnstossen(e),
+    gedaechtnis: gedaechtnisNachholen,
+  });
+  // Nach einem Anstoss neu lesen: Der Stand zeigt dann den laufenden Abruf.
+  const danach = r.angestossen.length > 0 ? ((await lade()) ?? vorher) : vorher;
+  return c.json(
+    {
+      angestossen: r.angestossen,
+      ausgelassen: r.ausgelassen.map((x) => ({ ...x, hinweis: ausgelassenText(x.grund) })),
+      ergebnis: await mitLaufStand(entscheiderAus(danach)),
+    } as unknown as Record<string, unknown>,
+    200,
+  );
 });
 
 // K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter, Konzernmutter und

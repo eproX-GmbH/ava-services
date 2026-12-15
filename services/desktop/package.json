@@ -94,6 +94,7 @@
     "test:erlaubnisse": "../../node_modules/.bin/tsx scripts/test-erlaubnisse.mts",
     "test:versand": "../../node_modules/.bin/tsx scripts/test-versand.mts",
     "test:kontaktstrecke": "../../node_modules/.bin/tsx scripts/test-kontaktstrecke.mts",
+    "test:entscheider-warten": "../../node_modules/.bin/tsx scripts/test-entscheider-warten.mts",
     "test:strecken-beobachtung": "../../node_modules/.bin/tsx scripts/test-strecken-beobachtung.mts",
     "test:app-strecken": "../../node_modules/.bin/tsx scripts/test-app-strecken.mts",
     "test:dienst-rest": "../../node_modules/.bin/tsx scripts/test-dienst-rest.mts",

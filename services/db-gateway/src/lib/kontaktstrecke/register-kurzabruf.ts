@@ -81,6 +81,12 @@ export type RegisterKurzabrufEingabe = {
    */
   vorpruefung?: boolean;
   /**
+   * Zweck des Laufs, hat Vorrang vor `vorpruefung`. "nachholung" (B16, wie die Nachholung der
+   * Gesellschafterlisten): Die Firma steht schon im Bestand des Nutzers; gelesen werden nur
+   * Register und Liste, ohne Kontingent und ohne zweiten Eintrag in der Firmenliste.
+   */
+  zweck?: "vorpruefung" | "nachholung";
+  /**
    * Abdruck auch laden, wenn alle bekannten Personen der Firma schon ein Bestelldatum oder
    * eine Untergrenze haben oder der Abdruck kuerzlich gelesen wurde.
    */
@@ -388,7 +394,7 @@ export async function registerKurzabrufAnstossen(
       const ids = g.ids.slice(i, i + BUENDEL);
       let a: Anstoss;
       try {
-        a = await d.anstossen({ tenantId: e.tenantId, userId: e.actorId, transaction: { id: transactionId, name }, companyIds: ids, marker: g.marker, ...(e.vorpruefung ? { zweck: "vorpruefung" as const } : {}) });
+        a = await d.anstossen({ tenantId: e.tenantId, userId: e.actorId, transaction: { id: transactionId, name }, companyIds: ids, marker: g.marker, ...(e.zweck ? { zweck: e.zweck } : e.vorpruefung ? { zweck: "vorpruefung" as const } : {}) });
       } catch (err) {
         throw new Error(`Register-Kurzabruf ${transactionId}: Anstoss fehlgeschlagen nach ${ergebnis.angestossen.length} angestossenen Firmen (${err instanceof Error ? err.message : String(err)})`);
       }

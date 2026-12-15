@@ -86,7 +86,8 @@ await pruefe("faellig: nur die eigenen, AVA ist dran; fremdes Mitglied sieht nic
 
 console.log("Protokoll");
 await pruefe("Entwurf → wartet auf den Menschen; gesendet mit Beleg → erledigt, Brief wird faellig", async () => {
-  let r = await S.meldeAktivitaet(pool, "t1", "ben", strecke, l2, { kanal: "mail", ereignis: "entwurf", beleg: "m-1" }, MO);
+  // Fester Zeitpunkt, damit die Reihenfolge der beiden Entwuerfe nicht am Tagesdatum haengt.
+  let r = await S.meldeAktivitaet(pool, "t1", "ben", strecke, l2, { kanal: "mail", ereignis: "entwurf", beleg: "m-1", zeitpunkt: "2026-12-14T08:00:00+01:00" }, MO);
   assert.equal(r.neu, true); assert.equal(r.aktivitaet.stufe, "mail"); assert.equal(r.lead.stand.mail.vorbereitetAm, MO);
   const f = await S.faellig(pool, "t1", "ben", [strecke], { zustand: "warten", limit: 50 }, MO);
   assert.deepEqual(f.map((x) => x.lead.companyId), ["DE_B"]);

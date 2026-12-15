@@ -125,7 +125,7 @@ const IST = (id) => (z) => (z.personId === id ? "sicher" : "nein");
 const L = { ergebnis: "LISTE" };
 await pruefe("Holding haelt 100 %, Person haelt 60 % der Holding: mittelbar 60 %", () => {
   const r = kette({ ZIEL: [FIRMA("H1", { prozent: 100 })], H1: [PERSON("p1", { prozent: 60 }), PERSON("p2", { prozent: 40 })] }, { ZIEL: L, H1: L }, IST("p1"));
-  assert.deepEqual(r, { beteiligt: true, anteilProzent: 60, ueber: ["H1 GmbH"], offen: [], moeglich: false });
+  assert.deepEqual(r, { beteiligt: true, anteilProzent: 60, ueber: ["H1 GmbH"], offen: [], offenFirmen: [], moeglich: false });
 });
 await pruefe("zwei Ebenen, Quoten multipliziert; Nennbetraege statt Prozent", () => {
   const r = kette(
@@ -139,7 +139,8 @@ await pruefe("zwei Ebenen, Quoten multipliziert; Nennbetraege statt Prozent", ()
 });
 await pruefe("Liste der Holding fehlt: nicht entscheidbar, Holding als offen genannt", () => {
   const r = kette({ ZIEL: [FIRMA("H1", { prozent: 100 })] }, { ZIEL: L }, IST("p1"));
-  assert.deepEqual(r, { beteiligt: null, anteilProzent: null, ueber: [], offen: ["H1 GmbH"], moeglich: false });
+  // B16: Die Holding ist einer Registerfirma zugeordnet und nie gelesen, also nachholbar.
+  assert.deepEqual(r, { beteiligt: null, anteilProzent: null, ueber: [], offen: ["H1 GmbH"], offenFirmen: [{ companyId: "H1", name: "H1 GmbH" }], moeglich: false });
 });
 await pruefe("Firmen-Gesellschafter ohne Registerzuordnung: nicht entscheidbar", () => {
   const r = kette({ ZIEL: [{ typ: "FIRMA", gesellschafterCompanyId: null, gesellschafterFirmaText: "Müller Holding GmbH" }] }, { ZIEL: L }, IST("p1"));
@@ -148,7 +149,7 @@ await pruefe("Firmen-Gesellschafter ohne Registerzuordnung: nicht entscheidbar",
 });
 await pruefe("alle Ketten gelesen, Person nirgends: nicht beteiligt", () => {
   const r = kette({ ZIEL: [FIRMA("H1", { prozent: 100 })], H1: [PERSON("p2", { prozent: 100 })] }, { ZIEL: L, H1: L }, IST("p1"));
-  assert.deepEqual(r, { beteiligt: false, anteilProzent: 0, ueber: [], offen: [], moeglich: false });
+  assert.deepEqual(r, { beteiligt: false, anteilProzent: 0, ueber: [], offen: [], offenFirmen: [], moeglich: false });
 });
 await pruefe("nur der Name passt (kein Geburtsdatum): nicht entscheidbar", () => {
   const r = kette({ ZIEL: [FIRMA("H1", { prozent: 100 })], H1: [PERSON("p9", { prozent: 100 })] }, { ZIEL: L, H1: L }, () => "moeglich");

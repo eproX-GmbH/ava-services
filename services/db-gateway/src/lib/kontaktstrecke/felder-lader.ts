@@ -661,6 +661,8 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
     const st = stamm.get(companyId);
     const werte: FeldWerte = {};
     const stand: Record<FeldStufe, QuellenStand> = { 0: st ? "da" : "fehlt", 1: "fehlt", 2: "fehlt", 3: "fehlt", 4: "fehlt" };
+    /** Holdings der Kette ohne gelesene Liste (fuer alle Personen der Firma dieselben). */
+    const ketteOffen = new Map<string, string>();
     const land = (st?.country ?? (/^(AT|CH|UK|NO|FI)_/.exec(companyId)?.[1] ?? "DE")).toUpperCase();
     const registerart = (st?.registerType ?? "").trim();
     const istWeb = registerart.toUpperCase() === "WEB" || companyId.startsWith("WEB_");
@@ -938,7 +940,8 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
                   standVon: (id) => kettenStand.get(id),
                   istPerson: (z) => zeileIst(z as BeteiligungZeile),
                 })
-              : { beteiligt: false as boolean | null, anteilProzent: 0 as number | null, ueber: [] as string[], offen: [] as string[], moeglich: false };
+              : { beteiligt: false as boolean | null, anteilProzent: 0 as number | null, ueber: [] as string[], offen: [] as string[], offenFirmen: [] as Array<{ companyId: string; name: string }>, moeglich: false };
+          for (const f of mittel.offenFirmen ?? []) ketteOffen.set(f.companyId, f.name);
           const qKette = "Gesellschafterlisten der beteiligten Firmen";
           const liste = (namen: string[]): string => (namen.length <= 3 ? namen.join(", ") : `${namen.slice(0, 3).join(", ")} und ${namen.length - 3} weitere`);
           const mittelHinweis =
@@ -1112,7 +1115,8 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
       }
     }
 
-    out.set(companyId, opts.personenAus === "kontakte" ? { companyId, name, werte, personen: ausKontakten, stand, personenAus: "kontakte" } : { companyId, name, werte, personen: kandidaten, stand });
+    const kette = ketteOffen.size > 0 ? { ketteOffen: [...ketteOffen].map(([id, firma]) => ({ companyId: id, name: firma })) } : {};
+    out.set(companyId, opts.personenAus === "kontakte" ? { companyId, name, werte, personen: ausKontakten, stand, personenAus: "kontakte", ...kette } : { companyId, name, werte, personen: kandidaten, stand, ...kette });
   }
   return out;
 }

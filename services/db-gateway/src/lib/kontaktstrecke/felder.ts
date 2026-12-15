@@ -139,6 +139,11 @@ export interface FirmenDaten {
   personenAus?: PersonenQuelle;
   /** Was je Stufe vorliegt; "fehlt" = noch nie abgerufen, "laeuft" = Abruf unterwegs. */
   stand: Record<FeldStufe, QuellenStand>;
+  /**
+   * Firmen der Beteiligungskette (Holdings), deren Gesellschafterliste sich nachholen laesst;
+   * solange sie fehlt, ist die mittelbare Beteiligung nicht entscheidbar (B16).
+   */
+  ketteOffen?: Array<{ companyId: string; name: string }>;
 }
 
 /** Hoechste Stufe, die eine Menge von Feldern braucht. */

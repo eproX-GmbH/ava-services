@@ -35,6 +35,12 @@ export interface EntscheiderPerson {
   anteilGesamtProzent: number | null;
   /** Organ UND beteiligt. null = eine der beiden Angaben ist nicht entscheidbar. */
   geschaeftsfuehrenderGesellschafter: boolean | null;
+  /**
+   * Haelt unmittelbar und mittelbar zusammen mehr als die Haelfte (B16, Wunsch Patrick). Eine
+   * Zusatzangabe: Ob jemand geschaeftsfuehrender Gesellschafter ist, haengt nicht daran.
+   * null = beteiligt, aber die Gesamtquote laesst sich nicht durchrechnen, oder nicht entscheidbar.
+   */
+  beherrschend: boolean | null;
   /** In den Kontaktdaten der Firma ist ein LinkedIn-Profil der Person bekannt; null = Kontakte nicht entscheidbar. */
   linkedinVorhanden: boolean | null;
   /** Adresse des LinkedIn-Profils aus den Kontaktdaten der Firma, sonst null. */
@@ -49,6 +55,23 @@ export interface EntscheiderPerson {
   hinweise: string[];
 }
 
+/**
+ * Was fuer ein Urteil noch fehlt und sich nachholen laesst (B16). Die Leseroute nennt es nur;
+ * angestossen wird es ueber lib/entscheider-nachholen.ts.
+ */
+export interface EntscheiderLuecken {
+  /** Registerblatt nie gelesen, oder der gespeicherte Abruf nennt die Rollen noch nicht. */
+  register: boolean;
+  /** Gesellschafterliste der Firma nie gelesen oder Lesung gescheitert. */
+  gesellschafterliste: boolean;
+  /** Firmen der Beteiligungskette (Holdings) ohne gelesene Liste. */
+  kette: Array<{ companyId: string; name: string }>;
+  /** Fuer Register oder Liste der Firma ist ein Abruf unterwegs. */
+  laeuft: boolean;
+  /** Firmen aus `kette`, deren Registerlauf gerade offen ist (setzt die Route, nicht diese Datei). */
+  ketteLaeuft?: string[];
+}
+
 export interface EntscheiderErgebnis {
   companyId: string;
   name: string | null;
@@ -56,8 +79,43 @@ export interface EntscheiderErgebnis {
   stand: { register: QuellenStand; gesellschafterliste: QuellenStand; kontakte: QuellenStand };
   gesellschafterliste: { gelesen: boolean | null; gesellschafter: number | null; quelle: string | null; hinweis: string | null };
   personen: EntscheiderPerson[];
+  luecken: EntscheiderLuecken;
   /** Hinweise zur Firma: was noch laeuft oder fehlt und was als Naechstes sinnvoll ist. */
   hinweise: string[];
+}
+
+/**
+ * So lange gilt ein offener Registerlauf ohne neues Zeichen noch als unterwegs. Der Felder-Lader
+ * nennt einen Lauf bis zu sieben Tage "laeuft" (richtig fuer die Lead-Pruefung, die taeglich
+ * wiederkommt). Fuer das Nachholen waere das zu lang: Ein abgebrochener Lauf hielte das Werkzeug
+ * tagelang vom Anstossen ab und liesse jeden Workflow-Schritt bis zur Frist warten.
+ */
+export const LAUF_FRISCH_MINUTEN = 45;
+
+/**
+ * Luecken nach dem tatsaechlichen Stand der Registerlaeufe (B16). `frischOffen` = Firmen mit
+ * einem offenen Registerlauf, der sich in den letzten LAUF_FRISCH_MINUTEN gemeldet hat.
+ *   * Meldet der Stand "laeuft", ohne dass ein frischer Lauf offen ist, gilt die Quelle als
+ *     fehlend: Sie wird nachgeholt statt abgewartet.
+ *   * `ketteLaeuft` nennt die Firmen der Kette mit frischem Lauf.
+ */
+export function lueckenNachLaufStand(e: EntscheiderErgebnis, frischOffen: ReadonlySet<string>): EntscheiderLuecken {
+  const ketteLaeuft = e.luecken.kette.map((k) => k.companyId).filter((id) => frischOffen.has(id));
+  if (frischOffen.has(e.companyId)) return { ...e.luecken, ketteLaeuft };
+  return {
+    ...e.luecken,
+    register: e.luecken.register || e.stand.register === "laeuft",
+    gesellschafterliste: e.luecken.gesellschafterliste || e.stand.gesellschafterliste === "laeuft",
+    laeuft: false,
+    ketteLaeuft,
+  };
+}
+
+/** Mehr als die Haelfte der Anteile; false bei 50 % und darunter, null ohne Gesamtquote. */
+export function beherrschendAus(beteiligt: boolean | null, anteilGesamtProzent: number | null): boolean | null {
+  if (beteiligt === false) return false;
+  if (beteiligt !== true || anteilGesamtProzent === null) return null;
+  return anteilGesamtProzent > 50;
 }
 
 function wert<T extends string | number | boolean>(w: FeldWerte, id: string, typ: "string" | "number" | "boolean"): T | null {
@@ -81,6 +139,7 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
     const istOrgan = wert<boolean>(w, "person.istOrgan", "boolean");
     const beteiligt = wert<boolean>(w, "person.beteiligt", "boolean");
     const linkedinDa = wert<boolean>(w, "kontakt.linkedin", "boolean");
+    const anteilGesamt = wert<number>(w, "person.anteilGesamtProzent", "number");
     const hinweise = hinweisVon(
       w,
       "person.istOrgan",
@@ -107,8 +166,9 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
       mittelbarBeteiligt: wert<boolean>(w, "person.mittelbarBeteiligt", "boolean"),
       anteilMittelbarProzent: wert<number>(w, "person.anteilMittelbarProzent", "number"),
       beteiligt,
-      anteilGesamtProzent: wert<number>(w, "person.anteilGesamtProzent", "number"),
+      anteilGesamtProzent: anteilGesamt,
       geschaeftsfuehrenderGesellschafter: istOrgan === true && beteiligt === true ? true : istOrgan === false || beteiligt === false ? false : null,
+      beherrschend: beherrschendAus(beteiligt, anteilGesamt),
       linkedinVorhanden: linkedinDa,
       linkedin: linkedinDa === true ? ((w["kontakt.linkedin"]?.quelleUrl ?? "").trim() || null) : null,
       linkedinSicher: wert<boolean>(w, "kontakt.linkedinSicher", "boolean"),
@@ -123,9 +183,17 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
   const stand = { register: d.stand[1], gesellschafterliste: d.stand[2], kontakte: d.stand[4] };
   const hinweise: string[] = [];
   if (stand.register === "laeuft") hinweise.push("Das Registerblatt wird gerade gelesen. Die Personen folgen, sobald der Abruf fertig ist.");
-  else if (stand.register === "fehlt") hinweise.push("Das Registerblatt ist noch nicht gelesen. Die Firma zuerst aufnehmen bzw. neu verarbeiten.");
+  else if (stand.register === "fehlt")
+    hinweise.push(
+      personen.length > 0
+        ? "Der gespeicherte Registerabruf nennt die Rollen der Personen noch nicht. AVA holt ihn neu, sobald danach gefragt wird."
+        : "Das Registerblatt ist noch nicht gelesen. Die Firma zuerst aufnehmen bzw. neu verarbeiten.",
+    );
   if (stand.gesellschafterliste === "laeuft") hinweise.push("Die Gesellschafterliste wird gerade gelesen. Die Beteiligungen folgen, sobald sie da ist.");
-  else if (stand.gesellschafterliste === "fehlt") hinweise.push("Die Gesellschafterliste ist noch nicht gelesen. AVA holt sie mit dem Registerabruf der Firma nach.");
+  else if (stand.gesellschafterliste === "fehlt") hinweise.push("Die Gesellschafterliste ist noch nicht gelesen. AVA holt sie nach, sobald danach gefragt wird.");
+  const kette = d.ketteOffen ?? [];
+  if (kette.length > 0)
+    hinweise.push(`Für die mittelbare Beteiligung fehlt die Gesellschafterliste von ${kette.map((k) => k.name).slice(0, 3).join(", ")}${kette.length > 3 ? ` und ${kette.length - 3} weiteren` : ""}.`);
   if (stand.kontakte === "fehlt") hinweise.push("Die Kontakte der Firma sind noch nicht verarbeitet (ohne gefundene Website startet die Kontaktsuche nicht). LinkedIn-Profile lassen sich je Person gezielt suchen.");
   else if (stand.kontakte === "laeuft") hinweise.push("Die Kontakte der Firma werden gerade verarbeitet. LinkedIn-Profile und Adressen folgen.");
   const ohneProfil = personen.filter((p) => p.geschaeftsfuehrenderGesellschafter === true && !p.linkedin).map((p) => p.name);
@@ -144,6 +212,12 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
       hinweis: listeHinweis,
     },
     personen,
+    luecken: {
+      register: stand.register === "fehlt",
+      gesellschafterliste: stand.gesellschafterliste === "fehlt",
+      kette,
+      laeuft: stand.register === "laeuft" || stand.gesellschafterliste === "laeuft",
+    },
     hinweise,
   };
 }

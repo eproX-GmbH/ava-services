@@ -338,7 +338,7 @@ await pruefe("Beteiligung über eine Firma: laut Liste nicht unmittelbar, Hinwei
   const d = bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01")], listenStand: [liste("LISTE")], beteiligungen: [anteil({ typ: "FIRMA", gesellschafterCompanyId: "DE_BIELEFELD_HRB_99", gesellschafterFirmaText: "Becker Holding GmbH", prozent: "100.0000" })] }), 2);
   const w = kandidat(d, "Anna Becker").werte;
   assert.equal(w["person.istGesellschafter"].wert, false);
-  assert.match(w["person.istGesellschafter"].hinweis, /mittelbare Beteiligung ist nicht geprüft/);
+  assert.match(w["person.istGesellschafter"].hinweis, /Mittelbare Beteiligung noch nicht geprüft/);
   assert.equal(d.werte["firma.gesellschafter"].wert, 1);
 });
 await pruefe("HRA: Gesellschafterliste nicht möglich", () => {
