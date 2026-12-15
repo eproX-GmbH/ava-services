@@ -304,9 +304,9 @@ if (!PGlite) {
   const db = new PGlite();
   const q = { query: async (text, params) => { const r = await db.query(text, params ?? []); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
   await db.exec(`
-    CREATE TABLE "NutzerAktivitaet" ("actorId" TEXT PRIMARY KEY, "tenantId" TEXT, geraet TEXT NOT NULL DEFAULT 'Desktop', "appZuletztAt" TIMESTAMPTZ(6));
-    INSERT INTO "NutzerAktivitaet" ("actorId", "tenantId", "appZuletztAt") VALUES
-      ('online', 't1', NOW() - interval '2 minutes'), ('offline', 't1', NOW() - interval '3 hours'), ('ohneTenant', NULL, NOW()), ('nieApp', 't1', NULL);
+    CREATE TABLE "NutzerAktivitaet" ("actorId" TEXT PRIMARY KEY, "tenantId" TEXT, geraet TEXT NOT NULL DEFAULT 'Desktop', version TEXT, "appZuletztAt" TIMESTAMPTZ(6));
+    INSERT INTO "NutzerAktivitaet" ("actorId", "tenantId", version, "appZuletztAt") VALUES
+      ('online', 't1', '0.1.1012', NOW() - interval '2 minutes'), ('offline', 't1', '0.1.1012', NOW() - interval '3 hours'), ('ohneTenant', NULL, NULL, NOW()), ('nieApp', 't1', NULL, NULL);
     CREATE TABLE "CompanyTombstone" ("userId" TEXT NOT NULL, "companyId" TEXT NOT NULL, "deletedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "companyId"));
     INSERT INTO "CompanyTombstone" VALUES ('online', 'WEG_HRB_1', NOW()), ('andere', 'A_HRB_1', NOW());
     CREATE TABLE "FirmenZustand" ("actorId" TEXT NOT NULL, "companyId" TEXT NOT NULL, zustand TEXT NOT NULL, PRIMARY KEY ("actorId", "companyId"));
@@ -318,7 +318,7 @@ if (!PGlite) {
     CREATE TABLE "VerflechtungErzwungen" ("companyId" TEXT PRIMARY KEY, bis TIMESTAMP NOT NULL);
   `);
   await pruefe("aktive Nutzer: nur AVA in den letzten 15 Minuten, mit Tenant", async () => {
-    assert.deepEqual(await N.aktiveNutzerAus(q), [{ actorId: "online", tenantId: "t1" }]);
+    assert.deepEqual(await N.aktiveNutzerAus(q), [{ actorId: "online", tenantId: "t1", version: "0.1.1012" }]);
   });
   await pruefe("Bestand ohne geloeschte und ruhende Firmen, Tombstones anderer zaehlen nicht", async () => {
     const r = await N.bestandDesNutzers(q, "online", async () => [

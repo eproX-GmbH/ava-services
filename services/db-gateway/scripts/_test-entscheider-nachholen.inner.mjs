@@ -78,23 +78,67 @@ await pruefe("ein 'laeuft' ohne frischen Lauf gilt als fehlend; mit frischem Lau
   assert.deepEqual(frisch.ketteLaeuft, [HOLDING]);
   assert.equal(E.LAUF_FRISCH_MINUTEN, 45);
 });
+await pruefe("eben angestossen und seither kein Lauf zu Ende: der Abruf laeuft, auch ohne sichtbaren Stand", () => {
+  const T = Date.parse("2026-12-15T20:00:00Z");
+  const min = (n) => n * 60_000;
+  const offen = (am, ende, jetzt) => [...E.angestossenOffen({ ids: [ZIEL], angestossenAm: () => am, endeAm: () => ende, jetzt })];
+  assert.deepEqual(offen(T, null, T + min(2)), [ZIEL], "noch kein Lauf je gesehen");
+  assert.deepEqual(offen(T, T - min(60 * 24), T + min(2)), [ZIEL], "alter Endzustand aus demselben Monats-Vorgang zaehlt nicht");
+  assert.deepEqual(offen(T, T + min(1), T + min(2)), [], "ein Lauf ist nach dem Anstoss zu Ende gegangen");
+  assert.deepEqual(offen(T, null, T + min(E.ANSTOSS_GILT_MINUTEN)), [], "nach der Frist gilt wieder nur der sichtbare Stand");
+  assert.deepEqual(offen(undefined, null, T), [], "nie angestossen");
+  // Rollen angefordert: Der Stand der Quellen zeigt weder Luecke noch Lauf.
+  const e = E.entscheiderAus({ companyId: ZIEL, name: null, werte: {}, personen: [], stand: { 0: "da", 1: "da", 2: "da", 3: "fehlt", 4: "da" }, ketteOffen: [{ companyId: HOLDING, name: "H" }] });
+  assert.equal(E.lueckenNachLaufStand(e, new Set()).laeuft, false);
+  const mit = E.lueckenNachLaufStand(e, new Set(), new Set([ZIEL, HOLDING]));
+  assert.equal(mit.laeuft, true);
+  assert.deepEqual(mit.ketteLaeuft, [HOLDING], "auch die angestossene Holding gilt als laufend");
+});
 
 console.log("Welche Firmen der Kette sich nachholen lassen");
-const kette = (standHolding, tiefe) =>
+const H = "MUSTER_HRB_77";
+const kette = (standHolding, tiefe, holdingId = H, zeilenHolding = []) =>
   M.mittelbareBeteiligung({
     companyId: "Z",
-    zeilenVon: (id) => (id === "Z" ? [{ typ: "FIRMA", gesellschafterCompanyId: "H", gesellschafterFirmaText: "Holding GmbH", prozent: 100 }, { typ: "FIRMA", gesellschafterFirmaText: "Unbekannte Stiftung", prozent: 0 }] : []),
-    standVon: (id) => (id === "Z" ? { ergebnis: "LISTE" } : id === "H" ? standHolding : undefined),
+    zeilenVon: (id) => (id === "Z" ? [{ typ: "FIRMA", gesellschafterCompanyId: holdingId, gesellschafterFirmaText: "Holding GmbH", prozent: 100 }, { typ: "FIRMA", gesellschafterFirmaText: "Unbekannte Stiftung", prozent: 0 }] : id === holdingId ? zeilenHolding : []),
+    standVon: (id) => (id === "Z" ? { ergebnis: "LISTE" } : id === holdingId ? standHolding : undefined),
     istPerson: () => "nein",
     ...(tiefe !== undefined ? { maxTiefe: tiefe } : {}),
   });
 await pruefe("nie gelesen oder gescheitert: nachholbar; ohne Zuordnung, endgueltiges Urteil, jenseits der Tiefe: nicht", () => {
-  assert.deepEqual(kette(undefined).offenFirmen, [{ companyId: "H", name: "Holding GmbH" }]);
-  assert.deepEqual(kette({ ergebnis: "FEHLER" }).offenFirmen, [{ companyId: "H", name: "Holding GmbH" }]);
+  assert.deepEqual(kette(undefined).offenFirmen, [{ companyId: H, name: "Holding GmbH" }]);
+  assert.deepEqual(kette({ ergebnis: "FEHLER" }).offenFirmen, [{ companyId: H, name: "Holding GmbH" }]);
   assert.deepEqual(kette({ ergebnis: "KEINE" }).offenFirmen, []);
   assert.deepEqual(kette({ ergebnis: "UNSICHER" }).offenFirmen, []);
   assert.deepEqual(kette(undefined, 0).offenFirmen, []);
   assert.ok(kette(undefined).offen.includes("Unbekannte Stiftung"));
+});
+await pruefe("Holding ohne Gesellschafterliste im Register (KG, HRA): offen genannt, aber nie als nachholbar", () => {
+  const kg = kette(undefined, undefined, "MUSTER_HRA_12");
+  assert.deepEqual(kg.offenFirmen, []);
+  assert.ok(kg.offen.includes("Holding GmbH"));
+  assert.equal(kg.beteiligt, null);
+});
+await pruefe("Holding mit Stand LISTE, aber ohne Zeilen: nicht entscheidbar statt 'niemand beteiligt'", () => {
+  const leer = kette({ ergebnis: "LISTE" }, undefined, H, []);
+  assert.equal(leer.beteiligt, null);
+  assert.ok(leer.offen.includes("Holding GmbH"));
+  const voll = M.mittelbareBeteiligung({
+    companyId: "Z",
+    zeilenVon: (id) => (id === "Z" ? [{ typ: "FIRMA", gesellschafterCompanyId: H, gesellschafterFirmaText: "Holding GmbH", prozent: 100 }] : [{ typ: "PERSON", personName: "Andere Person", prozent: 100 }]),
+    standVon: () => ({ ergebnis: "LISTE" }),
+    istPerson: () => "nein",
+  });
+  assert.equal(voll.beteiligt, false, "Liste der Holding gelesen, Person steht nicht darin: nicht beteiligt");
+});
+await pruefe("Kette: laufende Firmen werden nicht erneut angestossen; nicht nachholbare belegen keinen Platz", async () => {
+  const ids = ["A_HRB_1", "B_HRB_2", "C_HRB_3", "D_HRB_4", "E_HRB_5"];
+  const dauerhaft = { ergebnis: "FEHLER", fehler: "Gericht nicht im Portal-Select", geprueftAt: "2026-12-15T10:00:00Z" };
+  // A laeuft schon, B und C sind dauerhaft nicht lesbar: D und E kommen zum Zug.
+  const a = aufbau({ offeneListen: (gefragt) => gefragt.map((companyId) => ({ companyId, stand: companyId === "B_HRB_2" || companyId === "C_HRB_3" ? dauerhaft : null })) });
+  const r = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ kette: ids.map((companyId) => ({ companyId, name: companyId })), ketteLaeuft: ["A_HRB_1"] }), a.abh);
+  assert.deepEqual(r.angestossen, ["D_HRB_4", "E_HRB_5"]);
+  assert.deepEqual(r.ausgelassen.map((x) => x.companyId), ["B_HRB_2", "C_HRB_3"]);
 });
 
 console.log("Was angestossen wird");

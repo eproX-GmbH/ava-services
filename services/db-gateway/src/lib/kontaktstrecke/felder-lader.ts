@@ -55,6 +55,8 @@ export const MAX_FIRMEN = 200;
 export const LAEUFT_HOECHSTENS_TAGE = 7;
 /** Ab diesem Alter wird ein Registerabruf regulaer neu geholt (und bringt dann die Rolle mit). */
 export const ROLLE_REGULAER_TAGE = 30;
+/** So lange darf ein neu angeforderter Registerabruf unterwegs sein, bevor er als nicht angekommen gilt. */
+export const ROLLE_ANKUNFT_MINUTEN = 45;
 /** So viele aktuelle Kontakte mit Position werden je Firma hoechstens als Ansprechpartner betrachtet. */
 export const KONTAKTE_JE_FIRMA = 300;
 /** Schreibt der Registerabruf, wenn der Auszug kein Geburtsdatum nennt (new Date(null)). Quelle: lib/personen-regel.ts. */
@@ -821,6 +823,15 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
             rolleHinweis = "Der gespeicherte Registerabruf enthält die Rolle noch nicht; er wird neu geholt.";
           } else if (angefordertVor !== null && angefordertVor < ROLLE_REGULAER_TAGE && laeuft(companyId, "structured-content")) {
             stand[1] = "laeuft";
+          } else if (angefordertVor !== null && angefordertVor < ROLLE_REGULAER_TAGE && !(zeit(sc.updatedAt) !== null && zeit(sc.rolleAngefordertAm) !== null && zeit(sc.updatedAt)! >= zeit(sc.rolleAngefordertAm)!)) {
+            // Angefordert, aber der Registerinhalt ist aelter als die Anforderung: Der Abruf hat
+            // nichts geliefert (am Portal gescheitert, nie gelaufen). Vorher stand hier 30 Tage
+            // lang "wurde neu geholt und nennt keine Rolle" (Pruefung 2026-12-15). Nach der
+            // Wartezeit gilt das Registerblatt wieder als offen und laesst sich erneut holen.
+            if (opts.rolleNachholen && angefordertVor * TAG_MS >= ROLLE_ANKUNFT_MINUTEN * 60_000) {
+              stand[1] = "fehlt";
+              rolleHinweis = "Der neu angeforderte Registerabruf ist nicht angekommen; er wird erneut geholt.";
+            } else rolleHinweis = "Der Registerabruf ist neu angefordert und noch nicht angekommen.";
           } else {
             rolleHinweis = angefordertVor !== null && angefordertVor < ROLLE_REGULAER_TAGE
               ? "Der Registerabruf wurde neu geholt und nennt zu den Personen keine Rolle."

@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12. spät: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1012 mit B16)
+## Stand der Umsetzung (15.12. nachts: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1013 mit B16, G6 und den Korrekturen aus der Code-Prüfung)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -90,7 +90,7 @@ zwei Commits hinter Staging).
 | B7 | Rangliste über alle offenen Kandidaten bis 5.000, Ausgabe bis 1.000 | – |
 | B8 | – | Secrets im master-data-Repo (Joyce) |
 | B9 | Mini-Profil-Schema tolerant (kürzen statt verwerfen) | – |
-| B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 gebaut am 15.12. (Gateway, nicht committet): verworfene Listen einmal neu lesen |
+| B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 im Kandidaten v0.1.1013: verworfene Listen einmal neu lesen |
 | B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
 | B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
 | B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse am Nachmittag, Kontakte am Abend in der B15-Probe) | Firmenliste nach Organisation trennen; Gateway-Teil der Gesellschafterliste (B12) noch in keinem Lauf ausgelöst |
@@ -452,7 +452,7 @@ von Hand ausgerollt.
 ## B10 Gesellschafterliste: richtig gelesene Personen fallen weg (Sprachnachrichten 13.12. mittags)
 
 Stand 13.12. abends: **G1–G5 gebaut und getestet, im Kandidaten v0.1.1008** (Freigabe Joyce
-„Ja, A und B“). G6 ist am 15.12. gebaut (Gateway, nicht committet, siehe Punkt 6
+„Ja, A und B“). G6 ist am 15.12. gebaut und steckt im Kandidaten v0.1.1013 (siehe Punkt 6
 der Umsetzung). Die Regel „lieber keine Daten als falsche Daten“
 bleibt. Jede Maßnahme prüft strenger oder gleich streng wie vorher, nur an einer
 besseren Stelle.
@@ -531,7 +531,7 @@ master-data war in dieser Sitzung nicht erlaubt. Abfrage dafür:
    Stundenbudget).
 
    **Gebaut (15.12. abends, Joyce: „direkt weiter mit dem nächsten offenen Thema“;
-   nur Gateway, nicht committet, in keinem Kandidaten):** anders als geplant ohne
+   nur Gateway, Commit `482b51d7`, im Kandidaten v0.1.1013):** anders als geplant ohne
    neue Spalte, also ohne Migration und ohne Änderung am Producer. Der Stand des
    Lesers steht als `LESER_STAND` in `G/lib/gesellschafterliste-nachholung.ts`:
    erste App-Version mit dem neuen Leser (0.1.1008) und der Zeitpunkt, ab dem er für
@@ -1340,6 +1340,52 @@ Dateien. Nicht neu gestartet; v0.1.1012 ersetzt ihn.
 **Nicht geprüft:** das Werkzeug selbst im Chat oder Workflow. Der Chat der App steht
 auf „Voll-auto“, dort hätte das Sprachmodell weitere Werkzeuge ohne Rückfrage
 ausgeführt. Das Warten ist damit nur durch den Test belegt.
+
+## Code-Prüfung der ganzen Kette (15.12. nachts, Joyce: „Im Zweifel den Code nochmal prüfen“)
+
+Zwei unabhängige Prüfungen haben den Code gelesen, ohne meine Schlüsse zu kennen: eine
+vom Import bis zu den Producern und zum Speicherweg (B17, B18), eine vom
+Entscheider-Werkzeug über die Nachholung bis zum Warten im Workflow (B16, G6).
+B17 und B18 hielten stand. In der Entscheider-Kette fanden sich Stellen, an denen das
+Werkzeug zu früh „nicht entscheidbar“ lieferte. Behoben im Kandidaten v0.1.1013:
+
+| Befund | Wirkung vorher | Jetzt |
+|---|---|---|
+| Ein zweiter Abruf derselben Firma im selben Monats-Vorgang blieb unsichtbar (ein Endzustand wird nicht auf „läuft“ zurückgesetzt, `G/lib/event-bus.ts`), und ein beschäftigter Producer meldet „läuft“ erst spät | Das Werkzeug wartete nur 75 Sekunden und gab auf; die Liste kam danach | Ein Anstoß des Nutzers gilt 20 Minuten als laufender Abruf, bis danach ein Lauf der Firma endet (`angestossenOffen` in `G/lib/entscheider.ts`, verdrahtet in `mitLaufStand`). Kein Schreibzugriff auf den Stufenstand |
+| Nennt erst die frisch gelesene Liste die Holding, stieß das Werkzeug nicht noch einmal an und wartete nicht auf Läufe, die das Gateway selbst gestartet hatte | Firma mit Holding in einem Aufruf nie entscheidbar | Bis zu drei weitere Anstöße je Aufruf bei neuer Lücke (`neueLuecke`); gewartet wird auf jeden offenen Lauf der Kette (`D/main/agent/entscheider-warten.ts`) |
+| Ein Fehler der Abfrage in der Warteschleife brach das Werkzeug ab, im Workflow den ganzen Lauf | Abbruch bei jedem Gateway-Neustart | Fehler werden übergangen, nach drei in Folge endet das Warten mit dem letzten Stand |
+| Die lange Frist galt für alles „Autonome“ (Telegram, Aufgaben, Fernbedienung) | Zeitüberschreitung ohne Antwort | Lange Frist nur im echten Workflow-Lauf (`workflowLauf`), sonst 90 Sekunden |
+| 15 Minuten je Firma sprengten das Zeitlimit eines Laufs (60 Minuten) | Abbruch ab etwa vier Firmen mit Holding | Standard im Workflow 5 Minuten je Firma |
+| Im Trockenlauf galt das Werkzeug als lesend, stieß aber echte Registerabrufe an | Portalabrufe durch eine Vorschau | Im Trockenlauf wird nichts angestoßen |
+| Mit `nur: 'ggf'` und ohne Treffer fiel die Firma im Workflow still heraus | „Noch nicht entscheidbar“ sah aus wie „kein Treffer“ (PM-2026-0071) | Feld `hinweis` nennt den Grund; der Workflow schreibt ihn ins Protokoll des Schritts. Die Bauanleitung beschreibt den zweiten Zweig „noch zu prüfen“ |
+| Der Merker „Rolle angefordert“ wurde vor dem Anstoß gesetzt und blieb auch ohne Lauf stehen | 30 Tage „wurde neu geholt und nennt keine Rolle“, obwohl nie geholt | Ohne Lauf wird der Merker zurückgenommen (`rolleMerkerLoeschen`); kam ein angeforderter Abruf nach 45 Minuten nicht an, gilt das Registerblatt wieder als offen (`G/lib/kontaktstrecke/felder-lader.ts`) |
+| Eine KG als Gesellschafterin (HRA) stand bei jeder Abfrage als nachholbare Lücke da | Dauernde Anstöße ohne Ergebnis, falsche Zusage „AVA versucht es später“, ein Kettenplatz belegt | Nachholbar ist nur HRB (`G/lib/kontaktstrecke/mittelbar.ts`); die KG bleibt als Grund genannt |
+| Die Kette wurde vor der Prüfung auf drei Firmen gekürzt; laufende Firmen wurden erneut angestoßen | Die vierte Firma kam nie an die Reihe; Listen doppelt gelesen | Erst prüfen, dann begrenzen; laufende auslassen (`G/lib/entscheider-nachholen.ts`) |
+| Holding mit Stand LISTE, aber ohne Zeilen | „Nicht beteiligt“ statt „nicht entscheidbar“ | Gilt als offen |
+| Test der aktiven Nutzer kannte die Spalte `version` nicht (G6) | `test:gesellschafterliste` rot, im G6-Commit übersehen | Test nachgezogen |
+
+**Geprüft:** Gateway-Typprüfung, 35 von 37 Testskripten grün (die zwei roten,
+`test-personen-abgleich` und `test-quota-resume`, berühren die geänderten Dateien
+nicht: veraltete Testtabelle und fehlendes Geheimnis). Desktop: Typprüfung, Build,
+`test:entscheider-warten` (14 Fälle), Workflows, Ablaufsteuerung, Heute, Wissen.
+**Nicht geprüft:** das Zusammenspiel im Echtlauf; dafür braucht es die Probe im Staging.
+
+**Aus der Prüfung offen (nicht gebaut):**
+1. Scheitert im Stammdatendienst die Namenssuche eines Firmen-Gesellschafters, bleibt die
+   Zeile ohne Zuordnung und die Liste gilt 30 Tage als gelesen; einen Nachzug gibt es
+   nicht. Gleiches gilt für Listen von vor B17. Vorschlag: solche Listen einmal neu lesen
+   (wie G6, über das Prüfdatum) und bei gescheiterter Suche einmal wiederholen.
+2. Der Namens-Rückfall überstimmt eine Registerangabe, die nicht im Bestand ist; die
+   Historien-Abfrage filtert nicht nach Land.
+3. Die Wiederaufnahme der App stößt hängende Stufen mit voller Dienste-Liste an, auch in
+   Kurzweg-Vorgängen (B14).
+4. Vom Stammdatendienst selbst verworfene Listen (Stand UNSICHER) liest G6 nicht neu.
+5. Die Rollen-Lücke gibt es nur, wenn allen Personen die Rolle fehlt.
+6. Das Gedächtnis der Anstöße lebt im Prozess des Gateways; nach einem Neustart gilt
+   wieder nur der sichtbare Stand der Läufe.
+7. Die Freigabe geparkter Firmen spielt seit B18 jede Zeile als vollen Import nach. In
+   Produktion entstehen keine geparkten Firmen mehr (Pricing stellt sie ruhend); seit
+   dem Ausrollen gab es keinen solchen Aufruf.
 
 ## B17 Gelesene Gesellschafterlisten gehen beim Speichern verloren (Befund 15.12., in Produktion seit 15.12. abends)
 

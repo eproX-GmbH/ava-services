@@ -66,6 +66,9 @@ export function quoteDerZeile(z: KettenZeile, alleZeilen: ReadonlyArray<KettenZe
   return n !== null && basis !== null && basis > 0 ? (n / basis) * 100 : null;
 }
 
+/** Firmen mit Gesellschafterliste im Registerordner (wie in der Nachholung). */
+const HRB = /^[A-Z0-9]+_HRB_/;
+
 export function mittelbareBeteiligung(a: {
   companyId: string;
   /** Zeilen der gueltigen Liste einer Firma (wer haelt sie); leer, wenn keine gelesen ist. */
@@ -111,7 +114,15 @@ export function mittelbareBeteiligung(a: {
       const hStand = a.standVon(h);
       if (tiefe >= maxTiefe || !hStand || hStand.ergebnis !== "LISTE") {
         offen.add(name);
-        if (tiefe < maxTiefe && (!hStand || (hStand.ergebnis ?? "").toUpperCase() === "FEHLER")) offenFirmen.set(h, name);
+        // Nachholbar ist nur, was eine Gesellschafterliste im Registerordner haben kann (HRB). Eine
+        // KG (HRA) stand sonst bei jeder Abfrage als Luecke da, wurde nie gelesen und belegte einen
+        // der Plaetze der Kette.
+        if (tiefe < maxTiefe && HRB.test(h) && (!hStand || (hStand.ergebnis ?? "").toUpperCase() === "FEHLER")) offenFirmen.set(h, name);
+        continue;
+      }
+      if (a.zeilenVon(h).length === 0) {
+        // Stand LISTE ohne Zeilen (unvollstaendiger Bestand): nicht als "niemand beteiligt" lesen.
+        offen.add(name);
         continue;
       }
       const q = quoteDerZeile(z, zeilen, stand);

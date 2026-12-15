@@ -28,6 +28,6 @@ Fehlt mir für das Urteil etwas, hole ich es selbst nach: die Gesellschafterlist
 
 Hält jemand mehr als die Hälfte der Anteile, nenne ich das dazu. Für die Frage, wer geschäftsführender Gesellschafter ist, spielt die Mehrheit keine Rolle.
 
-In einem Workflow ist das ein eigener Schritt: Sag mir „Hol je Firma die geschäftsführenden Gesellschafter mit LinkedIn-Profil“. Der Schritt wartet von selbst, bis Registerblatt, Gesellschafterliste und Kontakte der Firma fertig sind, und holt Fehlendes nach. Danach kannst du die Personen zum Beispiel auf deine Heute-Liste setzen.
+In einem Workflow ist das ein eigener Schritt: Sag mir „Hol je Firma die geschäftsführenden Gesellschafter mit LinkedIn-Profil“. Der Schritt wartet von selbst, bis Registerblatt, Gesellschafterliste und Kontakte der Firma fertig sind, und holt Fehlendes nach. Danach kannst du die Personen zum Beispiel auf deine Heute-Liste setzen. Steht das Urteil für eine Firma noch aus, steht der Grund im Protokoll des Laufs; sie gilt nicht als „kein Treffer“.
 
 Grenzen: Ich rate nicht. Lässt sich eine Liste am Registerportal nicht lesen, fehlt ein Geburtsdatum zum Abgleich oder sind die Kontakte der Firma noch nicht verarbeitet, sage ich „nicht entscheidbar“ und nenne den Grund. Die Beteiligung gibt es nur für deutsche Firmen mit HRB-Eintrag und nur, falls deine Organisation Verflechtungen freigeschaltet hat. Ohne gefundene Website laufen die Kontakte nicht; das Profil suche ich dann auf deinen Wunsch je Person.

@@ -140,6 +140,8 @@ export type RegisterKurzabrufAbhaengigkeiten = {
   rolleFehlt: (companyIds: string[]) => Promise<Set<string>>;
   /** Stand dieser Firmen freigeben und den Zeitpunkt merken (siehe standFuerRolleFreigeben). */
   standFreigeben: (companyIds: string[]) => Promise<void>;
+  /** Merker „Rolle angefordert“ loeschen, wenn fuer die Firma kein Lauf zustande kam (siehe rolleMerkerLoeschen). */
+  rolleMerkerZuruecknehmen: (companyIds: string[]) => Promise<void>;
   neueId: () => string;
 };
 
@@ -222,6 +224,18 @@ export async function standFuerRolleFreigeben(companyIds: string[], gateway: Abf
   const sc = bestand ?? getProducerPool("structured-content");
   await ensureMerkhilfeSchema(sc);
   await sc.query(`UPDATE "StructuredContent" SET "rolleAngefordertAm" = NOW() WHERE "companyId" = ANY($1::text[])`, [companyIds]);
+}
+
+/**
+ * Den Merker „Rolle angefordert“ wieder loeschen: Fuer die Firma kam kein Lauf zustande
+ * (unbekannt, Kontingent, master-data nicht erreichbar). Bliebe der Merker stehen, gaelte der
+ * Abruf 30 Tage lang als erledigt und die Rollen wuerden so lange nicht mehr nachgeholt
+ * (Pruefung 2026-12-15). Die geloeschte Frische bleibt geloescht: Der naechste Lauf holt neu.
+ */
+export async function rolleMerkerLoeschen(companyIds: string[], bestand?: Abfrage): Promise<void> {
+  if (companyIds.length === 0) return;
+  const sc = bestand ?? getProducerPool("structured-content");
+  await sc.query(`UPDATE "StructuredContent" SET "rolleAngefordertAm" = NULL WHERE "companyId" = ANY($1::text[])`, [companyIds]);
 }
 
 export type BestelldatenZeile = {
@@ -315,6 +329,7 @@ const STANDARD: RegisterKurzabrufAbhaengigkeiten = {
   bestelldatumStand: (ids) => bestelldatumStandAusBestand(ids),
   rolleFehlt: (ids) => rolleFehltImBestand(ids),
   standFreigeben: (ids) => standFuerRolleFreigeben(ids),
+  rolleMerkerZuruecknehmen: (ids) => rolleMerkerLoeschen(ids),
   neueId: () => randomUUID(),
 };
 
@@ -388,6 +403,18 @@ export async function registerKurzabrufAnstossen(
     gruppen.push({ ids: firmen, marker: kurzabrufMarker({ mitGesellschafterliste: e.mitGesellschafterliste, mitBestelldatum: false }) });
   }
 
+  // Kam fuer eine Firma mit eben gesetztem Merker kein Lauf zustande, den Merker zuruecknehmen.
+  const merkerOhneLaufZurueck = async (): Promise<void> => {
+    const ohneLauf = ergebnis.rolleNeuGeholt.filter((id) => !ergebnis.angestossen.includes(id));
+    if (ohneLauf.length === 0) return;
+    ergebnis.rolleNeuGeholt = ergebnis.rolleNeuGeholt.filter((id) => ergebnis.angestossen.includes(id));
+    try {
+      await d.rolleMerkerZuruecknehmen(ohneLauf);
+    } catch (err) {
+      logger.warn({ transactionId, err: err instanceof Error ? err.message : String(err) }, "[register-kurzabruf] Merker „Rolle angefordert“ nicht zurueckgenommen");
+    }
+  };
+
   const name = (e.vorgangName?.trim() || "Registerabruf").slice(0, 200);
   for (const g of gruppen) {
     for (let i = 0; i < g.ids.length; i += BUENDEL) {
@@ -396,6 +423,7 @@ export async function registerKurzabrufAnstossen(
       try {
         a = await d.anstossen({ tenantId: e.tenantId, userId: e.actorId, transaction: { id: transactionId, name }, companyIds: ids, marker: g.marker, ...(e.zweck ? { zweck: e.zweck } : e.vorpruefung ? { zweck: "vorpruefung" as const } : {}) });
       } catch (err) {
+        await merkerOhneLaufZurueck();
         throw new Error(`Register-Kurzabruf ${transactionId}: Anstoss fehlgeschlagen nach ${ergebnis.angestossen.length} angestossenen Firmen (${err instanceof Error ? err.message : String(err)})`);
       }
       ergebnis.angestossen.push(...(a.angestossen ?? []));
@@ -407,6 +435,7 @@ export async function registerKurzabrufAnstossen(
       else if (g.marker.includes("bestelldatum")) ergebnis.mitBestelldatum.push(...(a.angestossen ?? []));
     }
   }
+  await merkerOhneLaufZurueck();
   if (!ergebnis.markerUebernommen) {
     logger.warn({ transactionId, tenantId: e.tenantId }, "[register-kurzabruf] master-data hat die Zusatz-Marker nicht bestaetigt: Laeufe ohne Bestelldatum und mit Gesellschafterliste");
   }

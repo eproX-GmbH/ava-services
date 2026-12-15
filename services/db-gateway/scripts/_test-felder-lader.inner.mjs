@@ -204,9 +204,20 @@ await pruefe("Rolle fehlt im gespeicherten Abruf: alter Abruf wird regulär neu 
   assert.equal(frisch.stand[1], "da", "frischer Abruf: nichts wird erzwungen");
   const erlaubt = ohne({}, { rolleNachholen: true });
   assert.equal(erlaubt.stand[1], "fehlt", "mit Erlaubnis wird der frische Abruf neu angefordert");
-  const schon = ohne({ rolleAngefordertAm: "2026-12-05T09:00:00Z" }, { rolleNachholen: true });
+  // Angefordert und danach geliefert (Registerinhalt jünger als die Anforderung): erledigt.
+  const schon = ohne({ rolleAngefordertAm: "2026-12-05T09:00:00Z", updatedAt: new Date("2026-12-05T09:03:00Z") }, { rolleNachholen: true });
   assert.equal(schon.stand[1], "da", "höchstens einmal in 30 Tagen");
   assert.match(schon.personen[0].werte["person.rolle"].hinweis, /neu geholt und nennt zu den Personen keine Rolle/);
+  // Angefordert, aber nichts geliefert (Abruf am Portal gescheitert oder nie gelaufen): nach der
+  // Wartezeit wieder offen, statt 30 Tage lang als erledigt zu gelten.
+  const verloren = ohne({ rolleAngefordertAm: "2026-12-05T09:00:00Z", updatedAt: new Date("2026-12-01T09:00:00Z") }, { rolleNachholen: true });
+  assert.equal(verloren.stand[1], "fehlt");
+  assert.match(verloren.personen[0].werte["person.rolle"].hinweis, /nicht angekommen; er wird erneut geholt/);
+  const ohneErlaubnis = ohne({ rolleAngefordertAm: "2026-12-05T09:00:00Z", updatedAt: new Date("2026-12-01T09:00:00Z") });
+  assert.equal(ohneErlaubnis.stand[1], "da", "ohne Erlaubnis wird nichts als offen gemeldet");
+  const unterwegs = ohne({ rolleAngefordertAm: new Date(JETZT.getTime() - 10 * 60_000).toISOString(), updatedAt: new Date("2026-12-01T09:00:00Z") }, { rolleNachholen: true });
+  assert.equal(unterwegs.stand[1], "da", "eben erst angefordert: noch unterwegs");
+  assert.match(unterwegs.personen[0].werte["person.rolle"].hinweis, /neu angefordert und noch nicht angekommen/);
 });
 await pruefe("Amt aus dem Abdruck ersetzt die fehlende Rolle; ein Prokura-Datum zählt nicht für die Geschäftsführung", () => {
   const d = bilde({ stamm: [firma()], register: [abruf()], rollen: [], fortschritt: [], besuche: [], personen: [

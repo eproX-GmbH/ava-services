@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 // Laden wie in den anderen Pruefskripten: je nach Aufloesung liegen die Exporte unter `default`.
 const lade = async (p: string) => { const m: any = await import(p); return m.default && typeof m.default === "object" && Object.keys(m.default).length > 0 ? m.default : m; };
-const { ANLAUF_MS, hatLuecke, nochOffen, warteFristMs, wartenHinweis } = await lade("../src/main/agent/entscheider-warten.ts");
+const { ANLAUF_MS, FRIST_WORKFLOW_MIN, hatLuecke, neueLuecke, nochOffen, warteFristMs, wartenHinweis } = await lade("../src/main/agent/entscheider-warten.ts");
 
 let fehler = 0;
 const pruefe = (name: string, fn: () => void): void => {
@@ -16,14 +16,15 @@ const HOLDING = "GUETERSLOH_HRB_4020";
 const an = (...ids: string[]): Set<string> => new Set(ids);
 
 console.log("Frist");
-pruefe("im Chat kurz, im Workflow 15 Minuten; ein Wunsch schlägt den Standard, begrenzt auf 0 bis 60", () => {
+pruefe("im Chat kurz, im Workflow-Lauf 5 Minuten; ein Wunsch schlägt den Standard, begrenzt auf 0 bis 60", () => {
+  assert.equal(FRIST_WORKFLOW_MIN, 5);
   assert.equal(warteFristMs(undefined, true), 90_000);
-  assert.equal(warteFristMs(undefined, false), 15 * 60_000);
+  assert.equal(warteFristMs(undefined, false), 5 * 60_000);
   assert.equal(warteFristMs(5, true), 5 * 60_000);
   assert.equal(warteFristMs(0, false), 0);
   assert.equal(warteFristMs(500, false), 60 * 60_000);
   assert.equal(warteFristMs(-3, false), 0);
-  assert.equal(warteFristMs(Number.NaN, false), 15 * 60_000);
+  assert.equal(warteFristMs(Number.NaN, false), 5 * 60_000);
 });
 
 console.log("Fehlt etwas");
@@ -69,8 +70,31 @@ pruefe("Holding: warten, solange ihr Lauf offen ist und ihre Liste fehlt", () =>
   assert.equal(nochOffen(offen, ZIEL, an(HOLDING), 5 * 60_000), true);
   assert.equal(nochOffen({ kette: [{ companyId: HOLDING }], ketteLaeuft: [] }, ZIEL, an(HOLDING), 5 * 60_000), false);
   assert.equal(nochOffen({ kette: [], ketteLaeuft: [HOLDING] }, ZIEL, an(HOLDING), 5 * 60_000), false);
-  // Der Lauf einer Holding, die jemand anderes angestoßen hat, hält den Schritt nicht auf.
-  assert.equal(nochOffen(offen, ZIEL, an(), 5 * 60_000), false);
+  // Auch wenn das Gateway die Holding selbst angestoßen hat (sobald die Liste der Firma sie
+  // nennt): Ihr Lauf ist offen und ihre Liste fehlt, also warten. Vorher endete der Schritt
+  // hier mit „nicht entscheidbar“, obwohl die Liste ein bis drei Minuten später da war.
+  assert.equal(nochOffen(offen, ZIEL, an(), 5 * 60_000), true);
+  assert.equal(nochOffen(offen, ZIEL, an(ZIEL), 5 * 60_000), true);
+});
+pruefe("nichts fehlt und niemand ist unentschieden: fertig, auch wenn noch ein Lauf gemeldet wird", () => {
+  assert.equal(nochOffen({ register: false, gesellschafterliste: false, kette: [], laeuft: true }, ZIEL, an(ZIEL), 5_000, false), false);
+  assert.equal(nochOffen({ register: false, gesellschafterliste: false, kette: [], laeuft: true }, ZIEL, an(ZIEL), 5_000, true), true);
+  assert.equal(nochOffen({ gesellschafterliste: true, laeuft: true }, ZIEL, an(ZIEL), 5_000, false), true, "die Lücke besteht noch");
+});
+
+console.log("Neue Lücke während des Wartens");
+pruefe("die eben gelesene Liste nennt die Holding: noch einmal anstoßen", () => {
+  const mitHolding = { register: false, gesellschafterliste: false, kette: [{ companyId: HOLDING }], laeuft: false, ketteLaeuft: [] };
+  assert.equal(neueLuecke(mitHolding, ZIEL, an(ZIEL)), true);
+  assert.equal(neueLuecke(mitHolding, ZIEL, an(ZIEL, HOLDING)), false, "schon versucht (angestoßen oder vom Gateway ausgelassen)");
+  assert.equal(neueLuecke({ ...mitHolding, ketteLaeuft: [HOLDING] }, ZIEL, an(ZIEL)), false, "ihr Abruf läuft schon");
+});
+pruefe("eigene Lücke ohne Versuch und ohne Lauf: anstoßen; sonst nicht", () => {
+  assert.equal(neueLuecke({ gesellschafterliste: true, laeuft: false }, ZIEL, an()), true);
+  assert.equal(neueLuecke({ register: true, laeuft: true }, ZIEL, an()), false, "der Abruf läuft");
+  assert.equal(neueLuecke({ gesellschafterliste: true, laeuft: false }, ZIEL, an(ZIEL)), false);
+  assert.equal(neueLuecke({ register: false, gesellschafterliste: false, kette: [] }, ZIEL, an()), false);
+  assert.equal(neueLuecke(undefined, ZIEL, an()), false);
 });
 pruefe("ohne Angabe vom Gateway (älterer Stand): nicht warten", () => {
   assert.equal(nochOffen(undefined, ZIEL, an(ZIEL), 0), false);

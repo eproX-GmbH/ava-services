@@ -99,8 +99,11 @@ export const LAUF_FRISCH_MINUTEN = 45;
  *     fehlend: Sie wird nachgeholt statt abgewartet.
  *   * `ketteLaeuft` nennt die Firmen der Kette mit frischem Lauf.
  */
-export function lueckenNachLaufStand(e: EntscheiderErgebnis, frischOffen: ReadonlySet<string>): EntscheiderLuecken {
-  const ketteLaeuft = e.luecken.kette.map((k) => k.companyId).filter((id) => frischOffen.has(id));
+export function lueckenNachLaufStand(e: EntscheiderErgebnis, frischOffen: ReadonlySet<string>, angestossen: ReadonlySet<string> = new Set()): EntscheiderLuecken {
+  const ketteLaeuft = e.luecken.kette.map((k) => k.companyId).filter((id) => frischOffen.has(id) || angestossen.has(id));
+  // Eben angestossen und seither kein Lauf zu Ende: Der Abruf laeuft, auch wenn der Stand der
+  // Quellen ihn (noch) nicht zeigt (angestossenOffen).
+  if (angestossen.has(e.companyId)) return { ...e.luecken, laeuft: true, ketteLaeuft };
   if (frischOffen.has(e.companyId)) return { ...e.luecken, ketteLaeuft };
   return {
     ...e.luecken,
@@ -109,6 +112,36 @@ export function lueckenNachLaufStand(e: EntscheiderErgebnis, frischOffen: Readon
     laeuft: false,
     ketteLaeuft,
   };
+}
+
+/** So lange gilt ein Anstoss ohne sichtbares Ende als laufender Abruf. */
+export const ANSTOSS_GILT_MINUTEN = 20;
+
+/**
+ * Firmen, deren Abruf dieser Nutzer eben angestossen hat und fuer die seither kein Lauf geendet
+ * hat (Pruefung 2026-12-15, Nachtrag zu B16). Der Stand der Laeufe allein genuegt nicht:
+ *   * Der Producer meldet "laeuft" erst, wenn er den Auftrag annimmt; ist er beschaeftigt
+ *     (frischer Import, Portalfenster voll), vergeht mehr als der Anlauf des Werkzeugs.
+ *   * Ein zweiter Lauf derselben Firma im selben Vorgang (Monats-Vorgang der Nachholung) bleibt
+ *     unsichtbar, weil ein Endzustand nicht auf "laeuft" zurueckgesetzt wird (event-bus.ts).
+ * `endeAm` = juengster Endzustand eines Registerlaufs der Firma. Liegt er nach dem Anstoss,
+ * ist der Abruf zu Ende, wie auch immer er ausging.
+ */
+export function angestossenOffen(a: {
+  ids: readonly string[];
+  angestossenAm: (id: string) => number | undefined;
+  endeAm: (id: string) => number | null | undefined;
+  jetzt: number;
+}): Set<string> {
+  const out = new Set<string>();
+  for (const id of a.ids) {
+    const am = a.angestossenAm(id);
+    if (am === undefined || am > a.jetzt || a.jetzt - am >= ANSTOSS_GILT_MINUTEN * 60_000) continue;
+    const ende = a.endeAm(id);
+    if (typeof ende === "number" && ende > am) continue;
+    out.add(id);
+  }
+  return out;
 }
 
 /** Mehr als die Haelfte der Anteile; false bei 50 % und darunter, null ohne Gesamtquote. */

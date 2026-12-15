@@ -138,9 +138,13 @@ await pruefe("zwei Ebenen, Quoten multipliziert; Nennbetraege statt Prozent", ()
   assert.deepEqual(r.ueber, ["H1 GmbH"]);
 });
 await pruefe("Liste der Holding fehlt: nicht entscheidbar, Holding als offen genannt", () => {
-  const r = kette({ ZIEL: [FIRMA("H1", { prozent: 100 })] }, { ZIEL: L }, IST("p1"));
-  // B16: Die Holding ist einer Registerfirma zugeordnet und nie gelesen, also nachholbar.
-  assert.deepEqual(r, { beteiligt: null, anteilProzent: null, ueber: [], offen: ["H1 GmbH"], offenFirmen: [{ companyId: "H1", name: "H1 GmbH" }], moeglich: false });
+  const zeile = (id) => ({ typ: "FIRMA", gesellschafterCompanyId: id, gesellschafterFirmaText: "H1 GmbH", prozent: 100 });
+  const r = kette({ ZIEL: [zeile("MUSTER_HRB_1")] }, { ZIEL: L }, IST("p1"));
+  // B16: Die Holding ist einer Registerfirma (HRB) zugeordnet und nie gelesen, also nachholbar.
+  assert.deepEqual(r, { beteiligt: null, anteilProzent: null, ueber: [], offen: ["H1 GmbH"], offenFirmen: [{ companyId: "MUSTER_HRB_1", name: "H1 GmbH" }], moeglich: false });
+  // Eine KG (HRA) hat keine Gesellschafterliste im Registerordner: offen, aber nicht nachholbar.
+  const kg = kette({ ZIEL: [zeile("MUSTER_HRA_1")] }, { ZIEL: L }, IST("p1"));
+  assert.deepEqual(kg, { beteiligt: null, anteilProzent: null, ueber: [], offen: ["H1 GmbH"], offenFirmen: [], moeglich: false });
 });
 await pruefe("Firmen-Gesellschafter ohne Registerzuordnung: nicht entscheidbar", () => {
   const r = kette({ ZIEL: [{ typ: "FIRMA", gesellschafterCompanyId: null, gesellschafterFirmaText: "Müller Holding GmbH" }] }, { ZIEL: L }, IST("p1"));

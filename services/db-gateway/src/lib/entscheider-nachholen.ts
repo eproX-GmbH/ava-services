@@ -33,6 +33,8 @@ import type { RegisterKurzabrufEingabe, RegisterKurzabrufErgebnis } from "./kont
 
 /** So viele Firmen der Kette werden je Aufruf hoechstens angestossen (je Liste rund 7 Portal-Abfragen). */
 export const KETTE_JE_AUFRUF = 3;
+/** So viele Firmen der Kette werden je Aufruf hoechstens geprueft (Stand der Listen bei master-data). */
+export const KETTE_HOECHSTENS_GEPRUEFT = 20;
 export const KETTE_VORGANG_NAME = "Entscheider: Listen beteiligter Firmen";
 
 export type AusgelassenGrund =
@@ -72,9 +74,14 @@ export function ketteVorgang(actorId: string, jetzt: Date): string {
   return `entscheider-kette:${actorId}:${monat}`.slice(0, 190);
 }
 
-/** Was laut Luecken zu holen waere: die Firma selbst und die ersten Firmen der Kette. */
+/**
+ * Was laut Luecken zu holen waere: die Firma selbst und die Firmen der Kette, ohne die, deren
+ * Abruf schon laeuft (sonst liest der Producer dieselbe Liste zweimal). Begrenzt wird erst beim
+ * Anstossen: Sind die ersten Firmen nicht nachholbar, kommen die naechsten zum Zug.
+ */
 export function nachholWunsch(luecken: EntscheiderLuecken): { ziel: boolean; zielNurListe: boolean; kette: string[] } {
-  const kette = [...new Set(luecken.kette.map((k) => k.companyId))].slice(0, KETTE_JE_AUFRUF);
+  const laeuft = new Set(luecken.ketteLaeuft ?? []);
+  const kette = [...new Set(luecken.kette.map((k) => k.companyId))].filter((id) => !laeuft.has(id)).slice(0, KETTE_HOECHSTENS_GEPRUEFT);
   return { ziel: luecken.register || luecken.gesellschafterliste, zielNurListe: !luecken.register && luecken.gesellschafterliste, kette };
 }
 
@@ -111,7 +118,11 @@ export async function entscheiderNachholen(
     (bestand.has(id) ? nachholung : vorpruefung).push(id);
   };
   if (wunsch.ziel) pruefe(companyId, true);
-  for (const id of wunsch.kette) if (id !== companyId) pruefe(id, false);
+  const vorKette = nachholung.length + vorpruefung.length;
+  for (const id of wunsch.kette) {
+    if (nachholung.length + vorpruefung.length - vorKette >= KETTE_JE_AUFRUF) break;
+    if (id !== companyId) pruefe(id, false);
+  }
 
   const starte = async (ids: string[], zweck: "nachholung" | "vorpruefung"): Promise<void> => {
     if (ids.length === 0) return;

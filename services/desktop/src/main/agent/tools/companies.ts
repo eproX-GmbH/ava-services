@@ -14,7 +14,8 @@ import { pruefeFirmenDomain } from "../../firmen-web/domain-gate";
 import { gateHinweis } from "./firma-finden";
 import { isProcessingPaused, PROCESSING_PAUSED_MESSAGE } from "../../processing-control";
 import { auswerten, domainVon, namenZerlegen, namensBeleg, suchAnfragen, trefferBewerten, zusatzAnfrage, zusatzAnfrageNoetig, type Fund, type SuchTreffer } from "../person-recherche";
-import { hatLuecke, nochOffen, TAKT_MS, warteFristMs, wartenHinweis, type EntscheiderLuecken } from "../entscheider-warten";
+import { ABFRAGE_FEHLER_HOECHSTENS, hatLuecke, NACHFRAGEN_HOECHSTENS, neueLuecke, nochOffen, TAKT_MS, warteFristMs, wartenHinweis, type EntscheiderLuecken } from "../entscheider-warten";
+import { workflowLauf } from "../../workflows/lauf-kontext";
 
 /** P10 — Felder des Steckbriefs (Register-Grunddaten), die auch fuer ruhende Firmen sichtbar sind. */
 const STECKBRIEF_FELDER = ["id", "name", "legalName", "legalForm", "registerType", "registerNumber", "districtCourt", "location", "city", "street", "zipCode", "country", "registerStatus", "closedAt", "insolvencyStatus", "insolvencyAt", "uid"] as const;
@@ -197,8 +198,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Entscheider einer Firma in EINEM Ergebnis: jede Person des Registerblatts mit Rolle (`istOrgan` = Geschaeftsfuehrer, Vorstand, Inhaber; Prokuristen nicht), " +
       "Beteiligung laut Gesellschafterliste (`istGesellschafter` und `anteilProzent` = selbst eingetragen; `mittelbarBeteiligt` und `anteilMittelbarProzent` = ueber eine zwischengeschaltete Firma wie eine Holding, deren Liste AVA durchrechnet; `beteiligt` und `anteilGesamtProzent` = beides zusammen) " +
       "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt; `beherrschend` = haelt zusammen mehr als die Haelfte (Zusatzangabe, kein Teil des Urteils). " +
-      "Fehlt fuer das Urteil etwas (Registerblatt ohne Rollen, Gesellschafterliste der Firma oder einer Holding nie gelesen), holt das Werkzeug es SELBST nach und wartet auf das Ergebnis: im Chat kurz, im Workflow bis zu 15 Minuten (`warteMinuten` aendert das, 0 = nicht warten; `nachholen: false` = nur lesen). " +
-      "`nachgeholt` nennt, was angestossen und was ausgelassen wurde (mit Grund), `wartet` sagt, wenn der Abruf noch laeuft; dann spaeter erneut fragen. Nur Firmen aus dem Bestand des Nutzers werden nachgeholt. " +
+      "Fehlt fuer das Urteil etwas (Registerblatt ohne Rollen, Gesellschafterliste der Firma oder einer Holding nie gelesen), holt das Werkzeug es SELBST nach und wartet auf das Ergebnis: im Chat kurz, im Workflow-Lauf bis zu 5 Minuten je Firma (`warteMinuten` aendert das, 0 = nicht warten; `nachholen: false` = nur lesen; im Trockenlauf eines Workflows wird nie etwas angestossen). " +
+      "`nachgeholt` nennt, was angestossen und was ausgelassen wurde (mit Grund), `wartet` sagt, wenn der Abruf noch laeuft; dann spaeter erneut fragen. Mit `nur: 'ggf'` und ohne Treffer nennt `hinweis`, ob niemand geschaeftsfuehrender Gesellschafter ist oder ob das Urteil noch aussteht. Nur Firmen aus dem Bestand des Nutzers werden nachgeholt. " +
       "Jede Angabe ist true, false oder null; null heisst nicht entscheidbar, der Grund steht in `hinweise` der Person (z. B. Liste der Holding noch nicht gelesen, Geburtsdatum fehlt, Kontakte nicht verarbeitet). Nie aus null ein Nein machen. " +
       "`stand` sagt, ob Register, Gesellschafterliste und Kontakte da sind, laufen oder fehlen; `hinweise` der Firma nennt den naechsten Schritt. " +
       "Fuer Fragen und Workflows zu geschaeftsfuehrenden Gesellschaftern, Inhabern oder 'wer entscheidet und haelt Anteile' IMMER dieses Werkzeug nehmen, statt Register, company_shareholders und company_contacts selbst ueber Namen zu verbinden. " +
@@ -210,7 +211,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         companyId: { type: "string" },
         nur: { type: "string", enum: ["alle", "organe", "ggf"], description: "Standard alle" },
         nachholen: { type: "boolean", description: "Standard true: fehlende Registerdaten selbst abrufen. false = nur lesen." },
-        warteMinuten: { type: "number", minimum: 0, maximum: 60, description: "So lange auf nachgeholte Daten warten. Standard: im Chat 1,5, im Workflow 15." },
+        warteMinuten: { type: "number", minimum: 0, maximum: 60, description: "So lange auf nachgeholte Daten warten. Standard: im Chat 1,5, im Workflow-Lauf 5." },
       },
       required: ["companyId"],
     },
@@ -230,47 +231,100 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       // Umsetzungskatalog 2026-12-13 (B16): Fehlendes selbst nachholen und darauf warten. Vorher
       // kam bei Firmen aus dem Altbestand sofort "nicht entscheidbar" zurueck (Liste nie gelesen,
       // Registerabruf ohne Rollen, Liste der Holding fehlt), und der Workflow lief damit weiter.
-      let nachgeholt: { angestossen: string[]; ausgelassen: Array<{ companyId: string; grund: string; hinweis?: string }> } | null = null;
+      type Nachgeholt = { angestossen: string[]; ausgelassen: Array<{ companyId: string; grund: string; hinweis?: string }> };
+      // Zuweisung geschieht in `hole` (Closure); die Zusicherung haelt den Typ fuer die Stellen danach offen.
+      let nachgeholt = null as Nachgeholt | null;
       let unterwegs = false;
-      if (args.nachholen !== false && (hatLuecke(r.luecken) || r.luecken?.laeuft === true)) {
+      // Im Workflow-Lauf darf der Schritt laenger warten; im Trockenlauf stoesst er nichts an (er
+      // gilt dort als lesend, ein Anstoss loest aber echte Registerabrufe beim Nutzer aus).
+      const lauf = workflowLauf(c);
+      const darfNachholen = args.nachholen !== false && lauf?.dryRun !== true;
+      if (darfNachholen && (hatLuecke(r.luecken) || r.luecken?.laeuft === true)) {
         const angestossen = new Set<string>();
-        if (hatLuecke(r.luecken)) {
+        // Wofuer dieser Aufruf das Nachholen schon versucht hat (angestossen oder vom Gateway ausgelassen).
+        const versucht = new Set<string>();
+        let letzterAnstoss = Date.now();
+        const hole = async (): Promise<void> => {
+          const offen = [args.companyId, ...(r.luecken?.kette ?? []).map((k) => k.companyId)];
           try {
             const n = await gateway.request<{ angestossen?: string[]; ausgelassen?: Array<{ companyId: string; grund: string; hinweis?: string }>; ergebnis?: Antwort }>(`${pfad}/nachholen`, { method: "POST", signal: c.signal });
-            nachgeholt = { angestossen: n.angestossen ?? [], ausgelassen: n.ausgelassen ?? [] };
-            for (const id of nachgeholt.angestossen) angestossen.add(id);
+            const neu = (n.angestossen ?? []).filter((id) => !angestossen.has(id));
+            const aus = n.ausgelassen ?? [];
+            nachgeholt = {
+              angestossen: [...(nachgeholt?.angestossen ?? []), ...neu],
+              ausgelassen: [...(nachgeholt?.ausgelassen ?? []).filter((x) => !aus.some((y) => y.companyId === x.companyId) && !neu.includes(x.companyId)), ...aus],
+            };
+            for (const id of n.angestossen ?? []) { angestossen.add(id); versucht.add(id); }
+            for (const x of aus) versucht.add(x.companyId);
+            if (neu.length > 0) letzterAnstoss = Date.now();
             if (n.ergebnis) r = n.ergebnis;
           } catch (err) {
             // Aelterer Gateway ohne die Route oder fehlendes Recht: es bleibt beim Leseergebnis.
+            // Die Luecken gelten als versucht, sonst fragte die Schleife jedes Mal neu.
+            for (const id of offen) versucht.add(id);
             c.log(`company_entscheider: Nachholen nicht moeglich (${err instanceof Error ? err.message : String(err)})`);
           }
-        }
+        };
+        if (hatLuecke(r.luecken)) await hole();
         const start = Date.now();
-        // Steht noch jemand ohne Urteil da? Nach einem Anstoss wegen fehlender Rollen ist das im
-        // Anlauf der einzige Hinweis, dass der Abruf noch aussteht (entscheider-warten.ts).
-        const unentschieden = (a: Antwort): boolean => (a.personen ?? []).some((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null);
-        // Lange warten nur, wo niemand davorsitzt (Workflow-Lauf); im Chat und ueber die
-        // Fernbedienung kommt die Antwort nach kurzer Frist mit dem Hinweis auf den laufenden Abruf.
-        const bis = start + warteFristMs(args.warteMinuten, c.autonomousMode !== true);
-        while (nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start, unentschieden(r)) && Date.now() < bis && !c.signal.aborted) {
+        // Steht noch jemand ohne Urteil oder ohne Rolle da? Nach einem Anstoss wegen fehlender Rollen
+        // ist das im Anlauf der einzige Hinweis, dass der Abruf noch aussteht (entscheider-warten.ts).
+        const unentschieden = (a: Antwort): boolean => (a.personen ?? []).some((p) => p.istOrgan === null || (p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null));
+        // Lange warten nur im echten Workflow-Lauf. Chat, Telegram, Fernbedienung und Aufgaben
+        // bekommen die kurze Frist mit dem Hinweis auf den laufenden Abruf (dort bricht die
+        // Verbindung nach wenigen Minuten ohne Antwort ab).
+        const bis = start + warteFristMs(args.warteMinuten, lauf === null);
+        let nachfragen = 0;
+        let abfrageFehler = 0;
+        while (nochOffen(r.luecken, args.companyId, angestossen, Date.now() - letzterAnstoss, unentschieden(r)) && Date.now() < bis && !c.signal.aborted) {
           await new Promise<void>((weiter) => {
             const zeit = setTimeout(weiter, TAKT_MS);
             c.signal.addEventListener("abort", () => { clearTimeout(zeit); weiter(); }, { once: true });
           });
           if (c.signal.aborted) break;
-          r = await gateway.request<Antwort>(pfad, { signal: c.signal });
+          try {
+            r = await gateway.request<Antwort>(pfad, { signal: c.signal });
+            abfrageFehler = 0;
+          } catch (err) {
+            // Ein einzelner Fehler (Gateway startet neu, 5xx) beendet weder das Werkzeug noch den
+            // Workflow-Lauf: mit dem letzten Stand weiter, nach mehreren in Folge aufhoeren.
+            if (c.signal.aborted) break;
+            abfrageFehler++;
+            c.log(`company_entscheider: Abfrage beim Warten gescheitert (${abfrageFehler}/${ABFRAGE_FEHLER_HOECHSTENS}): ${err instanceof Error ? err.message : String(err)}`);
+            if (abfrageFehler >= ABFRAGE_FEHLER_HOECHSTENS) break;
+            continue;
+          }
+          // Neue Luecke sichtbar (z. B. nennt erst die eben gelesene Liste die Holding): nachstossen.
+          if (nachfragen < NACHFRAGEN_HOECHSTENS && neueLuecke(r.luecken, args.companyId, versucht)) {
+            nachfragen++;
+            await hole();
+          }
         }
-        unterwegs = nochOffen(r.luecken, args.companyId, angestossen, Date.now() - start, unentschieden(r));
+        unterwegs = nochOffen(r.luecken, args.companyId, angestossen, Date.now() - letzterAnstoss, unentschieden(r));
       }
 
       const alle = r.personen ?? [];
       const personen = args.nur === "ggf" ? alle.filter((p) => p.geschaeftsfuehrenderGesellschafter === true) : args.nur === "organe" ? alle.filter((p) => p.istOrgan === true) : alle;
       // Wer nicht entscheidbar ist, faellt bei 'ggf' nicht still weg: die Zahl steht daneben.
       const offen = alle.filter((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null).length;
-      const wartet = args.nachholen !== false ? wartenHinweis(r.luecken, unterwegs) : null;
+      const wartet = darfNachholen ? wartenHinweis(r.luecken, unterwegs) : null;
+      // Mit nur: 'ggf' und ohne Treffer sagt `hinweis`, warum die Liste leer ist. Ein Workflow
+      // schreibt ihn ins Protokoll des Schritts (runner-items.ts); vorher fiel die Firma still
+      // heraus, und "noch nicht entscheidbar" sah aus wie "kein geschaeftsfuehrender Gesellschafter".
+      const hinweis =
+        args.nur === "ggf" && personen.length === 0
+          ? wartet
+            ? `Noch kein Urteil: ${wartet}`
+            : offen > 0
+              ? `Bei ${offen} Person${offen === 1 ? "" : "en"} ist nicht entscheidbar, ob sie geschäftsführende Gesellschafter sind. Die Gründe stehen in den Hinweisen der Firma und der Personen.`
+              : alle.length === 0
+                ? "Das Registerblatt nennt keine Personen; ein Urteil ist nicht möglich."
+                : "Keine der Personen des Registerblatts ist geschäftsführender Gesellschafter."
+          : null;
       return {
         ...r,
         personen,
+        ...(hinweis ? { hinweis } : {}),
         ...(args.nur === "ggf" && offen > 0 ? { nichtEntscheidbar: offen } : {}),
         ...(nachgeholt && (nachgeholt.angestossen.length > 0 || nachgeholt.ausgelassen.length > 0) ? { nachgeholt } : {}),
         ...(wartet ? { wartet } : {}),

@@ -406,6 +406,9 @@ const abh = (o = {}) => {
       ablauf.push(`freigeben:${ids.join(",")}`);
       if (o.freigabeScheitert) throw new Error("Datenbank antwortet nicht");
     },
+    rolleMerkerZuruecknehmen: async (ids) => {
+      ablauf.push(`zurueck:${ids.join(",")}`);
+    },
     neueId: () => "id1",
   };
 };
@@ -461,6 +464,13 @@ await pruefe("mitRolle: Stand der Firmen ohne Rolle wird freigegeben, bevor der 
   const c = abh({ rolleFehlt: ["KOELN_HRB_2"], freigabeScheitert: true });
   const r3 = await K.registerKurzabrufAnstossen({ tenantId: "t1", actorId: "u1", companyIds: ["KOELN_HRB_2"], mitGesellschafterliste: false, mitBestelldatum: false, mitRolle: true }, c);
   assert.deepEqual([r3.rolleNeuGeholt, r3.angestossen], [[], ["KOELN_HRB_2"]]);
+}));
+await pruefe("mitRolle: kommt kein Lauf zustande (unbekannt, geparkt), wird der Merker zurueckgenommen", () => still(async () => {
+  const a = abh({ rolleFehlt: ["KOELN_HRB_2", "BONN_HRB_3", "BADOEYNHAUSEN_HRB_17559"], unbekannt: ["KOELN_HRB_2"], geparkt: ["BONN_HRB_3"] });
+  const r = await K.registerKurzabrufAnstossen({ tenantId: "t1", actorId: "u1", companyIds: ["BADOEYNHAUSEN_HRB_17559", "KOELN_HRB_2", "BONN_HRB_3"], mitGesellschafterliste: true, mitBestelldatum: false, mitRolle: true }, a);
+  assert.deepEqual(r.angestossen, ["BADOEYNHAUSEN_HRB_17559"]);
+  assert.deepEqual(r.rolleNeuGeholt, ["BADOEYNHAUSEN_HRB_17559"], "nur wer wirklich laeuft, gilt als neu geholt");
+  assert.deepEqual(a.ablauf, ["rolleFehlt", "freigeben:BADOEYNHAUSEN_HRB_17559,KOELN_HRB_2,BONN_HRB_3", "anstossen", "zurueck:KOELN_HRB_2,BONN_HRB_3"]);
 }));
 await pruefe("Buendel zu 200; geparkte Firmen werden gemeldet", () => still(async () => {
   const ids = Array.from({ length: 450 }, (_, i) => `KOELN_HRB_${i + 1}`);

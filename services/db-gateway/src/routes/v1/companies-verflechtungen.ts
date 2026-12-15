@@ -11,7 +11,7 @@ import { requireFeature } from "../../lib/policy-guard";
 import { ErrorShape, CompanyIdParam } from "./schemas";
 import { listeKonzernAngaben } from "../../lib/konzern-angaben";
 import { antwortMitAnteilen } from "../../lib/gesellschafter-anteil";
-import { entscheiderAus, LAUF_FRISCH_MINUTEN, lueckenNachLaufStand, type EntscheiderErgebnis } from "../../lib/entscheider";
+import { angestossenOffen, entscheiderAus, LAUF_FRISCH_MINUTEN, lueckenNachLaufStand, type EntscheiderErgebnis } from "../../lib/entscheider";
 import { ladeFelder } from "../../lib/kontaktstrecke/felder-lader";
 
 export const companiesVerflechtungenRouter = new OpenAPIHono();
@@ -91,8 +91,11 @@ companiesVerflechtungenRouter.openapi(entscheiderRoute, async (c) => {
   // nichts; das tut die Route darunter.
   const daten = (await ladeFelder([companyId], { bisStufe: 4, actorId: a.actorId, tenantId: a.tenantId, rolleNachholen: true })).get(companyId);
   if (!daten) return c.json({ error: "not_found", message: "Die Firma ist nicht bekannt." }, 404);
-  return c.json((await mitLaufStand(entscheiderAus(daten))) as unknown as Record<string, unknown>, 200);
+  return c.json((await mitLaufStand(entscheiderAus(daten), a.actorId)) as unknown as Record<string, unknown>, 200);
 });
+
+/** Anstoesse der Route je Nutzer und Firma: Sperre gegen Wiederholung und Zeichen fuer einen laufenden Abruf. */
+const gedaechtnisNachholen: import("../../lib/gesellschafterliste-nachholung").Gedaechtnis = new Map();
 
 /**
  * Gleicht die Luecken mit dem tatsaechlichen Stand der Registerlaeufe ab (B16): fuer die Firma
@@ -100,19 +103,30 @@ companiesVerflechtungenRouter.openapi(entscheiderRoute, async (c) => {
  * sich, ob nachgeholt wird und ob sich Warten lohnt. Dieselbe Abfrageform wie im Felder-Lader,
  * hoechstens ein paar Firmen; ein Fehler hier laesst das Ergebnis unveraendert.
  */
-async function mitLaufStand(e: EntscheiderErgebnis): Promise<EntscheiderErgebnis> {
+async function mitLaufStand(e: EntscheiderErgebnis, actorId: string): Promise<EntscheiderErgebnis> {
   const ids = [e.companyId, ...e.luecken.kette.map((k) => k.companyId).slice(0, 20)];
   try {
-    const r = await getGatewayPool().query<{ companyId: string }>(
-      `SELECT "companyId"
+    const r = await getGatewayPool().query<{ companyId: string; offen: boolean | null; ende: Date | string | null }>(
+      `SELECT "companyId",
+              (MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) > NOW() - ($2::int * INTERVAL '1 minute')
+               AND COALESCE(MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) >= MAX("updatedAt") FILTER (WHERE state IN ('completed', 'skipped', 'failed')), TRUE)) AS offen,
+              MAX("updatedAt") FILTER (WHERE state IN ('completed', 'skipped', 'failed')) AS ende
          FROM "EntityProgress"
         WHERE "companyId" = ANY($1::text[]) AND producer = 'structured-content'
-        GROUP BY "companyId"
-       HAVING MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) > NOW() - ($2::int * INTERVAL '1 minute')
-          AND COALESCE(MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) >= MAX("updatedAt") FILTER (WHERE state IN ('completed', 'skipped', 'failed')), TRUE)`,
+        GROUP BY "companyId"`,
       [ids, LAUF_FRISCH_MINUTEN],
     );
-    return { ...e, luecken: lueckenNachLaufStand(e, new Set(r.rows.map((z) => z.companyId))) };
+    const ende = new Map(r.rows.map((z) => [z.companyId, z.ende === null ? null : new Date(z.ende).getTime()]));
+    // Was dieser Nutzer eben angestossen hat, gilt als laufender Abruf, bis ein Lauf danach endet
+    // (lib/entscheider.ts, angestossenOffen). Das Gedaechtnis lebt im Prozess: Nach einem
+    // Neustart zaehlt wieder nur der sichtbare Stand der Laeufe.
+    const angestossen = angestossenOffen({
+      ids,
+      angestossenAm: (id) => gedaechtnisNachholen.get(`${actorId}|${id}`)?.am,
+      endeAm: (id) => ende.get(id) ?? null,
+      jetzt: Date.now(),
+    });
+    return { ...e, luecken: lueckenNachLaufStand(e, new Set(r.rows.filter((z) => z.offen === true).map((z) => z.companyId)), angestossen) };
   } catch {
     return e;
   }
@@ -122,7 +136,6 @@ async function mitLaufStand(e: EntscheiderErgebnis): Promise<EntscheiderErgebnis
 // fehlt, gezielt nachholen: Registerblatt oder Rollen, die Gesellschafterliste der Firma, die
 // Listen der Firmen in der Beteiligungskette. Regeln und Bremsen in lib/entscheider-nachholen.ts.
 // Die Antwort nennt, was angestossen und was ausgelassen wurde, dazu den Stand danach.
-const gedaechtnisNachholen: import("../../lib/gesellschafterliste-nachholung").Gedaechtnis = new Map();
 // Stoesst Registerlaeufe an, braucht also dasselbe Recht wie ein Import.
 companiesVerflechtungenRouter.use("/companies/:companyId/entscheider/nachholen", requireScope("import:write"));
 const entscheiderNachholenRoute = createRoute({
@@ -144,7 +157,7 @@ companiesVerflechtungenRouter.openapi(entscheiderNachholenRoute, async (c) => {
   const { registerKurzabrufAnstossen } = await import("../../lib/kontaktstrecke/register-kurzabruf");
   const { masterData } = await import("../../lib/register-jobs");
   const pool = getGatewayPool();
-  const r = await entscheiderNachholen(a, companyId, (await mitLaufStand(entscheiderAus(vorher))).luecken, {
+  const r = await entscheiderNachholen(a, companyId, (await mitLaufStand(entscheiderAus(vorher), a.actorId)).luecken, {
     bestand: async () =>
       new Set(await bestandDesNutzers(pool, a.actorId, async (userIds) => (await masterData<{ rows?: Array<{ userId: string; companyId: string }> }>("POST", "/internal/transactions/companies-by-users", { userIds })).rows ?? [])),
     offeneListen: offeneListenAusMasterData,
@@ -157,7 +170,7 @@ companiesVerflechtungenRouter.openapi(entscheiderNachholenRoute, async (c) => {
     {
       angestossen: r.angestossen,
       ausgelassen: r.ausgelassen.map((x) => ({ ...x, hinweis: ausgelassenText(x.grund) })),
-      ergebnis: await mitLaufStand(entscheiderAus(danach)),
+      ergebnis: await mitLaufStand(entscheiderAus(danach), a.actorId),
     } as unknown as Record<string, unknown>,
     200,
   );
