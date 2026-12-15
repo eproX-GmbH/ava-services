@@ -13,6 +13,7 @@ import {
 } from "../../lib/retry-publish";
 import { erzwingen } from "../../lib/verflechtungen";
 import { heldSubset, isHeld } from "../../lib/company-holds";
+import { istKurzwegVorgang, kurzwegZellen } from "../../lib/kurzweg-vorgang";
 import { hiddenTransactionSubset } from "../../lib/company-tombstones";
 import { activeShareFor, istMitgliedDerOrganisation, listShares, copyEntityProgress } from "../../lib/org-shares";
 import { resolveCompanyNames } from "../../lib/company-names";
@@ -1281,13 +1282,15 @@ transactionsRouter.openapi(pipelineRoute, async (c) => {
     return ownCell ?? { state: "pending", errorCount: 0 };
   };
 
+  // B14: In einem Kurzweg-Vorgang ist nur das Handelsregister geplant (lib/kurzweg-vorgang.ts).
+  const kurzweg = istKurzwegVorgang(transactionId);
   const rows = Array.from(allCompanyIds).map((companyId) => {
     const websiteCell = attachRetry(
       "website",
       companyId,
       cellFromRow(byStage.get("website")?.get(companyId)),
     );
-    const cells: {
+    const zellenRoh: {
       masterData: Cell;
       structuredContent: Cell;
       companyPublication: Cell;
@@ -1335,6 +1338,7 @@ transactionsRouter.openapi(pipelineRoute, async (c) => {
         deriveEmailCell(companyId, deriveDependentOnWebsite("companyContact", companyId, websiteCell)),
       ),
     };
+    const cells = kurzweg ? kurzwegZellen(zellenRoh) : zellenRoh;
     // Most-recent activity across cells for sort order.
     const timestamps = Object.values(cells)
       .map((cell) => cell.updatedAt)

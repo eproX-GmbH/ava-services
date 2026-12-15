@@ -832,7 +832,7 @@ Firmenliste zeigt nach einem gescheiterten Neu-Lauf rot, auch wenn ältere Daten
 sind. Offen: Die Abfrage der Firmenliste unterscheidet weiter nicht nach
 Organisation.
 
-## B14 Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12., Ursache belegt, nicht gebaut)
+## B14 Wiederaufnahme beim Start erreicht die Producer nicht (Befund 14.12.; der Teil „nie geplante Stufen“ ist am 15.12. gebaut, nicht committet)
 
 Stand 14.12. nachmittags: am Code und am Protokoll der App geprüft. Nichts gebaut,
 keine App gestartet. Protokoll: `~/Library/Logs/@ava/desktop/ava-main.log` mit vier
@@ -1084,6 +1084,45 @@ nicht gewählt werden.
   „Zeitüberschreitung“.
 - Vorprüfung der Kontaktstrecke: gleicher Mechanismus laut Code, im Protokoll kein
   Fall.
+
+## B14, Teil „nie geplante Stufen“: gebaut am 15.12. nachts (Joyce: „Ja, B14 beheben“; nicht committet)
+
+**Ursache am Code:** Die Pipeline-Ansicht eines Vorgangs
+(`G/routes/v1/transactions.ts`, `/v1/transactions/:id/pipeline`) bildet je Firma eine
+Zeile, sobald irgendeine Stufe einen Stand hat, und zeigt jede Stufe ohne eigene Zeile
+als „wartet“. In einem Kurzweg-Vorgang (nur Handelsregister) gilt das für fünf von sechs
+Stufen. Die Wiederaufnahme der App (`D/main/producer-resume.ts`) liest diese Ansicht,
+hält „wartet“ für hängengeblieben und stößt jede Stufe über die Retry-Route an. Die
+veröffentlicht den vollen Auslöser.
+
+**Umgesetzt:**
+1. Gateway, neues Modul `G/lib/kurzweg-vorgang.ts`: erkennt Kurzweg-Vorgänge an ihrer
+   Kennung (`gesellschafterlisten:`, `entscheider-kette:`, `verflechtungen:`,
+   `vorpruefung:`, `register-kurzabruf:`). In der Pipeline-Ansicht eines solchen
+   Vorgangs gilt eine Stufe außer dem Register, die nur „wartet“, als übersprungen. Das
+   wirkt für jede App-Version, sobald das Gateway freigegeben ist.
+2. Desktop: Die Wiederaufnahme nimmt Kurzweg-Vorgänge gar nicht mehr auf
+   (`istKurzwegVorgang`). Das wirkt mit der neuen App auch gegen ein älteres Gateway.
+
+**Bewusst nicht geändert: die Retry-Route.** Eine Sperre dort (zuerst gebaut, wieder
+entfernt) hätte gewollte Läufe abgewiesen: Auffrischung, „Website festlegen“ und das
+Werkzeug `retry_stage` nehmen den jüngsten Vorgang einer Firma nur als Träger, und das
+kann ein Kurzweg-Vorgang sein. Die Registerstufe einer Firma wäre nach einer Nachholung
+nie mehr aufgefrischt worden. Die Schutzmechanismen der Route (Erzwingen nur für AVA
+und Admins, Frische, Kontingent, pausierte Firmen) bleiben, wie sie sind.
+
+**Geprüft:** neuer Test `test:kurzweg-vorgang` (sechs Fälle), Kennungen der Nachholung
+gegen die Regel in `test:entscheider-nachholen`, `test:neustart-grenze` um den Fall
+erweitert (nur der gewöhnliche Import wird gelesen und wiederaufgenommen).
+Gateway-Typprüfung, 36 von 38 Testskripten grün; Desktop-Typprüfung, Build, 67 von 70
+Testskripten grün. Die roten (Gateway: `test-personen-abgleich`, `test-quota-resume`;
+Desktop: `test-auffrischung`, `test-hintergrundaufgaben`, `test-suggestions`) berühren
+keine geänderte Datei; Tests und Quellen dort sind seit Oktober und November auseinander.
+**Nicht geprüft:** im Echtlauf (App-Start mit einem Nachhol-Vorgang).
+
+**Rest (nicht gebaut):** Hängt die Registerstufe selbst in einem Kurzweg-Vorgang, stößt
+eine ältere App sie weiter über die Retry-Route an, samt Folgestufen. Ebenso wiederholt
+der Heartbeat eine gescheiterte Registerstufe dort als vollen Lauf.
 
 ## B15 Ein abgebrochener Lauf gilt als verarbeitet (Befund 14.12., umgesetzt, v0.1.1010 in Produktion seit 14.12.)
 
@@ -1387,6 +1426,52 @@ nicht: veraltete Testtabelle und fehlendes Geheimnis). Desktop: Typprüfung, Bui
    Produktion entstehen keine geparkten Firmen mehr (Pricing stellt sie ruhend); seit
    dem Ausrollen gab es keinen solchen Aufruf.
 
+## Probe im Staging mit v0.1.1013 (15.12., 23:02 bis 23:14 Uhr, Joyce: „Ja, prüfen“)
+
+Aufbau: lokale App als „Staging · v0.1.1013“ (die installierte AVA lief nicht),
+Staging-Gateway `0f832885`. Ein Probe-Workflow mit genau einem Schritt
+`company_entscheider` (`nur: 'ggf'`), je Firma ein Lauf, also der Weg, den Patricks
+Workflow nimmt. Kein Chat, kein Sprachmodell. Der Workflow ist wieder gelöscht.
+
+| Firma | Vorher | Lauf | Ergebnis |
+|---|---|---|---|
+| ATB WATER GmbH | entschieden | 1 s | Petra Baumann, geschäftsführende Gesellschafterin, 100 % über die Holding, beherrschend |
+| Schirmer Maschinen GmbH | nicht entscheidbar (Liste der AFS Holding fehlt, B17) | 168 s | **Entschieden: kein geschäftsführender Gesellschafter.** Liste der AFS Holding gelesen und gespeichert; sie nennt als Gesellschafterin die NEURON Consultants GmbH, deren Liste das Werkzeug im selben Aufruf nachgeholt und abgewartet hat. Der Geschäftsführer steht in keiner der drei Listen. Hinweis im Protokoll des Schritts: „Keine der Personen des Registerblatts ist geschäftsführender Gesellschafter.“ |
+| Horstmann Anlagentechnik GmbH | nicht entscheidbar (am 13.12. verworfen, G6) | 76 s | **Weiter nicht entscheidbar, jetzt mit Grund.** Der neue Leser hat die Liste gelesen und verworfen: „Nennbeträge (25.000) ergeben nicht das Stammkapital laut Registerblatt (100.000)“. Hinweis im Protokoll: „Noch kein Urteil …“ |
+
+**Belegt:**
+- **B17 in Produktion:** Protokoll des Stammdatendienstes, 23:03:09 Uhr:
+  „GUETERSLOH_HRB_4020 Liste 2007-07-05: 2 Zeilen, 1 Personen neu, 1 Firmenkanten,
+  1 Namenssuche(n) in 32 ms“. Dieselbe Liste war am Nachmittag zweimal an der
+  68-Sekunden-Suche gescheitert. Der Index greift in Produktion; die Firmenkante entstand
+  über den Namen („NEURON Consultants GmbH“, mit kleinem „s“, das der alte Ausdruck nie
+  getroffen hätte).
+- **Nachstoßen und Warten über zwei Ebenen** (Korrektur aus der Code-Prüfung): Die
+  zweite Holding wurde erst durch die frisch gelesene Liste sichtbar, das Werkzeug hat
+  auf ihren Lauf gewartet und danach entschieden.
+- **G6:** Die am 13.12. verworfene Liste wurde einmal neu gelesen.
+- **Kein stilles Herausfallen:** Beide Firmen ohne Treffer tragen ihren Grund im Protokoll.
+
+**Befunde aus der Probe (nicht behoben):**
+1. **B14 kostet echte Läufe.** Beim Start der App hat die Wiederaufnahme für zwei Firmen
+   aus dem Nachhol-Vorgang (BIELEFELD_HRB_40234, BIELEFELD_HRB_35642) je fünf nie
+   geplante Stufen angestoßen: Jahresabschlüsse, Website, Profil, Kontakte (zehn Seiten
+   gelesen, Apify-Abruf), E-Mail. Ursache: Für jede Firma eines Vorgangs legt das Gateway
+   wartende Zeilen für alle Producer an, auch im Kurzweg, der nur das Register braucht;
+   die Wiederaufnahme hält sie für hängengeblieben. Das trifft jede Firma, die die
+   stündliche Nachholung anfasst, bei jedem Nutzer, beim nächsten App-Start oder
+   15-Minuten-Durchlauf. Die lokale App wurde um 23:14 Uhr vor dem nächsten Durchlauf
+   beendet; beim nächsten Start träfe es auch Horstmann, AFS Holding und NEURON.
+2. **Verworfene Liste ohne Grund im Ergebnis:** Der Stand zeigt „noch nicht gelesen. AVA
+   holt sie nach, sobald danach gefragt wird“, obwohl die Liste eben gelesen und
+   verworfen wurde. Der Grund steht nur im Producer-Protokoll. Auch „AVA versucht es
+   später von selbst erneut“ stimmt für eine verworfene Liste nicht.
+3. **Liste der zweiten Holding zweimal gelesen** (23:05:09 und 23:05:54 Uhr): Die
+   Rekursion der Verflechtungen und das Werkzeug haben sie beide angestoßen, weil der
+   erste Lauf noch nicht als laufend sichtbar war.
+4. **Horstmann inhaltlich offen:** Ob die Liste im Registerordner veraltet ist
+   (Kapitalerhöhung ohne neue Liste) oder der Leser Zeilen übersieht, ist nicht geklärt.
+
 ## B17 Gelesene Gesellschafterlisten gehen beim Speichern verloren (Befund 15.12., in Produktion seit 15.12. abends)
 
 **Beobachtet:** Die Liste der AFS Holding GmbH (`GUETERSLOH_HRB_4020`) wurde am 15.12.
@@ -1471,12 +1556,11 @@ keine ausstehende. Die Maschine läuft, `/health` antwortet mit 200. Der Push au
 `main` löste wie immer den GitHub-Lauf „Fly Deploy“ aus, der ohne Build-Secret
 scheitert (B8).
 
+**Belegt in Produktion (15.12., 23:03 Uhr):** Die Liste der AFS Holding wurde
+gespeichert, „1 Namenssuche(n) in 32 ms“; der Index greift (siehe Probe mit v0.1.1013).
+
 **Offen:**
-1. Das erste Speichern einer Liste mit Namenssuche in Produktion ist noch nicht
-   beobachtet. Ob der Index dort vorhanden und gültig ist, zeigt erst diese
-   Protokollzeile (kein Lesezugriff auf die Datenbank); fehlt er, bleibt die Liste
-   trotzdem erhalten (Punkt 2 oben).
-2. Listen im Stand FEHLER liest die Nachholung nach sechs Stunden von selbst neu.
+1. Listen im Stand FEHLER liest die Nachholung nach sechs Stunden von selbst neu.
    Listen, die früher gespeichert wurden, als die Tabelle noch kleiner war, können
    Firmen-Gesellschafter ohne Zuordnung enthalten, weil der Vergleich ihren Namen nie
    traf. Die heilt erst ein neues Lesen oder ein Nachzug über die Namen (Schreibzugriff

@@ -253,6 +253,12 @@ await pruefe("Kontingent erschoepft: als ausgelassen mit Grund, kein Eintrag im 
   assert.deepEqual(r.ausgelassen, [{ companyId: HOLDING, grund: "kontingent" }]);
   assert.equal(gedaechtnis.size, 0);
 });
+await pruefe("B14: beide Vorgaenge des Nachholens sind Kurzweg-Vorgaenge (nur Register geplant)", async () => {
+  const K = await import("../src/lib/kurzweg-vorgang.ts");
+  const G = await import("../src/lib/gesellschafterliste-nachholung.ts");
+  assert.equal(K.istKurzwegVorgang(N.ketteVorgang(AUTH.actorId, JETZT)), true);
+  assert.equal(K.istKurzwegVorgang(G.nachholVorgang(AUTH.actorId, JETZT)), true);
+});
 await pruefe("jeder Grund hat einen Satz fuer den Nutzer", () => {
   for (const g of ["nicht_im_bestand", "kuerzlich_angestossen", "liste_nicht_lesbar", "kontingent", "unbekannt", "kein_deutsches_register"]) assert.ok(N.ausgelassenText(g).length > 20, g);
 });

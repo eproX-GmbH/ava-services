@@ -37,6 +37,24 @@ const RESUMABLE_STAGES = [
 
 type Stage = (typeof RESUMABLE_STAGES)[number];
 
+/**
+ * Kurzweg-Vorgaenge: Vorgaenge, in denen je Firma nur das Handelsregister gelesen wird
+ * (stuendliche Nachholung der Gesellschafterlisten, Listen der Holdings, Beteiligungsnetz,
+ * Lead-Pruefung der Kontaktstrecke). Dieselben Kennungen wie im Gateway
+ * (services/db-gateway/src/lib/kurzweg-vorgang.ts).
+ *
+ * Befund 2026-12-15 (Umsetzungskatalog 2026-12-13, B14): Die Pipeline-Ansicht zeigte dort die
+ * uebrigen Stufen als "wartet", dieser Durchlauf hielt sie fuer haengengeblieben und stiess sie
+ * an. Ein Retry veroeffentlicht den vollen Ausloeser: Website, Profil, Kontakte, E-Mail und
+ * Jahresabschluesse liefen fuer jede Firma, die die Nachholung angefasst hatte, bei jedem
+ * App-Start und alle 15 Minuten. Solche Vorgaenge nimmt die Wiederaufnahme nicht mehr auf;
+ * wiederholt wird dort ueber die Wege, die den Kurzweg kennen.
+ */
+const KURZWEG_VORGANG = /^(gesellschafterlisten|entscheider-kette|verflechtungen|vorpruefung|register-kurzabruf):/;
+export function istKurzwegVorgang(transactionId: string): boolean {
+  return KURZWEG_VORGANG.test(transactionId);
+}
+
 const STUCK_STATES = new Set(["pending", "in_progress"]);
 
 /** v0.1.360 — Stage → Producer-Name (= kebab-case der Stage = das
@@ -242,6 +260,7 @@ export async function resumeStuckStages(
   for (const tx of txs) {
     const transactionId = pickTxId(tx);
     if (!transactionId) continue;
+    if (istKurzwegVorgang(transactionId)) continue;
     let pipeline: PipelineResp;
     try {
       pipeline = await deps.gateway.request<PipelineResp>(
