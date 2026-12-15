@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 
 process.env.AVA_DATA_DIR = mkdtempSync(join(tmpdir(), "ava-erlaubnisse-"));
 const load = async (p: string) => { const m: any = await import(p); return m.default && typeof m.default === "object" && Object.keys(m.default).length > 0 ? m.default : m; };
-const { UiBridge } = await load("../src/main/agent/ui-bridge.ts");
+const { UiBridge, trockenlaufAntwort, TROCKENLAUF_OHNE_SCHREIBEN } = await load("../src/main/agent/ui-bridge.ts");
 const { dauerErlaubnis, IMMER_ERLAUBEN } = await load("../src/main/agent/dauer-erlaubnis.ts");
 const { werkzeugTitel } = await load("../src/shared/werkzeug-titel.ts");
 
@@ -46,6 +46,32 @@ check(fragen.n === n + 1, "nach Widerruf wird wieder gefragt");
 check(dauerErlaubnis.alleWiderrufen() === 1 && dauerErlaubnis.liste().length === 0, "Alle zurücknehmen");
 
 check(werkzeugTitel("mail_entwuerfe_ablegen") === "Mail-Entwürfe ablegen" && werkzeugTitel("crm_delete_contact") === "CRM-Einträge löschen" && werkzeugTitel("mcp_close_create_lead") === "Close: Create lead", "Klartext-Titel");
+
+// Trockenlauf eines Workflows: Nichts wird bestätigt, weder über die Vollmacht noch über
+// „Immer erlauben“ noch durch eine Rückfrage. Befund 2026-12-15: Werkzeuge, die der Katalog als
+// lesend führt (person_recherche), liefen im Trockenlauf echt und legten Kontakte an.
+const trocken = (werkzeug: string | undefined, level: string) => new UiBridge({ emit: () => {}, pending: new Map(), audit: () => {}, werkzeug, trockenlauf: true }, "r2", "workflow:w1", true, remoteAsk, level);
+antwort = "ja";
+const vorTrocken = fragen.n;
+check((await trocken("person_recherche", "mutating").confirmAction(frage("additive"), sig)) === "nein", "Trockenlauf: Absage trotz Vollmacht „Voll-auto“");
+check((await trocken("person_recherche", "none").confirmAction(frage("destructive"), sig)) === "nein", "Trockenlauf: Absage auch bei Löschendem");
+await bruecke("firma_neu_verarbeiten").confirmAction(frage("additive"), sig);
+antwort = IMMER_ERLAUBEN;
+await bruecke("firma_neu_verarbeiten").confirmAction(frage("additive"), sig);
+check(dauerErlaubnis.hat("firma_neu_verarbeiten"), "Vorbereitung: Werkzeug steht auf „Immer erlauben“");
+const nTrocken = fragen.n;
+check((await trocken("firma_neu_verarbeiten", "mutating").confirmAction(frage("additive"), sig)) === "nein", "Trockenlauf: Absage trotz „Immer erlauben“");
+check(fragen.n === nTrocken, "Trockenlauf: Es wird niemand gefragt");
+check(vorTrocken <= nTrocken, "Zähler plausibel");
+dauerErlaubnis.alleWiderrufen();
+check(trockenlaufAntwort([{ value: "anlegen", label: "Anlegen" }, { value: "abbrechen", label: "Abbrechen" }], "anlegen") === "abbrechen", "Absage wird an Wert oder Beschriftung erkannt");
+check(trockenlaufAntwort([{ value: "a", label: "Übernehmen" }, { value: "b", label: "Später" }], "a") === "b", "ohne erkennbare Absage: die Antwort, die nicht die Zustimmung ist");
+let geworfen = "";
+try { trockenlaufAntwort([{ value: "ja", label: "Ja" }], "ja"); } catch (e) { geworfen = (e as Error).message; }
+check(geworfen === TROCKENLAUF_OHNE_SCHREIBEN, "nur Zustimmung im Angebot: Der Schritt wird nicht ausgeführt (Fehlertext für den Lauf)");
+let ohneWert = "";
+try { trockenlaufAntwort([{ value: "weiter", label: "Weiter" }]); } catch (e) { ohneWert = (e as Error).message; }
+check(ohneWert === TROCKENLAUF_OHNE_SCHREIBEN, "freie Auswahl ohne Absage: ebenfalls nicht ausgeführt");
 
 if (fails > 0) { console.log(`\n${fails} Fehler`); process.exit(1); }
 console.log("\nErlaubnisse ok");

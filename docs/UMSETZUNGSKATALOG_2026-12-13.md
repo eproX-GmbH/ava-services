@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12. nachts: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1013 mit B16, G6 und den Korrekturen aus der Code-Prüfung)
+## Stand der Umsetzung (15.12. nachts: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1015 mit B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -1118,7 +1118,15 @@ Gateway-Typprüfung, 36 von 38 Testskripten grün; Desktop-Typprüfung, Build, 6
 Testskripten grün. Die roten (Gateway: `test-personen-abgleich`, `test-quota-resume`;
 Desktop: `test-auffrischung`, `test-hintergrundaufgaben`, `test-suggestions`) berühren
 keine geänderte Datei; Tests und Quellen dort sind seit Oktober und November auseinander.
-**Nicht geprüft:** im Echtlauf (App-Start mit einem Nachhol-Vorgang).
+**Im Echtlauf belegt (15.12., 23:30 Uhr, Kandidat v0.1.1014, Staging-Gateway
+`2133ccb0`):** Start der lokalen App mit demselben Nachhol-Vorgang wie in der Probe.
+Wiederaufnahme: „scanned 5 transaction(s); no stuck stages to resume“ (mit v0.1.1013:
+11 Vorgänge gelesen, 10 Stufen angestoßen). In zweieinhalb Minuten bekam kein Producer
+einen Auftrag. Die Pipeline-Ansicht des Nachhol-Vorgangs zeigt über das Staging-Gateway
+keine wartende Stufe mehr; bei Horstmann und NEURON steht nur das Register als fertig,
+der Rest als übersprungen. Die Ansicht zeigt auch das Ausmaß vorher: 17 Firmen im
+Vorgang, bei den meisten sind Website, Kontakte, E-Mail und Jahresabschlüsse als
+gelaufen vermerkt, obwohl nur die Gesellschafterliste nachzuholen war.
 
 **Rest (nicht gebaut):** Hängt die Registerstufe selbst in einem Kurzweg-Vorgang, stößt
 eine ältere App sie weiter über die Retry-Route an, samt Folgestufen. Ebenso wiederholt
@@ -1471,6 +1479,60 @@ Workflow nimmt. Kein Chat, kein Sprachmodell. Der Workflow ist wieder gelöscht.
    erste Lauf noch nicht als laufend sichtbar war.
 4. **Horstmann inhaltlich offen:** Ob die Liste im Registerordner veraltet ist
    (Kapitalerhöhung ohne neue Liste) oder der Leser Zeilen übersieht, ist nicht geklärt.
+
+## Probe: Entwirft AVA den Workflow selbst? (15.12., 23:40 Uhr, Joyce: „Ja, prüfen“)
+
+Vorgabe von Joyce am selben Abend: keine fertige Vorlage für Patricks Ablauf. AVAs KI
+soll einen solchen Workflow aus der Beschreibung des Nutzers selbst entwerfen und
+betreiben können.
+
+**Aufbau:** lokale App (v0.1.1014, Staging), neue Unterhaltung, Auftrag in Alltagssprache
+ohne Nennung eines Werkzeugs: bis zu 10 neue Firmen aus dem Radar aufnehmen, auf die
+Verarbeitung warten, je Firma den geschäftsführenden Gesellschafter finden,
+LinkedIn-Profil nehmen oder suchen, Personen einzeln auf die Heute-Liste; Firmen ohne
+Urteil sollen nicht wegfallen. Ausdrücklich: neuer Workflow, nur entwerfen und
+speichern, kein Start, kein Probelauf.
+
+**Ergebnis:** AVA hat im Katalog nach `company_entscheider` und `person_recherche`
+gesucht und einen Workflow mit 14 Schritten gespeichert („GGF-Akquise: Radar bis Heute
+(Probe)“, `wf_998f117c-4ed`, in Joyces App belassen):
+Radar lesen → Filter auf neue Firmen, höchstens zehn → `discovery_decide` → Warten auf
+Profil, Register und Kontakte je Firma → `company_entscheider` mit `nur: 'ggf'` →
+LinkedIn vorhanden? → sonst `person_recherche`, danach erneut lesen und die Person
+behalten → `heute_vormerken`. Daneben ein zweiter Zweig: `company_entscheider` mit
+`nur: 'alle'`, Filter auf „nicht entscheidbar“, eigener Heute-Eintrag „GGF noch zu
+prüfen“. Vor dem Speichern hat AVA nachgefragt (Antwort: „Speichern, vorher fragen“),
+nichts gestartet und keinen vorhandenen Workflow geändert.
+
+**Bewertung:** Aufbau, Werkzeugwahl, Argumente und Verbindungen passen zur Bauanleitung;
+jede Person trägt die Firmenkennung, auf die die Folgeschritte zugreifen. Der Zweig
+für unklare Fälle stammt aus der Ergänzung der Bauanleitung von diesem Abend.
+**Nicht geprüft:** der Lauf dieses Workflows (er nähme bis zu zehn Firmen auf). Ein
+Trockenlauf wurde bewusst nicht gestartet: `person_recherche` gilt dort als lesend und
+liefe echt (Suche, Kontakt anlegen).
+
+**Befund und Korrektur (15.12. nachts, Joyce: „Das dann bitte beheben“; Kandidat
+v0.1.1015):** `person_recherche` galt im Workflow-Katalog als lesend
+(`D/main/workflows/catalog.ts` stuft nach Namensmustern ein) und wäre im Trockenlauf
+echt gelaufen. Die Suche über alle Werkzeuge ergab 57, die selbst eine
+Schreib-Bestätigung verlangen und dort trotzdem als lesend gelten (etwa
+`firma_neu_verarbeiten`, `company_website_festlegen`, `firma_ruhen_lassen`); mit
+Vollmacht oder „Immer erlauben“ hätten sie im Trockenlauf geschrieben.
+- **Regel an der Wurzel:** Im Trockenlauf bestätigt die Brücke, durch die jede
+  Schreib-Bestätigung geht, nichts mehr: weder über die Vollmacht noch über „Immer
+  erlauben“ noch durch eine Rückfrage (`D/main/agent/ui-bridge.ts`,
+  `trockenlaufAntwort`; im Lauf verdrahtet in `D/main/workflows/runner.ts`). Das gilt für
+  jedes Werkzeug, gleich wie der Katalog es einstuft.
+- **Personensuche ausdrücklich schreibend:** Sie wird im Trockenlauf gar nicht
+  ausgeführt, nur als Vorschau des Schritts gezeigt, und steht beim Speichern eines
+  Workflows unter den schreibenden Schritten.
+- **Geprüft:** `test:erlaubnisse` (21 Fälle, neun neu) und der Engine-Test in
+  `test:workflows` (186 Fälle, fünf neu): Trockenlauf mit Voll-auto schreibt nicht, die
+  Personensuche läuft nicht, der echte Lauf bleibt wie vorher.
+- **Rest:** Die Einstufung der übrigen 56 Werkzeuge im Katalog bleibt nach Namen. Sie
+  sind im Trockenlauf jetzt sicher; beim Speichern eines Workflows fehlen sie aber in
+  der Liste „Diese Schritte schreiben etwas“, und ihre lesenden Teile (Suchen, Abrufe)
+  laufen im Trockenlauf echt.
 
 ## B17 Gelesene Gesellschafterlisten gehen beim Speichern verloren (Befund 15.12., in Produktion seit 15.12. abends)
 

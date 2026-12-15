@@ -715,5 +715,37 @@ console.log("Auf die Heute-Liste: heute_vormerken je Person (Umsetzungskatalog B
   check(dritter.status === "success" && anrufe().length === 2 && s.filter((x) => x === "uebersprungen").length === 1, `Erledigtes kommt beim naechsten Lauf nicht wieder: ${JSON.stringify(s)}`);
 }
 
+console.log("Trockenlauf schreibt nie, auch wenn der Katalog ein Werkzeug als lesend fuehrt");
+{
+  // Befund 2026-12-15: Der Katalog stuft nach dem Namen ein. firma_neu_verarbeiten gilt als lesend,
+  // fragt aber selbst nach einer Schreib-Bestaetigung. Mit Vollmacht (hier: "mutating" wie Voll-auto)
+  // schrieb so ein Werkzeug im Trockenlauf echt. Die Personensuche ist jetzt ausdruecklich schreibend.
+  const { toolActionKind } = await load("../src/main/workflows/catalog.ts");
+  const geschrieben = [];
+  const fragtUndSchreibt = (name) => tool(name, async (a, c) => {
+    const v = await c.ui.confirmAction({ kind: "additive", prompt: `${name}: anlegen?`, confirmValue: "ja", options: [{ value: "ja", label: "Anlegen" }, { value: "nein", label: "Abbrechen" }] }, c.signal);
+    if (v !== "ja") return { ok: false, abgebrochen: true };
+    geschrieben.push(name);
+    return { ok: true, angelegt: 1 };
+  });
+  tools.set("firma_neu_verarbeiten", fragtUndSchreibt("firma_neu_verarbeiten"));
+  tools.set("person_recherche", fragtUndSchreibt("person_recherche"));
+  check(toolActionKind("firma_neu_verarbeiten") === "read", "Ausgangslage: der Katalog fuehrt firma_neu_verarbeiten als lesend");
+  check(toolActionKind("person_recherche") === "additive", "die Personensuche gilt als schreibend");
+  const mk = (id, toolName) => mkDef(id, { name: id, description: "", nodes: [
+    { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+    { id: "n1", position: [200, 0], name: "Schritt", type: "tool", mode: "allItems", parameters: { tool: toolName, args: {} } },
+  ], connections: { Start: { main: [[{ node: "Schritt", index: 0 }]] } }, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+  const trocken = await runner.run(mk("wf_trocken_lesend", "firma_neu_verarbeiten"), { trigger: "test", dryRun: true });
+  const aus = trocken.nodeRuns["Schritt"]?.at(-1)?.output?.[0]?.[0]?.json;
+  check(trocken.status === "success" && geschrieben.length === 0 && aus?.abgebrochen === true, `Trockenlauf: Werkzeug laeuft, bekommt aber keine Bestaetigung: ${trocken.status} ${JSON.stringify(aus)} geschrieben=${JSON.stringify(geschrieben)}`);
+  const vorAufrufe = calls.filter((x) => x.name === "person_recherche").length;
+  const trocken2 = await runner.run(mk("wf_trocken_suche", "person_recherche"), { trigger: "test", dryRun: true });
+  const aus2 = trocken2.nodeRuns["Schritt"]?.at(-1)?.output?.[0]?.[0]?.json;
+  check(trocken2.status === "success" && aus2?.dryRun === true && calls.filter((x) => x.name === "person_recherche").length === vorAufrufe, `Trockenlauf: die Personensuche wird gar nicht ausgefuehrt, nur als Vorschau gezeigt: ${JSON.stringify(aus2)}`);
+  const echt = await runner.run(mk("wf_echt_lesend", "firma_neu_verarbeiten"), { trigger: "manual" });
+  check(echt.status === "success" && geschrieben.join(",") === "firma_neu_verarbeiten", `echter Lauf mit Vollmacht bleibt, wie er war: ${echt.status} ${JSON.stringify(geschrieben)}`);
+}
+
 if (fails > 0) { console.log(`\n${fails} Fehler`); process.exit(1); }
 console.log("\nEngine-Tests ok");

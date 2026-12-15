@@ -53,6 +53,9 @@ const dynamischeArten = new Map<string, WorkflowCatalogEntry["actionKind"]>([
   // Umsetzungskatalog 2026-12-13 (B4): legt Eintraege auf der eigenen Heute-Liste an. Additiv, damit
   // der Trockenlauf nichts anlegt (nur Vorschau); im Lauf ohne Freigabe (das Werkzeug fragt nur im Chat).
   ["heute_vormerken", "additive"],
+  // Sucht im Netz und legt die Person als Kontakt an. Vorher galt sie als lesend und lief im
+  // Trockenlauf echt (Befund 2026-12-15). Im Trockenlauf jetzt nur als Vorschau des Schritts.
+  ["person_recherche", "additive"],
 ]);
 export function setzeWerkzeugArt(name: string, art: WorkflowCatalogEntry["actionKind"]): void {
   dynamischeArten.set(name, art);

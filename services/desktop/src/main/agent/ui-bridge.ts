@@ -124,6 +124,31 @@ export interface UiBridgeDeps {
   }) => void;
   /** Werkzeug dieses Aufrufs: fuer „Immer erlauben“ (dauer-erlaubnis.ts). */
   werkzeug?: string;
+  /**
+   * Trockenlauf eines Workflows: Keine Schreibaktion wird bestaetigt, weder ueber die Vollmacht
+   * noch ueber „Immer erlauben“ noch durch eine Rueckfrage (trockenlaufAntwort).
+   */
+  trockenlauf?: boolean;
+}
+
+/** Fehlertext, wenn ein Werkzeug im Trockenlauf schreiben will und keine Absage anbietet. */
+export const TROCKENLAUF_OHNE_SCHREIBEN = "Im Trockenlauf wird nichts geschrieben; dieser Schritt wurde nicht ausgeführt.";
+
+/**
+ * Antwort auf eine Rueckfrage im Trockenlauf: die Absage, nie die Zustimmung.
+ *
+ * Befund 2026-12-15: Der Workflow-Katalog stuft Werkzeuge nach ihrem Namen ein. 57 Werkzeuge
+ * verlangen selbst eine Schreib-Bestaetigung, gelten dort aber als lesend (person_recherche,
+ * firma_neu_verarbeiten, company_website_festlegen ...). Im Trockenlauf liefen sie echt, und
+ * mit Vollmacht oder „Immer erlauben“ schrieben sie auch. Die Einstufung nach Namen bleibt
+ * unvollstaendig; deshalb gilt die Regel hier, an der Stelle, durch die jede Bestaetigung geht.
+ */
+export function trockenlaufAntwort(options: ReadonlyArray<AgentChoiceOption>, confirmValue?: string): string {
+  const absage =
+    options.find((o) => o.value !== confirmValue && /abbrech|verwerf|nein|nicht|cancel|ablehn/i.test(`${o.value} ${o.label}`)) ??
+    (confirmValue !== undefined ? options.find((o) => o.value !== confirmValue) : undefined);
+  if (absage) return absage.value;
+  throw new Error(TROCKENLAUF_OHNE_SCHREIBEN);
 }
 
 export class UiBridge {
@@ -170,6 +195,15 @@ export class UiBridge {
     // „Immer erlauben“ (Joyce 2026-11-09): dauerhaft erlaubtes Werkzeug fragt nicht
     // mehr, auch Loeschendes, wenn der Nutzer es dort ausdruecklich gewaehlt hat.
     const werkzeug = this.deps.werkzeug;
+    // Trockenlauf: vor allem anderen. Nichts wird bestaetigt (trockenlaufAntwort).
+    if (this.deps.trockenlauf === true) {
+      this.deps.audit?.({
+        action: "agent.trockenlauf.abgelehnt",
+        summary: `Schreibaktion im Trockenlauf nicht ausgeführt${werkzeug ? ` (${werkzeug})` : ""}`,
+        metadata: { conversationId: this.conversationId, requestId: this.requestId, werkzeug, kind: input.kind, prompt: input.prompt.slice(0, 2000) },
+      });
+      return trockenlaufAntwort(input.options, input.confirmValue);
+    }
     // Versand mit Pflicht zur Einzelfreigabe (agent/versand.ts): keine dauerhafte
     // Erlaubnis, kein Modus, kein „Immer erlauben“ im Dialog. Es fragt immer ein Mensch.
     if (input.immerFragen === true || versandStreng(werkzeug)) {

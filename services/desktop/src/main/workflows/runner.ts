@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { WorkflowWaiting } from "../../shared/workflow-types";
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { ToolContext } from "../agent/types";
-import { UiBridge, autonomyCovers, type ActionKind, type RemoteAskHandler } from "../agent/ui-bridge";
+import { TROCKENLAUF_OHNE_SCHREIBEN, UiBridge, autonomyCovers, trockenlaufAntwort, type ActionKind, type RemoteAskHandler } from "../agent/ui-bridge";
 import type { AgentChoiceOption, AutonomyLevel } from "../../shared/types";
 import type { LlmProviderManager } from "../agent/providers";
 import { buildMessages, parseJsonObject, streamToText } from "../link-monitor/llm";
@@ -1326,7 +1326,17 @@ export class WorkflowRunner {
       // Vorschau der Freigabe: alle Eintraege des Schritts, die Freigabe gilt fuer alle.
       // Bei strengem Versand nur der eine Eintrag, um den es geht.
       const vorschau = !versandStreng(toolName) && ectx.inputItems.length > 0 ? ectx.inputItems : [{ json: ectx.json }];
-      const result = await withAbort(ctx.signal, tool.run(parsed, this.toolContext(ctx, node, level, kind, vorschau)));
+      let result: unknown;
+      try {
+        // Im Trockenlauf ohne Vollmacht: Jede Schreib-Bestaetigung des Werkzeugs geht an die Bruecke,
+        // und die sagt ab (auch bei Werkzeugen, die der Katalog als lesend fuehrt).
+        result = await withAbort(ctx.signal, tool.run(parsed, this.toolContext(ctx, node, ctx.execution.dryRun ? "none" : level, kind, vorschau)));
+      } catch (err) {
+        if (ctx.execution.dryRun && err instanceof Error && err.message === TROCKENLAUF_OHNE_SCHREIBEN) {
+          return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, hinweis: TROCKENLAUF_OHNE_SCHREIBEN, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
+        }
+        throw err;
+      }
       if (isMail) {
         ctx.state.mailsToday.count++;
         ctx.mailsSent++;
@@ -1406,6 +1416,8 @@ export class WorkflowRunner {
   private toolContext(ctx: RunContext, node: WorkflowNode, level: AutonomyLevel, kind: ActionKind | "read", items: WorkflowItem[]): ToolContext {
     const remoteAsk: RemoteAskHandler = {
       askChoice: async (prompt: string, options: AgentChoiceOption[]) => {
+        // Trockenlauf: keine Freigabe anfordern und nichts bestaetigen (agent/ui-bridge.ts).
+        if (ctx.execution.dryRun) return trockenlaufAntwort(options);
         // Die „Ja“-Option ist per Konvention die erste Nicht-Abbruch-Option.
         const yes = options.find((o) => !/abbrech|verwerf|nein|cancel/i.test(`${o.value} ${o.label}`)) ?? options[0]!;
         // Versand mit Pflicht zur Einzelfreigabe: jede Sendung einzeln, weder selbststaendig
@@ -1441,6 +1453,8 @@ export class WorkflowRunner {
         audit: (e) => this.deps.audit({ action: e.action, severity: "info", summary: e.summary, metadata: { ...e.metadata, workflowId: ctx.def.id, executionId: ctx.execution.id } }),
         // „Immer erlauben“ aus dem Chat gilt auch im Workflow (je Werkzeug).
         werkzeug: String(node.parameters.tool ?? "") || undefined,
+        // Im Trockenlauf bestaetigt die Bruecke nichts, auch wenn der Katalog das Werkzeug als lesend fuehrt.
+        trockenlauf: ctx.execution.dryRun === true,
       },
       ctx.execution.id,
       `workflow:${ctx.def.id}`,
