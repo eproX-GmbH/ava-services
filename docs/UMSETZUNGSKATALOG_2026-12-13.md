@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12. abends: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 im Stammdatendienst in Produktion, Kandidat v0.1.1012 mit B16)
+## Stand der Umsetzung (15.12. spät: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1012 mit B16)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -90,7 +90,7 @@ zwei Commits hinter Staging).
 | B7 | Rangliste über alle offenen Kandidaten bis 5.000, Ausgabe bis 1.000 | – |
 | B8 | – | Secrets im master-data-Repo (Joyce) |
 | B9 | Mini-Profil-Schema tolerant (kürzen statt verwerfen) | – |
-| B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 verworfene Listen einmal neu lesen |
+| B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 gebaut am 15.12. (Gateway, nicht committet): verworfene Listen einmal neu lesen |
 | B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
 | B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
 | B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse am Nachmittag, Kontakte am Abend in der B15-Probe) | Firmenliste nach Organisation trennen; Gateway-Teil der Gesellschafterliste (B12) noch in keinem Lauf ausgelöst |
@@ -98,6 +98,7 @@ zwei Commits hinter Staging).
 | B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (v0.1.1010, in Produktion seit 14.12.). Probe mit Abbruch und Neustart bestanden (14.12.) | anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
 | B16 | Das Werkzeug für geschäftsführende Gesellschafter holt fehlende Rollen und Listen (auch der Holding) selbst nach und wartet darauf; Angabe „beherrschend“ (Kandidat v0.1.1012; v0.1.1011 blieb ohne macOS-Build und hatte den Wartefehler). Probe im Staging 15.12.: ATB WATER entschieden, Schirmer scheiterte an B17, Horstmann an G6 | Probe der drei Firmen wiederholen; verworfene Listen des alten Lesers neu lesen (G6); Messung; Patricks Workflow; Antwort an Patrick |
 | B17 | – (Stammdatendienst `6ef29a0`, in Produktion seit 15.12. 21:51 Uhr als v137) | Gelesene Listen mit Firmen-Gesellschafter gingen beim Speichern verloren: Die Namenssuche las die ganze Firmentabelle und lief in die Zeitgrenze. Jetzt trifft sie den Index, läuft vor der Transaktion und hat eine eigene Frist |
+| B18 | – (Stammdatendienst `6ef6dd3`, in Produktion seit 15.12. 22:21 Uhr als v138; Befund aus PM-2026-0070) | Import läuft bei Nutzern mit leerer Dienste-Liste im Stammdatendienst erst über die Wiederaufnahme an (bis zu 15 Minuten, alle Stufen auf einmal); PM-2026-0071 eingeordnet |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -451,7 +452,8 @@ von Hand ausgerollt.
 ## B10 Gesellschafterliste: richtig gelesene Personen fallen weg (Sprachnachrichten 13.12. mittags)
 
 Stand 13.12. abends: **G1–G5 gebaut und getestet, im Kandidaten v0.1.1008** (Freigabe Joyce
-„Ja, A und B“). G6 ist offen. Die Regel „lieber keine Daten als falsche Daten“
+„Ja, A und B“). G6 ist am 15.12. gebaut (Gateway, nicht committet, siehe Punkt 6
+der Umsetzung). Die Regel „lieber keine Daten als falsche Daten“
 bleibt. Jede Maßnahme prüft strenger oder gleich streng wie vorher, nur an einer
 besseren Stelle.
 
@@ -527,6 +529,30 @@ master-data war in dieser Sitzung nicht erlaubt. Abfrage dafür:
    Lesers. Die Nachholung greift verworfene Listen einer älteren Version einmal
    wieder auf (Portalabrufe und Modellaufrufe beim Nutzer, mit dem bestehenden
    Stundenbudget).
+
+   **Gebaut (15.12. abends, Joyce: „direkt weiter mit dem nächsten offenen Thema“;
+   nur Gateway, nicht committet, in keinem Kandidaten):** anders als geplant ohne
+   neue Spalte, also ohne Migration und ohne Änderung am Producer. Der Stand des
+   Lesers steht als `LESER_STAND` in `G/lib/gesellschafterliste-nachholung.ts`:
+   erste App-Version mit dem neuen Leser (0.1.1008) und der Zeitpunkt, ab dem er für
+   alle freigegeben war (15.12., 0 Uhr). Eine Verwerfung („UNSICHER: …“) mit älterem
+   Prüfdatum gilt nicht mehr als dauerhaft (`istUeberholteVerwerfung`). Das neue
+   Urteil trägt ein neues Prüfdatum und ist damit wieder endgültig, also genau ein
+   neuer Versuch je Liste.
+   - Stündliche Nachholung: nur bei Nutzern, deren App den neuen Leser hat
+     (`NutzerAktivitaet.version`, `hatNeuenLeser`); ohne bekannte Version nicht.
+     Es bleibt bei zwei Firmen je Nutzer und Takt.
+   - Entscheider-Werkzeug (`G/lib/entscheider-nachholen.ts`): Eine so verworfene Liste
+     gilt als lesbar. Das ist der Fall Horstmann aus der B16-Probe („Liste ließ sich
+     zuletzt nicht lesen“).
+   - Beim nächsten besseren Leser werden beide Werte angehoben.
+   - Geprüft: `test:gesellschafterliste` (vier neue Fälle) und
+     `test:entscheider-nachholen` (ein neuer Fall), Typprüfung ohne Fehler. Nicht
+     geprüft: an echten Daten; wie viele Listen betroffen sind, ist nicht gezählt.
+   - Grenzen: Verwerfungen im Stand `UNSICHER` aus der Prüfung des Stammdatendienstes
+     selbst (statt „FEHLER“ mit Vermerk) wählt master-data weiterhin nicht aus. Eine
+     Verwerfung vom 14.12. durch einen noch nicht aktualisierten Nutzer wird nicht
+     erfasst.
 7. **Nicht empfohlen: Teilübernahme einzelner Zeilen.** Eine Liste mit fehlenden
    Gesellschaftern sieht aus wie eine vollständige und führt zu falschen Schlüssen
    („beherrschend“, Anteile). Erst G1–G6 ausrollen und messen, was dann noch
@@ -1409,6 +1435,99 @@ scheitert (B8).
    Firmen-Gesellschafter ohne Zuordnung enthalten, weil der Vergleich ihren Namen nie
    traf. Die heilt erst ein neues Lesen oder ein Nachzug über die Namen (Schreibzugriff
    auf die Produktionsdatenbank, nur mit Freigabe). Die Zahl ist nicht bekannt.
+
+## B18 Import läuft erst nach bis zu 15 Minuten an (PM-2026-0070, Befund 15.12., in Produktion seit 15.12. spät)
+
+**Meldung (Patrick, 13.12., 17:32 Uhr, App 0.1.1007, über den Chat):** Radar-Import
+`8ca105bb-…` mit 9 Firmen um 17:18:45 Uhr. Bei zwei Statusprüfungen stehen alle 9 auf
+„wartet“, Stammdaten fertig, alle Folgeschritte ohne Versuch. Im Protokoll des
+Register-Producers steht je Firma „not in services, skipping“.
+
+**Ausgewertet am 15.12. (Protokolle beider Meldungen, in der Konsole gelesen):**
+- Die App lief beim Import erst seit anderthalb Minuten (Start 17:17:09 Uhr).
+- 17:18:45 Uhr: `company-publication` empfängt alle 9 Firmen des Vorgangs und
+  überspringt alle 9 („not in services“). 17:20:27 Uhr: `structured-content` ebenso
+  (davor war er mit zwei Listen der Nachholung beschäftigt). Website, Profil und
+  Kontakte bekommen nichts, weil sie erst der Register-Producer anstößt.
+- 17:32:17 Uhr, genau 15 Minuten nach dem Start-Durchlauf: Die Wiederaufnahme der App
+  (`D/main/producer-resume.ts`) findet die wartenden Stufen und stößt je Firma alle
+  Stufen auf einmal an (B14). Bis 18:02 Uhr ist der Import durch.
+
+**Ursache am Code:** Der Stammdatendienst gibt jedem Import die Dienste-Liste des
+Nutzers mit (`transaktion-starten.ts:80` und
+`emit-german-company-upsert-events-command.ts:195`: `user.tenant.services`). Ein neuer
+Nutzer wird beim ersten Aufruf mit leerer Liste angelegt
+(`users-repository.ts:75–86`, „the operator promotes a tenant to a paid tier
+explicitly via the billing surface“). Kein Code füllt sie je. Die Producer überspringen
+einen Auftrag, in dessen Liste ihr Name fehlt (`structured-content`,
+`company-publication`, `website`). Zugang und Kontingent regelt längst das Gateway
+(`tryReserve`); die Liste ist ein Rest aus der Zeit davor.
+
+**Gegenprobe:** In den lokalen Protokollen von Joyces App steht bei 986 empfangenen
+Register-Aufträgen kein einziges „not in services“. Ihr Konto ist alt und hat die Liste
+gesetzt.
+
+**Wirkung:** Bei jedem Nutzer mit leerer Liste (vermutlich alle, die sich selbst
+registriert haben; nicht gezählt, kein Lesezugriff auf die Datenbank) startet ein
+Import nicht mit dem Import, sondern mit dem nächsten Durchlauf der Wiederaufnahme: bis
+zu 15 Minuten später, und nicht in der vorgesehenen Reihenfolge (Register zuerst, dann
+Website, Profil, Kontakte), sondern alle Stufen zugleich. Der Status zeigt so lange
+„wartet“ ohne Grund. Ob die falsche Reihenfolge Ergebnisse verschlechtert (Profil vor
+Website), ist nicht untersucht.
+
+**Umgesetzt (15.12., Joyce: „Ja, B18 beheben“; Stammdatendienst, Commit `6ef6dd3`):**
+1. Neue Funktion `diensteFuerAuftrag` in `MD/application/common/utils/dienste.ts`: Eine
+   leere oder fehlende Liste heißt „alle Dienste“ (`ALLE_DIENSTE`, dieselbe Liste, die
+   das erneute Anstoßen einer Stufe schon benutzte). Eine gesetzte Liste bleibt, wie sie
+   ist (Kurzweg der Verflechtungen mit seinen Markern, bewusst eingeschränkte Konten).
+2. Sie steht an allen Stellen, die eine Liste in den Kopf eines Auftrags schreiben:
+   Import-Start (`transaktion-starten.ts`), älterer Importweg
+   (`emit-german-company-upsert-events-command.ts`, zwei Stellen) und die Aufträge je
+   Firma (`publish-company-producer-triggers.ts`).
+3. **Nebenbefund, mit behoben:** Firmen, die aus dem Parken freigegeben werden
+   (`/internal/companies/republish-triggers`), bekamen gar keine Liste mit. Die Producer
+   lesen das als leere Liste und überspringen den Auftrag. Das traf jeden Nutzer, auch
+   alte Konten; auch dort sprang erst die Wiederaufnahme ein.
+4. Kein Eingriff in die Daten, keine Migration.
+
+**Geprüft:** elf neue Testfälle (`dienste.test.ts`, `transaktion-starten.test.ts`, zwei
+weitere in `publish-company-producer-triggers.test.ts`), Typprüfung ohne Fehler; die
+Unit-Tests des Dienstes: 14 Suiten grün, die drei schon vorher roten ohne Bezug.
+**Nicht geprüft:** ein echter Import eines Nutzers mit leerer Liste (geht erst nach dem
+Ausrollen, mit einem solchen Konto).
+
+**Ausgerollt (15.12., 22:21 Uhr, Joyce: „Ja, ausrollen“):** von Hand per `fly deploy`,
+Release v138. Der Migrationsschritt fand 14 Migrationen und keine ausstehende, die
+Maschine läuft, `/health` antwortet mit 200.
+
+**Offen:** an einem Import von Patrick prüfen: Im Protokoll des Register-Producers darf
+kein „not in services“ mehr stehen, die Verarbeitung beginnt mit dem Import.
+
+## PM-2026-0071 „GGF-Freigabe fälschlich 0 von 9“ (13.12., eingeordnet am 15.12.)
+
+**Meldung (Patrick, 13.12., 18:18 Uhr, App 0.1.1007):** Workflow „GGF-Akquise: Radar bis
+Heute“ Version 4, Lauf `ex_5e4b6bf4-981`. Nach fehlerfreiem Import liefert die Freigabe
+„Heute: GGF prüfen“ 0 von 9, je Firma nur die Registerkennung und ein leeres
+Personenobjekt. Gegenbeleg Witt Elektro GmbH (`BRAUNSCHWEIG_HRB_206952`): Eugen Witt
+ist Geschäftsführer laut Register und hält laut Liste vom 08.07.2011 100 %; Kontakt mit
+LinkedIn-Profil vorhanden; Gesellschafter und Kontakt tragen verschiedene
+Personenkennungen. Zwei frühere Läufe meldeten ungültiges JSON im Schritt „GGF
+ermitteln“. Außerdem 9 statt 10 Firmen.
+
+**Einordnung:** Das ist der Anlass von B11 und B16, kein neues Thema. Der Workflow
+stammt aus der Zeit vor dem Datenpunkt: Er ermittelt den geschäftsführenden
+Gesellschafter selbst, in einem Schritt, der Register, Liste und Kontakte über ein
+Modell verbindet. Seit v0.1.1008 (in Produktion seit 14.12.) liefert AVA das Urteil
+als Datenpunkt (`company_entscheider`), mit Abgleich über Name und Geburtsdatum statt
+über Personenkennungen und mit der Zahl der nicht Entscheidbaren statt „0 Treffer“.
+B16 (Kandidat v0.1.1012), B17 (in Produktion) und G6 (gebaut) schließen die Fälle, in
+denen dem Urteil die Eingaben fehlen.
+
+**Nicht behoben ist damit Patricks gespeicherter Workflow:** Seine Schritte bleiben,
+wie sie gebaut wurden. Er muss neu gebaut werden, sodass er den Datenpunkt abfragt.
+**Nicht geprüft:** ob der Datenpunkt Eugen Witt heute als geschäftsführenden
+Gesellschafter ausweist (die Firma steht nicht in Joyces Liste; das Protokoll enthält
+keine Schrittdaten des Laufs) und warum der Radar 9 statt 10 Firmen lieferte.
 
 ## Reihenfolge
 
