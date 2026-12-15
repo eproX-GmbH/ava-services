@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12.: v0.1.1010 mit B10–B15 in Produktion seit 14.12., Kandidat v0.1.1011 mit B16)
+## Stand der Umsetzung (15.12. abends: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 im Stammdatendienst in Produktion, Kandidat v0.1.1012 mit B16)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -96,7 +96,8 @@ zwei Commits hinter Staging).
 | B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse am Nachmittag, Kontakte am Abend in der B15-Probe) | Firmenliste nach Organisation trennen; Gateway-Teil der Gesellschafterliste (B12) noch in keinem Lauf ausgelöst |
 | B14 | – (Ursache belegt 14.12., Vorschlag im Abschnitt) | Wiederaufnahme stößt nie geplante Stufen an und läuft vor dem Binden der Warteschlangen; Gateway meldet „läuft“ ohne Empfänger. Am Broker offen: Ablauf der Warteschlangen nach 6 Stunden |
 | B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (v0.1.1010, in Produktion seit 14.12.). Probe mit Abbruch und Neustart bestanden (14.12.) | anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
-| B16 | Das Werkzeug für geschäftsführende Gesellschafter holt fehlende Rollen und Listen (auch der Holding) selbst nach und wartet darauf; Angabe „beherrschend“ (Kandidat v0.1.1011) | Echter Lauf im Staging; Messung an 50 bis 200 GmbHs; Patricks Workflow neu bauen; Antwort an Patrick |
+| B16 | Das Werkzeug für geschäftsführende Gesellschafter holt fehlende Rollen und Listen (auch der Holding) selbst nach und wartet darauf; Angabe „beherrschend“ (Kandidat v0.1.1012; v0.1.1011 blieb ohne macOS-Build und hatte den Wartefehler). Probe im Staging 15.12.: ATB WATER entschieden, Schirmer scheiterte an B17, Horstmann an G6 | Probe der drei Firmen wiederholen; verworfene Listen des alten Lesers neu lesen (G6); Messung; Patricks Workflow; Antwort an Patrick |
+| B17 | – (Stammdatendienst `6ef29a0`, in Produktion seit 15.12. 21:51 Uhr als v137) | Gelesene Listen mit Firmen-Gesellschafter gingen beim Speichern verloren: Die Namenssuche las die ganze Firmentabelle und lief in die Zeitgrenze. Jetzt trifft sie den Index, läuft vor der Transaktion und hat eine eigene Frist |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -1279,9 +1280,135 @@ Gesamtprüfung des Desktops, Kartensuche (389 von 394 im Volltext, 384 von 394 m
 Vektoren; die beiden neuen Fragen treffen). Dabei drei vorhandene Tests berichtigt:
 `test:personen` (neues Feld), `test:felder-lader` (hing seit v0.1.1008 am alten
 Wortlaut eines Hinweises) und `test:kontaktstrecke` (hing am Tagesdatum und kippte seit
-dem 14.12. von selbst). **Offen:** ein echter Lauf. Die neue Route läuft erst im
-Staging; dort an Horstmann (Liste fehlt), ATB WATER (Rolle fehlt) und Schirmer (Liste
-der Holding fehlt) prüfen.
+dem 14.12. von selbst).
+
+**Probe im Staging, 15.12., 16:25 bis 16:40 Uhr (Joyce: „Ja, die drei Firmen im Staging
+prüfen“; lokale App als „Staging · v0.1.1011“, Staging-Gateway `c22b8c95`, Aufruf der
+beiden Routen über die Sitzung der App):**
+
+| Firma | Lücke laut Leseroute | Was das Nachholen tat | Ergebnis |
+|---|---|---|---|
+| ATB WATER GmbH | Registerabruf ohne Rollen | angestoßen 16:38:02, Stand „läuft“ 16:38:19, neuer Abruf 16:38:59 | **Entschieden nach 62 Sekunden:** Petra Baumann ist Geschäftsführerin und zu 100 % mittelbar beteiligt, also geschäftsführende Gesellschafterin und beherrschend; Murat Ceylan Geschäftsführer ohne Anteil; Melanie Zurheide Prokuristin |
+| Schirmer Maschinen GmbH | Liste der AFS Holding GmbH fehlt | Holding angestoßen 16:25:40, Liste 16:27:14 gelesen (2 Gesellschafter) | **Nicht entschieden:** Das Speichern der gelesenen Liste scheitert im Stammdatendienst mit Fehler 500 (B17) |
+| Horstmann Anlagentechnik GmbH | Liste fehlt | nicht angestoßen: „Liste ließ sich zuletzt nicht lesen“ | **Nicht entschieden:** Die Liste wurde am 13.12. gelesen und vom alten Leser verworfen („weder Stammkapital noch vollständige Prozentangaben“). Verworfene Listen liest niemand neu (G6 aus B10, offen) |
+
+Belegt: Leseroute, Nachhol-Route, Bestandsprüfung, Zweck „Nachholung“ im
+Monats-Vorgang und der neue Registerabruf bei fehlenden Rollen arbeiten. Zwei der drei
+Fälle scheitern an Ursachen außerhalb von B16.
+
+**Fehler im eigenen Warten (gefunden an ATB WATER, behoben im Kandidaten v0.1.1012):**
+Direkt nach dem Anstoß eines Abrufs wegen fehlender Rollen meldet die Leseroute für
+einige Sekunden weder eine Lücke noch „läuft“ (der Anstoß setzt den Merker „Rolle
+angefordert“, der Lauf ist noch nicht sichtbar; `felder-lader.ts` zeigt dann denselben
+Stand wie nach einem Abruf, der keine Rolle brachte). `nochOffen` wartete in diesem
+Fenster nicht; das Werkzeug gab „nicht entscheidbar“ zurück, obwohl der Abruf gerade
+startete. Jetzt gilt: Wurde die Firma selbst angestoßen und steht noch eine Person ohne
+Urteil da, wartet das Werkzeug den Anlauf von 75 Sekunden ab, auch ohne gemeldete
+Lücke. Sind alle entschieden, endet es sofort. Sechs neue Prüfungen in
+`D/scripts/test-entscheider-warten.mts` (11 Fälle, grün).
+
+**Kandidat v0.1.1011 nicht freigebbar:** GitHub brach den macOS-Build ab („The job was
+not acquired by Runner of type hosted“), das Release blieb ein Entwurf mit 3 von 12
+Dateien. Nicht neu gestartet; v0.1.1012 ersetzt ihn.
+
+**Nicht geprüft:** das Werkzeug selbst im Chat oder Workflow. Der Chat der App steht
+auf „Voll-auto“, dort hätte das Sprachmodell weitere Werkzeuge ohne Rückfrage
+ausgeführt. Das Warten ist damit nur durch den Test belegt.
+
+## B17 Gelesene Gesellschafterlisten gehen beim Speichern verloren (Befund 15.12., in Produktion seit 15.12. abends)
+
+**Beobachtet:** Die Liste der AFS Holding GmbH (`GUETERSLOH_HRB_4020`) wurde am 15.12.
+zweimal richtig gelesen („LISTE 2 Gesellschafter“, 16:27:14 und 16:35:06) und beide Male
+nicht gespeichert: „Speichern fehlgeschlagen (Stammdatendienst antwortet 500)“.
+Derselbe Fehler stand schon am 13.12. hinter dem roten Registerpunkt der Holding. Im
+Protokoll des Prod-Gateways steht er am 15.12. auch für Listen eines anderen Kontos
+(`WIESBADEN_HRB_33791` 14:58 Uhr, `BADOEYNHAUSEN_HRB_7484` 15:57 Uhr).
+
+**Ursache (Protokoll des Stammdatendienstes, 15.12., 16:36:15 Uhr):** „Transaction
+already closed … The timeout for this transaction was 60000 ms, however 68736 ms
+passed“, ausgelöst in `prisma.$queryRaw`. Im Speicherweg
+(`master-data/src/infrastructure/repositories/shareholdings-repository.ts`,
+`listeSpeichern`) sucht `firmaPerName` einen Firmen-Gesellschafter ohne zugeordnete
+Registernummer über den Namen:
+
+    WHERE lower(trim(regexp_replace(name, '\s+', ' ', 'g'))) = …
+
+Der Text steht in einer JavaScript-Vorlage; dort wird aus `\s` ein `s`. An die
+Datenbank geht `regexp_replace(name, 's+', ' ', 'g')` (nachgestellt mit `Prisma.sql`).
+Zwei Folgen:
+1. Der Ausdruck passt nicht zum Funktionsindex `GermanCompany_name_norm_idx`. Die
+   Abfrage liest die ganze Firmentabelle (rund 10,5 Millionen Zeilen), danach die
+   Namenshistorie. Seit dem Zuwachs durch die anderen Länder dauert das länger als die
+   60 Sekunden der Transaktion; die ganze Liste wird verworfen.
+2. Der Vergleich ist auch inhaltlich falsch: Er ersetzt Folgen des kleinen Buchstabens
+   „s“ durch ein Leerzeichen und fasst Leerraum nicht mehr zusammen. Ein
+   Firmen-Gesellschafter wird über den Namen nur gefunden, wenn sein Name kein kleines
+   „s“ und keinen doppelten Leerraum enthält.
+
+**Wirkung:** Jede Liste mit einem Firmen-Gesellschafter, den das Gateway nicht schon
+über die Registernummer zuordnet, lässt sich nicht speichern. Das trifft gerade die
+Fälle, um die es Patrick geht: die Holding in der Kette. Der Stand zeigt FEHLER, die
+Nachholung versucht es alle sechs Stunden mit demselben Ausgang, jedes Mal mit rund
+sieben Portal-Abfragen und zwei Modellaufrufen beim Nutzer. Wie viele Listen betroffen
+sind, ist nicht gezählt (kein Lesezugriff auf die Datenbank).
+
+**Umgesetzt (15.12., Stammdatendienst, Commit `6ef29a0`):**
+1. Der Ausdruck steht als Konstante `NAME_NORM_SQL` in
+   `shareholdings-repository.ts`, als gewöhnliche Zeichenkette mit `'\\s+'`, und wird
+   mit `Prisma.raw` in beide Abfragen gesetzt. Ein Test vergleicht sie Zeichen für
+   Zeichen mit den beiden Indizes der Migration `20260916160000_name_index`.
+2. Die Zuordnung der Firmen-Gesellschafter läuft vor der Transaktion der Liste
+   (`firmenAufloesen`): erst die Registerangabe, sonst der Name. Die Namenssuche hat
+   eine eigene kurze Transaktion mit `statement_timeout` von 4 Sekunden je Abfrage
+   (`NAMENSSUCHE_FRIST_MS`); die Frist setzt die Datenbank selbst durch, eine hängende
+   Suche belegt keine Verbindung. Scheitert die Suche, bleibt der Gesellschafter Text
+   ohne Zuordnung, eine Warnung steht im Protokoll, und die Liste wird gespeichert.
+   Derselbe Name wird je Liste einmal gesucht.
+3. Die Protokollzeile nennt jetzt Zahl und Dauer der Namenssuchen
+   („… 4 Firmenkanten, 5 Namenssuche(n) in 48 ms“). Daran lässt sich nach dem
+   Ausrollen ablesen, ob der Index in Produktion greift.
+
+**Geprüft:**
+- Sieben neue Testfälle in
+  `src/infrastructure/repositories/__tests__/shareholdings-repository.test.ts`
+  (Ausdruck gegen Migration, Abfragetext, Reihenfolge vor der Transaktion, Historie,
+  mehrdeutig, gescheiterte Suche, Registerangabe, doppelter Name); die Datei ist mit
+  16 Fällen grün. Drei andere Suiten des Dienstes sind rot, vorher wie nachher und ohne
+  Bezug (`german-companies-repository`, `upsert-many-delta`,
+  `get-german-companies-count-query`: veraltete Tests).
+- Gegen eine Wegwerf-Datenbank (Postgres 15 im Docker-Container, Schema aus den
+  Migrationen, 400.000 Firmen): alter Abfragetext „Seq Scan“, 498 ms, kein Treffer;
+  neuer Text „Index Scan using GermanCompany_name_norm_idx“, 0,05 ms, Treffer auch bei
+  Namen mit „s“ und mit doppeltem Leerraum. Der echte Speicherweg mit sieben Zeilen:
+  Zuordnung über Name, früheren Namen und Registerangabe richtig, mehrdeutiger Name
+  bleibt ohne Zuordnung, fünf Namenssuchen in 48 ms. Bei gesperrter Namenshistorie
+  bricht die Suche nach 4 Sekunden ab, die Liste ist gespeichert.
+- Typprüfung der Build-Konfiguration ohne Fehler.
+
+**Gleiche Fehlerklasse:** Alle Zeichenketten und Vorlagen in Stammdatendienst, Gateway,
+den Producern, der Desktop-App und den Paketen maschinell nach verschluckten
+Rückstrichen durchsucht (rund 680 Dateien). Zwei Stellen im Gateway:
+`lib/linkedin-leads.ts` und `routes/v1/companies.ts` schrieben `linkedin\.com` in ein
+SQL-Muster; an die Datenbank ging `linkedin.com`, der Punkt stand für ein beliebiges
+Zeichen. Kein Index hängt daran, die Wirkung war keine. Beide berichtigt, sie gehen
+mit dem nächsten Kandidaten hinaus.
+
+**Ausgerollt (15.12., 21:51 Uhr, Joyce: „Ja, ausrollen“):** von Hand per `fly deploy`,
+Release v137 (vorher v136 vom 13.12.). Der Migrationsschritt fand 14 Migrationen und
+keine ausstehende. Die Maschine läuft, `/health` antwortet mit 200. Der Push auf
+`main` löste wie immer den GitHub-Lauf „Fly Deploy“ aus, der ohne Build-Secret
+scheitert (B8).
+
+**Offen:**
+1. Das erste Speichern einer Liste mit Namenssuche in Produktion ist noch nicht
+   beobachtet. Ob der Index dort vorhanden und gültig ist, zeigt erst diese
+   Protokollzeile (kein Lesezugriff auf die Datenbank); fehlt er, bleibt die Liste
+   trotzdem erhalten (Punkt 2 oben).
+2. Listen im Stand FEHLER liest die Nachholung nach sechs Stunden von selbst neu.
+   Listen, die früher gespeichert wurden, als die Tabelle noch kleiner war, können
+   Firmen-Gesellschafter ohne Zuordnung enthalten, weil der Vergleich ihren Namen nie
+   traf. Die heilt erst ein neues Lesen oder ein Nachzug über die Namen (Schreibzugriff
+   auf die Produktionsdatenbank, nur mit Freigabe). Die Zahl ist nicht bekannt.
 
 ## Reihenfolge
 

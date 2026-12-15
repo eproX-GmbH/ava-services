@@ -759,7 +759,7 @@ companiesRouter.openapi(linkedinProfilesRoute, async (c) => {
        JOIN "Person" p ON p.id = f."personId"
        JOIN "Employment" e ON e."personId" = p.id AND e."isCurrent" = TRUE
       WHERE f.field = 'linkedinUrl' AND f.status = 'ACTIVE'
-        AND f.value ~ 'linkedin\.com/in/'
+        AND f.value ~ 'linkedin\\.com/in/'
         AND e."companyId" = ANY($1::text[])
       ORDER BY f.value, e."companyId"
       LIMIT 1000`,

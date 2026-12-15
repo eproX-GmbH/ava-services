@@ -423,7 +423,7 @@ export async function leadsZuProfilen(pool: Pool, tenantId: string, profile: Arr
   await ensureLeadsSchema(pool);
   const r = await pool.query(
     `SELECT id, "profileUrl", aktivitaet, "postUrl", "postTitel", kommentar, status, "createdAt" FROM "LinkedInLead"
-      WHERE "tenantId" = $1 AND lower(substring("profileUrl" from 'linkedin\.com/in/([^/?#]+)')) = ANY($2::text[])
+      WHERE "tenantId" = $1 AND lower(substring("profileUrl" from 'linkedin\\.com/in/([^/?#]+)')) = ANY($2::text[])
       ORDER BY "createdAt" DESC LIMIT 600`,
     [tenantId, slugs],
   );
