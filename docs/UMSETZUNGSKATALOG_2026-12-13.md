@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (14.12.: v0.1.1009 mit B10–B13 in Produktion, Kandidat v0.1.1010 mit B15)
+## Stand der Umsetzung (15.12.: v0.1.1010 mit B10–B15 in Produktion seit 14.12., 17:50 Uhr)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -69,7 +69,15 @@ company-contact `ae054fd` (Vorprüfung nennt den eigenen Lauf) und die Leseroute
 master-data und die übrigen Producer unverändert. Vor dem Tag: Kontakt-Producer mit
 `fetch-producers` wie im Release gebaut, lokale Probe mit allen sechs Producern
 (gebunden, sieben Seiten ohne Fehler, sauber beendet). In der Probe kam kein
-Kontakt-Auftrag an; der neue Weg ist also nur durch Test und Typprüfung belegt.
+Kontakt-Auftrag an; der neue Weg war damit zunächst nur durch Test und Typprüfung belegt.
+
+**Freigabe v0.1.1010 (14.12., 17:49 Uhr, von Joyce über die Konsole):** Freigabe-Lauf
+`49339843456` grün. Am 15.12. gegengeprüft: Prod-Gateway meldet Commit `662b52ca`,
+Persist-Bus in Ordnung mit zehn aktiven Bindungen seit dem Deploy, Desktop v0.1.1010 ist
+„Latest“. Die Freigabe lag vor der Probe mit Abbruch und Neustart (18:09 bis 18:18 Uhr,
+Abschnitt B15); die Probe lief also schon gegen das freigegebene Prod-Gateway. Die
+Web-Apps sind weiter nicht ausgerollt (`WEB_FREIGABE_PAT` fehlt; ava-app drei, ava-admin
+zwei Commits hinter Staging).
 
 | Nr. | Umgesetzt | Offen |
 |---|---|---|
@@ -85,9 +93,9 @@ Kontakt-Auftrag an; der neue Weg ist also nur durch Test und Typprüfung belegt.
 | B10 | G1–G5: Anteil ausgerechnet, Register-Stammkapital als Prüfsumme (auch D-Mark), Kopf nur gegen das Register, dritte Lesung bei Zeilenabweichung, Register-Geschäftsführer als Anker | G6 verworfene Listen einmal neu lesen |
 | B11 | M1–M8: vier Fehler behoben, eine Personen-Regel, Einzelsuche mit Rufname, mittelbare Beteiligung, Werkzeug `company_entscheider` (Chat, Workflow, MCP) | M9 Stand der Kontakt-Stufe, Altbestand in master-data (schreibt in Prod) |
 | B12 | Gesellschafterliste ist Teil der Registerstufe: Stufe bleibt offen bis zum Ergebnis der Liste, Warteschlange statt Abbruch bei vollem Stundenfenster | Liste der Holding gehört noch nicht zur Stufe der Zielfirma |
-| B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse) | Kontakte unter dem neuen Gateway nicht direkt beobachtet (Lauf unterbrochen); Frische-Stempel beim Zwischenstand (B15); Firmenliste nach Organisation trennen |
+| B13 | Grün erst am Ende des Laufs: Merkmal „Zwischenstand“ im Gateway, Kontakte, Jahresabschlüsse, Website-Sonderfälle, Firmenliste zeigt den aktuellen Lauf, Live-Anzeige (v0.1.1009, in Produktion seit 14.12.). Echter Lauf 14.12. vor der Freigabe: Producer fehlerfrei, schließende Ereignisse kommen an, Firmenliste richtig. Kontroll-Lauf nach der Freigabe: Gateway lässt die Stufe beim Zwischenstand offen (Jahresabschlüsse am Nachmittag, Kontakte am Abend in der B15-Probe) | Firmenliste nach Organisation trennen; Gateway-Teil der Gesellschafterliste (B12) noch in keinem Lauf ausgelöst |
 | B14 | – (Ursache belegt 14.12., Vorschlag im Abschnitt) | Wiederaufnahme stößt nie geplante Stufen an und läuft vor dem Binden der Warteschlangen; Gateway meldet „läuft“ ohne Empfänger. Am Broker offen: Ablauf der Warteschlangen nach 6 Stunden |
-| B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (Kandidat v0.1.1010) | Lauf im Staging mit Abbruch und Neustart; anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
+| B15 | Unterbrochener eigener Lauf wird erkannt und setzt neu an (Leseroute im Gateway, Kontakt-Producer); doppelter Auftrag nach Laufende meldet nicht mehr „übersprungen“ (v0.1.1010, in Produktion seit 14.12.). Probe mit Abbruch und Neustart bestanden (14.12.) | anderer Vorgang nach totem Lauf; Website und Handelsregister nennen ihren Lauf noch nicht |
 
 Ausrollen: master-data von Hand **vor** der Gateway-Freigabe (neue Route für die Nachholung,
 Zweck `nachholung`, Schutz des LISTE-Stands); Gateway, Desktop und structured-content über
@@ -1049,7 +1057,7 @@ nicht gewählt werden.
 - Vorprüfung der Kontaktstrecke: gleicher Mechanismus laut Code, im Protokoll kein
   Fall.
 
-## B15 Ein abgebrochener Lauf gilt als verarbeitet (Befund 14.12., umgesetzt im Kandidaten v0.1.1010)
+## B15 Ein abgebrochener Lauf gilt als verarbeitet (Befund 14.12., umgesetzt, v0.1.1010 in Produktion seit 14.12.)
 
 **Beobachtet im Kontroll-Lauf (Schirmer Maschinen GmbH, Vorgang `7943a63c`):** Der
 Kontakt-Lauf begann um 14:39:00 und sendete zwei Zwischenstände (Datenschutz 14:39:13,
@@ -1088,7 +1096,7 @@ hat. Ohne frühen Stempel liefe der zweite Auftrag vollständig, samt LinkedIn-A
 kommt: Die Schranke des Gateways lässt die weiteren Ereignisse eines Laufs nur durch,
 weil der Stempel dessen Lauf-ID trägt (`gatePersist`, „same run“).
 
-**Umgesetzt (Kandidat v0.1.1010): der unterbrochene eigene Lauf wird erkannt.**
+**Umgesetzt (v0.1.1010): der unterbrochene eigene Lauf wird erkannt.**
 Der Stempel bleibt, wie er ist.
 1. **Gateway, Leseroute** `G/routes/v1/company-state.ts` mit `?runId=`: Nennt der
    Producer seinen Lauf und hat genau dieser Lauf den Stempel gesetzt, ohne dass seine
@@ -1132,7 +1140,41 @@ dauert es bis zu 6,5 Minuten ab dem letzten Lebenszeichen, bis der Lauf neu anse
 Typprüfung in Gateway und Kontakt-Producer. Anders als Änderungen am Persist-Bus ist
 die Leseroute **im Staging prüfbar**: Kontakt-Lauf anstoßen, App nach dem ersten
 Zwischenstand beenden, neu starten; der Lauf muss nach der Wartezeit neu ansetzen und
-bis zum Ende durchlaufen. Steht aus (braucht einen Kandidaten und eine Verarbeitung).
+bis zum Ende durchlaufen.
+
+**Probe im Staging, 14.12. abends (Joyce: „Ja, Schirmer“; Vorgang `afe05a37`, lokale App
+als „Staging · v0.1.1010“, Staging- und Prod-Gateway `662b52ca`; die Freigabe war um
+17:49 Uhr gelaufen, was ich während der Probe nicht geprüft hatte):
+bestanden.**
+
+| Zeit | Was geschah |
+|---|---|
+| 18:09:55 | Kontakt-Lauf beginnt; Punkt „läuft · Website wird nach Ansprechpartnern durchsucht“ |
+| 18:10:01, 18:10:08 | zwei Zwischenstände (1 und 9 Personen); der Punkt bleibt „läuft“ |
+| 18:10:14 | App mitten im Lauf beendet |
+| 18:10:51 | App neu gestartet, Auftrag kommt erneut an: „eigener Lauf ohne Abschluss, letztes Lebenszeichen noch jung — warte, ob er noch lebt“ |
+| 18:16:56 | „eigener Lauf wurde nicht abgeschlossen — setze neu an“ (6,5 Minuten nach dem letzten Zeichen) |
+| 18:17:02 bis 18:18:24 | acht Zwischenstände; der Punkt bleibt „läuft“, der Vermerk wechselt viermal (Website, LinkedIn-Firmenseite, Profile suchen, Profile prüfen) |
+| 18:18:24 | Aufräum-Ereignis, Lauf zu Ende (6 Seiten, 80 Personen) |
+| 18:18:25 | Punkt „fertig“ |
+| 18:18:24,9 und 18:18:25,0 | zwei doppelte Aufträge: „eben abgeschlossen — Duplikat verworfen“, kein „übersprungen“ |
+
+Damit ist auch der Kern von B13 für die Kontakte direkt gesehen: Grün erst mit dem
+Aufräum-Ereignis. Vor dieser Änderung wäre der Auftrag um 18:10:51 übersprungen worden
+(so am Nachmittag bei Vorgang `7943a63c`).
+
+Daneben beobachtet, nicht Teil von B15:
+- Die Wiederaufnahme hat um 18:09:54 alle Stufen des Vorgangs auf einmal angestoßen
+  (B14). Die E-Mail-Stufe war deshalb um 18:09:56 „fertig“, bevor die Kontakte liefen;
+  nach dem Kontakt-Lauf lief sie noch einmal (18:18:25).
+- Der Website-Lauf (begonnen 18:09:54, mit dem Abbruch beendet) wurde nach dem Neustart
+  als frisch übersprungen: die oben genannte Lücke für die Website.
+- Die Registerstufe von Schirmer lief in diesem Vorgang nicht: Der Struktur-Producer
+  hing bis zum Ende der Probe an einer Firma der Nachholung
+  (`BERLINCHARLOTTENBURG_HRB_89069`, Registerportal ohne Download-Knopf, je Versuch
+  knapp vier Minuten). Der Auftrag liegt in der Warteschlange.
+- Beim Beenden der installierten AVA 0.1.1009 knapp zwei Minuten nach ihrem Start blieb
+  ein Struktur-Producer als verwaister Prozess zurück (von Hand beendet).
 Die Karte „AVA richtig beenden“ sagt schon zu, dass begonnene Schritte nach dem Start
 fortgesetzt werden; für die Kontakte stimmt das erst mit dieser Änderung.
 
