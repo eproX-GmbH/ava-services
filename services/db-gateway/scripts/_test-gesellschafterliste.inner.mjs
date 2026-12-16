@@ -207,13 +207,22 @@ await pruefe("dauerhafte Fehler und UNSICHER werden nicht nachgeholt", () => {
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerlauf gescheitert, die Liste wurde nicht geladen: x", 10)), false);
   assert.equal(N.istDauerhafterFehler(null), false);
 });
+// Die Zeitpunkte haengen am Stand des Lesers (LESER_STAND), nicht an festen Daten: Wird der
+// Stand angehoben (zuletzt 2026-12-16 fuer die Namenshistorie, B20), gelten die Faelle weiter.
+const STAND_MS = Date.parse(N.LESER_STAND.seit);
+const vorStand = (stunden) => new Date(STAND_MS - stunden * 3_600_000).toISOString();
+const nachStand = (stunden) => new Date(STAND_MS + stunden * 3_600_000).toISOString();
+const [VMAJ, VMIN, VPAT] = N.LESER_STAND.version.split(".").map(Number);
+const VERSION_NEU = `${VMAJ}.${VMIN}.${VPAT + 4}`;
+const VERSION_ALT = `${VMAJ}.${VMIN}.${VPAT - 1}`;
 await pruefe("G6: eine Verwerfung von vor dem Stand des Lesers ist fuer den neuen Leser nicht dauerhaft", () => {
-  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: "2026-12-13T10:00:00Z" };
-  const neu = { ...alt, geprueftAt: "2026-12-15T09:00:00Z" };
+  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: vorStand(38) };
+  const neu = { ...alt, geprueftAt: nachStand(10) };
   assert.equal(N.istUeberholteVerwerfung(alt), true);
   assert.equal(N.istUeberholteVerwerfung(neu), false, "nach dem Stand geprueft: das Urteil des neuen Lesers gilt");
-  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: "2026-12-14T22:59:59Z" }), true, "Grenze in Berliner Zeit");
-  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: "2026-12-14T23:00:00Z" }), false);
+  assert.equal(/T23:00:00\.000Z$/.test(new Date(STAND_MS).toISOString()), true, "der Stand beginnt um Mitternacht Berliner Zeit");
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: new Date(STAND_MS - 1000).toISOString() }), true, "Grenze in Berliner Zeit");
+  assert.equal(N.istUeberholteVerwerfung({ ...alt, geprueftAt: new Date(STAND_MS).toISOString() }), false);
   assert.equal(N.istUeberholteVerwerfung({ ...alt, fehler: "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB" }), false, "nur Verwerfungen");
   assert.equal(N.istUeberholteVerwerfung({ ...alt, ergebnis: "LISTE", fehler: null }), false);
   assert.equal(N.istUeberholteVerwerfung(null), false);
@@ -223,18 +232,18 @@ await pruefe("G6: eine Verwerfung von vor dem Stand des Lesers ist fuer den neue
   assert.equal(N.istDauerhafterFehler({ ...alt, fehler: "KI-Modell nicht freigegeben" }, true), true, "andere dauerhafte Fehler bleiben dauerhaft");
 });
 await pruefe("G6: neuer Leser ab der Version aus LESER_STAND; unbekannte Version zaehlt nicht", () => {
-  assert.equal(N.LESER_STAND.version, "0.1.1008");
-  for (const v of ["0.1.1008", "0.1.1012", "v0.1.1010", "0.2.0", "1.0.0"]) assert.equal(N.hatNeuenLeser(v), true, v);
-  for (const v of ["0.1.1007", "0.1.999", "", null, undefined, "Desktop", "abc"]) assert.equal(N.hatNeuenLeser(v), false, String(v));
+  assert.equal(N.LESER_STAND.version, "0.1.1016", "Stand vom 2026-12-16 (B20); beim Anheben hier mitziehen");
+  for (const v of [N.LESER_STAND.version, VERSION_NEU, `v${VERSION_NEU}`, "0.2.0", "1.0.0"]) assert.equal(N.hatNeuenLeser(v), true, v);
+  for (const v of [VERSION_ALT, "0.1.999", "", null, undefined, "Desktop", "abc"]) assert.equal(N.hatNeuenLeser(v), false, String(v));
 });
 await pruefe("G6 im Takt: ueberholte Verwerfung wird nur beim Nutzer mit neuem Leser nachgeholt, eine frische nie", async () => {
   const offen = {
-    ALT_HRB_1: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: "2026-12-10T10:00:00Z" },
-    FRISCH_HRB_2: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: "2026-12-15T09:00:00Z" },
+    ALT_HRB_1: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: vorStand(110) },
+    FRISCH_HRB_2: { ergebnis: "FEHLER", fehler: "UNSICHER: Lesungen weichen ab", geprueftAt: nachStand(10) },
   };
   const bestand = { u1: ["ALT_HRB_1", "FRISCH_HRB_2"] };
-  const spaeter = () => new Date("2026-12-15T20:00:00Z");
-  for (const [version, erwartet] of [["0.1.1012", [["ALT_HRB_1"]]], ["0.1.1007", []], [null, []], [undefined, []]]) {
+  const spaeter = () => new Date(STAND_MS + 21 * 3_600_000);
+  for (const [version, erwartet] of [[VERSION_NEU, [["ALT_HRB_1"]]], [VERSION_ALT, []], [null, []], [undefined, []]]) {
     const x = nachholAbh({ nutzer: [{ actorId: "u1", tenantId: "t1", version }], bestand, offen });
     x.d.jetzt = spaeter;
     await N.gesellschafterlistenNachholen(x.d, new Map());

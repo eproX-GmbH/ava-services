@@ -2098,6 +2098,11 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
             "subscription"
         ) {
           estimatedUsd = null;
+        } else if (provider === "openai" && providers.getStatus().zugang === "abo") {
+          // ChatGPT-Abo: Der Aufruf zaehlt gegen das Kontingent des Abos, nicht gegen ein
+          // API-Guthaben. Vorher stand hier ein Dollarbetrag nach dem Preis des
+          // Schluessel-Modells, das gar nicht gerechnet hatte (Befund 2026-12-16).
+          estimatedUsd = null;
         } else {
           estimatedUsd = estimateUsd({
             provider,

@@ -32,16 +32,5 @@ export function webCompanyId(domain: string): string {
 
 export const WEB_COMPANY_ID_RE = /^WEB_[A-Z0-9-]+(_[A-Z0-9-]+)+$/;
 
-/** Rechtsform aus dem Namen, soweit sie im Namen steht (e. K., GbR, Einzelunternehmen …). */
-export function rechtsformAusName(name: string): string | null {
-  const n = name.toLowerCase();
-  if (/\be\.\s?k\.|\beingetragene[rn]? kaufmann|\beingetragene kauffrau/.test(n)) return "Eingetragener Kaufmann";
-  if (/\bgbr\b|gesellschaft bürgerlichen rechts/.test(n)) return "Gesellschaft bürgerlichen Rechts";
-  if (/\bgmbh\b/.test(n)) return "Gesellschaft mit beschränkter Haftung";
-  if (/\bug\b|haftungsbeschränkt/.test(n)) return "Unternehmergesellschaft (haftungsbeschränkt)";
-  if (/\bag\b/.test(n)) return "Aktiengesellschaft";
-  if (/\bkg\b/.test(n)) return "Kommanditgesellschaft";
-  if (/\bohg\b/.test(n)) return "Offene Handelsgesellschaft";
-  if (/\be\.\s?v\.|eingetragener verein/.test(n)) return "Eingetragener Verein";
-  return null;
-}
+// Rechtsform aus dem Namen: lib/rechtsform.ts (dort auch die feinere Ableitung fuer das Register).
+export { rechtsformAusName } from "./rechtsform";

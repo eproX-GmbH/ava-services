@@ -109,7 +109,10 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
   const getProvider = defineTool({
     name: "settings_get_provider",
     description:
-      "Read the active LLM provider configuration plus per-provider key presence. Use this BEFORE proposing a switch so you can confirm what's currently set and which providers are usable.",
+      "Read the active LLM provider configuration plus per-provider key presence. Use this BEFORE proposing a switch so you can confirm what's currently set and which providers are usable. " +
+      "`model` ist das eingestellte Modell des Anbieters. `zugang` sagt, worueber der naechste Aufruf laeuft (abo = ChatGPT-Abo, schluessel = eigener API-Schluessel, organisation, lokal). " +
+      "Laeuft der Chat ueber das ChatGPT-Abo, rechnet das Modell in `wirksamesModell`, nicht `model`: Nenne dem Nutzer dieses. " +
+      "`aboPausiertBis` steht nur da, wenn das Kontingent des Abos aufgebraucht ist; bis dahin laufen die Aufrufe ueber den Zugang in `zugang`.",
     parameters: { type: "object", properties: {} },
     schema: yup.object({}),
     run: async () => {
@@ -119,6 +122,9 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
         models: bundle.config.models,
         ready: bundle.status.ready,
         model: bundle.status.model,
+        ...(bundle.status.zugang ? { zugang: bundle.status.zugang } : {}),
+        ...(bundle.status.wirksamesModell ? { wirksamesModell: bundle.status.wirksamesModellName ?? bundle.status.wirksamesModell } : {}),
+        ...(bundle.status.aboPausiertBis ? { aboPausiertBis: bundle.status.aboPausiertBis } : {}),
         hasKey: bundle.hasKey,
         encryptionAvailable: bundle.encryptionAvailable,
         errorMessage: bundle.status.errorMessage,
@@ -334,6 +340,8 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
       "ChatGPT-Abo des Nutzers (Sign in with ChatGPT, Plan-Nutzung). `aktion` 'stand' liefert Verbindung, Konto, gewaehltes Modell " +
       "und die fuer das Konto freigegebenen Modelle; 'modelle' laedt die Liste frisch von OpenAI; 'modell' setzt das Modell " +
       "(`modell` = Slug aus der Liste, leer = Standard des Kontos; gilt fuer Chat, Radar, Alarme, Recherche und Workflows). " +
+      "Rangfolge: Das Abo geht einem API-Schluessel vor. Ist sein Kontingent aufgebraucht (`pausiertBis`), laufen die Aufrufe bis zum " +
+      "naechsten Versuch ueber den eigenen Schluessel, sonst ueber den der Organisation (`ausgewichenAuf`); ohne anderen Zugang scheitern sie. " +
       "Die Firmenverarbeitung (Profile, Kontakte, Jahresabschluesse) laeuft ueber AVAs eigenes Modell, nicht ueber das Abo; " +
       "Sprachmodus und Deep Research brauchen immer einen Schluessel. Die Anmeldung selbst macht der Nutzer in den Einstellungen " +
       "(Knopf 'Continue with ChatGPT'); verweise dorthin, wenn keine Verbindung besteht. Nutzungslimits verwaltet der Nutzer unter " +

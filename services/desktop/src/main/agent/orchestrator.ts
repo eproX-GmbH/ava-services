@@ -460,6 +460,9 @@ export class AgentOrchestrator extends EventEmitter {
         provider.ready && provider.model
           ? hasVision(provider.kind, provider.model)
           : false,
+      ...(provider.zugang ? { zugang: provider.zugang } : {}),
+      ...(provider.wirksamesModell ? { wirksamesModell: provider.wirksamesModell, wirksamesModellName: provider.wirksamesModellName ?? null } : {}),
+      ...(provider.aboPausiertBis ? { aboPausiertBis: provider.aboPausiertBis } : {}),
     };
   }
 
@@ -1371,10 +1374,12 @@ export class AgentOrchestrator extends EventEmitter {
           }
           if (frame.usage && this.onUsage) {
             try {
-              const status = provider.getStatus();
+              // Stand des Managers, nicht des einzelnen Anbieters: Nur er kennt das Modell,
+              // mit dem ueber das ChatGPT-Abo gerechnet wurde.
+              const status = this.providers.getStatus();
               this.onUsage({
                 provider: status.kind,
-                model: status.model ?? "",
+                model: status.wirksamesModell ?? status.model ?? "",
                 conversationId: conversation.id,
                 usage: frame.usage,
               });
@@ -1669,10 +1674,10 @@ export class AgentOrchestrator extends EventEmitter {
         if (frame.usage) turnUsageAddieren(frame.usage);
         if (frame.usage && this.onUsage) {
           try {
-            const status = provider.getStatus();
+            const status = this.providers.getStatus();
             this.onUsage({
               provider: status.kind,
-              model: status.model ?? "",
+              model: status.wirksamesModell ?? status.model ?? "",
               conversationId: conversation.id,
               usage: frame.usage,
             });

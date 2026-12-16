@@ -11,6 +11,7 @@
 
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
+import { PLAN_LIMIT_CODE, PLAN_LIMIT_TEXT } from "./abo-rueckfall";
 // Node 20+ undici-fetch bevorzugen (Chromium-net-fetch hat im Hardened-
 // Runtime macOS-Build den bekannten ECONNRESET-Bug bei gestreamten
 // Responses). Probe beim Modul-Load, Fallback auf global fetch.
@@ -87,7 +88,7 @@ export function standardPlanModell(modelle: PlanModell[]): string | null {
 /** Fehlercodes der Plan-Nutzung in verstaendliche Saetze. */
 export function planFehlerText(status: number, body: string): string | null {
   if (/subscription_sharing_usage_limit_exceeded/.test(body) || status === 429) {
-    return "Dein ChatGPT-Plan hat sein Nutzungslimit fuer AVA erreicht. Limits verwaltest du unter chatgpt.com/settings/usage (Manage usage).";
+    return PLAN_LIMIT_TEXT;
   }
   if (/subscription_sharing_user_not_eligible/.test(body) || status === 403) {
     return "Dein ChatGPT-Konto darf den Plan hier nicht nutzen (kein Plus/Pro oder Freigabe fehlt). Pruefe chatgpt.com/settings/usage.";
@@ -129,12 +130,28 @@ function makePlanFetch(baseFetch: typeof fetch, accessToken: string): typeof fet
         console.error(`[chatgpt-plan] ${res.status} ${res.statusText}: ${bodyText.slice(0, 800)}`);
         const text = planFehlerText(res.status, bodyText);
         if (text) {
+          // Aufgebrauchtes Kontingent (abo-rueckfall.ts): eigener Code, damit der Anbieter es
+          // vom blossen „zu viele Anfragen“ unterscheidet, und Status 400 statt 429. Das SDK
+          // wiederholt 429 fuenfmal mit wachsender Wartezeit (rund 30 Sekunden); ein leeres
+          // Kontingent erholt sich in der Zeit nicht, und der Rueckfall auf den Schluessel
+          // soll sofort greifen.
+          const kontingent = /subscription_sharing_usage_limit_exceeded/.test(bodyText);
+          const warte = Number(res.headers.get("retry-after"));
           // Verstaendlicher Fehler statt rohem JSON; der Body bleibt lesbar.
-          return new Response(JSON.stringify({ error: { message: text, code: "chatgpt_plan" } }), {
-            status: res.status,
-            statusText: res.statusText,
-            headers: { "content-type": "application/json" },
-          });
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: text,
+                code: kontingent ? PLAN_LIMIT_CODE : "chatgpt_plan",
+                ...(Number.isFinite(warte) && warte > 0 ? { retry_after_s: Math.round(warte) } : {}),
+              },
+            }),
+            {
+              status: kontingent ? 400 : res.status,
+              statusText: res.statusText,
+              headers: { "content-type": "application/json" },
+            },
+          );
         }
       } catch {
         /* body not readable */

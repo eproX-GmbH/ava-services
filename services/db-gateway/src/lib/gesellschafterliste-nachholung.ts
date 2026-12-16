@@ -61,8 +61,14 @@ const VERWORFEN = /^UNSICHER:/i;
  *
  * Wird der Leser wieder besser, beide Werte anheben: Dann gelten alle aelteren Verwerfungen
  * erneut als offen.
+ *
+ * 2026-12-16 angehoben (Umsetzungskatalog B20): Ab v0.1.1016 gilt im Kopf der Liste auch ein
+ * frueherer Firmenname laut Registerportal (IMA Schelling / IMA Klessmann). Listen, die allein
+ * deshalb verworfen wurden, werden damit einmal neu gelesen. `seit` liegt bewusst zwei Tage
+ * nach dem Tag des Kandidaten: Verwerfungen aus der Zeit bis zur Freigabe stammen noch vom
+ * alten Leser.
  */
-export const LESER_STAND = { version: "0.1.1008", seit: "2026-12-15T00:00:00+01:00" } as const;
+export const LESER_STAND = { version: "0.1.1016", seit: "2026-12-18T00:00:00+01:00" } as const;
 
 export type ListenStand = { ergebnis: string; fehler: string | null; geprueftAt: string } | null;
 export type Gedaechtnis = Map<string, { am: number; mal: number }>;

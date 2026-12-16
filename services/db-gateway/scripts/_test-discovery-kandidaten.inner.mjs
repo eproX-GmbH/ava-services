@@ -162,5 +162,59 @@ await pruefe("leerer Bestand: leere Menge, ohne Tombstone-Abfrage", async () => 
   assert.equal(meine.size, 0);
 });
 
+// ---- B21: Rechtsform je Kandidat ---------------------------------------------------------
+const R0 = await import("../src/lib/rechtsform.ts");
+const R = R0.default ?? R0;
+const namen = (map) => async (ids) => { namen.gefragt = ids; return new Map(Object.entries(map).filter(([id]) => ids.includes(id))); };
+
+await pruefe("Rechtsform kommt aus dem Namen der zugeordneten Registerfirma, nicht aus dem Web-Namen", async () => {
+  const r = await K.mitRechtsform(
+    [
+      { discoveryId: "a", name: "IMA Schelling", masterCompanyId: "BADOEYNHAUSEN_HRB_7747" },
+      { discoveryId: "b", name: "DENIOS", masterCompanyId: "BADOEYNHAUSEN_HRB_18195" },
+      { discoveryId: "c", name: "Sollich", masterCompanyId: "LEMGO_HRA_158" },
+      { discoveryId: "d", name: "Brinkmann Pumpen", masterCompanyId: "ISERLOHN_HRA_1234" },
+    ],
+    namen({ BADOEYNHAUSEN_HRB_7747: "IMA Schelling Deutschland GmbH", BADOEYNHAUSEN_HRB_18195: "DENIOS SE", LEMGO_HRA_158: "Sollich KG", ISERLOHN_HRA_1234: "K. H. Brinkmann GmbH & Co. KG" }),
+  );
+  assert.deepEqual(r.map((x) => x.rechtsform), ["GmbH", "SE", "KG", "GmbH & Co. KG"]);
+  assert.deepEqual(r.map((x) => x.registerart), ["HRB", "HRB", "HRA", "HRA"]);
+  assert.equal(r[0].registerName, "IMA Schelling Deutschland GmbH");
+  assert.equal(r[0].discoveryId, "a", "die uebrigen Felder bleiben");
+});
+await pruefe("ohne Registerzuordnung zaehlt der Name des Treffers; nennt er keine Rechtsform, bleibt sie unbekannt", async () => {
+  const r = await K.mitRechtsform(
+    [
+      { name: "Muster Maschinenbau GmbH", masterCompanyId: null },
+      { name: "Muster Maschinenbau", masterCompanyId: null },
+      { name: "Web-Name ohne Form", masterCompanyId: "BIELEFELD_HRB_1" },
+    ],
+    namen({}),
+  );
+  assert.deepEqual(r.map((x) => x.rechtsform), ["GmbH", null, null]);
+  assert.deepEqual(r.map((x) => x.registerart), [null, null, "HRB"]);
+  assert.ok(!("registerName" in r[1]) && !("registerName" in r[2]), "ohne gelesenen Registernamen fehlt das Feld");
+});
+await pruefe("eine Abfrage der Stammdaten je Seite, jede Firma einmal", async () => {
+  await K.mitRechtsform(
+    [{ name: "A", masterCompanyId: "X_HRB_1" }, { name: "B", masterCompanyId: "X_HRB_1" }, { name: "C", masterCompanyId: null }, { name: "D", masterCompanyId: "X_HRB_2" }],
+    namen({}),
+  );
+  assert.deepEqual(namen.gefragt, ["X_HRB_1", "X_HRB_2"]);
+});
+await pruefe("Registerart aus der Firmen-ID", async () => {
+  assert.equal(K.registerartAusCompanyId("BADOEYNHAUSEN_HRB_7747"), "HRB");
+  assert.equal(K.registerartAusCompanyId("KIEL_HRA_7372KI"), "HRA");
+  assert.equal(K.registerartAusCompanyId("WEB_MASA-GROUP_COM"), null);
+  assert.equal(K.registerartAusCompanyId(null), null);
+});
+await pruefe("die Ableitung aus dem Namen ist dieselbe wie in der Kontaktstrecke", async () => {
+  assert.equal(R.rechtsformAusRegisternamen("SE Tylose GmbH & Co. KG"), "GmbH & Co. KG");
+  assert.equal(R.rechtsformAusRegisternamen("Muster UG (haftungsbeschränkt)"), "UG");
+  assert.equal(R.rechtsformAusRegisternamen("Muster gGmbH"), "gGmbH");
+  assert.equal(R.rechtsformAusRegisternamen("Muster AG"), "AG");
+  assert.equal(R.rechtsformAusRegisternamen("Hans Vogel"), null);
+});
+
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");
 process.exit(fehler ? 1 : 0);

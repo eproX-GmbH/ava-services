@@ -2,6 +2,7 @@ import { AzureBruecke } from "./azure-bruecke";
 import type { AzureOpenAIConfig } from "../../../shared/azure-openai";
 import { EventEmitter } from "node:events";
 import { getCachedPlanModelle, listePlanModelle, standardPlanModell } from "./openai-subscription-model";
+import { AboPause, openaiZugangsart, type AboLimit } from "./abo-rueckfall";
 import type { OpenAISubscriptionRecord } from "./store";
 import type { ChatgptPlanStand } from "../../../shared/types";
 import { listCatalog, recommendedFor, gatewayProxyBaseURL } from "@ava/ai-provider";
@@ -110,15 +111,23 @@ export class LlmProviderManager extends EventEmitter {
     log: (z) => console.warn(z),
   });
 
+  /** ChatGPT-Abo: Pause nach erschoepftem Kontingent (abo-rueckfall.ts). */
+  private readonly aboPause = new AboPause();
+  private aboPauseWecker: ReturnType<typeof setTimeout> | null = null;
+
   /** Letzte bekannte Kurzfassung der ChatGPT-Verbindung (sync fuer das Bundle). */
   private planZusammenfassung: { flow: "plan"; email: string | null; modell: string | null; planScope: boolean; token: string | null } | null = null;
 
   constructor(supervisor: OllamaSupervisor) {
     super();
     this.store = ProviderConfigStore.shared();
-    void this.planZusammenfassungLaden();
+    // Die Kurzfassung kommt asynchron; erst danach weiss der Status, ob das Abo der Zugang ist.
+    void this.planZusammenfassungLaden().then(() => this.recompute());
     this.store.on("openaiSubscriptionTokenChanged", () => {
-      void this.planZusammenfassungLaden().then(() => this.emit("configChanged"));
+      void this.planZusammenfassungLaden().then(() => {
+        this.emit("configChanged");
+        this.recompute();
+      });
     });
 
     // Build all five providers up-front. They're cheap (no I/O at
@@ -171,17 +180,24 @@ export class LlmProviderManager extends EventEmitter {
           ? {
               // v0.1.368 — wie Anthropic: ChatGPT-Abo hat Vorrang vor
               // einem hinterlegten OpenAI-API-Key.
+              // Rangfolge: erst das Abo; ist sein Kontingent erschoepft und ein anderer
+              // Zugang da, laeuft der Aufruf darueber (abo-rueckfall.ts).
               getOpenAIAuthMode: () =>
-                this.aboNutzbar()
-                  ? "subscription"
-                  : this.isProviderLocked() || !this.chatgptPlanErlaubt()
-                    ? "api-key"
-                    : (this.store.getConfig().openaiAuthMode ?? "api-key"),
+                openaiZugangsart({
+                  aboVerbunden: this.aboVerbunden(),
+                  pausiert: this.aboPause.aktiv(),
+                  rueckfall: this.openaiRueckfallVorhanden(),
+                  gesperrt: this.isProviderLocked(),
+                  planErlaubt: this.chatgptPlanErlaubt(),
+                  gespeichert: this.store.getConfig().openaiAuthMode ?? "api-key",
+                }),
+              onOpenAIPlanLimit: (limit: AboLimit) => this.aboLimitGemeldet(limit),
+              onOpenAIPlanErfolg: () => this.aboErfolgGemeldet(),
               getOpenAISubscriptionToken: () =>
                 this.chatgptPlanErlaubt() ? this.store.getOpenAISubscriptionToken() : Promise.resolve(null),
               getOpenAISubscriptionRecord: () =>
                 this.chatgptPlanErlaubt() ? this.store.getOpenAISubscriptionRecord() : Promise.resolve(null),
-              hasStoredOpenAISubscriptionToken: () => this.aboNutzbar(),
+              hasStoredOpenAISubscriptionToken: () => this.aboVerbunden(),
               onOpenAISubscriptionTokenChanged: (cb: () => void) => {
                 this.store.on("openaiSubscriptionTokenChanged", cb);
                 return () =>
@@ -223,7 +239,7 @@ export class LlmProviderManager extends EventEmitter {
       /* best-effort */
     }
 
-    this.status = this.activeProvider().getStatus();
+    this.status = this.wirksamerStatus(this.activeProvider().getStatus());
 
     for (const kind of ALL_KINDS) {
       this.providers[kind].onStatusChanged(() => this.recompute());
@@ -385,16 +401,32 @@ export class LlmProviderManager extends EventEmitter {
 
   /** Wirksame Schluesselquelle je Anbieter. */
   keySource(kind: LlmProviderKind): KeySource {
+    // Freigegebenes persoenliches ChatGPT-Abo zaehlt auch unter Sperre als eigener Zugang
+    // (v0.1.564: eigene Zugaenge haben Vorrang vor dem Organisationsschluessel). Solange es
+    // wegen erschoepftem Kontingent pausiert und ein anderer Zugang da ist, zaehlt es nicht.
+    if (kind === "openai" && this.aboNutzbar()) return "eigen";
+    return this.keySourceOhneAbo(kind);
+  }
+
+  /** Schluesselquelle, als gaebe es kein ChatGPT-Abo: eigener Schluessel zuerst, dann die Organisation. */
+  private keySourceOhneAbo(kind: LlmProviderKind): KeySource {
     if (kind === "ollama") return "eigen";
     if (!this.org.providers[kind]) return "eigen";
-    // Freigegebenes persoenliches ChatGPT-Abo zaehlt auch unter Sperre als eigener Zugang.
-    if (kind === "openai" && this.aboNutzbar()) return "eigen";
     if (this.isProviderLocked()) return "organisation";
     const explicit = this.store.getConfig().keySource?.[kind];
     if (explicit) return explicit;
-    // v0.1.564 — ein verbundenes Abo (ChatGPT) zaehlt wie ein eigener
-    // Schluessel: eigene Zugaenge haben Vorrang vor dem Organisationsschluessel.
-    return this.store.hasKey(kind as HostedProviderKind) || this.hatAbo(kind) ? "eigen" : "organisation";
+    const eigenerZugang =
+      this.store.hasKey(kind as HostedProviderKind) || (kind === "anthropic" && this.store.hasAnthropicSubscriptionToken());
+    return eigenerZugang ? "eigen" : "organisation";
+  }
+
+  /**
+   * Gibt es neben dem ChatGPT-Abo einen OpenAI-Zugang, auf den ein Aufruf ausweichen kann?
+   * Der eigene Schluessel (nicht unter Anbieter-Sperre) oder der Schluessel der Organisation.
+   */
+  private openaiRueckfallVorhanden(): boolean {
+    if (this.keySourceOhneAbo("openai") === "organisation") return true;
+    return !this.isProviderLocked() && this.store.hasKey("openai");
   }
 
   /**
@@ -433,7 +465,7 @@ export class LlmProviderManager extends EventEmitter {
 
   private hatAbo(kind: LlmProviderKind): boolean {
     if (kind === "anthropic") return this.store.hasAnthropicSubscriptionToken();
-    if (kind === "openai") return this.aboNutzbar();
+    if (kind === "openai") return this.aboVerbunden();
     return false;
   }
 
@@ -485,7 +517,9 @@ export class LlmProviderManager extends EventEmitter {
   producerUeberAbo(): boolean {
     const cfg = this.store.getConfig();
     if (cfg.kind !== "openai" || (cfg.openaiAuthMode ?? "api-key") !== "subscription") return false;
-    if (!this.aboNutzbar()) return false;
+    // Bewusst die Verbindung, nicht die Pause: Die Producer warten bei erschoepftem
+    // Kontingent selbst (plan-fetch.ts) und sollen nicht wegen einer Pause neu starten.
+    if (!this.aboVerbunden()) return false;
     if (cfg.chatgptPlanProducer === false) return false;
     if (this.isProviderLocked() && this.org.chatgptPlanProducer !== true) return false;
     return true;
@@ -512,7 +546,7 @@ export class LlmProviderManager extends EventEmitter {
    * Organisation es ausdruecklich freigibt (Schalter „Persoenliches
    * ChatGPT-Abo erlaubt“).
    */
-  private aboNutzbar(): boolean {
+  private aboVerbunden(): boolean {
     if (!this.chatgptPlanErlaubt() || !this.store.hasOpenAISubscriptionToken()) return false;
     const z = this.planZusammenfassung;
     // Plan-Verbindung ohne erteilten Plan-Scope (z. B. Team-Konto, Freigabe
@@ -520,6 +554,86 @@ export class LlmProviderManager extends EventEmitter {
     // dann zaehlt sie nicht, und der bisherige Weg (Schluessel) bleibt aktiv.
     if (!z || !z.planScope) return false;
     return true;
+  }
+
+  /**
+   * Laeuft der naechste OpenAI-Aufruf ueber das Abo? Verbunden und nicht gerade wegen
+   * erschoepftem Kontingent auf einen anderen Zugang ausgewichen. Ohne anderen Zugang
+   * bleibt das Abo auch in der Pause der Weg (der Aufruf zeigt dann die Meldung von OpenAI).
+   */
+  private aboNutzbar(): boolean {
+    if (!this.aboVerbunden()) return false;
+    return !(this.aboPause.aktiv() && this.openaiRueckfallVorhanden());
+  }
+
+  /** Fuer Aufrufer ausserhalb des Managers (LinkedIn-Auswertung): Chat-Anbieter OpenAI ueber das Abo? */
+  openaiUeberAbo(): boolean {
+    return this.getConfig().kind === "openai" && this.aboNutzbar();
+  }
+
+  /** Modell, das zu einem Schluessel-Aufruf dieses Anbieters gehoert (nie das Abo-Modell). */
+  schluesselModell(kind: LlmProviderKind): string {
+    return this.resolveModel(kind);
+  }
+
+  /**
+   * Ein Aufruf ueber das Abo scheiterte am Limit: Pause merken, Status neu berechnen.
+   * Antwort: Gibt es einen anderen Zugang? Dann wiederholt der Anbieter den Aufruf sofort.
+   * Bewusst ohne `configChanged`: Das wuerde die Producer neu starten.
+   */
+  private aboLimitGemeldet(limit: AboLimit): boolean {
+    const schonPausiert = this.aboPause.aktiv();
+    const bis = this.aboPause.melden(limit);
+    const rueckfall = this.openaiRueckfallVorhanden();
+    if (!schonPausiert) {
+      console.warn(
+        `[chatgpt-plan] ${limit.kontingent ? "Kontingent erschoepft" : "zu viele Anfragen"}: Abo pausiert bis ${new Date(bis).toISOString()}, ` +
+          (rueckfall ? "Aufrufe laufen solange ueber den Schluessel" : "kein anderer Zugang hinterlegt"),
+      );
+      if (this.aboPauseWecker) clearTimeout(this.aboPauseWecker);
+      this.aboPauseWecker = setTimeout(() => {
+        this.aboPauseWecker = null;
+        this.recompute();
+      }, Math.max(1000, bis - Date.now() + 500));
+      this.aboPauseWecker.unref?.();
+      this.recompute();
+    }
+    return rueckfall;
+  }
+
+  /** Ein Aufruf ueber das Abo lief durch: Die Pause ist vorbei, die Stufe faengt wieder vorn an. */
+  private aboErfolgGemeldet(): void {
+    if (this.aboPause.erfolg() && this.aboPauseWecker) {
+      clearTimeout(this.aboPauseWecker);
+      this.aboPauseWecker = null;
+    }
+    this.recompute();
+  }
+
+  /**
+   * Status des aktiven Anbieters, ergaenzt um den Zugang und um das Modell, mit dem
+   * tatsaechlich gerechnet wird. `model` bleibt das eingestellte Modell des Anbieters:
+   * Daran haengen Faehigkeiten (Bilder, Kontextfenster) und Aufrufer mit eigenem Schluessel.
+   * Befund 2026-12-16: Die Statuszeile im Chat, die Verbrauchsbuchung und AVAs eigene
+   * Auskunft nannten beim ChatGPT-Abo das Modell des API-Schluessels.
+   */
+  private wirksamerStatus(s: LlmProviderStatus): LlmProviderStatus {
+    if (s.kind === "ollama") return { ...s, zugang: "lokal" };
+    const pauseBis = s.kind === "openai" && this.aboVerbunden() ? this.aboPause.bis() : null;
+    const pause = pauseBis ? { aboPausiertBis: new Date(pauseBis).toISOString() } : {};
+    if (s.kind === "openai" && this.aboNutzbar()) {
+      const z = this.planZusammenfassung;
+      const modelle = z ? (getCachedPlanModelle(z.token) ?? []) : [];
+      const id = z?.modell ?? (modelle.length > 0 ? standardPlanModell(modelle) : null);
+      return {
+        ...s,
+        zugang: "abo",
+        wirksamesModell: id,
+        wirksamesModellName: id ? (modelle.find((m) => m.id === id)?.label ?? id) : null,
+        ...pause,
+      };
+    }
+    return { ...s, zugang: this.keySource(s.kind) === "organisation" ? "organisation" : "schluessel", ...pause };
   }
 
   /** Kurzfassung fuer das Bundle nachziehen (nach jeder Token-Aenderung). */
@@ -550,13 +664,23 @@ export class LlmProviderManager extends EventEmitter {
       erlaubt: this.chatgptPlanErlaubt(),
       firmenverarbeitung: this.store.getConfig().chatgptPlanProducer !== false,
       firmenverarbeitungMoeglich: !this.isProviderLocked() || this.org.chatgptPlanProducer === true,
+      ...this.aboPauseStand(),
     };
+  }
+
+  /** Pause des Abos fuer die Auskunft im Chat: bis wann, und worueber es solange laeuft. */
+  private aboPauseStand(): { pausiertBis?: string; ausgewichenAuf?: "schluessel" | "organisation" | null } {
+    const bis = this.aboVerbunden() ? this.aboPause.bis() : null;
+    if (!bis) return {};
+    const ausgewichenAuf = !this.openaiRueckfallVorhanden() ? null : this.keySourceOhneAbo("openai") === "organisation" ? "organisation" : "schluessel";
+    return { pausiertBis: new Date(bis).toISOString(), ausgewichenAuf };
   }
 
   /** Modelle des Kontos laden (GET /v1/models mit dem Plan-Token). */
   async ladeChatgptPlanModelle(): Promise<ChatgptPlanStand> {
     const r = await this.store.getOpenAISubscriptionRecord();
     if (r) await listePlanModelle(r.accessToken);
+    this.recompute();
     return this.chatgptPlanStand();
   }
 
@@ -711,7 +835,7 @@ export class LlmProviderManager extends EventEmitter {
     if (
       this.isProviderLocked() &&
       !(kind !== "ollama" && this.org.providers[kind]) &&
-      !(kind === "openai" && this.aboNutzbar())
+      !(kind === "openai" && this.aboVerbunden())
     ) {
       this.sperrePruefen("der Anbieterwechsel");
     }
@@ -1296,7 +1420,7 @@ export class LlmProviderManager extends EventEmitter {
   }
 
   private recompute(): void {
-    const next = this.activeProvider().getStatus();
+    const next = this.wirksamerStatus(this.activeProvider().getStatus());
     if (statusEqual(this.status, next)) return;
     this.status = next;
     this.emit("status", { ...next });
@@ -1308,7 +1432,11 @@ function statusEqual(a: LlmProviderStatus, b: LlmProviderStatus): boolean {
     a.kind === b.kind &&
     a.model === b.model &&
     a.ready === b.ready &&
-    a.errorMessage === b.errorMessage
+    a.errorMessage === b.errorMessage &&
+    a.zugang === b.zugang &&
+    (a.wirksamesModell ?? null) === (b.wirksamesModell ?? null) &&
+    (a.wirksamesModellName ?? null) === (b.wirksamesModellName ?? null) &&
+    (a.aboPausiertBis ?? null) === (b.aboPausiertBis ?? null)
   );
 }
 

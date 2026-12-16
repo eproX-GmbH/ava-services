@@ -747,7 +747,20 @@ export interface AgentStatus {
    *  versteht keine Bilder" anzuzeigen. Wird main-seitig aus dem
    *  `@ava/ai-provider`-Catalog gelesen. */
   supportsImages: boolean;
+  /** Ueber welchen Zugang der naechste Aufruf laeuft (ChatGPT-Abo, eigener Schluessel, Organisation, lokal). */
+  zugang?: LlmZugang;
+  /**
+   * Modell, mit dem tatsaechlich gerechnet wird, wenn es vom eingestellten abweicht: beim
+   * ChatGPT-Abo das dort gewaehlte Modell. Die Statuszeile zeigt dieses.
+   */
+  wirksamesModell?: string | null;
+  wirksamesModellName?: string | null;
+  /** ChatGPT-Abo pausiert, weil das Kontingent erschoepft ist: Zeitpunkt des naechsten Versuchs (ISO). */
+  aboPausiertBis?: string | null;
 }
+
+/** Zugang eines KI-Aufrufs. */
+export type LlmZugang = "abo" | "schluessel" | "organisation" | "lokal";
 
 /**
  * One chat turn. Mirrors Ollama /api/chat's role taxonomy plus a `tool`
@@ -1071,6 +1084,10 @@ export interface ChatgptPlanStand {
   firmenverarbeitung: boolean;
   /** Unter Anbieter-Sperre nur mit Freigabe der Organisation (chatgptPlanProducer). */
   firmenverarbeitungMoeglich: boolean;
+  /** Kontingent aufgebraucht: Zeitpunkt des naechsten Versuchs ueber das Abo (ISO); fehlt ohne Pause. */
+  pausiertBis?: string | null;
+  /** Worueber die Aufrufe in der Pause laufen; null = kein anderer Zugang hinterlegt. */
+  ausgewichenAuf?: "schluessel" | "organisation" | null;
 }
 
 /**
@@ -1172,6 +1189,12 @@ export interface ProviderStatusSnapshot {
   model: string | null;
   ready: boolean;
   errorMessage: string | null;
+  /** Zugang des naechsten Aufrufs; beim ChatGPT-Abo weicht das rechnende Modell von `model` ab. */
+  zugang?: LlmZugang;
+  wirksamesModell?: string | null;
+  wirksamesModellName?: string | null;
+  /** ChatGPT-Abo pausiert (Kontingent erschoepft): Zeitpunkt des naechsten Versuchs (ISO). */
+  aboPausiertBis?: string | null;
 }
 
 export interface ProviderConfigBundle {

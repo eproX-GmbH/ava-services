@@ -71,7 +71,9 @@ export async function resolveActiveLlm(
 
   // ChatGPT-Abo: kein API-Key, Plan-Token gegen api.openai.com mit dem
   // gewaehlten Plan-Modell (sonst Standard des Kontos).
-  if (kind === "openai" && (cfg.openaiAuthMode ?? "api-key") === "subscription") {
+  // Massgeblich ist der Manager (Rangfolge und Pause bei erschoepftem Kontingent,
+  // providers/abo-rueckfall.ts), nicht der gespeicherte Modus.
+  if (kind === "openai" && providers.openaiUeberAbo()) {
     const record = await store.getOpenAISubscriptionRecord();
     if (!record) return null;
     let modell = record.planModel ?? null;

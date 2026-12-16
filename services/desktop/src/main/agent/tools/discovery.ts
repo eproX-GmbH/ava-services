@@ -18,6 +18,7 @@ import { runMatch } from "../../discovery/matcher";
 import { radarActivity } from "../../discovery/activity";
 import { decideCandidates } from "../../discovery/decide";
 import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches } from "../../discovery/list";
+import { RECHTSFORMEN, rechtsformenAbgleich } from "../../../shared/rechtsform";
 import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
@@ -190,26 +191,49 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Kandidaten, auch die nicht gelieferten (bis 5.000 offene; gesamtOffenUnvollstaendig: true heisst, es gibt noch mehr). " +
       "inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); " +
       "fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. " +
-      "registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden.",
+      "registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden. " +
+      "rechtsform = Rechtsform der Firma (" + RECHTSFORMEN.join(", ") + "), aus dem Namen der zugeordneten Registerfirma, sonst aus dem Namen des Treffers; null = nicht erkennbar. " +
+      "Will der Nutzer nur bestimmte Rechtsformen (z. B. „nur GmbHs“, „nur GmbH & Co. KG“, „nur AG und SE“), setze `rechtsformen`: Dann wird VOR dem Ordnen gefiltert, limit liefert die besten N dieser Rechtsform. " +
+      "„GmbH“ meint die reine GmbH; GmbH & Co. KG, gGmbH und UG sind eigene Werte und kommen nur mit, wenn sie genannt sind. Kandidaten ohne erkennbare Rechtsform fallen bei gesetztem Filter heraus (Zahl in ohneRechtsform).",
     parameters: {
       type: "object",
       properties: {
         limit: { type: "integer", description: "Wie viele der besten Kandidaten geliefert werden (Default 50, max 1000)." },
+        rechtsformen: {
+          type: "array",
+          items: { type: "string", enum: [...RECHTSFORMEN] },
+          description: "Nur Kandidaten dieser Rechtsformen, z. B. [\"GmbH\"] oder [\"AG\", \"SE\"]. Ohne Angabe alle.",
+        },
       },
     },
     schema: yup.object({
       limit: yup.number().integer().min(1).max(1000).optional(),
+      rechtsformen: yup.array().of(yup.string().trim().max(40).required()).max(RECHTSFORMEN.length).optional(),
     }),
     preview: (r) => {
-      const res = r as { candidates?: unknown[] };
-      return `${res.candidates?.length ?? 0} Kandidaten`;
+      const res = r as { candidates?: unknown[]; error?: string; rechtsformen?: string[] };
+      if (res.error) return res.error;
+      return `${res.candidates?.length ?? 0} Kandidaten${res.rechtsformen?.length ? ` (${res.rechtsformen.join(", ")})` : ""}`;
     },
     run: async (args) => {
-      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50 });
+      // Rechtsformen: nachsichtig lesen ("gmbh", "GmbH & Co KG"); eine unbekannte Angabe ist ein
+      // Fehler und kein stiller Verzicht auf den Filter, sonst kaemen doch alle Rechtsformen durch.
+      const wunsch = rechtsformenAbgleich(args.rechtsformen ?? []);
+      if (wunsch.unbekannt.length > 0) {
+        return { error: `Unbekannte Rechtsform: ${wunsch.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };
+      }
+      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
       const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), liste.rows);
       const gekuerzt = liste.gesamtOffen > liste.rows.length;
+      const gefiltert = wunsch.bekannt.length > 0;
       return {
         hinweis:
+          (gefiltert
+            ? `Gefiltert auf ${wunsch.bekannt.join(", ")}: gesamtOffen, bewertet und hoechsterScore gelten nur fuer diese Rechtsform(en).` +
+              (liste.andereRechtsform ? ` ${liste.andereRechtsform} offene Kandidaten haben eine andere Rechtsform.` : "") +
+              (liste.ohneRechtsform ? ` Bei ${liste.ohneRechtsform} ist die Rechtsform nicht erkennbar (kein Registereintrag zugeordnet); sie sind NICHT enthalten.` : "") +
+              " "
+            : "") +
           "Nur offene Kandidaten (importierte/verworfene ausgeblendet), Rangliste nach ICP-Match-Score ueber alle offenen." +
           (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
           (liste.bewertet < liste.gesamtOffen ? ` ${liste.gesamtOffen - liste.bewertet} haben noch keinen Score (discovery_profile_run, dann discovery_match_run).` : "") +
@@ -217,6 +241,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
         gesamtOffen: liste.gesamtOffen,
         ...(liste.unvollstaendig ? { gesamtOffenUnvollstaendig: true } : {}),
+        ...(gefiltert ? { rechtsformen: wunsch.bekannt, andereRechtsform: liste.andereRechtsform ?? 0, ohneRechtsform: liste.ohneRechtsform ?? 0 } : {}),
         bewertet: liste.bewertet,
         // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
         hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,

@@ -483,7 +483,9 @@ function summarisePublication(companyName: string, p: PubLike): string {
   else if (p.salesVolume?.value != null) lines.push(`Erlöse: ${fmtMoney(p.salesVolume)}.`);
   if (p.totalAssetsVolume?.value != null) lines.push(`Bilanzsumme: ${fmtMoney(p.totalAssetsVolume)}.`);
   if (p.employeeCount != null) lines.push(`Beschäftigte: ${p.employeeCount}.`);
-  if (p.stateOfAffairs?.value) lines.push(`Lage: ${p.stateOfAffairs.value}.`);
+  // "NOTHING" heisst: Der Abschluss hat Kennzahlen, aber weder Lage noch Ausblick (reine Bilanz
+  // einer kleinen Gesellschaft). Das ist keine Aussage zur Lage und gehoert nicht in den Hinweis.
+  if (p.stateOfAffairs?.value && p.stateOfAffairs.value.toUpperCase() !== "NOTHING") lines.push(`Lage: ${p.stateOfAffairs.value}.`);
   return lines.join(" ");
 }
 

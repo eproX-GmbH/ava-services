@@ -20,6 +20,7 @@
 import type { Pool } from "pg";
 import type { CandidateRow, RadarLand } from "./discovery";
 import { masterData } from "./register-jobs";
+import { rechtsformAusRegisternamen } from "./rechtsform";
 
 type Abfrage = { query: Pool["query"] };
 
@@ -167,4 +168,56 @@ export async function meineFirmenMenge(
 /** Je Kandidat: steht seine Registerfirma in „Meine Firmen“? Ohne Registerzuordnung nie. */
 export function mitInMeinerListe<T extends { masterCompanyId: string | null }>(rows: T[], meine: ReadonlySet<string>): Array<T & { inMeinerListe: boolean }> {
   return rows.map((r) => ({ ...r, inMeinerListe: r.masterCompanyId !== null && meine.has(r.masterCompanyId) }));
+}
+
+// ---- Rechtsform je Kandidat (Umsetzungskatalog 2026-12-13, B21) -----------------------
+//
+// Patrick will in seinem Workflow nur GmbHs verarbeiten; das Radar kannte keine Rechtsform.
+// Der Name eines Treffers aus dem Web ("DENIOS", "IMA Schelling") nennt sie meist nicht, der
+// Name der zugeordneten Registerfirma schon ("DENIOS SE", "IMA Schelling Deutschland GmbH").
+// Darum zaehlt zuerst der Registername; ohne Zuordnung der Name des Treffers. Steht in keinem
+// eine Rechtsform, bleibt das Feld null: lieber unbekannt als geraten.
+
+/** Namen der Registerfirmen zu einer Menge von companyIds; im Test ersetzbar. */
+export type RegisterNamen = (companyIds: string[]) => Promise<Map<string, string>>;
+
+/** Liest die Namen aus den Stammdaten (Primaerschluessel, eine Abfrage je Seite). */
+export const registerNamenAusStammdaten: RegisterNamen = async (companyIds) => {
+  const aus = new Map<string, string>();
+  if (companyIds.length === 0) return aus;
+  const { getMasterDataPool } = await import("./discovery");
+  const r = await getMasterDataPool().query<{ companyId: string; name: string | null }>(
+    `SELECT "companyId", name FROM "GermanCompany" WHERE "companyId" = ANY($1::text[])`,
+    [companyIds],
+  );
+  for (const z of r.rows) if (z.name) aus.set(z.companyId, z.name);
+  return aus;
+};
+
+/** Registerart aus der Firmen-ID ("BADOEYNHAUSEN_HRB_7747" → "HRB"); null bei WEB_ und Auslandsformen. */
+export function registerartAusCompanyId(companyId: string | null | undefined): string | null {
+  const m = /^[A-Z0-9]+_(HRA|HRB|GnR|PR|VR|GsR)_/.exec(companyId ?? "");
+  return m ? m[1]! : null;
+}
+
+/**
+ * `rechtsform` (Wert der Liste RECHTSFORMEN oder null), `registerart` und, wenn zugeordnet,
+ * `registerName` an jeden Kandidaten haengen. Sind die Stammdaten nicht lesbar, wirft die
+ * Funktion; die Route liefert die Liste dann ohne diese Felder.
+ */
+export async function mitRechtsform<T extends { name: string; masterCompanyId: string | null }>(
+  kandidaten: T[],
+  namen: RegisterNamen = registerNamenAusStammdaten,
+): Promise<Array<T & { rechtsform: string | null; registerart: string | null; registerName?: string }>> {
+  const ids = [...new Set(kandidaten.map((k) => k.masterCompanyId).filter((x): x is string => typeof x === "string" && x.length > 0))];
+  const registerNamen = await namen(ids);
+  return kandidaten.map((k) => {
+    const registerName = k.masterCompanyId ? registerNamen.get(k.masterCompanyId) : undefined;
+    return {
+      ...k,
+      rechtsform: rechtsformAusRegisternamen(registerName) ?? rechtsformAusRegisternamen(k.name),
+      registerart: registerartAusCompanyId(k.masterCompanyId),
+      ...(registerName ? { registerName } : {}),
+    };
+  });
 }

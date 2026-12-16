@@ -135,5 +135,63 @@ await pruefe("gespeicherte Bedingung !$json.bereitsInAva waehlt jetzt die Firmen
   assert.deepEqual(rows.filter((r) => !r.registerZugeordnet).map((r) => r.discoveryId), ["c"]);
 });
 
+// ---- Umsetzungskatalog 2026-12-13, B21: Filter nach Rechtsform ------------------------------
+import RF0 from "../src/shared/rechtsform.ts";
+const RF = RF0.default ?? RF0;
+
+/** Gateway, der eine Seite liefert und sich die Abfrage merkt. */
+const eineSeite = (zeilen) => {
+  const g = { abfragen: [], request: async (pfad) => { g.abfragen.push(pfad); return { candidates: zeilen, naechsteSeite: null }; } };
+  return g;
+};
+// Wie Joyces Lauf am 16.12.: eine GmbH, eine SE, eine KG, eine GmbH & Co. KG, dazu ein Treffer ohne Registerzuordnung.
+const VIER = [
+  gwZeile("denios", { masterCompanyId: "BADOEYNHAUSEN_HRB_18195", rechtsform: "SE", registerart: "HRB", registerName: "DENIOS SE" }),
+  gwZeile("ima", { masterCompanyId: "BADOEYNHAUSEN_HRB_7747", rechtsform: "GmbH", registerart: "HRB", registerName: "IMA Schelling Deutschland GmbH" }),
+  gwZeile("sollich", { masterCompanyId: "LEMGO_HRA_158", rechtsform: "KG", registerart: "HRA" }),
+  gwZeile("cokg", { masterCompanyId: "BADOEYNHAUSEN_HRA_3665", rechtsform: "GmbH & Co. KG", registerart: "HRA" }),
+  gwZeile("web", { masterCompanyId: null, rechtsform: null, registerart: null }),
+  gwZeile("gmbh2", { masterCompanyId: "BIELEFELD_HRB_1", rechtsform: "GmbH", registerart: "HRB" }),
+];
+const SCORES = { denios: { score: 97 }, ima: { score: 60 }, sollich: { score: 95 }, cokg: { score: 90 }, web: { score: 99 }, gmbh2: { score: 71 } };
+
+await pruefe("die Rangliste fragt den Gateway nach der Rechtsform und reicht sie je Zeile durch", async () => {
+  const gw = eineSeite(VIER);
+  const r = await L.kandidatenRangliste(gw, { getAll: () => SCORES }, { limit: 10 });
+  assert.ok(gw.abfragen[0].includes("rechtsform=1"), gw.abfragen[0]);
+  const ima = r.rows.find((x) => x.discoveryId === "ima");
+  assert.equal(ima.rechtsform, "GmbH");
+  assert.equal(ima.registerart, "HRB");
+  assert.equal(ima.registerName, "IMA Schelling Deutschland GmbH");
+  assert.equal(r.rows.find((x) => x.discoveryId === "web").rechtsform, null);
+  assert.equal(r.ohneRechtsform, undefined, "ohne Filter keine Filterzahlen");
+});
+await pruefe("„nur GmbHs“: die reine GmbH, nicht SE, KG oder GmbH & Co. KG", async () => {
+  const r = await L.kandidatenRangliste(eineSeite(VIER), { getAll: () => SCORES }, { limit: 10, rechtsformen: ["GmbH"] });
+  assert.deepEqual(r.rows.map((x) => x.discoveryId), ["gmbh2", "ima"]);
+  assert.equal(r.gesamtOffen, 2);
+  assert.equal(r.andereRechtsform, 3);
+  assert.equal(r.ohneRechtsform, 1, "der Treffer ohne erkennbare Rechtsform ist nicht dabei und wird gezaehlt");
+  assert.equal(r.hoechsterScore, 71, "hoechster Score gilt fuer die gefilterte Menge");
+});
+await pruefe("erst filtern, dann kuerzen: limit 1 liefert die beste GmbH, nicht die GmbHs unter dem besten Kandidaten", async () => {
+  const r = await L.kandidatenRangliste(eineSeite(VIER), { getAll: () => SCORES }, { limit: 1, rechtsformen: ["GmbH"] });
+  assert.deepEqual(r.rows.map((x) => x.discoveryId), ["gmbh2"]);
+});
+await pruefe("mehrere Rechtsformen und nachsichtige Schreibweise", async () => {
+  const r = await L.kandidatenRangliste(eineSeite(VIER), { getAll: () => SCORES }, { limit: 10, rechtsformen: ["gmbh & co kg", "se"] });
+  assert.deepEqual(r.rows.map((x) => x.discoveryId), ["denios", "cokg"]);
+  assert.deepEqual(RF.rechtsformenAbgleich(["gmbh", "GmbH und Co. KG", "Aktiengesellschaft", "e. K.", "GMBH"]), { bekannt: ["GmbH", "GmbH & Co. KG", "AG", "e.K."], unbekannt: [] });
+  assert.deepEqual(RF.rechtsformenAbgleich(["GmbH", "Konzern", " "]), { bekannt: ["GmbH"], unbekannt: ["Konzern"] });
+  assert.equal(RF.rechtsformAusAngabe("Gesellschaft mit beschränkter Haftung"), "GmbH");
+  assert.equal(RF.rechtsformAusAngabe("irgendwas"), null);
+});
+await pruefe("aelterer Gateway ohne das Feld: mit Filter bleibt nichts uebrig, und das steht in der Zahl", async () => {
+  const alt = [gwZeile("a", { masterCompanyId: "X_HRB_1" }), gwZeile("b")];
+  const r = await L.kandidatenRangliste(eineSeite(alt), { getAll: () => ({}) }, { limit: 10, rechtsformen: ["GmbH"] });
+  assert.equal(r.rows.length, 0);
+  assert.equal(r.ohneRechtsform, 2);
+});
+
 console.log(fehler === 0 ? "\nalles gruen" : `\n${fehler} Fehler`);
 process.exit(fehler === 0 ? 0 : 1);

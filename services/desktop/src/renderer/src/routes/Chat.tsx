@@ -41,6 +41,7 @@ import { chartFenceState } from "../lib/chart-spec";
 import { MAIL_ENTWURF_FENCE_RE, MAIL_ENTWURF_OPEN_RE } from "../../../shared/mail-entwurf";
 import { MailEntwurfKarte } from "../components/MailEntwurfKarte";
 import { KOPIERTEXT_FENCE_RE, KOPIERTEXT_OPEN_RE } from "../../../shared/kopiertext";
+import { modellZeile } from "../../../shared/modell-zeile";
 import { KopiertextKarte } from "../components/KopiertextKarte";
 import { problemMeldenOeffnen, useProblemUngelesen } from "../components/ProblemMeldenDialog";
 import { useOllamaStore } from "../store/ollama";
@@ -1590,7 +1591,7 @@ export function Chat() {
     status === null
       ? "lädt…"
       : status.ready
-        ? `bereit · ${status.model}`
+        ? `bereit · ${modellZeile(status)}`
         : status.errorMessage
           ? `Fehler: ${status.errorMessage}`
           : "Warte auf Ollama…";

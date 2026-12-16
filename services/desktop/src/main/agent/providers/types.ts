@@ -1,4 +1,4 @@
-import type { AgentMessage, LlmProviderKind } from "../../../shared/types";
+import type { AgentMessage, LlmProviderKind, LlmZugang } from "../../../shared/types";
 import type { OllamaToolSpec } from "../types";
 
 // LlmProvider abstraction.
@@ -102,7 +102,23 @@ export interface LlmProviderStatus {
   ready: boolean;
   /** Surfaces config errors (missing key, ollama down, …). */
   errorMessage: string | null;
+  /**
+   * Ueber welchen Zugang der naechste Aufruf laeuft. Nur der Manager setzt das (er kennt
+   * Abo, Schluessel und Organisation); der einzelne Anbieter laesst es weg.
+   */
+  zugang?: LlmZugang;
+  /**
+   * Modell, mit dem tatsaechlich gerechnet wird, wenn es vom eingestellten abweicht: beim
+   * ChatGPT-Abo das dort gewaehlte Modell. `model` bleibt das Modell des Anbieters.
+   */
+  wirksamesModell?: string | null;
+  /** Anzeigename dazu, wie ihn OpenAI fuer das Konto liefert. */
+  wirksamesModellName?: string | null;
+  /** ChatGPT-Abo pausiert, weil das Kontingent erschoepft ist: Zeitpunkt des naechsten Versuchs (ISO). */
+  aboPausiertBis?: string | null;
 }
+
+export type { LlmZugang };
 
 export interface LlmProvider {
   readonly kind: LlmProviderKind;

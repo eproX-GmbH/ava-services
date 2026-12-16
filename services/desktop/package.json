@@ -92,6 +92,7 @@
     "test:mini-profil": "node scripts/test-mini-profil.mjs",
     "test:wissen": "../../node_modules/.bin/tsx scripts/test-wissen.mts",
     "test:erlaubnisse": "../../node_modules/.bin/tsx scripts/test-erlaubnisse.mts",
+    "test:abo-rueckfall": "../../node_modules/.bin/tsx scripts/test-abo-rueckfall.mts",
     "test:versand": "../../node_modules/.bin/tsx scripts/test-versand.mts",
     "test:kontaktstrecke": "../../node_modules/.bin/tsx scripts/test-kontaktstrecke.mts",
     "test:entscheider-warten": "../../node_modules/.bin/tsx scripts/test-entscheider-warten.mts",

@@ -532,6 +532,11 @@ const CandidateRowShape = z
     /** Umsetzungskatalog 2026-12-13 (B6): Registerfirma steht in „Meine Firmen“ des
      *  Nutzers. Nur mit meineListe=1 (kostet einen Abruf des Bestands je Anfrage). */
     inMeinerListe: z.boolean().optional(),
+    /** Umsetzungskatalog 2026-12-13 (B21), nur mit rechtsform=1: Rechtsform aus dem Namen der
+     *  zugeordneten Registerfirma (sonst aus dem Namen des Treffers), null = nicht erkennbar. */
+    rechtsform: z.string().nullable().optional(),
+    registerart: z.string().nullable().optional(),
+    registerName: z.string().optional(),
   })
   .openapi("DiscoveryCandidate");
 
@@ -585,6 +590,9 @@ const listRoute = createRoute({
       nach: z.string().max(300).optional(),
       /** Umsetzungskatalog 2026-12-13 (B6): je Kandidat `inMeinerListe` mitliefern. */
       meineListe: z.enum(["0", "1", "true", "false"]).optional(),
+      /** Umsetzungskatalog 2026-12-13 (B21): je Kandidat `rechtsform`, `registerart` und den
+       *  Namen der zugeordneten Registerfirma mitliefern (eine Abfrage der Stammdaten je Seite). */
+      rechtsform: z.enum(["0", "1", "true", "false"]).optional(),
     }),
   },
   responses: {
@@ -616,12 +624,12 @@ discoveryRouter.openapi(listRoute, async (c) => {
   if (!auth?.tenantId) {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
-  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle, nach, meineListe } =
+  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle, nach, meineListe, rechtsform } =
     c.req.valid("query");
   const pool = getGatewayPool();
   // Eigenes Modul fuer Seitenabruf und „Meine Firmen“ (Umsetzungskatalog 2026-12-13, B6/B7).
   const K = await import("../../lib/discovery-kandidaten");
-  let candidates: Array<Awaited<ReturnType<typeof listCandidates>>[number] & { inMeinerListe?: boolean }>;
+  let candidates: Array<Awaited<ReturnType<typeof listCandidates>>[number] & { inMeinerListe?: boolean; rechtsform?: string | null; registerart?: string | null; registerName?: string }>;
   let naechsteSeite: string | null | undefined;
   if (nach !== undefined) {
     // Profil-Worker und Match-Lauf brauchen ihre eigenen Fenster (updatedAt, Profile mit Embedding).
@@ -652,6 +660,14 @@ discoveryRouter.openapi(listRoute, async (c) => {
       candidates = K.mitInMeinerListe(candidates, await K.meineFirmenMenge(pool, auth.actorId));
     } catch (err) {
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, "discovery: Meine Firmen fuer inMeinerListe nicht lesbar");
+    }
+  }
+  if (rechtsform === "1" || rechtsform === "true") {
+    // Wie bei inMeinerListe: Sind die Stammdaten nicht lesbar, fehlen die Felder, die Liste bleibt.
+    try {
+      candidates = await K.mitRechtsform(candidates);
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "discovery: Registernamen fuer die Rechtsform nicht lesbar");
     }
   }
   return c.json({ candidates, ...(naechsteSeite !== undefined ? { naechsteSeite } : {}) }, 200);

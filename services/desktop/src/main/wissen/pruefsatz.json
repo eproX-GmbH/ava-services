@@ -1771,5 +1771,42 @@
   {
     "frage": "ab wann ist ein verarbeitungsschritt grün",
     "erwartet": "meine-firmen-liste"
+  },
+  {
+    "frage": "nach dem verbinden steht da immer noch continue with chatgpt",
+    "erwartet": [
+      "ki-chatgpt-abo-verbinden",
+      "ki-chatgpt-abo-probleme"
+    ]
+  },
+  {
+    "frage": "nutzt ava jetzt mein chatgpt abo oder meinen api schlüssel",
+    "erwartet": "ki-chatgpt-abo-verbinden"
+  },
+  {
+    "frage": "mein abo kontingent ist leer läuft ava dann über den api key weiter",
+    "erwartet": [
+      "ki-chatgpt-abo-probleme",
+      "ki-chatgpt-abo-verbinden"
+    ]
+  },
+  {
+    "frage": "zeig mir im radar nur die gmbhs",
+    "erwartet": "radar-kandidaten-verstehen"
+  },
+  {
+    "frage": "kann der workflow nur gmbhs und keine kg aufnehmen",
+    "erwartet": [
+      "radar-kandidaten-verstehen",
+      "workflow-mehrere-firmen"
+    ]
+  },
+  {
+    "frage": "die gesellschafterliste wurde nicht übernommen weil der firmenname im kopf anders ist",
+    "erwartet": "gesellschafter"
+  },
+  {
+    "frage": "unter finanzen kommen keine zahlen an obwohl der abschluss gelesen wurde",
+    "erwartet": "jahresabschluss-lesen"
   }
 ]

@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (15.12. nachts: v0.1.1010 mit B10–B15 in Produktion seit 14.12., B17 und B18 im Stammdatendienst in Produktion, Kandidat v0.1.1015 mit B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz)
+## Stand der Umsetzung (16.12., 01:40 Uhr: v0.1.1015 in Produktion mit B10–B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz; B17 und B18 im Stammdatendienst in Produktion seit 15.12.)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -1533,6 +1533,218 @@ Vollmacht oder „Immer erlauben“ hätten sie im Trockenlauf geschrieben.
   sind im Trockenlauf jetzt sicher; beim Speichern eines Workflows fehlen sie aber in
   der Liste „Diese Schritte schreiben etwas“, und ihre lesenden Teile (Suchen, Abrufe)
   laufen im Trockenlauf echt.
+
+**Freigabe (16.12., 01:37 Uhr):** v0.1.1015 über die Konsole für Produktion freigegeben
+(Joyce: „den finalen Stand ausrollen“). Vorher alle drei Builds grün; der Desktop-Lauf
+brauchte zwei Neustarts, weil GitHub den macOS-Teilen zweimal keinen Runner zuteilte
+(„not acquired by Runner“). Danach geprüft: Prod-Gateway meldet Commit `87e0c93c`, das
+Desktop-Release steht auf „Latest“ mit zwölf Dateien (macOS arm64 und x64, Windows), die
+Update-Dateien nennen 0.1.1015. Die Kandidaten 0.1.1011 bis 0.1.1014 sind damit überholt
+und stehen in der Konsole noch als Kandidat. Die Web-Jobs der Freigabe liefen leer
+(`WEB_FREIGABE_PAT` fehlt); ava-app lag drei, ava-admin zwei Commits hinter ihrem
+Staging-Zweig, ava-website war gleich.
+
+**Nachzug (16.12., 07:30 Uhr, Joyce: „Ja, vorspulen. Bitte alles auf den aktuellsten Stand
+deployen in prod“):** ava-app (`b952836`) und ava-admin (`defea05`) von Hand auf ihren
+Staging-Stand vorgespult, Vercel meldet beide Produktions-Deploys als erfolgreich. Bei der
+Bestandsaufnahme fiel der Register-Worker auf Fly auf: Er lief noch mit dem Stand vom
+25.11. und las Registerinhalte damit ohne die Parser-Änderungen vom 12.12. (Rolle je
+Beteiligung, kein Platzhalter 1970-01-01 als Geburtsdatum, Bestelldatum mit Amt und
+Untergrenze). Ausgerollt wurde nur die deutsche Maschine (`fly deploy --process-groups
+worker --update-only`, Release 34, 68 Tests grün); sie arbeitet wieder Aufträge ab. Die
+zehn Länder-Maschinen blieben gestoppt und auf Release 32. Stammdatendienst, Gateway und
+Desktop waren schon aktuell; Router, Keycloak und pgbouncer haben keinen offenen Code.
+
+## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
+
+Stand 16.12., 09:25 Uhr: B19, B20, B21 und der ChatGPT-Abo-Teil sind gebaut, getestet und im
+Kandidaten v0.1.1016. B19, B20 und die Abo-Anzeige sind in der lokalen App am echten Fall
+belegt, B21 und der Abo-Rückfall nur im Test. Die Mac-Benachrichtigungen sind nur Befund.
+
+### B19 Unter „Finanzen“ kommen keine Zahlen an (Patrick, 16.12.) – behoben, am echten Fall belegt
+
+**Beobachtet:** „Unter Finanzen zieht er keine wirklichen Zahlen mehr raus, die
+Mitarbeiterzahl aber schon. Das ist regelmäßig jetzt.“ Beispiel von Joyce: AFS Holding
+GmbH (`GUETERSLOH_HRB_4020`), drei Abschlüsse, alle „noch nicht ausgewertet“.
+
+**Ursache (company-publication):** Die Kennzahlen kommen aus der Auswertung des neuesten
+Abschlusses (`processStateOfAffairs`). Seit dem Kapitel-Routing vom 08.10. sieht das
+Modell nur noch Lagebericht-Blöcke und „Bilanz-Tabellen“. Als Bilanz galt eine Tabelle
+nur, wenn „Bilanz“ oder „GuV“ in ihrer Überschrift stand oder ihr Text mit „Aktiva“
+begann. Bei den kurzen Abschlüssen kleiner Gesellschaften (10 bis 20 Blöcke, verkürzte
+Bilanz, oft ohne erkannte Überschriften) traf das nicht zu. Drei Fehler griffen ineinander:
+1. Die Bilanz wurde nicht erkannt („0 Bilanz-Tabellen“).
+2. Der alte Rückfall „Tabellen zuerst“ lief nie mehr, weil die semantische Nachsuche fast
+   immer einen „Lagebericht“-Block findet und die geroutete Analyse dann abschließt.
+3. Ein Ergebnis ohne Lage oder Ausblick (Thema „nothing“) wurde ganz verworfen, auch wenn
+   es Kennzahlen trug. Eine reine Bilanz hat aber nie ein Thema.
+
+**Beleg (Producer-Protokoll eines Kontos):** Seit dem 01.12. liefen 35 Auswertungen, 14
+davon ohne eine einzige Bilanz-Tabelle, alle bei Abschlüssen mit 10 bis 20 Blöcken; der
+Rückfall lief kein einziges Mal. AFS Holding am 13.12.: „1 Lagebericht-Blöcke → 1 Pakete,
+0 Bilanz-Tabellen, von 11 Blöcken“. Bei großen Abschlüssen kommen Kennzahlen an (DENIOS SE
+am 16.12.: 63), dort aber nur eine Bilanz-Tabelle, darum fehlt etwa das Eigenkapital als
+Betrag.
+
+**Korrektur (gebaut, 25 Tests grün, nicht committet):**
+- `company-publication/src/infrastructure/utils/block-router.ts`: Bilanz und GuV zusätzlich
+  am Inhalt erkennen (`bilanzPosten`, `istBilanzInhalt`: mindestens zwei verschiedene
+  Posten mit Beträgen; Anlagen- und Verbindlichkeitenspiegel ausgenommen). Reihenfolge:
+  an der Überschrift erkannte zuerst, dann nach Zahl der Posten. Ohne jede Tabelle zählt
+  bilanzartiger Fließtext (ab drei Posten).
+- `company-publication/src/infrastructure/openai/index.ts`: Bringt die geroutete Analyse
+  keine Kennzahl, läuft der Rückfall über die noch nicht gesehenen Tabellen. Ein Ergebnis
+  ist nur leer, wenn es weder Thema noch Kennzahlen hat (`istLeeresErgebnis`). Neue
+  Protokollzeile „Analyse-Ergebnis: N Kennzahlen, Thema X“.
+- Desktop `real-candidate-source.ts`: „Lage: NOTHING.“ steht nicht mehr im Alarm-Hinweis.
+
+**Offen:** Am echten Dokument ist die Korrektur nicht geprüft (dafür muss der Producer mit
+der App laufen). Schon verarbeitete Firmen bleiben leer, bis sie neu verarbeitet werden
+(der Producer überspringt sieben Tage lang). Zweiter Befund aus den Daten, nicht behoben:
+Die Mitarbeiterzahl ist bei DENIOS SE falsch (37 statt 486: „Innovationsmitarbeiter“ wurde
+als Belegschaft gelesen).
+
+**Die eigentliche Ursache (Probe am echten Dokument, 16.12., lokale App, von Joyce freigegeben):**
+Die drei Punkte oben stimmen, greifen aber eine Stufe zu spät. Die Kennzahlen gingen schon
+beim Auslesen der Seite verloren (`company-publication/src/infrastructure/utils/dom-walker.ts`).
+Das Standardformat des Unternehmensregisters setzt die Überschrift der Bilanzseite in den
+Tabellenkopf:
+
+    <table class="std_table"><thead><tr><th colspan="3"><h4 class="z_titel">Aktiva</h4></th></tr>
+    <tr><th></th><th>31.12.2025<br>EUR</th><th>31.12.2024<br>EUR</th></tr></thead>
+    <tbody><tr><td>A. Anlagevermögen</td><td>…</td><td>…</td></tr>…
+
+Der Ausleser hielt jede Tabelle mit einer Überschrift oder einem Absatz darin für einen
+Container (Layout) und durchlief sie Zelle für Zelle. Dabei fällt Text unter 20 Zeichen weg:
+sämtliche Beträge und kurze Posten wie „A. Eigenkapital“. Gespeichert wurden Textblöcke wie
+„C. Verbindlichkeiten“ ohne Zahl. Betroffen ist jede Bilanz in diesem Format, also vor allem
+die kurzen Abschlüsse kleiner Gesellschaften; bei großen fehlten dadurch einzelne Tabellen.
+
+**Korrektur am Ausleser:** Nur eine Tabelle, die weitere Tabellen umschließt, ist immer ein
+Container. Überschriften, Absätze und Listen in den Zellen machen eine Tabelle nur dann zum
+Container, wenn sie keine Zahlentabelle ist (`istZahlentabelle`: mindestens zwei mehrspaltige
+Zeilen und ein Fünftel reine Zahlenzellen). Überschriften im Tabellenkopf gehen in den Pfad
+(„Bilanz > Aktiva“), Zeilenumbrüche in Zellen zählen als Leerzeichen („31.12.2025 EUR“).
+Fließtext in Tabellenform bleibt Text.
+
+**Belege (16.12.):**
+- Vorher, erzwungener Lauf mit den drei ersten Korrekturen allein: „0 Bilanz-Tabellen, von 11
+  Blöcken“, Rückfall „0 von 11 Blöcken ausgewählt (0 Tabellen, 0 Text)“, 0 Kennzahlen.
+- Mitgeschriebenes HTML der drei Abschlüsse, Ausleser im echten Browser, dann Router: je
+  zwei Bilanz-Tabellen („Bilanz > Aktiva“, „Bilanz > Passiva“) mit allen Zeilen.
+- Nachher, erzwungener Lauf mit dem fertigen Producer: „Geroutete Analyse (einzel): 1
+  Lagebericht-Blöcke → 1 Pakete, 2 Bilanz-Tabellen, von 7 Blöcken“, „Analyse-Ergebnis: 22
+  Kennzahlen, Thema economic_state“. Gespeichert für 2025: Anlagevermögen, Finanzanlagen,
+  Umlaufvermögen, Forderungen, Kassenbestand, Eigenkapital, Verbindlichkeiten mit
+  Restlaufzeiten und die Bilanzsumme, je mit Vorjahreswert.
+
+**Offen:**
+- Altbestand: Schon verarbeitete Firmen bleiben leer, bis sie neu verarbeitet werden (der
+  Producer überspringt sieben Tage lang; danach holt die Auffrischung es nach).
+- Der Ausleser hat keinen automatischen Test, weil im Repo keine DOM-Bibliothek liegt. Geprüft
+  wird er mit `scratchpad/probe-1016/dom-probe.mts` im Browser der lokalen App.
+- Nebenwirkung der Probe: AFS Holding steht im Kurzweg-Vorgang
+  `verflechtungen:GUETERSLOH_HRB_4020:mxouzim1` jetzt mit „companyProfile läuft“ (vorher
+  „fehlt“). Der Profil-Producer hat dazu nichts empfangen. Eine erzwungene Stufe in einem
+  Nur-Register-Vorgang lässt die Folgestufe also auf „läuft“ stehen (Rest zu B14).
+- Mitarbeiterzahl bei DENIOS SE falsch (37 statt 486), nicht behoben.
+
+### B20 Gesellschafterliste unter früherem Firmennamen wird verworfen (Joyce, 16.12.) – gebaut
+
+**Beobachtet:** IMA Schelling Deutschland GmbH (`BADOEYNHAUSEN_HRB_7747`): „Firmenname im
+Kopf (IMA Klessmann GmbH Holzbearbeitungssysteme) passt nicht zu IMA Schelling Deutschland
+GmbH“. Die Prüfung verglich den Kopf der Liste nur mit dem heutigen Namen aus dem Register.
+
+**Korrektur (structured-content):**
+- Quelle der früheren Namen ist die Trefferzeile des Registerportals: Unter „Historie“
+  stehen dort alle früheren Firmierungen. Der Producer steht für den Abruf der Liste ohnehin
+  auf dieser Seite, es kostet keine weitere Portalabfrage
+  (`application/verflechtungen/namenshistorie.ts`, gelesen in
+  `infrastructure/webdrivers/handelsregister-webdriver.ts`).
+- Ein früherer Name gilt im Kopf wie der heutige, mit Hinweis „ist ein früherer Name der
+  Firma“ (`liste-pruefung.ts`, `kopfPasstZuFruehererFirma`), auch beim Vergleich zweier
+  Lesungen (`auswertung.ts`). Ein früherer Name ohne tragenden Bestandteil zählt nicht; die
+  übrigen Prüfungen (Registernummer, Summen) bleiben.
+- Verworfene Listen neu lesen: `LESER_STAND` im Gateway auf v0.1.1016 angehoben
+  (`lib/gesellschafterliste-nachholung.ts`). Listen, die vor dem 18.12. verworfen wurden,
+  liest die Nachholung einmal neu, bei Nutzern mit der neuen App.
+- Tests: structured-content 82 Fälle (neun neu), Gateway-Tests hängen jetzt am Stand des
+  Lesers statt an festen Daten.
+
+**Am echten Fall belegt (16.12., 08:58 Uhr, lokale App, von Joyce freigegeben):** „Jetzt
+lesen“ für IMA Schelling: „frühere Namen laut Portal: IMA Maschinenfabriken Klessmann GmbH |
+IMA Klessmann GmbH Holzbearbeitungssysteme“, danach „LISTE 2 Gesellschafter“ (Liste vom
+02.02.2010: IMA Vermögensverwaltung GmbH 85 %, IMA Beteiligungs GmbH 15 %). Die Kette lief
+weiter zur IMA Beteiligungs GmbH (`LANDAU_HRB_30517`, Liste gelesen). Die IMA
+Vermögensverwaltung GmbH ist keiner Registerfirma zugeordnet.
+
+**Nicht gebaut:** Die Namenshistorie aus den Stammdaten (`GermanCompanyHistory`) wird nicht
+verwendet; die Tabelle hat keinen Index auf die Firmen-ID.
+
+### B21 Rechtsform als Filter im Radar und im Workflow (Joyce, 16.12.) – gebaut
+
+**Anlass:** Patrick will nur GmbHs verarbeiten. In Joyces Lauf mit vier Firmen war eine
+reine GmbH, dazu eine SE, eine KG und eine GmbH & Co. KG. Radar-Kandidaten und die Filter im
+Workflow kannten keine Rechtsform.
+
+**Umsetzung:**
+- Gateway: Die Ableitung der Rechtsform aus dem Namen liegt jetzt in `lib/rechtsform.ts`
+  (vorher im Feld-Lader der Kontaktstrecke). `GET /v1/discovery/candidates?rechtsform=1`
+  liefert je Kandidat `rechtsform`, `registerart` und den Namen der zugeordneten
+  Registerfirma (`lib/discovery-kandidaten.ts`, `mitRechtsform`). Maßgeblich ist der
+  Registername („DENIOS SE“), nicht der Name aus dem Web („DENIOS“); eine Abfrage der
+  Stammdaten je Seite. Ist keine Rechtsform erkennbar, bleibt das Feld leer.
+- Desktop: Die Rangliste reicht das Feld durch und filtert VOR dem Ordnen und Kürzen
+  (`main/discovery/list.ts`, `nachRechtsform`): „die besten zehn GmbHs“, nicht „die GmbHs
+  unter den besten zehn“. `discovery_candidates` hat den Parameter `rechtsformen`;
+  Schreibweisen wie „gmbh & co kg“ werden erkannt (`shared/rechtsform.ts`), eine unbekannte
+  Angabe ist ein Fehler. Kandidaten ohne erkennbare Rechtsform fallen bei gesetztem Filter
+  heraus und werden gezählt. Die Bauanleitung für Workflows nennt den Filter.
+- „GmbH“ meint die reine GmbH; GmbH & Co. KG, UG und gGmbH sind eigene Werte.
+- Tests: Gateway `test:discovery-kandidaten` (fünf neu), Desktop `test:radar-rangliste`
+  (fünf neu). Karte `radar-kandidaten-verstehen`, Prüfsatz, Vektoren.
+
+**Grenzen:** Ein Treffer ohne Registerzuordnung, dessen Name keine Rechtsform nennt, hat
+keine Rechtsform. Die Rechtsform steht nicht in der Radar-Tabelle der Oberfläche. Wirksam
+wird der Filter erst mit dem Gateway dieses Kandidaten; ein älterer Gateway liefert das Feld
+nicht, ein gesetzter Filter lässt dann nichts durch (und sagt das in `ohneRechtsform`).
+
+### Workflow nach WLAN-Ausfall (Joyce, 16.12.) – geprüft, kein Fehler
+
+Ein wartender Lauf hält keinen Timer. Er steht auf „wartet“ und wird jede Minute neu
+geprüft; ist das Gateway nicht erreichbar, passiert nichts und der nächste Takt versucht
+es wieder (`runner.ts`, `continueWaiting`). Der Lauf vom 16.12. (`ex_8687435c-ef6`) hatte
+drei von vier Firmen weitergegeben und wartete auf die Sollich KG (Kontakte liefen noch).
+Grenze: Ein Schritt, der gerade selbst ins Netz ruft, scheitert ohne Wiederholung, wenn sie
+am Schritt nicht eingeschaltet ist; das stünde als Fehler am Lauf.
+
+### ChatGPT-Abo: Anzeige und Rückfall auf den Schlüssel (Joyce, 16.12.) – gebaut
+
+- Der Knopf „Continue with ChatGPT“ blieb nach dem Verbinden stehen (so gebaut, als „neu
+  verbinden“). Jetzt nur noch ohne Plan-Freigabe.
+- Die Statuszeile im Chat, die Verbrauchsbuchung und AVAs eigene Auskunft nannten das
+  Modell des API-Schlüssels, obwohl über das Abo mit dessen Modell gerechnet wurde. Neu:
+  Status trägt Zugang und wirksames Modell (`providers/manager.ts`, `wirksamerStatus`).
+- Rückfall: Ist das Kontingent des Abos aufgebraucht, läuft derselbe Aufruf sofort über den
+  eigenen Schlüssel, sonst über den der Organisation; das Abo wird nach 15, 30, 60 Minuten
+  wieder versucht (`providers/abo-rueckfall.ts`). Die Kontingent-Antwort wird nicht mehr
+  fünfmal mit Wartezeit wiederholt.
+- Test `test:abo-rueckfall` (74 Fälle, auch durch den echten Anbieter und den Manager mit
+  nachgestellten Antworten von OpenAI). Karten, Prüfsatz, Vektoren nachgezogen.
+- In der lokalen App belegt (16.12.): Statuszeile „bereit · GPT-6.3-Astra · ChatGPT-Abo“ bei
+  verbundenem Abo und hinterlegtem Schlüssel; die Abo-Karte zeigt nur noch „Verbrauch bei
+  ChatGPT ansehen“ und „Trennen“. Der Rückfall selbst ist nur im Test belegt (ein leeres
+  Kontingent lässt sich nicht herbeiführen).
+- Nicht umgestellt: Producer (warten weiter selbst), Mail-Einordnung (nimmt weiter den
+  Schlüssel).
+
+### Desktop-Benachrichtigungen auf dem Mac (Joyce, 16.12.) – nur Befund
+
+Voreinstellung ist „aus“ (`alert-prefs-store.ts`, `pushEnabled: false`). Auf Joyces Mac
+gibt es für kein Konto eine gespeicherte Einstellung, und AVA (`com.ava.desktop`) steht
+nicht in den macOS-Mitteilungseinstellungen: Die App hat dort nie eine Benachrichtigung
+ausgelöst. Dazu kommen Schwelle „Warnung“ und Ruhezeit 19 bis 7 Uhr samt Wochenende. Ob
+macOS sie nach dem Einschalten zeigt, ist nicht geprüft.
 
 ## B17 Gelesene Gesellschafterlisten gehen beim Speichern verloren (Befund 15.12., in Produktion seit 15.12. abends)
 

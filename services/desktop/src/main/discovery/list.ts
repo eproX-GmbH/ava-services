@@ -7,6 +7,7 @@
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { sanitizeCategory } from "./category";
+import { rechtsformenAbgleich } from "../../shared/rechtsform";
 
 export interface CandidateListRow {
   discoveryId: string;
@@ -33,6 +34,16 @@ export interface CandidateListRow {
   profiliert: boolean;
   matchScore: number | null;
   matchBegruendung: string | null;
+  /**
+   * Rechtsform (shared/rechtsform.ts: "GmbH", "GmbH & Co. KG", "SE" …), aus dem Namen der
+   * zugeordneten Registerfirma, sonst aus dem Namen des Treffers. null = nicht erkennbar
+   * (kein Registereintrag zugeordnet und keine Rechtsform im Namen) oder aelterer Gateway.
+   */
+  rechtsform: string | null;
+  /** HRB, HRA … der zugeordneten Registerfirma; null ohne Zuordnung. */
+  registerart: string | null;
+  /** Name der zugeordneten Registerfirma, wenn der Gateway ihn mitliefert. */
+  registerName?: string;
 }
 
 /** So viele Kandidaten holt der Desktop je Seite (Obergrenze der Gateway-Route). */
@@ -49,6 +60,10 @@ export const RANGLISTE_ABRUF_MAX = 5000;
 export interface KandidatenRangliste {
   /** Die besten Kandidaten nach ICP-Match-Score, hoechstens `limit`. */
   rows: CandidateListRow[];
+  /** Nur mit Filter nach Rechtsform: so viele offene Kandidaten fielen heraus, weil ihre Rechtsform nicht erkennbar ist. */
+  ohneRechtsform?: number;
+  /** Nur mit Filter nach Rechtsform: so viele fielen heraus, weil sie eine andere Rechtsform haben. */
+  andereRechtsform?: number;
   /** Alle offenen Kandidaten, aus denen die Rangliste gebildet wurde. */
   gesamtOffen: number;
   /** Davon mit ICP-Match-Score. */
@@ -86,6 +101,33 @@ export interface GatewayKandidat {
   profiledAt: string | null;
   /** Nur mit meineListe=1; fehlt bei aelteren Gateways oder wenn der Bestand nicht lesbar war. */
   inMeinerListe?: boolean;
+  /** Nur mit rechtsform=1; fehlen bei aelteren Gateways oder wenn die Stammdaten nicht lesbar waren. */
+  rechtsform?: string | null;
+  registerart?: string | null;
+  registerName?: string;
+}
+
+/**
+ * Kandidaten auf die gewuenschten Rechtsformen einschraenken (Umsetzungskatalog 2026-12-13,
+ * B21: "nur GmbHs verarbeiten"). Kandidaten ohne erkennbare Rechtsform fallen heraus und
+ * werden gezaehlt: lieber einer weniger als eine KG in einer Liste "nur GmbHs". Reine Funktion (Test).
+ */
+export function nachRechtsform(rows: CandidateListRow[], rechtsformen: readonly string[]): { rows: CandidateListRow[]; ohneRechtsform: number; andereRechtsform: number } {
+  const wunsch = new Set<string>(rechtsformenAbgleich(rechtsformen).bekannt);
+  let ohneRechtsform = 0;
+  let andereRechtsform = 0;
+  const behalten = rows.filter((r) => {
+    if (!r.rechtsform) {
+      ohneRechtsform++;
+      return false;
+    }
+    if (!wunsch.has(r.rechtsform)) {
+      andereRechtsform++;
+      return false;
+    }
+    return true;
+  });
+  return { rows: behalten, ohneRechtsform, andereRechtsform };
 }
 
 /** Gateway-Zeile und lokaler Score zu einer Zeile der Rangliste. Reine Funktion (Test). */
@@ -112,6 +154,9 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
     profiliert: c.profiledAt !== null,
     matchScore: m?.score ?? null,
     matchBegruendung: m?.begruendung ?? null,
+    rechtsform: c.rechtsform ?? null,
+    registerart: c.registerart ?? null,
+    ...(c.registerName ? { registerName: c.registerName } : {}),
   };
 }
 
@@ -130,7 +175,7 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
 export async function kandidatenRangliste(
   gateway: GatewayClient,
   matchStore: MatchStore,
-  opts: { limit?: number } = {},
+  opts: { limit?: number; rechtsformen?: readonly string[] } = {},
 ): Promise<KandidatenRangliste> {
   const roh: GatewayKandidat[] = [];
   const gesehen = new Set<string>();
@@ -139,7 +184,7 @@ export async function kandidatenRangliste(
   for (;;) {
     // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
     // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
-    const qs = new URLSearchParams({ limit: String(RANGLISTE_SEITE), ohneQuelle: "personen-radar", nach, meineListe: "1" });
+    const qs = new URLSearchParams({ limit: String(RANGLISTE_SEITE), ohneQuelle: "personen-radar", nach, meineListe: "1", rechtsform: "1" });
     const r = await gateway.request<{ candidates: GatewayKandidat[]; naechsteSeite?: string | null }>(`/v1/discovery/candidates?${qs.toString()}`);
     for (const c of r.candidates) {
       if (gesehen.has(c.discoveryId)) continue;
@@ -161,6 +206,11 @@ export async function kandidatenRangliste(
 
   const matches = matchStore.getAll();
   const rows = roh.map((c) => zeileAusKandidat(c, matches[c.discoveryId]));
+  // Erst filtern, dann ordnen und kuerzen: "die besten 10 GmbHs", nicht "die GmbHs unter den besten 10".
+  if (opts.rechtsformen && opts.rechtsformen.length > 0) {
+    const f = nachRechtsform(rows, opts.rechtsformen);
+    return { ...rangliste(f.rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen), ohneRechtsform: f.ohneRechtsform, andereRechtsform: f.andereRechtsform };
+  }
   return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
 }
 

@@ -14,6 +14,7 @@ import {
   standardPlanModell,
 } from "./openai-subscription-model";
 import type { OpenAISubscriptionRecord } from "./store";
+import { erkenneAboLimit, mitAboRueckfall, type AboLimit } from "./abo-rueckfall";
 import type { OllamaSupervisor } from "../../ollama-supervisor";
 import type { AgentMessage, LlmProviderKind, OrgQuotaExceeded } from "../../../shared/types";
 
@@ -158,6 +159,14 @@ export interface AiSdkProviderOptions {
   getGatewayProxy?: () => Promise<{ baseURL: string; token: string } | null>;
   /** Azure OpenAI (eigener Schluessel): lokale Bruecke statt api.openai.com; null = aus. */
   getAzureBruecke?: () => Promise<{ baseURL: string; apiKey: string } | null>;
+  /**
+   * ChatGPT-Abo (abo-rueckfall.ts): Ein Aufruf ueber das Abo scheiterte am Limit. Der
+   * Empfaenger merkt sich die Pause und antwortet, ob es einen anderen Zugang gibt; dann
+   * laeuft derselbe Aufruf sofort noch einmal darueber.
+   */
+  onOpenAIPlanLimit?: (limit: AboLimit) => boolean;
+  /** Ein Aufruf ueber das Abo lief durch: eine Pause ist damit vorbei. */
+  onOpenAIPlanErfolg?: () => void;
 }
 
 export class AiSdkProvider extends EventEmitter implements LlmProvider {
@@ -179,6 +188,8 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
   private readonly getOpenAISubscriptionToken?: () => Promise<string | null>;
   private readonly getOpenAISubscriptionRecord?: () => Promise<OpenAISubscriptionRecord | null>;
   private readonly hasStoredOpenAISubscriptionToken?: () => boolean;
+  private readonly onOpenAIPlanLimit?: (limit: AboLimit) => boolean;
+  private readonly onOpenAIPlanErfolg?: () => void;
 
   constructor(opts: AiSdkProviderOptions) {
     super();
@@ -198,6 +209,8 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
     this.getOpenAISubscriptionRecord = opts.getOpenAISubscriptionRecord;
     this.hasStoredOpenAISubscriptionToken =
       opts.hasStoredOpenAISubscriptionToken;
+    this.onOpenAIPlanLimit = opts.onOpenAIPlanLimit;
+    this.onOpenAIPlanErfolg = opts.onOpenAIPlanErfolg;
 
     this.unsubscribeKey = opts.onKeyChanged(() => {
       // The flag is recomputed sync each time getStatus() runs, so we
@@ -313,9 +326,23 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
 
   // ---- Streaming -----------------------------------------------------------
 
+  /**
+   * Ein Aufruf, bei Bedarf mit Rueckfall: Scheitert er ueber das ChatGPT-Abo am Limit und
+   * gibt es einen anderen Zugang, laeuft er sofort noch einmal darueber (abo-rueckfall.ts).
+   */
   async *streamChat(
     req: LlmStreamRequest,
   ): AsyncGenerator<LlmStreamFrame, void, void> {
+    yield* mitAboRueckfall(
+      () => this.versuch(req),
+      (limit) => this.onOpenAIPlanLimit?.(limit) ?? false,
+    );
+  }
+
+  /** Ein Durchlauf mit dem Zugang, der in diesem Moment gilt. */
+  private async *versuch(
+    req: LlmStreamRequest,
+  ): AsyncGenerator<LlmStreamFrame & { aboLimit?: AboLimit }, void, void> {
     const status = this.getStatus();
     if (!status.ready || !status.model) {
       throw new Error(status.errorMessage ?? `${this.kind} provider not ready.`);
@@ -433,6 +460,11 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
         planModellId = standardPlanModell(liste);
       }
       if (!planModellId) throw new Error("Dein ChatGPT-Konto gibt fuer AVA kein Modell frei. Pruefe chatgpt.com/settings/usage oder waehle einen API-Schluessel.");
+    }
+    if (planModellId) {
+      // Die Zeile oben nennt das Modell des Schluessels; ueber das Abo rechnet dieses hier.
+      // eslint-disable-next-line no-console
+      console.log(`[openai] ueber ChatGPT-Abo → model=${planModellId}`);
     }
     if (openaiSubscriptionToken && !openaiPlanRecord) {
       throw new Error("Die ChatGPT-Verbindung ist veraltet. Bitte in den Einstellungen trennen und ueber „Continue with ChatGPT“ neu anmelden.");
@@ -608,11 +640,14 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
               effectiveAuthMode,
               up,
             );
-            yield { done: true, errorMessage: msg };
+            const aboLimit = erkenneAboLimit({ kind: this.kind, authMode: effectiveAuthMode, text: `${rawMsg} ${up.detail ?? ""}`, status: up.status });
+            yield { done: true, errorMessage: msg, ...(aboLimit ? { aboLimit } : {}) };
             return;
           }
           case "finish":
           case "abort": {
+            // Durchgelaufen ueber das Abo: eine Kontingent-Pause ist damit vorbei.
+            if (part.type === "finish" && openaiSubscriptionToken) this.onOpenAIPlanErfolg?.();
             // v0.1.210 — Usage-Snapshot aus dem finish-Frame ziehen.
             // Schema je nach AI-SDK-Version etwas variant; wir lesen
             // defensiv beides (`totalUsage` neu, `usage` alt).
@@ -675,7 +710,8 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
         effectiveAuthMode,
         up,
       );
-      yield { done: true, errorMessage: msg };
+      const aboLimit = erkenneAboLimit({ kind: this.kind, authMode: effectiveAuthMode, text: `${rawMsg} ${up.detail ?? ""}`, status: up.status });
+      yield { done: true, errorMessage: msg, ...(aboLimit ? { aboLimit } : {}) };
       return;
     }
 

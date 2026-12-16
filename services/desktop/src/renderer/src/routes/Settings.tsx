@@ -1975,6 +1975,12 @@ export function ProviderSection() {
     queryKey: ["agent", "providerConfig"],
     queryFn: () => window.api.agent.getProviderConfig(),
   });
+  // Der Zugang kann ohne Zutun wechseln (ChatGPT-Abo pausiert oder wieder da): Das Bündel
+  // dann neu laden, sonst zeigt die Seite den alten Kanal.
+  useEffect(
+    () => window.api.agent.onStatusChanged(() => void qc.invalidateQueries({ queryKey: ["agent", "providerConfig"] })),
+    [qc],
+  );
 
   const models = useQuery<ProviderCatalogEntry[]>({
     queryKey: ["agent", "models"],
@@ -2045,6 +2051,10 @@ export function ProviderSection() {
   // Vorgabe der Organisation: ohne Freigabe zaehlt eine gespeicherte Verbindung nicht.
   const hasOpenAISubscriptionToken = cfg.data.hasOpenAISubscriptionToken && chatgptPlan.erlaubt;
   const openaiHasAnyCredential = hasKey.openai || hasOpenAISubscriptionToken;
+  // Kontingent des Abos aufgebraucht: bis zum nächsten Versuch läuft alles über einen
+  // anderen Zugang (eigener Schlüssel, sonst Organisation), oder es gibt keinen.
+  const aboPausiertBis = status.aboPausiertBis && Date.parse(status.aboPausiertBis) > Date.now() ? status.aboPausiertBis : null;
+  const aboAusgewichen = Boolean(aboPausiertBis) && status.zugang !== "abo";
   const activeKind = config.kind;
   const activeModelId = config.models[activeKind] || "";
   const modelsByKind = groupBy(models.data, (m) => m.provider);
@@ -2078,7 +2088,7 @@ export function ProviderSection() {
       : viaOrgActive
         ? `Schlüssel der Organisation (…${orgHintActive ?? "?"})`
         : activeKind === "openai"
-          ? hasOpenAISubscriptionToken
+          ? hasOpenAISubscriptionToken && !aboAusgewichen
             ? "ChatGPT-Abo"
             : "OpenAI API-Schlüssel"
           : `${PROVIDER_LABEL[activeKind]} API-Schlüssel`;
@@ -2086,14 +2096,14 @@ export function ProviderSection() {
     activeKind === "openai" && !viaOrgActive && hasOpenAISubscriptionToken && !hasKey.openai;
   // Chat laeuft ueber das ChatGPT-Abo: das Modell kommt aus der Abo-Karte
   // (Kontoliste), die lokale Hauptmodell-Auswahl ist fuer den Chat wirkungslos.
-  const chatUeberAbo = activeKind === "openai" && !viaOrgActive && hasOpenAISubscriptionToken;
+  const chatUeberAbo = activeKind === "openai" && !viaOrgActive && hasOpenAISubscriptionToken && !aboAusgewichen;
   // Seit der Betreiber-Spur (docs/PLAN_ABRECHNUNG_ZUGANG.md Z1/Z2) laeuft die
   // Firmenverarbeitung ueber AVAs Modell; das Abo traegt Chat und Hintergrund-KI
   // (Radar, Alarme, Vorschlaege, Recherche Standard, Workflows).
   const producerChannel: string | null = aboNurChat ? "ChatGPT-Abo (Sprachmodus und Deep Research brauchen weiter einen Schlüssel)" : null;
   // v0.1.505 — nur noch ChatGPT: die Claude-Abo-Anmeldung gibt es nicht mehr.
   const channelIsSubscription =
-    activeKind === "openai" && !viaOrgActive && hasOpenAISubscriptionToken;
+    activeKind === "openai" && !viaOrgActive && hasOpenAISubscriptionToken && !aboAusgewichen;
 
   const anyHostedKey =
     hasKey.openai || hasKey.google || hasKey.mistral || hasKey.anthropic;
@@ -2118,6 +2128,8 @@ export function ProviderSection() {
               openaiAuthMode={config.openaiAuthMode ?? "api-key"}
               activeKind={activeKind}
               plan={chatgptPlan}
+              pausiertBis={aboPausiertBis}
+              ausgewichenAuf={aboAusgewichen ? (status.zugang === "organisation" ? "organisation" : "schluessel") : null}
             />
           </div>
         </div>
@@ -2411,6 +2423,10 @@ interface OpenAISubscriptionCardProps {
   hasOpenAIApiKey: boolean;
   openaiAuthMode: "api-key" | "subscription";
   activeKind: LlmProviderKind;
+  /** Kontingent aufgebraucht: Zeitpunkt des nächsten Versuchs über das Abo (ISO), sonst null. */
+  pausiertBis: string | null;
+  /** Worüber die Aufrufe in der Pause laufen; null = kein anderer Zugang hinterlegt oder keine Pause. */
+  ausgewichenAuf: "schluessel" | "organisation" | null;
   /** docs/PLAN_SIGN_IN_WITH_CHATGPT.md — Kurzfassung aus dem Bundle. */
   plan: { flow: "plan" | null; email: string | null; modell: string | null; planScope: boolean; erlaubt: boolean; firmenverarbeitung?: boolean; firmenverarbeitungMoeglich?: boolean; modelle: Array<{ id: string; label: string; istStandard: boolean }> };
 }
@@ -2429,6 +2445,8 @@ function OpenAISubscriptionContent({
   openaiAuthMode,
   activeKind,
   plan,
+  pausiertBis,
+  ausgewichenAuf,
 }: OpenAISubscriptionCardProps) {
   const qc = useQueryClient();
   const [hint, setHint] = useState<string | null>(null);
@@ -2538,7 +2556,12 @@ function OpenAISubscriptionContent({
           <p className="muted">
             Status: <span className="badge ok">Verbunden</span>
             {plan.email ? ` · ${plan.email}` : ""}
-            {isActiveSubscription ? " · aktiv" : ""}
+            {isActiveSubscription && !pausiertBis ? " · aktiv" : ""}
+            {pausiertBis && (
+              <>
+                {" "}· <span className="badge warn">Kontingent aufgebraucht</span>
+              </>
+            )}
             {istPlan && !plan.planScope && (
               <>
                 {" "}· <span className="badge warn">ohne Plan-Freigabe</span>
@@ -2553,6 +2576,16 @@ function OpenAISubscriptionContent({
               Organisation. Freigabe prüfen unter{" "}
               <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">ChatGPT → Einstellungen → Verbrauch</a>, dann
               „Continue with ChatGPT“.
+            </p>
+          )}
+          {pausiertBis && (
+            <p className="muted small">
+              {ausgewichenAuf === "organisation"
+                ? "Das Kontingent deines Abos ist aufgebraucht. Bis es wieder reicht, laufen die Aufrufe über den Schlüssel deiner Organisation."
+                : ausgewichenAuf === "schluessel"
+                  ? "Das Kontingent deines Abos ist aufgebraucht. Bis es wieder reicht, laufen die Aufrufe über deinen OpenAI-Schlüssel und werden dort abgerechnet."
+                  : "Das Kontingent deines Abos ist aufgebraucht, und es ist kein anderer Zugang hinterlegt. Mit einem OpenAI-Schlüssel unten liefe AVA in solchen Phasen weiter."}{" "}
+              Nächster Versuch über das Abo: {new Date(pausiertBis).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr.
             </p>
           )}
           {istPlan && (
@@ -2576,7 +2609,10 @@ function OpenAISubscriptionContent({
             </label>
           )}
           <div className="row">
-            {siwcButton("Continue with ChatGPT", true)}
+            {/* Verbunden und freigegeben: kein Anmelde-Knopf mehr (Befund Joyce 2026-12-16:
+                er stand nach der Anmeldung weiter da und sah nach „nicht verbunden“ aus).
+                Er bleibt nur, wo der Text darüber ihn verlangt: ohne Plan-Freigabe. */}
+            {istPlan && !plan.planScope && siwcButton("Continue with ChatGPT", true)}
             <a className="btn" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Verbrauch bei ChatGPT ansehen</a>
             <button type="button" className="danger" onClick={() => clear.mutate()} disabled={clear.isPending}>
               Trennen

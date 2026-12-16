@@ -12,6 +12,7 @@ fragen:
   - stellenanzeigen der müller gmbh
   - such nach offenen jobs bei firma x
   - arbeitgeberleistungen der firma
+  - stellt die firma gerade ingenieure ein
 schlagworte: [stellenanzeigen, stellen, jobs, karriereseite, arbeitgeberleistungen, benefits, bav, betriebsrente, anforderungen, technologien, recruiting, karriere, recherche, gezielte recherche, jetzt suchen]
 aktionen:
   - { art: chat_vorschlag, ziel: "Welche Stellen hat diese Firma offen und was bietet sie Beschäftigten?", label: "Stellen zeigen" }

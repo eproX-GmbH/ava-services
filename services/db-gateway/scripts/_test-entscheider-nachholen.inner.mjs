@@ -13,6 +13,7 @@ process.env.INTERNAL_HMAC_SECRET = "test-geheimnis";
 const E = await import("../src/lib/entscheider.ts");
 const M = await import("../src/lib/kontaktstrecke/mittelbar.ts");
 const N = await import("../src/lib/entscheider-nachholen.ts");
+const { LESER_STAND } = await import("../src/lib/gesellschafterliste-nachholung.ts");
 
 let fehler = 0;
 const pruefe = async (name, fn) => { try { await fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.stack ?? e.message}`); } };
@@ -204,12 +205,14 @@ await pruefe("dauerhafter Fehler (Gericht nicht im Portal): nicht erneut", async
   assert.equal(aufrufe.length, 0);
 });
 await pruefe("G6, Befund Horstmann: vom alten Leser verworfene Liste wird neu gelesen, eine frisch verworfene nicht", async () => {
-  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: "2026-12-13T10:00:00Z" };
+  // Zeitpunkte relativ zum Stand des Lesers, damit der Fall ein Anheben des Stands uebersteht.
+  const standMs = Date.parse(LESER_STAND.seit);
+  const alt = { ergebnis: "FEHLER", fehler: "UNSICHER: weder Stammkapital noch vollstaendige Prozentangaben", geprueftAt: new Date(standMs - 38 * 3_600_000).toISOString() };
   const a = aufbau({ offeneListen: [{ companyId: ZIEL, stand: alt }] });
   const r = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ gesellschafterliste: true }), a.abh);
   assert.deepEqual(r, { angestossen: [ZIEL], ausgelassen: [] });
   assert.equal(a.aufrufe[0].zweck, "nachholung");
-  const frisch = { ...alt, geprueftAt: "2026-12-15T09:00:00Z" };
+  const frisch = { ...alt, geprueftAt: new Date(standMs + 10 * 3_600_000).toISOString() };
   const b = aufbau({ offeneListen: [{ companyId: ZIEL, stand: frisch }] });
   const s = await N.entscheiderNachholen(AUTH, ZIEL, luecken({ gesellschafterliste: true }), b.abh);
   assert.deepEqual(s.ausgelassen, [{ companyId: ZIEL, grund: "liste_nicht_lesbar" }]);
