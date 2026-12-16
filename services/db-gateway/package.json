@@ -30,6 +30,7 @@
     "test:stufen-stand": "node scripts/test-stufen-stand.mjs",
     "test:eigener-lauf": "node scripts/test-eigener-lauf.mjs",
     "test:kurzweg-vorgang": "node scripts/test-kurzweg-vorgang.mjs",
+    "test:retry-ziele": "node scripts/test-retry-ziele.mjs",
     "test:entscheider-nachholen": "node scripts/test-entscheider-nachholen.mjs",
     "test:ausgeschieden": "node scripts/test-ausgeschieden.mjs",
     "test:bestelldatum": "node scripts/test-bestelldatum.mjs",

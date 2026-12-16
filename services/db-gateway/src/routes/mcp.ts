@@ -466,7 +466,17 @@ export async function fuehreAus(app: OpenAPIHono, token: string, name: string, a
       if (!zeile || !transactionId) return { text: "Die Firma steht nicht in „Meine Firmen“ — zuerst import_anlegen mit der companyId.", isError: true };
       const r = await api(app, token, "POST", `/v1/transactions/${encodeURIComponent(transactionId)}/entities/${encodeURIComponent(id)}/retry`, { stage: stufe, ...(zeile.name ? { companyName: zeile.name } : {}) });
       if (!r.ok) return { text: fehlerText(r), isError: true };
-      return antwort({ transactionId, stufe, hinweis: "Angestossen. Die Verarbeitung laeuft, sobald AVA beim Nutzer laeuft (Desktop-App oder Server); Stand mit auftrag_status.", ...(r.json as object) });
+      // Wurde nichts angestossen (z. B. Firmenprofil ohne Website), sagt das Gateway im Klartext,
+      // warum; dann gilt sein Hinweis und nicht "Angestossen".
+      const nichtAngestossen = (r.json as { hinweis?: unknown } | null)?.hinweis;
+      return antwort({
+        transactionId,
+        stufe,
+        ...(r.json as object),
+        hinweis: typeof nichtAngestossen === "string" && nichtAngestossen
+          ? nichtAngestossen
+          : "Angestossen. Die Verarbeitung laeuft, sobald AVA beim Nutzer laeuft (Desktop-App oder Server); Stand mit auftrag_status.",
+      });
     }
     case "auftrag_status": {
       const id = String(args.transactionId ?? "").trim();

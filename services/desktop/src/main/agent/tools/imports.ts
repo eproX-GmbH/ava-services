@@ -1377,6 +1377,8 @@ export function buildImportTools(deps: {
     preview: (r: {
       ok: boolean;
       stage: string;
+      /** Klartext des Gateways, wenn nichts angestossen wurde (z. B. Profil ohne Website). */
+      hinweis?: string;
       dispatched: {
         ok: boolean;
         error?: string;
@@ -1385,6 +1387,7 @@ export function buildImportTools(deps: {
     }) => {
       const total = r.dispatched.length;
       const okCount = r.dispatched.filter((d) => d.ok).length;
+      if (okCount === 0 && r.hinweis) return `retry ${r.stage} → ${r.hinweis}`;
       // v0.1.170 — pattern-match the dispatch errors for the
       // OPENAI_API_KEY-missing case. Without this hint, the
       // user just sees "retry website → 0/1 dispatched" with no

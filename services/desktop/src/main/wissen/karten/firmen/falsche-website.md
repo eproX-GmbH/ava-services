@@ -16,9 +16,9 @@ fragen:
 schlagworte: [falsche website, website, homepage, zuordnung, gleichnamig, falsches profil, falsche kontakte, impressum, neu verarbeiten, festlegen, eintragen, keine website gefunden, konzern, gruppe]
 aktionen:
   - { art: chat_vorschlag, ziel: "Bei dieser Firma stimmt die Website nicht. Die richtige Website ist: ", label: "Richtige Website nennen" }
-stand: 2026-12-13
+stand: 2026-12-16
 ---
-Bei gleichnamigen Firmen kann ich die Website einer anderen Firma erwischen; dann passen Profil, Leistungen und Kontakte nicht. Manchmal finde ich auch gar keine, etwa wenn die Firma unter dem Namen ihrer Gruppe auftritt und die Suche nur Verzeichnisse und Jobportale liefert.
+Bei gleichnamigen Firmen kann ich die Website einer anderen Firma erwischen; dann passen Profil, Leistungen und Kontakte nicht. Manchmal finde ich auch gar keine, etwa wenn die Firma unter dem Namen ihrer Gruppe auftritt und die Suche nur Verzeichnisse und Jobportale liefert. Ohne Website gibt es kein Firmenprofil und keine Kontaktsuche: Beide Schritte stehen dann auf „übersprungen“ und laufen, sobald eine Website feststeht. Ein Neustart dieser Schritte allein ändert daran nichts.
 
 Kennst du die richtige Website, sag sie mir, zum Beispiel „Die Website von TMS Turnkey ist valianttms.com“. Ich prüfe die Adresse, frage kurz nach und lege sie für diese Firma fest. Danach lese ich die Website neu, Profil, Kontakte und E-Mail-Adressen folgen von selbst. Die festgelegte Website gilt auch bei allen späteren Läufen, bis du sie zurücknimmst.
 

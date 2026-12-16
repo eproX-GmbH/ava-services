@@ -54,6 +54,14 @@ function notFound(message: string): never {
   throw new HTTPException(404, { message });
 }
 
+/** 404 mit Grund: Fuer die Firma ist keine Website bekannt. Profil und Kontakte koennen dann
+ *  nicht laufen; die Retry-Route vermerkt die Stufe als uebersprungen (lib/retry-ziele.ts). */
+export class KeineWebsiteFehler extends HTTPException {
+  constructor(message: string) {
+    super(404, { message });
+  }
+}
+
 interface BaseHeader {
   source: string;
   subject: string;
@@ -110,11 +118,15 @@ async function loadStructuredContent(
 }
 
 /**
- * Republishes structured-content's slice for the requested stage.
- * `stage` is one of: "website" | "companyProfile".
+ * Republishes structured-content's slice for the website stage.
+ *
+ * Den frueheren zweiten Fall (stage "companyProfile", Ereignis
+ * structuredContent.createCompanyProfile) gibt es nicht mehr: Der Profil-Dienst hoert seit dem
+ * 2026-05-04 nur noch auf den Website-Ausloeser, das Ereignis hatte keinen Empfaenger
+ * (Befund 2026-12-16, siehe lib/retry-ziele.ts).
  */
 export async function publishStructuredContentRetry(opts: {
-  stage: "website" | "companyProfile";
+  stage: "website";
   transactionId: string;
   companyId: string;
   source: string;
@@ -144,25 +156,6 @@ export async function publishStructuredContentRetry(opts: {
   if (stage === "website") {
     const event: CloudEvent<StructuredContentUpsertPayload> =
       new EventBuilder().structuredContent.upsert
-        .header(header)
-        .data({
-          companyId: sc.companyId,
-          name: sc.name,
-          street: sc.street,
-          houseNumber: sc.houseNumber,
-          zipCode: sc.zipCode,
-          city: sc.city,
-          businessPurpose: sc.corporatePurpose ?? undefined,
-          managingDirectors,
-        })
-        .build();
-    await client.publish(env.EVENT_BUS_EXCHANGE, targetUserRoutingKey(event, userId));
-    return { published: 1 };
-  }
-
-  if (stage === "companyProfile") {
-    const event: CloudEvent<StructuredContentUpsertPayload> =
-      new EventBuilder().structuredContent.upsertCompanyProfile
         .header(header)
         .data({
           companyId: sc.companyId,
@@ -215,7 +208,7 @@ export async function publishWebsiteRetry(opts: {
     [companyId],
   );
   if (websiteRes.rowCount === 0 || !websiteRes.rows[0].url) {
-    notFound(
+    throw new KeineWebsiteFehler(
       `No website (or no URL) for company ${companyId}; cannot retry stage ${stage}`,
     );
   }

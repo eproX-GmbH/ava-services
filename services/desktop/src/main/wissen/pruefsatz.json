@@ -1808,5 +1808,12 @@
   {
     "frage": "unter finanzen kommen keine zahlen an obwohl der abschluss gelesen wurde",
     "erwartet": "jahresabschluss-lesen"
+  },
+  {
+    "frage": "warum stehen profil und kontakte bei der firma auf übersprungen",
+    "erwartet": [
+      "daten-fehlen-bei-firma",
+      "falsche-website"
+    ]
   }
 ]

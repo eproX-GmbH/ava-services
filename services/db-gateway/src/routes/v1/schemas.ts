@@ -783,6 +783,8 @@ export const RetryStageDispatch = z
     status: z.number().int().optional(),
     body: z.unknown().optional(),
     error: z.string().optional(),
+    /** Grund eines gescheiterten Versands, soweit bekannt: "keine_website". */
+    grund: z.string().optional(),
   })
   .openapi("RetryStageDispatch");
 
@@ -793,6 +795,8 @@ export const RetryStageResultShape = z
     stage: RetryStage,
     dispatched: z.array(RetryStageDispatch),
     ok: z.boolean(),
+    /** Klartext fuer den Nutzer, wenn kein Ausloeser gesendet wurde (z. B. Profil ohne Website). */
+    hinweis: z.string().optional(),
   })
   .openapi("RetryStageResult");
 

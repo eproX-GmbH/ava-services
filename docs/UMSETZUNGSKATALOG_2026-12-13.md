@@ -1643,10 +1643,9 @@ Fließtext in Tabellenform bleibt Text.
   Producer überspringt sieben Tage lang; danach holt die Auffrischung es nach).
 - Der Ausleser hat keinen automatischen Test, weil im Repo keine DOM-Bibliothek liegt. Geprüft
   wird er mit `scratchpad/probe-1016/dom-probe.mts` im Browser der lokalen App.
-- Nebenwirkung der Probe: AFS Holding steht im Kurzweg-Vorgang
-  `verflechtungen:GUETERSLOH_HRB_4020:mxouzim1` jetzt mit „companyProfile läuft“ (vorher
-  „fehlt“). Der Profil-Producer hat dazu nichts empfangen. Eine erzwungene Stufe in einem
-  Nur-Register-Vorgang lässt die Folgestufe also auf „läuft“ stehen (Rest zu B14).
+- AFS Holding stand nach der Probe mit „companyProfile läuft“ im Bestand (vorher „fehlt“),
+  ohne dass der Profil-Dienst einen Auftrag bekam. Das kam nicht vom erzwungenen Lauf,
+  sondern von einer Schleife im Stufen-Neustart: siehe B22.
 - Mitarbeiterzahl bei DENIOS SE falsch (37 statt 486), nicht behoben.
 
 ### B20 Gesellschafterliste unter früherem Firmennamen wird verworfen (Joyce, 16.12.) – gebaut
@@ -1708,6 +1707,62 @@ Workflow kannten keine Rechtsform.
 keine Rechtsform. Die Rechtsform steht nicht in der Radar-Tabelle der Oberfläche. Wirksam
 wird der Filter erst mit dem Gateway dieses Kandidaten; ein älterer Gateway liefert das Feld
 nicht, ein gesetzter Filter lässt dann nichts durch (und sagt das in `ohneRechtsform`).
+
+### B22 Firmenprofil ohne Website pendelt zwischen „läuft“ und „fehlt“ (Joyce, 16.12.) – gebaut, im Kandidaten v0.1.1017
+
+**Beobachtet:** AFS Holding GmbH (`GUETERSLOH_HRB_4020`, eine Holding ohne Website) steht im
+Vorgang `verflechtungen:GUETERSLOH_HRB_4020:mxouzim1` mit „companyProfile läuft“. Der
+Profil-Dienst hat an dem Tag für die Firma nichts empfangen (`producer-logs/company-profile.log`).
+
+**Ursache:** Der Neustart der Stufe Firmenprofil (`POST …/retry`, `stage: companyProfile`)
+sendete zwei Auslöser. Der eine hängt an der Website und scheitert ohne Website mit 404.
+Der andere, `structuredContent.createCompanyProfile` (Profil aus dem Unternehmensgegenstand),
+hat seit dem 04.05.2026 keinen Empfänger: Der Profil-Dienst bindet nur noch
+`website.createCompanyProfile`. Weil der zweite Versand „gelang“, setzte die Route die Stufe
+auf „läuft“. Nach 30 Minuten macht der Zeitwächter daraus „fehlgeschlagen“
+(„Zeitüberschreitung“), ohne Aufgabe-Marke. Der Heartbeat der App nimmt die Zeile beim
+nächsten Takt wieder auf, und so weiter ohne Ende. Kein Dienst rechnet dabei, es entstehen
+keine Kosten; die Firma steht aber abwechselnd als „in Arbeit“ und als „unvollständig“ im
+Bestand, und Werkzeuge wie `neu_verarbeiten` melden „angestoßen“.
+
+**Belegt am 16.12.:** Heartbeat der lokalen App 09:01:07 Uhr („picked 10 row(s) due for
+retry“), danach „läuft“; um 09:34:43 Uhr setzt der Zeitwächter die Zeile auf
+„fehlgeschlagen“ (Fortschritt des Vorgangs: `company-profile`, „Zeitüberschreitung“). Die
+erste Runde stammt vermutlich vom 15.12. (B14: die Wiederaufnahme der alten App stieß an dem
+Nachmittag Stufen im Kurzweg-Vorgang an; für das Profil selbst gibt es dazu keinen Beleg
+mehr). Der erzwungene Jahresabschluss-Lauf hat damit nichts zu tun.
+
+**Umgesetzt (Gateway):**
+1. Neues Modul `G/lib/retry-ziele.ts` mit den Zielen je Stufe (aus der Route dorthin
+   gezogen) und der Folgerung aus dem Versand (`retryAusgang`). Das Firmenprofil hat nur
+   noch den Website-Auslöser; der Fall ohne Empfänger ist auch aus
+   `publishStructuredContentRetry` entfernt.
+2. Grundsatz in der Route: „läuft“ nur, wenn ein Auslöser unterwegs ist, den ein Dienst
+   empfängt. Fehlt die Website (`KeineWebsiteFehler`), kann Profil oder Kontaktsuche nicht
+   laufen: Eine gescheiterte oder wartende Zeile wird „übersprungen“ mit Begründung
+   („Für diese Firma ist keine Website bekannt. …“) und verlässt die automatische
+   Wiederholung. Das entspricht der Ableitung, die Pipeline-Ansicht, Firmenmatrix und
+   Fortschritt für wartende Zeilen schon treffen.
+3. Die Antwort trägt `hinweis` im Klartext, wenn nichts angestoßen wurde. Das MCP-Werkzeug
+   `neu_verarbeiten` gibt ihn statt „Angestossen“ weiter, das Chat-Werkzeug `retry_stage`
+   zeigt ihn in der Aktivitätszeile.
+
+**Wirkung auf den Bestand:** Keine Korrektur von Hand nötig. Sobald dieses Gateway läuft,
+wird jede betroffene Zeile beim nächsten Heartbeat-Takt einmal angefasst und steht danach
+auf „übersprungen“. Legt der Nutzer später eine Website fest, laufen Profil und Kontakte wie
+bisher.
+
+**Geprüft:** neuer Test `test:retry-ziele` (9 Fälle, darunter der Befund und dass der
+Auslöser ohne Empfänger nirgends mehr gesendet wird). Gateway-Typprüfung grün, 37 von 39
+Testskripten grün (rot wie bisher `test-personen-abgleich`, `test-quota-resume`).
+Desktop-Typprüfung grün. Lösungskarten `daten-fehlen-bei-firma` und `falsche-website`
+ergänzt, Prüfsatz 402 Fälle: 397 Volltext, 392 mit Vektoren (vorher 396 und 391 von 401).
+Nicht am echten Fall belegt: Das geht erst mit dem Staging-Gateway eines Kandidaten.
+
+**Offen:** Dieselbe Frage („Versand ohne Empfänger gilt als angestoßen“) stellt sich, wenn
+die Warteschlangen eines Dienstes noch nicht gebunden sind (B14, Wiederaufnahme beim Start).
+Der Register-Dienst sendet das Ereignis ohne Empfänger weiter bei jedem Lauf mit
+(„published 3 downstream events“); das setzt keinen Stand und stört nicht.
 
 ### Workflow nach WLAN-Ausfall (Joyce, 16.12.) – geprüft, kein Fehler
 

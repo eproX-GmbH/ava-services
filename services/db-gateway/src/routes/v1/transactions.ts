@@ -7,10 +7,12 @@ import { callUpstream } from "../../lib/upstream";
 import { transactionProgressBus } from "../../lib/event-bus";
 import { getGatewayPool } from "../../lib/producer-pools";
 import {
+  KeineWebsiteFehler,
   publishCompanyEmailRetry,
   publishStructuredContentRetry,
   publishWebsiteRetry,
 } from "../../lib/retry-publish";
+import { GRUND_KEINE_WEBSITE, RETRY_DISPATCH, STAGE_TO_SERVICE, retryAusgang } from "../../lib/retry-ziele";
 import { erzwingen } from "../../lib/verflechtungen";
 import { heldSubset, isHeld } from "../../lib/company-holds";
 import { istKurzwegVorgang, kurzwegZellen } from "../../lib/kurzweg-vorgang";
@@ -33,7 +35,6 @@ import {
   ProcessingErrorShape,
   RetryQueueItem,
   RetryQueueResponse,
-  RetryStage,
   RetryStageBody,
   RetryStageResultShape,
   TransactionEntityParams,
@@ -1486,56 +1487,8 @@ transactionsRouter.openapi(retryQueueRoute, async (c) => {
 
 const RetryParams = TransactionEntityParams; // { transactionId, companyId }
 
-// §8.v3 Phase 1.5 — each retry target is either:
-//   - kind="upstream": still goes through fly via callUpstream (used for
-//     master-data, which is fly-permanent, plus the two un-localized
-//     producers companyContact / companyEvaluation that publish
-//     evaluation slices we haven't ported yet).
-//   - kind="gateway": gateway publishes the AMQP event directly via
-//     lib/retry-publish.ts. This is the path for the four localized
-//     producers' retry slices.
-//
-// Once company-evaluation + company-contact localize (Phase 2/3) and
-// their slices port into retry-publish.ts, every entry flips to
-// kind="gateway" except the masterData ones — which is what makes
-// destroying the localized fly apps in Phase 4 safe.
-type RetryTarget =
-  | { kind: "upstream"; upstream: UpstreamName; stage: string }
-  | {
-      kind: "gateway";
-      producer: "structured-content" | "website" | "company-email";
-      stage: string;
-    };
-
-const RETRY_DISPATCH: Record<z.infer<typeof RetryStage>, RetryTarget[]> = {
-  // Master-data owns both downstream-of-master-data slices.
-  structuredContent: [{ kind: "upstream", upstream: "masterData", stage: "structuredContent" }],
-  companyPublication: [{ kind: "upstream", upstream: "masterData", stage: "companyPublication" }],
-  // Structured-content drives website. Now gateway-side via retry-publish.
-  website: [{ kind: "gateway", producer: "structured-content", stage: "website" }],
-  // v0.1.243 — Stellenanzeigen + Ausschreibungen sind Sub-Pipelines des
-  // Website-Producers, die im AMQP-Compute-Worker mit-laufen (siehe
-  // resources/producers/website/dist/application/integration-events/v1/
-  // compute-worker.js ab v0.1.243). Wir re-triggern sie über denselben
-  // structured-content-Republish wie `website` — der Producer macht
-  // intern alles in einem Schritt. Eventuell-Optimierung: separates
-  // Event nur für jobs / deep-research, dann ist ein gezielter
-  // Refresh möglich ohne komplettes SERP+Website-Crawl.
-  deepResearch: [{ kind: "gateway", producer: "structured-content", stage: "website" }],
-  jobPostings: [{ kind: "gateway", producer: "structured-content", stage: "website" }],
-  // company-profile is fed by website (url-based) AND structured-content
-  // (business-purpose-based). Republish both inputs so company-profile
-  // re-runs and idempotently merges.
-  companyProfile: [
-    { kind: "gateway", producer: "website", stage: "companyProfile" },
-    { kind: "gateway", producer: "structured-content", stage: "companyProfile" },
-  ],
-  // company-contact is fed by website only.
-  companyContact: [{ kind: "gateway", producer: "website", stage: "companyContact" }],
-  // E-Mail-Stufe: Trigger des Contact-Producers direkt neu senden (der
-  // Kontaktlauf selbst muss dafuer nicht wiederholt werden).
-  companyEmail: [{ kind: "gateway", producer: "company-email", stage: "companyEmail" }],
-};
+// Welche Ausloeser je Stufe gesendet werden und was aus dem Versand folgt, steht in
+// lib/retry-ziele.ts (dort auch der Befund vom 2026-12-16 zum Firmenprofil ohne Website).
 
 const retryRoute = createRoute({
   method: "post",
@@ -1721,7 +1674,7 @@ transactionsRouter.openapi(retryRoute, async (c) => {
         switch (target.producer) {
           case "structured-content":
             res = await publishStructuredContentRetry({
-              stage: producerStage as "website" | "companyProfile",
+              stage: producerStage as "website",
               transactionId,
               companyId,
               source: requestSource,
@@ -1776,12 +1729,15 @@ transactionsRouter.openapi(retryRoute, async (c) => {
           ok: false,
           status,
           error: message,
+          ...(err instanceof KeineWebsiteFehler ? { grund: GRUND_KEINE_WEBSITE } : {}),
         };
       }
     }),
   );
 
   const ok = dispatched.every((d) => d.ok);
+  // Was aus dem Versand folgt (lib/retry-ziele.ts): "laeuft" nur, wenn ein Ausloeser unterwegs ist.
+  const ausgang = retryAusgang(stage, dispatched);
 
   // Optimistic SSE: flip the requested stage's matrix cell to `in_progress`
   // immediately so the user sees their click register. The producer chain
@@ -1794,7 +1750,7 @@ transactionsRouter.openapi(retryRoute, async (c) => {
   // Only synthesize when at least one upstream accepted the dispatch. If
   // every producer 4xx'd, the row never starts running, so claiming
   // in_progress would lie to the client.
-  if (dispatched.some((d) => d.ok)) {
+  if (ausgang.art === "angestossen") {
     const auth = c.get("auth");
     transactionProgressBus.publishLocal({
       transactionId,
@@ -1839,6 +1795,35 @@ transactionsRouter.openapi(retryRoute, async (c) => {
         "retry endpoint failed to persist in_progress",
       );
     }
+  } else if (ausgang.art === "ohne_website") {
+    // Profil oder Kontakte ohne Website: Die Stufe kann nicht laufen. Eine gescheiterte oder
+    // wartende Zeile wird "uebersprungen" (mit Begruendung) und verlaesst damit die
+    // automatische Wiederholung. Eine laufende Zeile bleibt dem Zeitwaechter ueberlassen.
+    try {
+      const res = await getGatewayPool().query(
+        `UPDATE "EntityProgress"
+            SET state = 'skipped', "errorMessage" = $4, "updatedAt" = NOW(),
+                "giveUpAt" = NULL, "nextRetryAt" = NULL
+          WHERE "transactionId" = $1 AND "companyId" = $2 AND producer = $3
+            AND state IN ('failed', 'pending')`,
+        [transactionId, companyId, STAGE_TO_SERVICE[stage], ausgang.meldung],
+      );
+      if ((res.rowCount ?? 0) > 0) {
+        transactionProgressBus.publishLocal({
+          transactionId,
+          tenantId: c.get("auth").tenantId,
+          service: STAGE_TO_SERVICE[stage],
+          companyId,
+          state: "skipped",
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err), transactionId, companyId, stage },
+        "retry endpoint failed to mark stage skipped (keine Website)",
+      );
+    }
   } else {
     // v0.1.378 — KEIN Target hat angenommen → der Auto-Retry hat nichts
     // bewirkt. Vorher blieb die Zeile `state='failed'` mit reifem
@@ -1854,8 +1839,7 @@ transactionsRouter.openapi(retryRoute, async (c) => {
     //     loopt.
     // Self-healing: ein echtes späteres `completed`/Persist überschreibt
     // die Zeile ohnehin (Terminal-Guard im event-bus).
-    const allFutile =
-      dispatched.length > 0 && dispatched.every((d) => d.status === 404);
+    const allFutile = ausgang.art === "aussichtslos";
     const producerCol = STAGE_TO_SERVICE[stage];
     try {
       const pool = getGatewayPool();
@@ -1901,31 +1885,12 @@ transactionsRouter.openapi(retryRoute, async (c) => {
     }
   }
 
+  const hinweis = ausgang.art === "ohne_website" ? ausgang.meldung : ausgang.art === "angestossen" ? undefined : ausgang.hinweis;
   return c.json(
-    { transactionId, companyId, stage, dispatched, ok },
+    { transactionId, companyId, stage, dispatched, ok, ...(hinweis ? { hinweis } : {}) },
     202,
   );
 });
-
-// Inverse of SERVICE_TO_STAGE on the renderer side. Kept here because the
-// gateway is the only place that needs to translate "user-requested stage id"
-// → "service field on the AMQP payload" without an AMQP round-trip; producers
-// already know their own service name. If a new stage is added, both this
-// map and the renderer's SERVICE_TO_STAGE must be updated.
-const STAGE_TO_SERVICE: Record<z.infer<typeof RetryStage>, string> = {
-  structuredContent: "structured-content",
-  companyPublication: "company-publication",
-  website: "website",
-  companyProfile: "company-profile",
-  companyContact: "company-contact",
-  companyEmail: "company-email",
-  // v0.1.243 — beide Stages laufen IM Website-Producer; das
-  // ContentFreshness-Clear muss den Website-Producer-Slice
-  // invalidieren, damit das tier-Gate beim nächsten Persist die
-  // frischen Werte durchlässt.
-  deepResearch: "website",
-  jobPostings: "website",
-};
 
 // ---- Per-request cache + ownership helpers ---------------------------------
 //
