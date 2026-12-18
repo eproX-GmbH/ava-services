@@ -25,6 +25,17 @@ assert.deepEqual(k.personen[0].quelle, ["Firmenwebsite", "LinkedIn"]);
 assert.deepEqual(k.firmenkontakt.emails, ["info@test.de"]);
 assert.ok(!JSON.stringify(k).includes("xxxx"), "kein Verlauf/keine Signale");
 assert.match(k.hinweis, /mitBelegen/);
+assert.equal(k.ehemalige, undefined, "ohne Wunsch keine Ehemaligen");
+
+// Heute-Liste (Befund Patrick 2026-12-17): auf Wunsch die Personen ohne aktuelle Beschaeftigung
+// getrennt, die aktuellen Personen bleiben gleich.
+const mitEhemaligen = kompakteKontakte({
+  ...roh,
+  companyFacts: [...roh.companyFacts, { entityType: "PERSON", entityId: "p2", field: "linkedinUrl", value: "https://www.linkedin.com/in/bernd-alt", status: "ACTIVE" }],
+}, 60, { ehemalige: true });
+assert.deepEqual(mitEhemaligen.personen.map((p) => p.name), ["Anna Meier"]);
+assert.equal(mitEhemaligen.anzahlPersonen, 1);
+assert.deepEqual(mitEhemaligen.ehemalige.map((p) => [p.name, p.linkedin]), [["Bernd Alt", "https://www.linkedin.com/in/bernd-alt"]]);
 
 // PM-2026-0063: Herkunft aus einem LinkedIn-Lead steht am Kontakt (juengster Lead je Person).
 const mitLead = kompakteKontakte({ ...roh, personLeads: [

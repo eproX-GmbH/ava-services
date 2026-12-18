@@ -48,14 +48,16 @@ export function triggerText(t: WorkflowTrigger): string {
   if (t.intervalMinutes) return t.intervalMinutes % 1440 === 0 ? `alle ${t.intervalMinutes / 1440} Tag(e)` : t.intervalMinutes % 60 === 0 ? `alle ${t.intervalMinutes / 60} Std.` : `alle ${t.intervalMinutes} Min.`;
   if (t.at) {
     const teilweise = t.weekdays && t.weekdays.length > 0 && t.weekdays.length < 7;
-    return teilweise ? `${tageText(t.weekdays!)} ${t.at} Uhr` : `täglich ${t.at} Uhr`;
+    const zeit = teilweise ? `${tageText(t.weekdays!)} ${t.at} Uhr` : `täglich ${t.at} Uhr`;
+    return t.nachholen ? `${zeit}, nachholen` : zeit;
   }
   return "Zeitplan";
 }
 
 /** Womit ein Lauf gestartet wurde, in Nutzersprache (statt "schedule", "manual" …). */
-export function ausloeserText(trigger: WorkflowExecution["trigger"]): string {
-  return trigger === "test" ? "Trockenlauf" : trigger === "schedule" ? "Zeitplan" : trigger === "event" ? "Ereignis" : trigger === "chat" ? "Chat" : "manuell";
+export function ausloeserText(trigger: WorkflowExecution["trigger"], nachgeholt?: string): string {
+  if (trigger === "schedule") return nachgeholt ? "Zeitplan (nachgeholt)" : "Zeitplan";
+  return trigger === "test" ? "Trockenlauf" : trigger === "event" ? "Ereignis" : trigger === "chat" ? "Chat" : "manuell";
 }
 
 /** Zeitpunkt nah am Heute lesbar: "heute, 10:02", "morgen, 10:00", sonst Datum. */

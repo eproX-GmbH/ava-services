@@ -56,6 +56,14 @@ const TAG_MS = 86_400_000;
 const ABGLEICH_ALT_MS = 10 * 60_000;
 /** Kontakte und Relevanz eines offenen Eintrags werden einmal am Tag aufgefrischt. */
 const ANREICHERUNG_ALT_MS = TAG_MS;
+/**
+ * Vorgemerkte Anrufe ohne LinkedIn-Profil schauen stuendlich nach (Befund Patrick 2026-12-17):
+ * Der Workflow merkt die Person oft vor, waehrend die Kontaktsuche noch laeuft oder bevor eine
+ * gezielte Recherche das Profil gespeichert hat. Mit einem Tag Abstand fehlte das Profil auf der
+ * Liste, obwohl der Kontakt-Tab es schon zeigte.
+ */
+const ANREICHERUNG_OHNE_PROFIL_MS = 60 * 60_000;
+const hatProfil = (e: GespeicherterEintrag): boolean => e.kanal.art === "linkedin" || e.weitereKanaele.some((k) => k.art === "linkedin" && !!k.wert);
 /** Je Abgleich hoechstens so viele Firmen beim Gateway nachfragen. */
 const FIRMEN_JE_LAUF = 12;
 const AUFBEWAHREN_TAGE = 120;
@@ -373,7 +381,11 @@ export class HeuteDienst {
         !gesperrt.has(e.companyId) &&
         nochGueltig(e, jetzt) &&
         // Kontaktwechsel aus aelteren Versionen einmal neu beurteilen (reiner Abgang ohne Ansprechpartner).
-        (!e.bereit || !e.angereichertAt || jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS || (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
+        (!e.bereit ||
+          !e.angereichertAt ||
+          jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS ||
+          (istVorgemerkt(e) && !!e.person && !hatProfil(e) && jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_OHNE_PROFIL_MS) ||
+          (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
     );
     // Neueste Signale zuerst, damit ein frischer Anlass nicht hinter alten wartet.
     offen.sort((a, b) => Date.parse(b.signalAm) - Date.parse(a.signalAm));

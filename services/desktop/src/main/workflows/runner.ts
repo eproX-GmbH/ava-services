@@ -81,6 +81,8 @@ export interface RunOptions {
   company?: CompanyScope;
   /** „Bis hierhin ausfuehren“: nach diesem Node stoppen. */
   untilNode?: string;
+  /** Zeitplan-Lauf, der einen versaeumten Uhrzeit-Termin nachholt (Termin ISO). */
+  nachgeholt?: string;
   /** Intern: unterbrochenen Lauf fortsetzen (siehe resume()). */
   resumeFrom?: { execution: WorkflowExecution; doneOutputs: Map<string, WorkflowItem[][]> };
   /** Intern: wartenden Lauf am Warten-Node mit neu fertigen Firmen weiterfuehren (siehe continueWaiting()). */
@@ -311,6 +313,7 @@ export class WorkflowRunner {
           workflowName: def.name,
           workflowVersion: def.version,
           trigger: opts.trigger,
+          ...(opts.nachgeholt ? { nachgeholt: opts.nachgeholt } : {}),
           dryRun: opts.dryRun === true,
           ...(opts.company ? { scope: opts.company } : {}),
           status: "running",

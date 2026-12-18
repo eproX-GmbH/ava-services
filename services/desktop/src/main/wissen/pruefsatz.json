@@ -1815,5 +1815,27 @@
       "daten-fehlen-bei-firma",
       "falsche-website"
     ]
+  },
+  {
+    "frage": "kann ava den workflow nachholen wenn ich ava erst um 10 öffne",
+    "erwartet": "workflow-zeitplan"
+  },
+  {
+    "frage": "mein workflow um 8 lief nicht, weil der laptop noch zu war",
+    "erwartet": [
+      "workflow-zeitplan",
+      "workflow-ohne-laufende-app"
+    ]
+  },
+  {
+    "frage": "auf der heute liste fehlt das linkedin profil der person obwohl der kontakt tab eins zeigt",
+    "erwartet": [
+      "workflow-heute-liste",
+      "heute-liste"
+    ]
+  },
+  {
+    "frage": "ava ist beendet aber der lüfter läuft und ein ava prozess frisst cpu",
+    "erwartet": "rechner-ausgelastet"
   }
 ]

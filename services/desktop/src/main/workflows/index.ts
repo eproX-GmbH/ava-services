@@ -27,10 +27,9 @@ import { HEUTE_ABLAEUFE_LEER, HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe } from ".
 import { buildCatalog, catalogForAgent, isToolAllowedInWorkflows } from "./catalog";
 import type { CompanyScope } from "./context";
 import { WORKFLOW_TEMPLATES, templateToDefinition } from "./templates";
+import { naechsterZeitplanStart, zeitplanFaellig, type ZeitplanLage } from "./zeitplan";
 
 const TICK_MS = 60_000;
-/** Zeit-Trigger ohne Nachholen: nur innerhalb dieses Fensters nach der Uhrzeit. */
-const AT_WINDOW_MS = 20 * 60_000;
 
 export interface WorkflowServiceDeps {
   registry: ToolRegistry;
@@ -53,6 +52,8 @@ export class WorkflowService {
   readonly store: WorkflowStore;
   readonly runner: WorkflowRunner;
   private timer: NodeJS.Timeout | null = null;
+  /** Workflows, deren Zeitplan-Runde gerade laeuft (der Takt darf keine zweite starten). */
+  private readonly zeitplanRunden = new Set<string>();
   /** Wartende Laeufe (Status „wartet“) fuer die Heute-Liste; null = noch nicht eingelesen. */
   private wartende: Map<string, string> | null = null;
 
@@ -157,7 +158,7 @@ export class WorkflowService {
         trigger: w.trigger,
         nodeCount: w.nodes.filter((n) => n.type !== "note").length,
         lastRun: last ? { id: last.id, status: last.status, startedAt: last.startedAt, summary: last.summary } : null,
-        nextRunAt: this.nextRunAt(w, last?.startedAt ?? null),
+        nextRunAt: this.nextRunAt(w, () => (last ? Date.parse(last.startedAt) : 0)),
         openApprovals: approvals.filter((a) => a.workflowId === w.id).length,
         autonomous: w.settings.autonomous === true,
         blocked: this.blockedReason(w),
@@ -241,7 +242,7 @@ export class WorkflowService {
 
   async run(
     id: string,
-    opts: { trigger: WorkflowExecution["trigger"]; dryRun?: boolean; inputItems?: WorkflowItem[]; company?: CompanyScope; companyQuery?: string; untilNode?: string },
+    opts: { trigger: WorkflowExecution["trigger"]; dryRun?: boolean; inputItems?: WorkflowItem[]; company?: CompanyScope; companyQuery?: string; untilNode?: string; nachgeholt?: string },
   ): Promise<WorkflowExecution> {
     const def = this.store.get(id);
     if (!def) throw new Error("Workflow nicht gefunden.");
@@ -259,7 +260,7 @@ export class WorkflowService {
       const k = kandidaten.find((x) => x.name.toLowerCase() === opts.companyQuery!.trim().toLowerCase()) ?? kandidaten[0]!;
       company = { companyId: k.companyId, companyName: k.name };
     }
-    return this.runner.run(def, { trigger: opts.trigger, dryRun: opts.dryRun, inputItems: opts.inputItems, company, untilNode: opts.untilNode });
+    return this.runner.run(def, { trigger: opts.trigger, dryRun: opts.dryRun, inputItems: opts.inputItems, company, untilNode: opts.untilNode, nachgeholt: opts.nachgeholt });
   }
 
   // ---- W8 — Vorlagen -------------------------------------------------------------
@@ -541,7 +542,7 @@ export class WorkflowService {
       beendet,
       naechsterStart: (w) => {
         if (!w.enabled || w.trigger.kind !== "schedule" || this.blockedReason(w)) return null;
-        return this.nextRunAt(w, w.trigger.intervalMinutes ? (this.store.listExecutions(w.id, 1)[0]?.startedAt ?? null) : null);
+        return this.nextRunAt(w, () => this.letzterStartMs(w.id));
       },
       jetzt,
     });
@@ -713,25 +714,25 @@ export class WorkflowService {
     return { signal: new AbortController().signal, log: () => {}, ui: undefined as unknown as import("../agent/ui-bridge").UiBridge, autonomousMode: true };
   }
 
-  private nextRunAt(w: WorkflowDefinition, lastStartedAt: string | null): string | null {
+  private nextRunAt(w: WorkflowDefinition, letzterStart: () => number): string | null {
     if (!w.enabled || w.trigger.kind !== "schedule") return null;
-    const t = w.trigger;
-    if (t.intervalMinutes) {
-      const base = lastStartedAt ? Date.parse(lastStartedAt) : Date.now();
-      return new Date(Math.max(Date.now(), base + t.intervalMinutes * 60_000)).toISOString();
-    }
-    if (t.at) {
-      const [hh, mm] = t.at.split(":").map(Number);
-      const d = new Date();
-      d.setHours(hh ?? 0, mm ?? 0, 0, 0);
-      for (let i = 0; i < 8; i++) {
-        const cand = new Date(d.getTime() + i * 86_400_000);
-        if (cand.getTime() <= Date.now()) continue;
-        if (t.weekdays && t.weekdays.length > 0 && !t.weekdays.includes(cand.getDay())) continue;
-        return cand.toISOString();
-      }
-    }
-    return null;
+    return naechsterZeitplanStart(w.trigger, this.zeitplanLage(w, letzterStart));
+  }
+
+  /** Start der juengsten Ausfuehrung (ms), 0 ohne. */
+  private letzterStartMs(workflowId: string): number {
+    const last = this.store.listExecutions(workflowId, 1)[0];
+    return last ? Date.parse(last.startedAt) : 0;
+  }
+
+  private zeitplanLage(w: WorkflowDefinition, letzterStart: () => number, jetzt = new Date()): ZeitplanLage {
+    let gelesen: number | null = null;
+    return {
+      jetzt,
+      letzterStart: () => (gelesen ??= letzterStart()),
+      stand: this.store.getZeitplanStand(w.id),
+      geaendertAt: w.updatedAt,
+    };
   }
 
   private async tick(): Promise<void> {
@@ -740,56 +741,76 @@ export class WorkflowService {
     const now = Date.now();
     for (const w of this.store.list()) {
       if (!w.enabled || w.trigger.kind !== "schedule" || this.runner.isRunning(w.id)) continue;
+      // Eine Runde dieses Workflows laeuft noch (der Takt kommt jede Minute, auch waehrend einer Runde).
+      if (this.zeitplanRunden.has(w.id)) continue;
       if (this.blockedReason(w)) continue;
-      const last = this.store.listExecutions(w.id, 1)[0];
-      const lastMs = last ? Date.parse(last.startedAt) : 0;
-      let due = false;
       const t = w.trigger;
-      if (t.intervalMinutes) {
-        due = now - lastMs >= t.intervalMinutes * 60_000;
-      } else if (t.at) {
-        const [hh, mm] = t.at.split(":").map(Number);
-        const at = new Date();
-        at.setHours(hh ?? 0, mm ?? 0, 0, 0);
-        const okDay = !t.weekdays || t.weekdays.length === 0 || t.weekdays.includes(at.getDay());
-        // Entscheidung 2026-09-09: kein Nachholen — nur im Fenster nach der Uhrzeit.
-        due = okDay && now >= at.getTime() && now - at.getTime() < AT_WINDOW_MS && lastMs < at.getTime();
-      }
-      if (!due) continue;
-      // Ein Lauf je Firma: Firmen aus fester Liste und/oder dynamischer Quelle.
-      const scopePflicht = (w.settings.scope ?? "company") === "company";
-      let firmen: CompanyScope[] = [];
+      // Uhrzeit ohne Nachholen nur im Fenster danach, mit Nachholen bis Mitternacht (workflows/zeitplan.ts).
+      const faellig = zeitplanFaellig(t, this.zeitplanLage(w, () => this.letzterStartMs(w.id), new Date(now)));
+      if (!faellig.faellig) continue;
+      const termin = faellig.termin?.toISOString();
+      const nachgeholt = faellig.nachgeholt && termin ? termin : undefined;
+      const terminText = faellig.termin ? `${String(faellig.termin.getHours()).padStart(2, "0")}:${String(faellig.termin.getMinutes()).padStart(2, "0")}` : "";
+      this.zeitplanRunden.add(w.id);
       try {
-        firmen = scopePflicht ? await this.resolveCompanySource(w) : [];
-      } catch (err) {
-        this.deps.audit({ action: "workflow.run.error", severity: "error", summary: `Workflow „${w.name}“ (Zeitplan): Firmenquelle nicht lesbar — ${err instanceof Error ? err.message : String(err)}`, metadata: { workflowId: w.id } });
-        continue;
-      }
-      if (scopePflicht && firmen.length === 0) {
-        this.deps.audit({ action: "workflow.run.skipped", severity: "warning", summary: `Workflow „${w.name}“ (Zeitplan) uebersprungen: keine Firmen (Trigger ohne companyIds/companySource oder Quelle leer)`, metadata: { workflowId: w.id } });
-        continue;
-      }
-      // Firmen, die in diesem Zeitfenster schon liefen, ueberspringen (Zeitplan-Idempotenz).
-      const state = this.store.getState(w.id);
-      const fensterMs = t.intervalMinutes ? t.intervalMinutes * 60_000 : 20 * 3600_000;
-      const offen = firmen.filter((f) => {
-        const key = f.companyId ? `companyId:${f.companyId}` : `discoveryId:${f.discoveryId}`;
-        const last = state.scopeRuns[key];
-        return !last || now - Date.parse(last) >= fensterMs;
-      });
-      try {
-        if (!scopePflicht) {
-          await this.run(w.id, { trigger: "schedule" });
-        } else {
-          for (const company of offen.slice(0, 100)) {
-            if (!this.store.get(w.id)?.enabled) break;
-            await this.run(w.id, { trigger: "schedule", company });
-          }
-        }
-      } catch (err) {
-        this.deps.audit({ action: "workflow.run.error", severity: "error", summary: `Workflow „${w.name}“ (Zeitplan) nicht gestartet: ${err instanceof Error ? err.message : String(err)}`, metadata: { workflowId: w.id } });
+        await this.zeitplanRunde(w, { now, termin, nachgeholt, terminText });
+      } finally {
+        this.zeitplanRunden.delete(w.id);
       }
     }
+  }
+
+  /** Eine Runde eines faelligen Zeitplans: je Firma ein Lauf (oder einer ohne Firma). */
+  private async zeitplanRunde(w: WorkflowDefinition, r: { now: number; termin?: string; nachgeholt?: string; terminText: string }): Promise<void> {
+    if (w.trigger.kind !== "schedule") return;
+    const t = w.trigger;
+    const { now, termin, nachgeholt } = r;
+    const vermerken = (fertig: boolean, fehler = false): void => {
+      if (!termin) return; // Intervall: kein Termin, keine Runde zu vermerken
+      this.store.saveZeitplanStand(w.id, { termin, fertig, ...(fehler ? { fehlerAt: new Date().toISOString() } : {}) });
+    };
+    if (nachgeholt) {
+      this.deps.audit({ action: "workflow.schedule.nachgeholt", severity: "info", summary: `Workflow „${w.name}“: Zeitplan nachgeholt (Termin ${r.terminText})`, metadata: { workflowId: w.id, termin } });
+    }
+    // Ein Lauf je Firma: Firmen aus fester Liste und/oder dynamischer Quelle.
+    const scopePflicht = (w.settings.scope ?? "company") === "company";
+    let firmen: CompanyScope[] = [];
+    try {
+      firmen = scopePflicht ? await this.resolveCompanySource(w) : [];
+    } catch (err) {
+      this.deps.audit({ action: "workflow.run.error", severity: "error", summary: `Workflow „${w.name}“ (Zeitplan): Firmenquelle nicht lesbar — ${err instanceof Error ? err.message : String(err)}`, metadata: { workflowId: w.id } });
+      // Mit Nachholen neuer Versuch nach einer Pause statt jede Minute bis Mitternacht.
+      vermerken(false, true);
+      return;
+    }
+    if (scopePflicht && firmen.length === 0) {
+      this.deps.audit({ action: "workflow.run.skipped", severity: "warning", summary: `Workflow „${w.name}“ (Zeitplan) uebersprungen: keine Firmen (Trigger ohne companyIds/companySource oder Quelle leer)`, metadata: { workflowId: w.id } });
+      vermerken(true);
+      return;
+    }
+    vermerken(false);
+    // Firmen, die in diesem Zeitfenster schon liefen, ueberspringen (Zeitplan-Idempotenz). Auch eine
+    // unterbrochene Runde, die das Nachholen fortsetzt, startet so nur die noch offenen Firmen.
+    const state = this.store.getState(w.id);
+    const fensterMs = t.intervalMinutes ? t.intervalMinutes * 60_000 : 20 * 3600_000;
+    const offen = firmen.filter((f) => {
+      const key = f.companyId ? `companyId:${f.companyId}` : `discoveryId:${f.discoveryId}`;
+      const last = state.scopeRuns[key];
+      return !last || now - Date.parse(last) >= fensterMs;
+    });
+    try {
+      if (!scopePflicht) {
+        await this.run(w.id, { trigger: "schedule", nachgeholt });
+      } else {
+        for (const company of offen.slice(0, 100)) {
+          if (!this.store.get(w.id)?.enabled) break;
+          await this.run(w.id, { trigger: "schedule", company, nachgeholt });
+        }
+      }
+    } catch (err) {
+      this.deps.audit({ action: "workflow.run.error", severity: "error", summary: `Workflow „${w.name}“ (Zeitplan) nicht gestartet: ${err instanceof Error ? err.message : String(err)}`, metadata: { workflowId: w.id } });
+    }
+    vermerken(true);
   }
 }
 

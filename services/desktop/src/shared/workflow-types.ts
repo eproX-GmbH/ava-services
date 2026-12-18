@@ -68,6 +68,9 @@ export type WorkflowTrigger =
       /** "07:00" lokal; mit weekdays (0 = So … 6 = Sa). */
       at?: string;
       weekdays?: number[];
+      /** Nur mit `at`: einen versaeumten Termin am selben Tag nachholen, sobald AVA laeuft
+       *  (Cut-off Mitternacht; auch eine unterbrochene Runde). Standard aus. */
+      nachholen?: boolean;
       /** Ein Lauf je Firma: feste Firmenliste (companyIds). Ohne Liste laeuft
        *  ein Zeitplan nur bei settings.scope === "none". */
       companyIds?: string[];
@@ -196,6 +199,8 @@ export interface WorkflowExecution {
   workflowName: string;
   workflowVersion: number;
   trigger: "manual" | "schedule" | "event" | "chat" | "test";
+  /** Zeitplan-Lauf, der einen versaeumten Uhrzeit-Termin nachholt: Termin (ISO). */
+  nachgeholt?: string;
   /** Trockenlauf: Schreib-Nodes werden nur vorgeschaut. */
   dryRun: boolean;
   /** Firma dieses Laufs (Kontext liegt dem Lauf als Klartext vor). */

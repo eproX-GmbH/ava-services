@@ -93,6 +93,12 @@ export interface KompakteKontakte {
   website: string | null;
   firmenkontakt: Record<string, string[]>;
   personen: Array<Record<string, string | string[]>>;
+  /**
+   * Nur mit `ehemalige: true`: Personen ohne aktuelle Beschaeftigung bei dieser Firma (z. B. weil
+   * das LinkedIn-Profil einen anderen Arbeitgeber nennt). Fuer die Heute-Liste, die eine im
+   * Register genannte Person sucht; ihr LinkedIn-Profil gehoert zur Person, nicht zur Firma.
+   */
+  ehemalige?: Array<Record<string, string | string[]>>;
   anzahlPersonen: number;
   hinweis: string;
 }
@@ -117,7 +123,7 @@ function besteAdresse(liste: Array<{ wert: string; quelle: string | null }>): Re
   return abgelehnt ? { emailAbgelehnt: abgelehnt } : {};
 }
 
-export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte {
+export function kompakteKontakte(roh: Zeile, maxPersonen = 60, opts: { ehemalige?: boolean } = {}): KompakteKontakte {
   const fakten = (Array.isArray(roh["companyFacts"]) ? roh["companyFacts"] : []) as Zeile[];
   const beobachtungen = (Array.isArray(roh["companyObservations"]) ? roh["companyObservations"] : []) as Zeile[];
   const beschaeftigt = (Array.isArray(roh["employments"]) ? roh["employments"] : []) as Zeile[];
@@ -127,6 +133,7 @@ export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte
   // Person hat oft mehrere Zeilen (alte und neue Rolle); eine alte Zeile
   // mit isCurrent false heisst nicht, dass sie weg ist.
   const aktuell = new Set(beschaeftigt.filter((e) => e["isCurrent"] !== false).map((e) => s(e["personId"])).filter((x): x is string => !!x));
+  const ehemalig = (pid: string): boolean => aktuell.size > 0 && !aktuell.has(pid);
 
   const firmenkontakt: Record<string, string[]> = {};
   const personen = new Map<string, Record<string, string | string[]>>();
@@ -147,7 +154,7 @@ export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte
     if (typ !== "PERSON") continue;
     const pid = s(f["entityId"]) ?? s(f["personId"]);
     if (!pid) continue;
-    if (aktuell.size > 0 && !aktuell.has(pid)) continue;
+    if (ehemalig(pid) && !opts.ehemalige) continue;
     const p = personen.get(pid) ?? { personId: pid };
     // Quelle der letzten Beobachtung: das Gateway liefert sie je Fakt mit; die
     // Beobachtungsliste ist der Rueckfall.
@@ -181,7 +188,7 @@ export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte
     const post = s(l["postTitel"]) ? `den beobachteten LinkedIn-Post „${s(l["postTitel"])!.slice(0, 100)}“` : "einen beobachteten LinkedIn-Post";
     leadJePerson.set(pid, `Hat${datum} ${post} ${l["aktivitaet"] === "comment" ? "kommentiert" : "darauf reagiert"} (LinkedIn-Lead, Status ${s(l["status"]) ?? "offen"}).`);
   }
-  const liste = [...personen.values()]
+  const alleMitNamen: Array<Record<string, string | string[]>> = [...personen.values()]
     .filter((p) => p["name"])
     .map((p) => {
       const pid = String(p["personId"]);
@@ -189,11 +196,14 @@ export function kompakteKontakte(roh: Zeile, maxPersonen = 60): KompakteKontakte
       const lead = leadJePerson.get(pid);
       return { ...p, ...besteAdresse(adressen.get(pid) ?? []), ...(q ? { quelle: [...q] } : {}), ...(lead ? { linkedinLead: lead } : {}) };
     });
+  const liste = alleMitNamen.filter((p) => !ehemalig(String(p["personId"])));
+  const ehemalige = opts.ehemalige ? alleMitNamen.filter((p) => ehemalig(String(p["personId"]))) : null;
   return {
     firma: s(roh["companyName"]),
     website: s(roh["websiteUrl"]),
     firmenkontakt,
     personen: liste.slice(0, maxPersonen),
+    ...(ehemalige ? { ehemalige: ehemalige.slice(0, maxPersonen) } : {}),
     anzahlPersonen: liste.length,
     hinweis: liste.length > maxPersonen
       ? `Gekürzt auf ${maxPersonen} von ${liste.length} Personen. Belegketten und Verlauf nur auf ausdrückliche Nachfrage (mitBelegen: true).`

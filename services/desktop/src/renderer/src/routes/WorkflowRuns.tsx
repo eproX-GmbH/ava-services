@@ -146,7 +146,7 @@ export function WorkflowRuns(): JSX.Element {
                     <td>{new Date(ex.startedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</td>
                     <td>{dauerText(ex)}</td>
                     <td>{ex.workflowName}</td>
-                    <td>{ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger)}</td>
+                    <td>{ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger, ex.nachgeholt)}</td>
                     <td>{firmaText(ex)}</td>
                     <td>
                       {schritte}

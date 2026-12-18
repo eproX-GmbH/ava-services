@@ -34,6 +34,14 @@ export const ANRUF_ARTEN: ReadonlySet<AlertKind> = new Set<AlertKind>([
 export interface KontakteFuerHeute {
   firmenkontakt: Record<string, string[]>;
   personen: Array<Record<string, string | string[]>>;
+  /**
+   * Personen ohne aktuelle Beschaeftigung bei der Firma (Befund Patrick 2026-12-17): Nennt das
+   * LinkedIn-Profil eines Geschaeftsfuehrers einen anderen Arbeitgeber (etwa die Betriebsfirma
+   * statt der Holding), schliesst die Profil-Pruefung die Beschaeftigung. Der Kontakt-Tab zeigt
+   * die Person weiter mit Profil, die Heute-Liste fand sie nicht. Genutzt wird von dort nur das
+   * Profil einer namentlich gesuchten Person; es gehoert zur Person, nicht zur Firma.
+   */
+  ehemalige?: Array<Record<string, string | string[]>>;
 }
 
 /** Was der Dienst je Anlass speichert; die Oberflaeche bekommt daraus HeuteEintrag. */
@@ -197,16 +205,58 @@ function zentralNummern(k: KontakteFuerHeute): Set<string> {
 
 const text = (p: Record<string, string | string[]>, feld: string): string | null => (typeof p[feld] === "string" && (p[feld] as string).trim() ? (p[feld] as string).trim() : null);
 
+/**
+ * Schreibweisen eines Namens zum Vergleichen, als Wortlisten: Umlaute umschrieben, Akzente und
+ * Bindestriche weg, Klammerzusaetze („(he/him)“) weg. Mit Komma auch die umgekehrte Folge
+ * („Müller, Hans“). Nur fuer den Vergleich; Schluessel auf der Platte bildet weiter `klein`.
+ */
+function namensFormen(name: string): string[][] {
+  const grund = name
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue")
+    .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const formen = [grund.replace(/,/g, " ")];
+  const komma = /^([^,]+),([^,]+)$/.exec(grund);
+  if (komma) formen.push(`${komma[2]} ${komma[1]}`);
+  return formen.map((f) => klein(f).replace(/-/g, " ").split(" ").filter(Boolean)).filter((w) => w.length > 0);
+}
+
 function nameTrifft(kontaktName: string, gesucht: string): boolean {
-  const a = klein(kontaktName);
-  const b = klein(gesucht);
-  if (!a || !b) return false;
-  if (a === b) return true;
   // Vor- und Nachname muessen beide vorkommen (zweite Vornamen und Titel stoeren nicht).
-  const ta = a.split(" ");
-  const tb = b.split(" ");
-  const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
-  return kurz.length >= 2 && kurz[0] === lang[0] && kurz[kurz.length - 1] === lang[lang.length - 1];
+  for (const ta of namensFormen(kontaktName)) {
+    for (const tb of namensFormen(gesucht)) {
+      if (ta.join(" ") === tb.join(" ")) return true;
+      const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+      if (kurz.length >= 2 && kurz[0] === lang[0] && kurz[kurz.length - 1] === lang[lang.length - 1]) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Eine Person, gleich wie oft sie bei der Firma angelegt ist (Website, LinkedIn-Firmenseite,
+ * gezielte Recherche): Gleicher Name bei derselben Firma ist dieselbe Person (wie im
+ * Entscheider-Abgleich des Gateways). Der erste Eintrag gibt Name und Rolle vor; fehlende Wege
+ * (Durchwahl, Mail, LinkedIn) kommen aus den anderen. Aus Eintraegen ohne aktuelle
+ * Beschaeftigung kommt nur das LinkedIn-Profil.
+ */
+function vereint(treffer: Array<Record<string, string | string[]>>, ehemalige: Array<Record<string, string | string[]>> = []): Record<string, string | string[]> | null {
+  if (treffer.length === 0 && ehemalige.length === 0) return null;
+  const v: Record<string, string | string[]> = { ...(treffer[0] ?? {}) };
+  for (const p of treffer.slice(1)) {
+    for (const feld of ["telefon", "mobil", "linkedin"]) if (!text(v, feld) && text(p, feld)) v[feld] = text(p, feld)!;
+    if (!text(v, "email") && text(p, "email")) {
+      v["email"] = text(p, "email")!;
+      if (text(p, "emailStatus")) v["emailStatus"] = text(p, "emailStatus")!;
+    }
+  }
+  if (!text(v, "linkedin")) {
+    const profil = ehemalige.map((p) => text(p, "linkedin")).find((x): x is string => !!x);
+    if (profil) v["linkedin"] = profil;
+  }
+  return Object.keys(v).length > 0 ? v : null;
 }
 
 /** Personenbezug aus dem Text aelterer Meldungen, die noch keinen `bezug` tragen. */
@@ -289,8 +339,10 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
   // 1. Die Person aus dem Signal, sofern sie bleibt oder neu ist.
   for (const b of (bezug?.personen ?? []).filter((p) => p.richtung !== "weg")) {
     if (!darf(b.name)) continue;
-    const kontakt = k.personen.find((p) => text(p, "name") && nameTrifft(text(p, "name")!, b.name)) ?? null;
-    const w = weg(kontakt);
+    const heisst = (p: Record<string, string | string[]>): boolean => !!text(p, "name") && nameTrifft(text(p, "name")!, b.name);
+    const treffer = k.personen.filter(heisst);
+    const kontakt = treffer[0] ?? null;
+    const w = weg(vereint(treffer, (k.ehemalige ?? []).filter(heisst)));
     return { person: kontakt ? { ...alsPerson(kontakt), rolle: text(kontakt, "rolle") ?? b.rolle ?? null } : { personId: null, name: b.name, rolle: b.rolle ?? null }, kanal: w.kanal, weitereKanaele: w.weitere };
   }
 
@@ -324,11 +376,15 @@ export function wegFuerVorgemerkt(v: Pick<Vormerkung, "personId" | "name" | "rol
     return mitVorgaben(w, v.kanaele, wegeRechner(k).zentral);
   }
   const { zentral, weg } = wegeRechner(k);
-  const kontakt =
-    (v.personId ? k.personen.find((p) => text(p, "personId") === v.personId) : undefined) ??
-    (v.name ? k.personen.find((p) => text(p, "name") && nameTrifft(text(p, "name")!, v.name!)) : undefined) ??
-    null;
-  const w = weg(kontakt);
+  // Die Person ueber ihre Kontakt-Id, sonst ueber den Namen; doppelt angelegte Eintraege zaehlen mit.
+  const perId = v.personId ? k.personen.find((p) => text(p, "personId") === v.personId) : undefined;
+  const heisst = (p: Record<string, string | string[]>): boolean => !!v.name && !!text(p, "name") && nameTrifft(text(p, "name")!, v.name);
+  const namensgleich = (perId ? [perId, ...k.personen.filter((p) => p !== perId && text(p, "name") && text(perId, "name") && nameTrifft(text(p, "name")!, text(perId, "name")!))] : []).concat(
+    k.personen.filter((p) => p !== perId && heisst(p)),
+  );
+  const treffer = [...new Set(namensgleich)];
+  const kontakt = treffer[0] ?? null;
+  const w = weg(vereint(treffer, (k.ehemalige ?? []).filter((p) => heisst(p) || (perId && text(perId, "name") && text(p, "name") ? nameTrifft(text(p, "name")!, text(perId, "name")!) : false))));
   const person: HeutePerson = {
     personId: (kontakt ? text(kontakt, "personId") : null) ?? v.personId ?? null,
     name: v.name ?? (kontakt ? text(kontakt, "name") : null) ?? "",

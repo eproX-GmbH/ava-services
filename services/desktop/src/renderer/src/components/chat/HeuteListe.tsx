@@ -207,6 +207,9 @@ function Eintrag({
 
   if (e.art !== "anruf") return <Entscheidung e={e} neu={neu} melde={melde} />;
   const wer = e.person?.name ?? e.companyName;
+  // Befund Patrick 2026-12-17: Das Profil stand nur als kleines graues Symbol neben der Nummer und
+  // ging unter; der Name selbst fuehrte nirgendwohin. Jetzt oeffnet der Name das Profil.
+  const profil = [e.kanal, ...e.weitereKanaele].find((k) => k.art === "linkedin" && k.wert)?.wert ?? null;
   // Fundstelle im Netz und, bei vorgemerkten Anrufen, der Workflow-Lauf als Link innerhalb von AVA.
   const quelle = e.quellen.find((q) => !q.url.startsWith("/")) ?? null;
   const lauf = e.quellen.find((q) => q.url.startsWith("/")) ?? null;
@@ -215,7 +218,12 @@ function Eintrag({
       <FirmenLogoVon companyId={e.companyId} name={e.companyName} groesse={40} />
       <div className="heute__inhalt">
         <div className="heute__kopf">
-          {e.person ? (
+          {e.person && profil ? (
+            <a className="heute__wer heute__wer--profil" href={profil} title={`LinkedIn-Profil von ${wer} öffnen`}>
+              {wer}
+              <Linkedin size={13} aria-hidden="true" />
+            </a>
+          ) : e.person ? (
             <span className="heute__wer">{wer}</span>
           ) : (
             <Link className="heute__wer heute__wer--firma" to={`/companies/${encodeURIComponent(e.companyId)}`}>
@@ -235,8 +243,9 @@ function Eintrag({
           {e.weitereKanaele
             .filter((k) => k.wert)
             .map((k) => (
-              <a key={k.art} className="heute__nebenweg" href={k.art === "mail" ? `mailto:${k.wert}` : (k.wert ?? "#")} title={k.art === "mail" ? (k.wert ?? "") : "LinkedIn-Profil öffnen"} aria-label={k.art === "mail" ? "E-Mail schreiben" : "LinkedIn-Profil öffnen"}>
-                {k.art === "mail" ? <Mail size={14} /> : <Linkedin size={14} />}
+              <a key={k.art} className="heute__nebenweg" href={k.art === "mail" ? `mailto:${k.wert}` : (k.wert ?? "#")} title={k.art === "mail" ? (k.wert ?? "") : "LinkedIn-Profil öffnen"}>
+                {k.art === "mail" ? <Mail size={14} aria-hidden="true" /> : <Linkedin size={14} aria-hidden="true" />}
+                <span>{k.art === "mail" ? "E-Mail" : "LinkedIn"}</span>
               </a>
             ))}
         </div>

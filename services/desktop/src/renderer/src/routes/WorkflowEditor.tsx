@@ -977,7 +977,7 @@ export function WorkflowEditor(): JSX.Element {
             <strong>{shownExecution.dryRun ? "Trockenlauf" : "Lauf"}</strong> {zeitpunktText(shownExecution.startedAt)}
           </span>
           <span className="wf-fakt">
-            <span>Auslöser</span> {ausloeserText(shownExecution.trigger)}
+            <span>Auslöser</span> {ausloeserText(shownExecution.trigger, shownExecution.nachgeholt)}
           </span>
           {firmaText(shownExecution) !== "–" && (
             <span className="wf-fakt">
@@ -1353,7 +1353,14 @@ export function WorkflowEditor(): JSX.Element {
                 <>
                   <label className="field">
                     <span>Uhrzeit (täglich)</span>
-                    <input type="time" value={def.trigger.at ?? ""} onChange={(e) => setTrigger({ kind: "schedule", at: e.target.value || undefined, weekdays: def.trigger.kind === "schedule" ? def.trigger.weekdays : undefined })} />
+                    <input
+                      type="time"
+                      value={def.trigger.at ?? ""}
+                      onChange={(e) => {
+                        const t = def.trigger as Extract<WorkflowTrigger, { kind: "schedule" }>;
+                        setTrigger({ ...t, at: e.target.value || undefined, intervalMinutes: undefined });
+                      }}
+                    />
                   </label>
                   <div className="wf-weekdays">
                     {["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"].map((d, i) => {
@@ -1382,10 +1389,33 @@ export function WorkflowEditor(): JSX.Element {
                       type="number"
                       min={15}
                       value={def.trigger.intervalMinutes ?? ""}
-                      onChange={(e) => setTrigger({ kind: "schedule", intervalMinutes: e.target.value ? Number(e.target.value) : undefined, at: e.target.value ? undefined : "07:00" })}
+                      onChange={(e) => {
+                        const t = def.trigger as Extract<WorkflowTrigger, { kind: "schedule" }>;
+                        const minuten = e.target.value ? Number(e.target.value) : undefined;
+                        setTrigger({ ...t, intervalMinutes: minuten, at: minuten ? undefined : (t.at ?? "07:00"), nachholen: minuten ? undefined : t.nachholen });
+                      }}
                     />
                   </label>
-                  <p className="muted small">Läuft nur, wenn AVA zur Zeit des Triggers geöffnet ist; versäumte Läufe werden nicht nachgeholt.</p>
+                  {!def.trigger.intervalMinutes && (
+                    <label className="field-inline">
+                      <input
+                        type="checkbox"
+                        checked={def.trigger.nachholen === true}
+                        onChange={(e) => {
+                          const t = def.trigger as Extract<WorkflowTrigger, { kind: "schedule" }>;
+                          setTrigger({ ...t, nachholen: e.target.checked || undefined });
+                        }}
+                      />
+                      <span>Versäumten Termin am selben Tag nachholen</span>
+                    </label>
+                  )}
+                  <p className="muted small">
+                    {def.trigger.intervalMinutes
+                      ? "Läuft, sobald AVA geöffnet ist und das Intervall seit dem letzten Lauf um ist."
+                      : def.trigger.nachholen
+                        ? "War AVA zur Uhrzeit nicht geöffnet, startet der Lauf, sobald AVA am selben Tag läuft. Termine von gestern werden nicht nachgeholt."
+                        : "Läuft nur, wenn AVA zur Uhrzeit geöffnet ist; versäumte Termine werden nicht nachgeholt."}
+                  </p>
                 </>
               )}
               {def.trigger.kind === "event" && (
@@ -1497,7 +1527,7 @@ export function WorkflowEditor(): JSX.Element {
                   <button key={ex.id} type="button" className={`org-row wf-run${shownExecution?.id === ex.id ? " wf-run--active" : ""}`} onClick={() => setShownExecution(ex)}>
                     <div className="org-row__main">
                       <span className="org-row__title">
-                        {zeitpunktText(ex.startedAt)} · {ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger)}
+                        {zeitpunktText(ex.startedAt)} · {ex.dryRun ? "Trockenlauf" : ausloeserText(ex.trigger, ex.nachgeholt)}
                         {ex.scope?.companyName ? ` · ${ex.scope.companyName}` : ""}
                       </span>
                       <span className="org-row__meta">{ex.summary ?? ex.error ?? ""}</span>

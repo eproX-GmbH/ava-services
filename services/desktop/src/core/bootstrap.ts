@@ -3406,9 +3406,10 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     kontakte: async (companyId) => {
       try {
         const roh = await gatewayClient.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(companyId)}/contacts`);
-        const k = kompakteKontakte(roh, 500);
+        const k = kompakteKontakte(roh, 500, { ehemalige: true });
         // Sind Kontakte in der Organisation gesperrt, zeigt die Liste keine Personen, nur die Zentrale.
-        return { firmenkontakt: k.firmenkontakt, personen: featureEnabled("kontakte") ? k.personen : [] };
+        const mitKontakten = featureEnabled("kontakte");
+        return { firmenkontakt: k.firmenkontakt, personen: mitKontakten ? k.personen : [], ehemalige: mitKontakten ? (k.ehemalige ?? []) : [] };
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         return /Nicht gefunden|\b404\b/.test(text) ? "nicht_im_bestand" : null;

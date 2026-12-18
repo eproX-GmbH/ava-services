@@ -16,6 +16,7 @@ import type {
 import { DEFAULT_WORKFLOW_SETTINGS } from "../../shared/workflow-types";
 import { ausdrucksProbleme, referencedNodeNames } from "./expressions";
 import { dependencyProblems } from "../../shared/workflow-dependencies";
+import type { ZeitplanStand } from "./zeitplan";
 
 const NODE_TYPES = ["trigger", "tool", "filter", "transform", "if", "switch", "loop", "merge", "ai", "wait", "human", "stop", "subworkflow", "note"] as const;
 
@@ -41,6 +42,8 @@ const triggerSchema = yup.object({
   intervalMinutes: yup.number().integer().min(15).max(60 * 24 * 30).optional(),
   at: yup.string().matches(/^\d{2}:\d{2}$/).optional(),
   weekdays: yup.array().of(yup.number().integer().min(0).max(6).required()).optional(),
+  // Versaeumten Uhrzeit-Termin am selben Tag nachholen (workflows/zeitplan.ts).
+  nachholen: yup.boolean().optional(),
   companyIds: yup.array().of(yup.string().trim().min(1).required()).max(200).optional(),
   // v0.1.595 — yup setzt fuer Objekt-Schemata standardmaessig {} ein, wenn
   // der Wert fehlt; dann schlug `kind` als Pflichtfeld fehl, obwohl gar
@@ -138,6 +141,20 @@ export function normalizeTrigger(raw: unknown): { trigger: WorkflowDefinition["t
   if (o.event) return { trigger: { ...o, kind: "event" } as WorkflowDefinition["trigger"], hinweis: null };
   if (o.at || o.intervalMinutes || o.companySource || o.companyIds) return { trigger: { ...o, kind: "schedule" } as WorkflowDefinition["trigger"], hinweis: null };
   return { trigger: { kind: "manual" }, hinweis: `Trigger ohne kind (${JSON.stringify(raw).slice(0, 120)}) — auf manuell gesetzt.` };
+}
+
+/**
+ * Trigger-Aenderung aus dem Chat (workflow_update): Ohne kind ergaenzt sie den bestehenden
+ * Zeitplan- oder Ereignis-Trigger, z. B. { nachholen: true } oder { at: "09:00" }; Firmenquelle,
+ * Wochentage und Filter bleiben. Mit kind ersetzt sie ihn wie bisher.
+ * Vorher wurde ein Teil-Trigger wie { nachholen: true } zu „manuell“ und der Zeitplan war weg.
+ */
+export function triggerAenderung(bisher: WorkflowDefinition["trigger"], raw: unknown): { trigger: WorkflowDefinition["trigger"]; hinweis: string | null } {
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && (bisher.kind === "schedule" || bisher.kind === "event")) {
+    const o = raw as Record<string, unknown>;
+    if (o.kind === undefined && o.type === undefined && o.art === undefined) return normalizeTrigger({ ...bisher, ...o });
+  }
+  return normalizeTrigger(raw);
 }
 
 export { freiesObjekt } from "../agent/yup-helpers";
@@ -492,10 +509,37 @@ export class WorkflowStore {
   }
 
   deleteState(workflowId: string): void {
-    try {
-      unlinkSync(this.statePath(workflowId));
-    } catch {
-      /* egal */
+    for (const p of [this.statePath(workflowId), this.zeitplanPath(workflowId)]) {
+      try {
+        unlinkSync(p);
+      } catch {
+        /* egal */
+      }
     }
+  }
+
+  // ---- Runde eines Uhrzeit-Termins (workflows/zeitplan.ts) -------------------
+  // Eigene Datei statt WorkflowState: Der Runner laedt den Zustand am Laufbeginn und schreibt
+  // ihn im finally zurueck; ein Vermerk des Planers dort waere sonst ueberschrieben.
+
+  private zeitplanPath(workflowId: string): string {
+    this.ensureDirs();
+    return join(this.dir, "state", `${workflowId}.zeitplan.json`);
+  }
+
+  getZeitplanStand(workflowId: string): ZeitplanStand | null {
+    const p = this.zeitplanPath(workflowId);
+    if (!existsSync(p)) return null;
+    try {
+      const raw = JSON.parse(readFileSync(p, "utf8")) as Partial<ZeitplanStand>;
+      if (typeof raw.termin !== "string" || Number.isNaN(Date.parse(raw.termin))) return null;
+      return { termin: raw.termin, fertig: raw.fertig === true, ...(typeof raw.fehlerAt === "string" ? { fehlerAt: raw.fehlerAt } : {}) };
+    } catch {
+      return null;
+    }
+  }
+
+  saveZeitplanStand(workflowId: string, stand: ZeitplanStand): void {
+    writeFileSync(this.zeitplanPath(workflowId), JSON.stringify(stand), "utf8");
   }
 }

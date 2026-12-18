@@ -4,7 +4,7 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-16
+Stand: 2026-12-18
 Anzahl Tools: 359
 
 ## Firmen (34)
@@ -3569,7 +3569,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/workflows.ts`
 
-Aendert einen Workflow gezielt: enabled, trigger, variables, settings (z. B. { maxMailsPerDay: 50 } fuer die Mail-Obergrenze je Tag, { notifyOnFinish: false } gegen Meldungen je Lauf) oder Node-Aenderungen (nodePatches: [{ name, parameters?, confirmed?, disabled?, mode?, onError? }]). „Lass den Workflow selbststaendig laufen“: settings { autonomous: true } (alle Schreib-Schritte ohne Rueckfrage, auch loeschende, ohne Obergrenzen); „wieder vorher fragen“: settings { autonomous: false } (dann eine Freigabe je Schritt und Lauf). Fuer Umbauten der Struktur workflow_save mit der vollen Definition nutzen. Fragt vor der Aenderung nach.
+Aendert einen Workflow gezielt: enabled, trigger, variables, settings (z. B. { maxMailsPerDay: 50 } fuer die Mail-Obergrenze je Tag, { notifyOnFinish: false } gegen Meldungen je Lauf) oder Node-Aenderungen (nodePatches: [{ name, parameters?, confirmed?, disabled?, mode?, onError? }]). „Lass den Workflow selbststaendig laufen“: settings { autonomous: true } (alle Schreib-Schritte ohne Rueckfrage, auch loeschende, ohne Obergrenzen); „wieder vorher fragen“: settings { autonomous: false } (dann eine Freigabe je Schritt und Lauf). trigger ohne kind ergaenzt den bestehenden Trigger (z. B. { nachholen: true } fuer „auch laufen, wenn ich AVA erst spaeter oeffne“, oder { at: '09:00' }); Firmenquelle und Wochentage bleiben. Mit kind wird der Trigger ersetzt. Fuer Umbauten der Struktur workflow_save mit der vollen Definition nutzen. Fragt vor der Aenderung nach.
 
 _Parameter:_
 - `workflow: string` (required) — id oder Name

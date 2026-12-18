@@ -512,6 +512,62 @@ console.log("Vorgemerkte Anrufe (Umsetzungskatalog B4, heute_vormerken)");
     await d.vormerken([{ companyId: "F1", personName: "Neu Hier", rolle: "Prokurist", anlass: "Neu im Register" }], WF);
     assert.equal(offeneVorgemerkte(d).find((e) => e.person.name === "Neu Hier").kanal.art, "zentrale");
   });
+  // Befund Patrick 2026-12-17: Der GGF stand ohne LinkedIn auf der Liste, obwohl der Kontakt-Tab ein
+  // Profil zeigte. Der Workflow gibt das Profil nicht mit (der Entscheider kannte es nicht); die Liste
+  // muss es selbst in den Kontakten finden.
+  const kontakteGgf = {
+    firmenkontakt: { telefon: ["+49 5221 100 0"] },
+    personen: [
+      // Website-Eintrag ohne Profil, dazu derselbe Mann noch einmal aus der LinkedIn-Firmenseite.
+      { personId: "w1", name: "Dr. Hans-Peter Müller", rolle: "Geschäftsführer", email: "hp.mueller@musterwerk.example", emailStatus: "bestätigt" },
+      { personId: "l1", name: "Hans Peter Mueller", rolle: "CEO", linkedin: "https://www.linkedin.com/in/hpmueller" },
+      { personId: "x1", name: "Erika Beispiel", rolle: "Vertriebsleiterin", telefon: "+49 5221 100 12" },
+    ],
+    // Beschaeftigung geschlossen: das Profil nennt die Betriebsfirma statt der Holding.
+    ehemalige: [{ personId: "e1", name: "Petra Holding", rolle: "Geschäftsführerin", linkedin: "https://www.linkedin.com/in/petra-holding", telefon: "+49 170 1111111" }],
+  };
+  await pruefe("Befund Patrick: Profil aus dem doppelt angelegten Eintrag derselben Person (Bindestrich, Umlaut, Titel)", async () => {
+    const { d } = dienst([], { kontakte: async () => kontakteGgf });
+    await d.vormerken([{ companyId: "F1", personName: "Hans-Peter Müller", rolle: "Geschäftsführer", anlass: "GGF" }], WF);
+    const [e] = offeneVorgemerkte(d);
+    assert.equal(e.person.name, "Hans-Peter Müller");
+    assert.equal(e.person.personId, "w1");
+    assert.deepEqual(e.kanal, { art: "zentrale", wert: "+49 5221 100 0" });
+    assert.deepEqual(e.weitereKanaele, [
+      { art: "mail", wert: "hp.mueller@musterwerk.example" },
+      { art: "linkedin", wert: "https://www.linkedin.com/in/hpmueller" },
+    ]);
+  });
+  await pruefe("Befund Patrick: Profil auch, wenn die Beschaeftigung geschlossen ist; Nummer von dort nicht", async () => {
+    const { d } = dienst([], { kontakte: async () => kontakteGgf });
+    await d.vormerken([{ companyId: "F1", personName: "Petra Holding", rolle: "Geschäftsführerin", anlass: "GGF" }], WF);
+    const [e] = offeneVorgemerkte(d);
+    assert.deepEqual(e.kanal, { art: "zentrale", wert: "+49 5221 100 0" });
+    assert.deepEqual(e.weitereKanaele, [{ art: "linkedin", wert: "https://www.linkedin.com/in/petra-holding" }]);
+  });
+  await pruefe("Name in Registerform „Nachname, Vorname“ und mit Klammerzusatz trifft den Kontakt", () => {
+    for (const name of ["Müller, Hans-Peter", "Hans Peter Müller (he/him)"]) {
+      const w = A.wegFuerVorgemerkt({ personId: null, name, rolle: null, kanaele: [] }, kontakteGgf);
+      assert.ok(w.weitereKanaele.some((k) => k.art === "linkedin"), name);
+    }
+    // Andere Person gleichen Nachnamens bleibt fremd.
+    const fremd = A.wegFuerVorgemerkt({ personId: null, name: "Anna Müller", rolle: null, kanaele: [] }, kontakteGgf);
+    assert.ok(!fremd.weitereKanaele.some((k) => k.art === "linkedin"));
+    assert.equal(fremd.kanal.art, "zentrale");
+  });
+  await pruefe("ohne Profil wird stuendlich nachgesehen; ein spaeter gefundenes Profil erscheint", async () => {
+    let k = { firmenkontakt: { telefon: ["+49 5221 100 0"] }, personen: [{ personId: "w1", name: "Karl Spaet", rolle: "Geschäftsführer" }] };
+    const { d, zeit } = dienst([], { kontakte: async () => k });
+    await d.vormerken([{ companyId: "F1", personName: "Karl Spaet", rolle: "Geschäftsführer", anlass: "GGF" }], WF);
+    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, []);
+    k = { ...k, personen: [{ ...k.personen[0], linkedin: "https://www.linkedin.com/in/karl-spaet" }] };
+    zeit.jetzt = JETZT + 30 * 60_000;
+    await d.abgleichen();
+    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, [], "vor Ablauf der Stunde unveraendert");
+    zeit.jetzt = JETZT + 61 * 60_000;
+    await d.abgleichen();
+    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, [{ art: "linkedin", wert: "https://www.linkedin.com/in/karl-spaet" }]);
+  });
   await pruefe("Abhaken einer Person laesst die andere stehen", async () => {
     const { d } = dienst([]);
     await d.vormerken(zweiGf, WF);

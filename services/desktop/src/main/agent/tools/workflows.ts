@@ -18,7 +18,7 @@ import type { WorkflowService } from "../../workflows";
 import { engstelleText, ersteEngstelle } from "../../workflows/engstelle";
 import { compileConversation } from "../../workflows/compiler";
 import { toolActionKind } from "../../workflows/catalog";
-import { freiesObjekt, normalizeNodeInput, normalizeTrigger, normalizeVariables } from "../../workflows/store";
+import { freiesObjekt, normalizeNodeInput, normalizeTrigger, normalizeVariables, triggerAenderung } from "../../workflows/store";
 import { pruefeModellstufe } from "../../workflows/modellstufe";
 import { STAGE_LABELS, nodeRequirements } from "../../../shared/workflow-dependencies";
 
@@ -212,9 +212,11 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         trigger: {
           type: "object",
           description:
-            "{ kind: 'manual' | 'schedule' | 'event' | 'chat', intervalMinutes?, at?: 'HH:MM', weekdays?, event?, companyIds?: string[], companySource?: " +
+            "{ kind: 'manual' | 'schedule' | 'event' | 'chat', intervalMinutes?, at?: 'HH:MM', weekdays?, nachholen?: boolean, event?, companyIds?: string[], companySource?: " +
             "{ kind: 'list' } | { kind: 'radarHot', minScore?: number, nurNeue?: boolean } | { kind: 'transaction', transactionId } | { kind: 'allCompanies', limit? } | { kind: 'strecke', streckeId, stufe?, status?, limit? } } — Zeitplan: je Firma ein Lauf. " +
             "Quelle 'strecke' (Kontaktstrecke): mit stufe je Lead ein Lauf, fuer den diese Stufe heute vorzubereiten ist (der Lauf endet mit strecke_schritt_melden ereignis 'entwurf', dann ist der Mensch dran); mit status ('pruefung', 'pruefliste', 'bereit') die eigenen Leads in diesem Stand. Dafuer intervalMinutes statt at verwenden: faellig ist ein Zustand, nichts geht verloren, wenn AVA zwischendurch aus war. " +
+            "nachholen (nur mit at, Standard aus): War AVA zur Uhrzeit nicht geoeffnet, startet der Termin, sobald AVA am selben Tag laeuft (auch eine unterbrochene Runde; Termine von gestern nie, Cut-off Mitternacht). " +
+            "Setzen, wenn der Nutzer sagt, der Workflow solle auch laufen, wenn er AVA erst spaeter oeffnet; greift ab dem ersten Termin nach der Aenderung. " +
             "Ereignis: event 'alert.created' (jede neue Meldung, Payload alertId/kind/severity/headline/rationale/url/companyId/companyName), 'radar.newHot', 'mail.inbound', 'import.finished', " +
             "'linkedin.lead' (neuer Lead aus einem beobachteten Post, Payload leadId/konfidenz (0.9 sicher, 0.6 mittel)/person/profileUrl/rolle/aktivitaet/reactionType/kommentar/postUrl/firma/firmaDomain/discoveryId; kein Score-Tor, filter z. B. { aktivitaet: 'comment' }, fuer „nur sichere Zuordnung“ einen Filter-Node mit {{ ($json.konfidenz ?? 0) >= 0.8 }}; Vorlage „Neuer Lead: Entwurf in mein Postfach“); optional filter: { kind: ['publication','status'] } " +
             "'dienst.ereignis' (Rueckkanal eines verbundenen Dienstes wie CompLeadly; Payload dienst/typ/name/firma/position/linkedin/personId/companyId; companyId ist gesetzt, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte, sonst laeuft ein Firmen-Workflow nicht; filter z. B. { dienst: 'compleadly', typ: 'lead_replied' }) " +
@@ -350,6 +352,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     description:
       "Aendert einen Workflow gezielt: enabled, trigger, variables, settings (z. B. { maxMailsPerDay: 50 } fuer die Mail-Obergrenze je Tag, { notifyOnFinish: false } gegen Meldungen je Lauf) oder Node-Aenderungen (nodePatches: [{ name, parameters?, confirmed?, disabled?, mode?, onError? }]). " +
       "„Lass den Workflow selbststaendig laufen“: settings { autonomous: true } (alle Schreib-Schritte ohne Rueckfrage, auch loeschende, ohne Obergrenzen); „wieder vorher fragen“: settings { autonomous: false } (dann eine Freigabe je Schritt und Lauf). " +
+      "trigger ohne kind ergaenzt den bestehenden Trigger (z. B. { nachholen: true } fuer „auch laufen, wenn ich AVA erst spaeter oeffne“, oder { at: '09:00' }); Firmenquelle und Wochentage bleiben. Mit kind wird der Trigger ersetzt. " +
       "Fuer Umbauten der Struktur workflow_save mit der vollen Definition nutzen. Fragt vor der Aenderung nach.",
     parameters: {
       type: "object",
@@ -425,7 +428,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         w = svc().patch(def.id, {
           nodes,
           ...(args.enabled !== undefined ? { enabled: args.enabled } : {}),
-          ...(args.trigger ? { trigger: normalizeTrigger(args.trigger).trigger } : {}),
+          ...(args.trigger ? { trigger: triggerAenderung(def.trigger, args.trigger).trigger } : {}),
           ...(args.variables ? { variables: { ...def.variables, ...normalizeVariables(args.variables) } } : {}),
           ...(args.settings ? { settings: { ...def.settings, ...(args.settings as unknown as Partial<WorkflowDefinition["settings"]>) } } : {}),
           ...(args.name ? { name: args.name } : {}),

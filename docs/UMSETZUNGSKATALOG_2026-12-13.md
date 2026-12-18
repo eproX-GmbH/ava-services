@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (16.12., 01:40 Uhr: v0.1.1015 in Produktion mit B10–B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz; B17 und B18 im Stammdatendienst in Produktion seit 15.12.)
+## Stand der Umsetzung (16.12., 14:47 Uhr: v0.1.1017 in Produktion mit B19–B22 und dem ChatGPT-Abo-Teil, siehe „Befunde vom 16.12.“; davor v0.1.1015 seit 01:40 Uhr mit B10–B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz; B17 und B18 im Stammdatendienst in Produktion seit 15.12.)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -1561,6 +1561,17 @@ Stand 16.12., 09:25 Uhr: B19, B20, B21 und der ChatGPT-Abo-Teil sind gebaut, get
 Kandidaten v0.1.1016. B19, B20 und die Abo-Anzeige sind in der lokalen App am echten Fall
 belegt, B21 und der Abo-Rückfall nur im Test. Die Mac-Benachrichtigungen sind nur Befund.
 
+**Freigabe 16.12., 14:47 Uhr: v0.1.1017 in Produktion** (Kandidat v0.1.1016 plus B22; v0.1.1016
+wurde nie freigegeben). Freigabe über die Konsole, Lauf 49811608610: Vorprüfung in Ordnung,
+Desktop-Release 0.1.1017 ist „Latest“, Gateway-Commit `1329450c` (Maschine Version 434,
+Health-Check grün, Warteschlangen gebunden), Web-Apps unverändert (main war schon gleich
+staging). Server-Image gebaut; die Kunden-Server ziehen von selbst nach.
+**Intel-Mac-Build nachgeladen um 16:00 Uhr.** GitHub hatte dem Teil (macOS x64) fünfmal
+keinen Runner zugeteilt („not acquired by Runner“, Kapazitätsengpass bei macOS-Runnern); von
+14:47 bis 16:00 Uhr lagen im Release nur arm64 und Windows, Intel-Macs fanden in der Zeit
+kein Update. Der sechste Versuch lief durch: Das Release trägt jetzt auch `x64.dmg` und
+`x64.zip`, `latest-mac.yml` nennt beide Architekturen.
+
 ### B19 Unter „Finanzen“ kommen keine Zahlen an (Patrick, 16.12.) – behoben, am echten Fall belegt
 
 **Beobachtet:** „Unter Finanzen zieht er keine wirklichen Zahlen mehr raus, die
@@ -1708,7 +1719,7 @@ keine Rechtsform. Die Rechtsform steht nicht in der Radar-Tabelle der Oberfläch
 wird der Filter erst mit dem Gateway dieses Kandidaten; ein älterer Gateway liefert das Feld
 nicht, ein gesetzter Filter lässt dann nichts durch (und sagt das in `ohneRechtsform`).
 
-### B22 Firmenprofil ohne Website pendelt zwischen „läuft“ und „fehlt“ (Joyce, 16.12.) – gebaut, im Kandidaten v0.1.1017
+### B22 Firmenprofil ohne Website pendelt zwischen „läuft“ und „fehlt“ (Joyce, 16.12.) – in Produktion seit 16.12. (v0.1.1017), im Staging am echten Fall belegt
 
 **Beobachtet:** AFS Holding GmbH (`GUETERSLOH_HRB_4020`, eine Holding ohne Website) steht im
 Vorgang `verflechtungen:GUETERSLOH_HRB_4020:mxouzim1` mit „companyProfile läuft“. Der
@@ -1757,12 +1768,132 @@ Auslöser ohne Empfänger nirgends mehr gesendet wird). Gateway-Typprüfung grü
 Testskripten grün (rot wie bisher `test-personen-abgleich`, `test-quota-resume`).
 Desktop-Typprüfung grün. Lösungskarten `daten-fehlen-bei-firma` und `falsche-website`
 ergänzt, Prüfsatz 402 Fälle: 397 Volltext, 392 mit Vektoren (vorher 396 und 391 von 401).
-Nicht am echten Fall belegt: Das geht erst mit dem Staging-Gateway eines Kandidaten.
+
+**Probe im Staging, 16.12., 09:47 bis 09:48 Uhr (Joyce: „Ja, erst prüfen“; lokale App im Stand
+v0.1.1017, die installierte AVA lief nicht, Staging-Gateway `1329450c`, Prod-Gateway
+`87e0c93c`):** Vorher steht `companyProfile` im Vorgang auf „fehlgeschlagen“
+(„Zeitüberschreitung“, 0 Versuche). Ein Neustart des Profil-Schritts ohne Erzwingen
+antwortet mit 202, `ok: false`, `grund: keine_website` und dem Hinweis „Für diese Firma ist
+keine Website bekannt. Das Firmenprofil entsteht aus der Website; der Schritt ist
+übersprungen.“ Danach steht der Schritt auf „übersprungen“ mit dieser Begründung, ohne
+Termin für eine Wiederholung; `firma_lesen` meldet die Firma als vollständig aufbereitet.
+
+**Ausmaß (Joyces Konto, 09:48 Uhr):** Die Liste der automatischen Wiederholung enthält
+elf fällige Zeilen, alle `company-profile`, alle mit 0 Versuchen und einem Fehlerzeitpunkt
+des Zeitwächters (08:54 oder 09:34 Uhr), für acht Firmen, fast alle in
+Verflechtungs- und Nachhol-Vorgängen; drei davon gehören zu AFS Holding in anderen
+Vorgängen. Die „10 Zeilen“ je Heartbeat-Takt der letzten Tage waren also diese Schleife.
+Die Probe hat nur die eine Zeile angefasst; der Heartbeat der lokalen App lief in der
+Sitzung nicht. Die übrigen Zeilen nimmt der nächste Takt einer laufenden AVA auf: ohne
+Website werden sie „übersprungen“, mit Website läuft das Profil wirklich.
 
 **Offen:** Dieselbe Frage („Versand ohne Empfänger gilt als angestoßen“) stellt sich, wenn
 die Warteschlangen eines Dienstes noch nicht gebunden sind (B14, Wiederaufnahme beim Start).
 Der Register-Dienst sendet das Ereignis ohne Empfänger weiter bei jedem Lauf mit
 („published 3 downstream events“); das setzt keinen Stand und stört nicht.
+
+### B23 Heute-Liste zeigt das LinkedIn-Profil eines GGF nicht (Patrick, 17.12.) – gebaut, nicht committet
+
+**Beobachtet (Patrick, über Joyce):** Die Erkennung der geschäftsführenden Gesellschafter hat
+geklappt. Auf der Heute-Liste stand der Name aber ohne LinkedIn-Profil, obwohl der Kontakt-Tab
+der Firma ein Profil der Person zeigte. Welche Firma es war, ist noch nicht bekannt; Joyces
+eigene Einträge (DENIOS, IMA Schelling mit Profil, Sollich ohne Profil in den Kontakten)
+stimmen.
+
+**Wege, auf denen das Profil verloren ging (am Code belegt):**
+1. Beschäftigung geschlossen: Nennt das LinkedIn-Profil einen anderen Arbeitgeber (etwa die
+   Betriebsfirma statt der Holding), schließt die Profil-Prüfung die Beschäftigung bei der
+   Firma. Kontakt-Kurzform, Entscheider und Heute-Liste lesen nur aktuelle Personen; der
+   Kontakt-Tab zeigt alle Personen mit ihrem Profil.
+2. Doppelt angelegte Person (Website, LinkedIn-Firmenseite, gezielte Recherche): Die
+   Heute-Liste nahm den ersten Eintrag mit passendem Namen, oft den ohne Profil.
+3. Schreibweisen: Bindestrich („Hans-Peter“ / „Hans Peter“), Umlaut („Müller“ / „Mueller“),
+   Akzente, „Nachname, Vorname“ und Klammerzusätze trafen nicht.
+4. Zeitpunkt: Der Workflow merkt die Person vor, während die Kontaktsuche noch läuft; die Liste
+   glich die Wege erst nach einem Tag neu ab.
+5. Darstellung: Das Profil stand nur als kleines graues Symbol neben der Nummer, der Name selbst
+   führte nirgendwohin.
+
+**Umgesetzt (Desktop):**
+- `kontakte-kompakt.ts`: auf Wunsch (`ehemalige: true`) die Personen ohne aktuelle
+  Beschäftigung getrennt; ohne Wunsch unverändert (Chat und Modell sehen nur aktuelle).
+- `heute/auswahl.ts`: Namensvergleich über Schreibweisen (Schlüssel auf der Platte
+  unverändert); eine Person vereint alle gleichnamigen Einträge der Firma (fehlende Durchwahl,
+  Mail, LinkedIn aus den anderen, wie im Entscheider-Abgleich); aus Einträgen ohne aktuelle
+  Beschäftigung nur das LinkedIn-Profil, keine Nummer.
+- `heute/dienst.ts`: vorgemerkte Anrufe ohne Profil gleichen stündlich neu ab.
+- `HeuteListe.tsx`, `styles.css`: Mit Profil öffnet der Name das Profil (mit LinkedIn-Zeichen);
+  E-Mail und LinkedIn stehen als beschriftete Knöpfe statt als graue Kreise.
+
+**Geprüft:** `test:heute` (vier neue Fälle: doppelte Person mit Bindestrich, Umlaut und Titel;
+geschlossene Beschäftigung, Nummer von dort nicht; „Nachname, Vorname“ und Klammerzusatz, andere
+Person gleichen Nachnamens bleibt fremd; spät gefundenes Profil nach einer Stunde),
+`test:kontakte-kompakt`, Desktop-Typprüfung grün. Darstellung hell und dunkel in einer Vorschau
+mit der echten styles.css geprüft. Lösungskarten `heute-liste`, `workflow-heute-liste`,
+Prüfsatz 405: 400 Volltext, 395 mit Vektoren (Fehlgriffe unverändert).
+
+**In der lokalen App geprüft (18.12., 14:02 bis 14:10 Uhr, Joyce: „Ja, lokal prüfen“; die
+installierte AVA war beendet):** Die Heute-Liste zeigt 27 Einträge; bei 17 von 26 Anrufen öffnet
+der Name das LinkedIn-Profil, E-Mail und LinkedIn stehen als beschriftete Knöpfe (Bildschirmfoto
+mit DENIOS, Meckelnborg). Vergleich alt gegen neu an echten Kontakten, nur lesend: 48 Firmen aus
+„Meine Firmen“ mit fertigen Kontakten, 32 Organe (Geschäftsführung, Vorstand). Der Kontakt-Tab
+zeigt für 18 ein Profil, die Heute-Liste fand bisher 17 und findet jetzt 18; keine Person
+verliert ihr Profil. Der eine neue Fund (eproX GmbH, Joyce Marvin Rafflenbeul) ist genau Weg 1:
+alle vier Beschäftigungen geschlossen, das Profil aktiv. Der Entscheider im Gateway kennt dort
+kein Profil (17 von 32).
+
+**Nebenbefund beim Start:** Ein Jahresabschluss-Dienst der installierten AVA lief seit dem
+16.12., 15:15 Uhr verwaist weiter (Elternprozess beendet, keine Netzverbindung, 99 % einer CPU).
+Die Stapelprobe zeigt eine Endlosschleife aus `setImmediate` und `TriggerUncaughtException`:
+vermutlich wirft jede Ausgabe nach dem Ende des Elternprozesses (geschlossene Ausgabe), und die
+Fehlerbehandlung schreibt erneut. TERM half nicht, beendet mit KILL; Probe unter
+`scratchpad/waise-pub-32713.txt`. Nicht behoben.
+
+**Offen:** Patricks Fall selbst ist nicht nachgestellt (Firma unbekannt). Der Entscheider im
+Gateway sieht Personen mit geschlossener Beschäftigung weiter nicht; der Workflow sucht dann
+mit `person_recherche` gezielt nach dem Profil. Der Kontakt-Tab zeigt ein deaktiviertes Profil
+wie ein gültiges.
+
+### B24 Verwaister Producer läuft mit 99 % CPU weiter (Befund 18.12.) – gebaut, nicht committet
+
+**Beobachtet:** Beim Start der lokalen App für B23 lief ein company-publication-Producer der
+installierten AVA seit dem 16.12., 15:15 Uhr ohne Elternprozess weiter: keine Netzverbindung,
+99 % einer CPU, SIGTERM wirkungslos (mit SIGKILL beendet, Stapelprobe
+`scratchpad/waise-pub-32713.txt`).
+
+**Zwei Ursachen, beide belegt:**
+1. **Doppelter Start im Supervisor.** Um 15:15:26 Uhr wechselten die Zugangsdaten, während der
+   Producer hochfuhr (`cycling producers`). `stop()` fand noch keinen Prozess und meldete sofort
+   „gestoppt“; der laufende `start()` spawnte nach seinem `await buildEnv()` trotzdem, und der
+   neue Start spawnte ein zweites Mal (im Protokoll zweimal „Application running“ um
+   15:15:30 Uhr). Die App kannte nur den zweiten Prozess. Beim Update um 15:16:53 Uhr beendete
+   sie nur diesen; der erste blieb.
+2. **Endlosschleife im verwaisten Producer.** Alle Producer halten sich mit
+   `uncaughtException` → `console.error` am Leben. Ohne App ist die Ausgabe eine geschlossene
+   Pipe; jedes Schreiben wirft EPIPE, das wieder beim Handler landet. Nachgestellt mit dem
+   Electron-Programm des Repos: Elternprozess endet, Kind läuft mit 99 % CPU weiter.
+
+**Umgesetzt (Desktop, keine Producer-Änderung):**
+- `producer-supervisor.ts`: `stop()` und `forceKill()` sagen einen Start ab, der noch auf
+  `buildEnv()` oder die Port-Prüfung wartet (Zähler `startLauf`); ein abgesagter Start spawnt
+  nicht und plant keinen Neustart. Ist beim Spawn noch ein alter Prozess bekannt, wird er vorher
+  hart beendet.
+- `producer-waechter.ts`: kleine Datei, die die App per `--require` vor jeden Producer lädt
+  (geschrieben ins Temp-Verzeichnis, Name mit Prüfsumme): Fehler auf stdout/stderr (EPIPE)
+  beenden den Prozess; alle zwei Sekunden prüft er, ob der Elternprozess noch lebt, sonst endet
+  er. Offene Nachrichten stellt der Broker dem nächsten Producer zu.
+- Lösungskarte `rechner-ausgelastet` (Lüfter läuft nach dem Beenden), Prüfsatz 406: 401 Volltext,
+  396 mit Vektoren (Fehlgriffe unverändert).
+
+**Geprüft:** neuer Test `test:producer-waechter` (12 Fälle): schreibendes und stilles Kind
+enden nach dem Ende des Elternprozesses, Gegenprobe ohne Wächter dreht weiter, mit lebendem
+Elternprozess läuft das Kind; echter `ProducerSupervisor` mit Producer-Ersatz: Neustart während
+des Hochfahrens ergibt genau einen Prozess, `forceKill` beim Hochfahren sagt den Start ab und
+sperrt den nächsten nicht. Gegenprobe gegen den alten Supervisor: zwei Prozesse, drei Fehler.
+Desktop-Typprüfung grün.
+
+**Offen:** Nicht in der lokalen App mit echten Producern geprüft (Absturz der App nachstellen).
+Die Producer selbst behalten ihren Handler; der Wächter fängt den Fall von außen ab.
 
 ### Workflow nach WLAN-Ausfall (Joyce, 16.12.) – geprüft, kein Fehler
 

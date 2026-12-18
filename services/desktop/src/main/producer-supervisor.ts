@@ -9,6 +9,7 @@ import net from "node:net";
 import { producerLogBuffer } from "./producer-log-buffer";
 import { screenshotDirForProducer } from "./producer-screenshots";
 import { resolveProducerDirUnder } from "./producer-dirs";
+import { producerWaechterDatei } from "./producer-waechter";
 import type { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
@@ -205,6 +206,14 @@ export interface ProducerSupervisorOptions {
 
 export class ProducerSupervisor extends EventEmitter {
   private child: ChildProcessByStdio<null, Readable, Readable> | null = null;
+  /**
+   * Zaehler der Starts (Befund 2026-12-18): stop() und forceKill() zaehlen hoch und sagen damit einen
+   * Start ab, der noch auf buildEnv() oder die Port-Pruefung wartet. Vorher meldete stop() in diesem
+   * Fenster sofort „gestoppt“ (es gab noch keinen Prozess), der laufende Start spawnte danach trotzdem,
+   * und der naechste Start spawnte ein zweites Mal. Die App kannte nur den zweiten Prozess; der erste
+   * blieb beim Beenden uebrig (16.12.: Zugangsdaten-Wechsel waehrend des Hochfahrens).
+   */
+  private startLauf = 0;
   private state: ProducerSupervisorState = "idle";
   private errorMessage: string | null = null;
   private exitCode: number | null = null;
@@ -522,6 +531,8 @@ export class ProducerSupervisor extends EventEmitter {
     // synchronous prefix, which Node guarantees is uninterruptible.
     this.cancelCrashRetry();
     this.setState("starting");
+    const lauf = ++this.startLauf;
+    const abgesagt = (): boolean => lauf !== this.startLauf;
     const producerDir = this.resolveProducerDir();
     if (!producerDir) {
       this.setState(
@@ -533,6 +544,7 @@ export class ProducerSupervisor extends EventEmitter {
 
     const roh = await this.buildEnv();
     const env = roh && this.opts.envNachbearbeiten ? ((await this.opts.envNachbearbeiten(roh as Record<string, string>)) as NodeJS.ProcessEnv) : roh;
+    if (abgesagt()) return;
     if (!env) {
       // Either AMQP URL, DATABASE URL, or LLM provider config is
       // missing — user not signed in, no LLM key, or the user is on
@@ -542,6 +554,7 @@ export class ProducerSupervisor extends EventEmitter {
       const specific = this.opts.llmConfigBlockerReason
         ? await this.opts.llmConfigBlockerReason().catch(() => null)
         : null;
+      if (abgesagt()) return;
       const message = specific
         ? `producer ${this.opts.config.name}: ${specific}`
         : `producer ${this.opts.config.name}: nicht angemeldet oder kein LLM-Provider konfiguriert, Producer wartet.`;
@@ -584,9 +597,17 @@ export class ProducerSupervisor extends EventEmitter {
       this.opts.config.port + 100,
       this.opts.config.port + 101,
     ]);
+    if (abgesagt()) return;
+    // Nie zwei Prozesse fuer denselben Producer: ein noch bekannter alter Prozess geht vorher hart.
+    if (this.child && this.child.exitCode === null && this.child.signalCode === null) {
+      console.warn(`[producer-supervisor:${this.opts.config.name}] alter Prozess ${this.child.pid ?? "?"} lief noch beim Start — beende ihn`);
+      this.killChild();
+    }
+    // Waechter: beendet den Producer, sobald die App weg ist (producer-waechter.ts).
+    const waechter = producerWaechterDatei();
     try {
       const nodeCmd = spawner().nodeCommand();
-      this.child = spawn(nodeCmd.command, [entryPath], {
+      this.child = spawn(nodeCmd.command, [...(waechter ? ["--require", waechter] : []), entryPath], {
         cwd: producerDir,
         env: { ...env, ...nodeCmd.env },
         stdio: ["ignore", "pipe", "pipe"],
@@ -644,6 +665,8 @@ export class ProducerSupervisor extends EventEmitter {
     });
 
     const ok = await this.waitUntilReady();
+    // Waehrend des Wartens gestoppt: stop() hat den Prozess schon beendet; kein Neustart planen.
+    if (abgesagt()) return;
     if (!ok) {
       this.killChild();
       this.scheduleCrashRetry(
@@ -659,6 +682,8 @@ export class ProducerSupervisor extends EventEmitter {
     // v0.1.566 — ein geplanter Absturz-Neustart wird durch stop() abgesagt
     // (Abmeldung, Beenden, gezielter Zyklus).
     this.cancelCrashRetry();
+    // Einen Start absagen, der noch auf buildEnv() oder die Port-Pruefung wartet.
+    this.startLauf++;
     if (this.state === "idle" || this.state === "error") return;
     if (!this.child) {
       this.setState("idle");
@@ -940,8 +965,13 @@ export class ProducerSupervisor extends EventEmitter {
    * zu 10s, während NSIS bereits versucht, die .exe zu überschreiben.
    */
   forceKill(): void {
+    this.startLauf++;
     const child = this.child;
-    if (!child) return;
+    if (!child) {
+      // Ein abgesagter Start bliebe sonst auf „starting“ stehen und sperrte jeden weiteren Start.
+      if (this.state === "starting" || this.state === "migrating") this.setState("idle");
+      return;
+    }
     this.child = null;
     try {
       if (process.platform === "win32" && child.pid) {

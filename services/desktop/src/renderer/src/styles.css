@@ -10110,9 +10110,13 @@ button.link.zeitachse__quelle { padding: 0; }
 .heute__nummer svg { display: block; flex: none; }
 .heute__zentrale { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 12.5px; line-height: 1.3; color: var(--color-fg-muted); }
 .heute__marke { padding: 1px 7px; border: 1px solid var(--color-border-strong); border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; }
-.heute__nebenweg { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--color-border); border-radius: 50%; color: var(--color-fg-muted); transition: var(--ctrl-transition); }
-.heute__nebenweg:hover { color: var(--accent); border-color: var(--color-border-strong); }
-.heute__nebenweg svg { display: block; }
+.heute__nebenweg { display: inline-flex; align-items: center; gap: 0.35rem; padding: 3px 10px; border: 1px solid var(--color-border); border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--fg); text-decoration: none; transition: var(--ctrl-transition); }
+.heute__nebenweg:hover { color: var(--accent); border-color: var(--color-border-strong); text-decoration: none; }
+.heute__nebenweg svg { display: block; flex: none; }
+.heute__wer--profil { display: inline-flex; align-items: center; gap: 0.35rem; color: inherit; text-decoration: none; }
+.heute__wer--profil:hover { color: var(--accent); text-decoration: none; }
+.heute__wer--profil svg { display: block; flex: none; color: var(--color-fg-muted); }
+.heute__wer--profil:hover svg { color: var(--accent); }
 .heute__grund { margin: 0.15rem 0 0; font-size: 13.5px; line-height: 1.5; color: var(--fg); }
 .heute__quelle { display: inline-flex; align-items: center; gap: 3px; margin-left: 0.5rem; font-size: 12px; color: var(--color-fg-muted); text-decoration: none; white-space: nowrap; }
 .heute__quelle:hover { color: var(--accent); }
