@@ -1,6 +1,6 @@
 {
   "name": "@ava/desktop",
-  "version": "0.1.1019",
+  "version": "0.1.1020",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "AVA Electron desktop app",
