@@ -17,6 +17,12 @@ assert.equal(rangFuerTitel("Process Owner Vertrieb"), 1);
 assert.equal(rangFuerTitel("Owner"), 3);
 assert.equal(rangFuerTitel("Co-Owner & CEO"), 3);
 assert.equal(rangFuerTitel("Business Owner"), 3);
+// Assistenzen sind nicht die Geschaeftsleitung (gesehen bei Bode Holding und MASA).
+assert.equal(rangFuerTitel("Assistentin der Geschäftsführung"), 0);
+assert.equal(rangFuerTitel("PA to the Managing Director"), 0);
+assert.equal(rangFuerTitel("Executive Assistant to the CEO"), 0);
+assert.equal(rangFuerTitel("Vertriebsassistenz"), 1);
+assert.equal(rangFuerTitel("Abteilungsleiter Gewerbekunden; Geschäftsführer Beratung"), 3);
 assert.equal(rangFuerTitel("Leitung ORG / IT"), 2);
 assert.equal(rangFuerTitel("Head of Marketing"), 2);
 assert.equal(rangFuerTitel("Regionalvertriebsleiter Europa"), 2, "leit… schlaegt vertrieb");

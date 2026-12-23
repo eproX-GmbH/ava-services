@@ -1827,13 +1827,12 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
           "website",
           `/v1/companies/${encodeURIComponent(avaCompanyId)}/website`,
         ),
-        // Publications: items[].{ employeeCount, salesVolume{value}, revenueVolume{value}, year }
+        // Publications: items[].{ employeeCount, kennzahlen.umsatz{wert}, year }
         get<{
           items?: Array<{
             year?: number | null;
             employeeCount?: number | null;
-            salesVolume?: { value?: number } | null;
-            revenueVolume?: { value?: number } | null;
+            kennzahlen?: { umsatz?: { wert?: number } | null } | null;
           }>;
         }>(
           "publications",
@@ -1957,13 +1956,9 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
       if (emp?.employeeCount != null) {
         props.numberofemployees = String(emp.employeeCount);
       }
-      // „Gesamtumsatz" = Umsatzerlöse (salesVolume); revenueVolume nur Fallback.
-      const rev = byYearDesc.find(
-        (p) =>
-          typeof p.salesVolume?.value === "number" ||
-          typeof p.revenueVolume?.value === "number",
-      );
-      const revVal = rev?.salesVolume?.value ?? rev?.revenueVolume?.value;
+      // „Gesamtumsatz" = geprueft gelesene Umsatzerloese. Kein Rueckfall auf salesVolume (im
+      // Bestand haeufig 0) oder revenueVolume (das Jahresergebnis): lieber kein Wert im CRM.
+      const revVal = byYearDesc.find((p) => typeof p.kennzahlen?.umsatz?.wert === "number")?.kennzahlen?.umsatz?.wert;
       if (typeof revVal === "number") {
         props.annualrevenue = String(Math.round(revVal));
       }

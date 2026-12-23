@@ -11,10 +11,10 @@ schlagworte: [fokus-themen, mein fokus, befund, gefunden, unklar, nicht gefunden
 aktionen:
   - { art: chat_vorschlag, ziel: "Prüf meine Fokus-Themen bei dieser Firma jetzt.", label: "Jetzt prüfen" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
-In der Firmenansicht steht der Reiter „Mein Fokus“, sobald du Fokus-Themen hast. Je Thema siehst du „Gefunden“, „Unklar“ oder „Nicht gefunden“, dazu das wörtliche Zitat, die Seite als Quelle und das Datum der Prüfung. Bei „Unklar“ lohnt ein Blick auf das Zitat.
+In der Firmenansicht steht im Reiter „Recherche“ der Abschnitt „Mein Fokus“. Je Thema siehst du „Gefunden“, „Unklar“ oder „Nicht gefunden“, dazu das wörtliche Zitat, die Seite als Quelle und das Datum der Prüfung. Bei „Unklar“ lohnt ein Blick auf das Zitat.
 
-Neu geprüft wird mit dem nächsten Website-Lauf der Firma. Willst du es sofort, sag mir die Firma, oder klick in der Übersicht der Firma unter „Gezielte Recherche“ auf „Fokus prüfen“. Das läuft auf deinem allgemeinen KI-Modell und dauert etwa eine Minute.
+Neu geprüft wird mit dem nächsten Website-Lauf der Firma. Willst du es sofort, sag mir die Firma, oder klick dort auf „Jetzt prüfen“. Das läuft auf deinem allgemeinen KI-Modell und dauert etwa eine Minute.
 
 Über alle Firmen hinweg frag mich einfach, etwa „welche meiner Firmen bieten bAV“.

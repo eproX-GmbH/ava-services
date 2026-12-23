@@ -13,7 +13,7 @@
 // Stattdessen richtet sich der Knopf nach dem Zustand: noch nicht
 // übernommen → übernehmen; schon übernommen → erneut verarbeiten, mit
 // einem Verweis in die Firmenliste.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { bestaetigen } from "../components/Bestaetigung";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +36,8 @@ export interface UebernehmenProps {
   /** Kompakte Form für Tabellen (Kunden-Reiter): kleiner Knopf, kurze
    *  Beschriftung, linksbündig statt an den rechten Rand gerückt. */
   kompakt?: boolean;
+  /** Weitere Aktionen in derselben Zeile, vor dem Knopf. */
+  vorne?: ReactNode;
 }
 
 /**
@@ -67,7 +69,7 @@ export function useIstUebernommen(companyId: string | undefined): boolean | unde
   return q.data ? q.data.count > 0 : undefined;
 }
 
-export function FirmaUebernehmen({ name, ort, uebernommen, onFertig, companyId, kompakt }: UebernehmenProps) {
+export function FirmaUebernehmen({ name, ort, uebernommen, onFertig, companyId, kompakt, vorne }: UebernehmenProps) {
   const qc = useQueryClient();
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -136,6 +138,7 @@ export function FirmaUebernehmen({ name, ort, uebernommen, onFertig, companyId, 
   return (
     <div className={kompakt ? "firma-aktion firma-aktion--kompakt" : "firma-aktion"}>
       <div className="firma-aktion__knoepfe">
+        {vorne}
         <button
           type="button"
           className={uebernommen === true || kompakt ? "btn" : "primary"}

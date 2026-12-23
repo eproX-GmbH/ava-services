@@ -14,9 +14,10 @@ import { logger } from "../../lib/logger";
 const REPO = process.env.DESKTOP_RELEASES_REPO || "eproX-GmbH/ava-releases";
 const DATEIEN = new Set(["latest-mac.yml", "latest.yml", "latest-linux.yml"]);
 
-interface GhRelease { tag_name: string; draft: boolean; prerelease: boolean; assets: Array<{ name: string; browser_download_url: string }> }
+interface GhRelease { tag_name: string; draft: boolean; prerelease: boolean; assets: Array<{ name: string; browser_download_url: string; updated_at?: string }> }
 let releasesMerk: { wert: GhRelease[]; bis: number } = { wert: [], bis: 0 };
-const ymlMerk = new Map<string, string>();
+/** Je Version und Datei mit dem Stand auf GitHub: Der Intel-Build haengt seine Dateien spaeter an und ersetzt latest-mac.yml. */
+const ymlMerk = new Map<string, { stand: string; yml: string }>();
 
 async function ghReleases(): Promise<GhRelease[]> {
   if (releasesMerk.bis > Date.now()) return releasesMerk.wert;
@@ -60,13 +61,15 @@ updatesFeedRouter.get("/updates/:kanal{staging|prod}/:datei", async (c) => {
     const version = zielVersion(versionen, zeilen, kanal);
     if (!version) return c.text("no release", 404);
     const schluessel = `${version}/${datei}`;
-    let yml = ymlMerk.get(schluessel);
+    const asset = releases.find((r) => r.tag_name.replace(/^v/, "") === version)!.assets.find((a) => a.name === datei)!;
+    const stand = asset.updated_at ?? "";
+    const gemerkt = ymlMerk.get(schluessel);
+    let yml = gemerkt?.stand === stand ? gemerkt.yml : undefined;
     if (!yml) {
-      const asset = releases.find((r) => r.tag_name.replace(/^v/, "") === version)!.assets.find((a) => a.name === datei)!;
       const r = await fetch(asset.browser_download_url, { signal: AbortSignal.timeout(15_000), redirect: "follow" });
       if (!r.ok) throw new Error(`Asset ${r.status}`);
       yml = ymlAbsolut(await r.text(), version);
-      ymlMerk.set(schluessel, yml);
+      ymlMerk.set(schluessel, { stand, yml });
     }
     return c.body(yml, 200, { "content-type": "text/yaml; charset=utf-8", "cache-control": "no-store", "x-ava-version": version });
   } catch (err) {

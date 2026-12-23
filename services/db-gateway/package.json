@@ -22,6 +22,7 @@
     "test:gesellschafterliste": "node scripts/test-gesellschafterliste.mjs",
     "test:discovery-kandidaten": "node scripts/test-discovery-kandidaten.mjs",
     "test:bilanz": "node scripts/test-bilanz.mjs",
+    "test:abschluss-kennzahlen": "node scripts/test-abschluss-kennzahlen.mjs",
     "test:felder-lader": "node scripts/test-felder-lader.mjs",
     "test:nutzer-aktivitaet": "node scripts/test-nutzer-aktivitaet.mjs",
     "test:teilen-knopf": "node scripts/test-teilen-knopf.mjs",

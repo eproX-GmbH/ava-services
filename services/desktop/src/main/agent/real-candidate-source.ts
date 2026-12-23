@@ -479,8 +479,9 @@ function summarisePublication(companyName: string, p: PubLike): string {
   lines.push(`${period} – ${companyName}.`);
   // K1: Konzernabschluss benennen; Kennzahlen darin sind Angaben zur Muttergesellschaft.
   if (/konzern/i.test(p.name ?? "")) lines.push("Konzernabschluss (Kennzahlen der Muttergesellschaft, Konzernsummen nur im Lagebericht).");
-  if (p.revenueVolume?.value != null) lines.push(`Umsatz: ${fmtMoney(p.revenueVolume)}.`);
-  else if (p.salesVolume?.value != null) lines.push(`Erlöse: ${fmtMoney(p.salesVolume)}.`);
+  // salesVolume = Umsatz (0 ist ein Lesefehler im Bestand), revenueVolume = Jahresergebnis.
+  if (p.salesVolume?.value) lines.push(`Umsatz: ${fmtMoney(p.salesVolume)}.`);
+  if (p.revenueVolume?.value != null) lines.push(`Jahresergebnis: ${fmtMoney(p.revenueVolume)}.`);
   if (p.totalAssetsVolume?.value != null) lines.push(`Bilanzsumme: ${fmtMoney(p.totalAssetsVolume)}.`);
   if (p.employeeCount != null) lines.push(`Beschäftigte: ${p.employeeCount}.`);
   // "NOTHING" heisst: Der Abschluss hat Kennzahlen, aber weder Lage noch Ausblick (reine Bilanz

@@ -708,15 +708,22 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         const x = v as { value?: number; currency?: string } | null;
         return x && typeof x.value === "number" ? `${Math.round(x.value).toLocaleString("de-DE")} ${x.currency === "EURO" ? "EUR" : (x.currency ?? "")}`.trim() : null;
       };
+      // Geprueft gelesene Kopfzahlen vom Gateway. salesVolume traegt im Bestand haeufig eine
+      // falsche 0, revenueVolume ist das Jahresergebnis und nie der Umsatz.
+      type Kopfzahl = { wert: number; vorjahr: number | null } | null;
+      const euro = (z: Kopfzahl | undefined) => (z ? `${Math.round(z.wert).toLocaleString("de-DE")} EUR` : null);
       const kompakt = items.slice(0, 8).map((it) => {
+        const kz = (it["kennzahlen"] ?? {}) as { umsatz?: Kopfzahl; jahresergebnis?: Kopfzahl; bilanzsumme?: Kopfzahl; eigenkapitalquote?: Kopfzahl };
         const soa = it["stateOfAffairs"] as { topic?: string; bullets?: string[]; kpis?: Array<{ name: string; value: string; period?: string }> } | null;
         return {
           jahr: it["year"] ?? null,
           name: it["name"] ?? null,
           art: it["art"] ?? "einzel",
           mitarbeiter: it["employeeCount"] ?? null,
-          umsatz: betrag(it["salesVolume"]) ?? betrag(it["revenueVolume"]),
-          bilanzsumme: betrag(it["totalAssetsVolume"]),
+          umsatz: euro(kz.umsatz),
+          jahresergebnis: euro(kz.jahresergebnis),
+          bilanzsumme: euro(kz.bilanzsumme) ?? betrag(it["totalAssetsVolume"]),
+          ...(kz.eigenkapitalquote ? { eigenkapitalquote: `${kz.eigenkapitalquote.wert.toLocaleString("de-DE")} %` } : {}),
           ...(soa && soa.topic && soa.topic !== "NOTHING" ? { lage: soa.topic } : {}),
           ...(soa?.bullets?.length ? { kernaussagen: soa.bullets.slice(0, 5).map((b) => String(b).slice(0, 200)) } : {}),
           ...(soa?.kpis?.length ? { kennzahlen: soa.kpis.slice(0, 10).map((k) => `${k.name}: ${k.value}${k.period ? ` (${k.period})` : ""}`) } : {}),

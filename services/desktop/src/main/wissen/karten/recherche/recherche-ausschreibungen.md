@@ -16,10 +16,10 @@ schlagworte: [ausschreibungen, expansion, beschaffung, tender, vergabe, neue sta
 aktionen:
   - { art: chat_vorschlag, ziel: "Such nach Ausschreibungen und Expansionsplänen dieser Firma.", label: "Recherche starten" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Expansionsankündigungen und Ausschreibungen sind gute Anlässe für eine Ansprache; passen sie zu deiner Frage, nenne ich sie dir von selbst. Sag mir die Firma, dann suche ich im Web nach Expansionsankündigungen, öffentlichen Ausschreibungen und Beschaffungsmeldungen. Nach deinem OK dauert das etwa eine Minute; es läuft über AVA, ohne Schlüssel und ohne Kosten für dich.
 
-Die Treffer stehen in der Firmenansicht im Reiter „Expansion & Ausschreibungen“, jeder mit Art und Quelle, oft mit weiteren Belegen. Der Reiter erscheint, sobald es Treffer gibt.
+Die Treffer stehen in der Firmenansicht im Reiter „Recherche“ unter „Expansion & Ausschreibungen“, jeder mit Art und Quelle, oft mit weiteren Belegen.
 
-In der Desktop-App kannst du es auch selbst anstoßen: in der Übersicht der Firma unter „Gezielte Recherche“ mit „Jetzt suchen“ neben Ausschreibungen, Expansion & Beschaffung.
+Du kannst es auch selbst anstoßen: im selben Abschnitt mit „Jetzt suchen“.

@@ -2,18 +2,23 @@ import {
   InsolvenzBadge,
   LandBadge,
   RegisterStatusBadge,
-  registerKennung,
   registerZeile,
 } from "../components/RegisterStatusBadge";
 import { InsolvenzAbschnitt } from "../components/InsolvenzAbschnitt";
 import { VerflechtungenTab } from "../components/VerflechtungenTab";
 import { KundenTab, type Kunde } from "../components/KundenTab";
 import { ZeitachseTab } from "../components/ZeitachseTab";
+import { Uebersicht } from "../components/firma/Uebersicht";
+import { Finanzen } from "../components/firma/Finanzen";
+import { KopfzahlenZeile } from "../components/firma/Kopfzahlen";
+import { RechercheTab, type DeepResearch, type FokusBefund, type JobPosting, type Karriere } from "../components/firma/Recherche";
+import type { Publikation } from "../lib/finanzen";
+import { firmenPersonen, positionText, registerName, rolleText, type FirmenPerson, type KontaktPerson, type Registerperson } from "../lib/firma-personen";
+import { Globe, MessageCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { JSX } from "react";
 import { useFeature } from "../store/policy";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useFirmenZustand, firmaAktivieren } from "../api/firmen-zustand";
 import { AktivierenDialog, type AktivierenAnfrage } from "../components/AktivierenDialog";
 import { getGatewayUrl } from "../store/config";
@@ -21,18 +26,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { gatewayFetch, GatewayError } from "../api/gateway";
 import {
-  fmtMoney,
-  fmtShareCapital,
   fmtDate,
-  fmtDateRange,
-  numVal,
   telHref,
   mailHref,
   mapsHref,
-  mapsEmbedUrl,
   looksLikeEmail,
-  // v0.1.331 — NACE-Parser für die Branchen-Anzeige unter Stammkapital.
-  // Imported separately because import-list lives in lib/format.
   looksLikePhone,
 } from "../lib/format";
 import { parseNaceFromProfile } from "../../../shared/nace-divisions";
@@ -41,10 +39,8 @@ import { FirmenLogo, LogoZeile, logoFuerFlaeche, type FirmenLogos } from "../com
 
 /** Logo im Kopf der Firmenansicht: so hoch wie Name und Registerzeile zusammen. */
 const KOPF_LOGO = 40;
-import { RechercheBereich } from "../components/RechercheLauf";
-import { CompanyCrmPanel } from "../components/CompanyCrmPanel";
 import { quellenDerFakten, quellenMitBelegen } from "./kontakt-quellen";
-import { sortiereNachRang, rangFuerTitel, RANG_TITEL } from "./kontakt-rang";
+import { rangFuerTitel, RANG_TITEL } from "./kontakt-rang";
 import { bewerte } from "./kontakt-suche";
 import { FirmaUebernehmen, useIstUebernommen } from "./firma-uebernehmen";
 import { Waermeanzeige, ThemaHinweis } from "./waermeanzeige";
@@ -63,56 +59,42 @@ import {
   XIcon,
 } from "../components/icons";
 import { landAusCompanyId, type RegisterLand } from "../../../shared/register-land";
-import { adressZeilen, kartenSuche } from "../../../shared/adresse";
+import { adressZeilen } from "../../../shared/adresse";
 
-// W8–W13 — single company drill-down, ported from the legacy ava-v2 web app.
-//
-// The legacy page was a 1000-line shadcn/recharts UI; here we keep the
-// structure (hero block, deep-research strip, six tabs: Overview, Financials,
-// Management, Contacts, Insights, Jobs) but render it with the Desktop-App's
-// plain CSS classes. The point of this page is to surface the data — KPIs,
-// stateOfAffairs, fact-rows — not to re-implement the design system.
-//
-// Notes on data shape:
-//   - Volume fields (salesVolume / revenueVolume / totalAssetsVolume) come
-//     from upstream as `{value, currency}` value-objects. We tolerate a bare
-//     number too (older rows / future flattening) via numVal().
-//   - stateOfAffairs is a `{topic, isRelevant, bullets, guidance,
-//     risksOpportunities, kpis}` aggregate.
-//   - companyFacts / companyObservations / companySignals are `Fact[]`
-//     arrays. Renderer groups by entityType + field.
-//
-// Per-tab queries lazy-load on tab activation (the upstreams are independent
-// and pre-fetching all six on every page view would be wasteful).
+// Firmenansicht (docs/PLAN_FIRMENSEITE.md): Kopf mit den wichtigsten Zahlen, darunter hoechstens
+// acht Reiter. Jede Angabe steht genau einmal. Uebersicht, Finanzen und Recherche liegen in
+// components/firma/, die Personenkarten hier. Alle Daten der Reiter laden beim Oeffnen: Erst dann
+// steht fest, welche Reiter es gibt und was ihre Zaehler sagen.
 
-type TabKey =
-  | "overview"
-  | "zeitachse"
-  | "financials"
-  | "management"
-  | "contacts"
-  | "insights"
-  | "jobs"
-  | "expansion"
-  | "verflechtungen"
-  | "buyingcenter"
-  | "kunden"
-  | "fokus";
+type Reiter = "uebersicht" | "personen" | "finanzen" | "recherche" | "referenzen" | "verflechtungen" | "buyingcenter" | "zeitachse";
 
-const TABS: Array<{ key: TabKey; label: string; workflow: string }> = [
-  { key: "overview", label: "Übersicht", workflow: "W8/W10" },
-  { key: "zeitachse", label: "Zeitachse", workflow: "H3" },
-  { key: "financials", label: "Finanzen", workflow: "W11" },
-  { key: "management", label: "Geschäftsführung", workflow: "W13" },
-  { key: "contacts", label: "Kontakte", workflow: "W12" },
-  { key: "insights", label: "Erkenntnisse", workflow: "W11" },
-  { key: "jobs", label: "Stellenanzeigen", workflow: "W10" },
-  { key: "expansion", label: "Expansion & Ausschreibungen", workflow: "W10" },
-  { key: "verflechtungen", label: "Verflechtungen", workflow: "V6" },
-  { key: "buyingcenter", label: "Buying Center", workflow: "BC2" },
-  { key: "kunden", label: "Referenzen & Partner", workflow: "K3" },
-  { key: "fokus", label: "Mein Fokus", workflow: "T4" },
+const REITER: Array<{ key: Reiter; label: string }> = [
+  { key: "uebersicht", label: "Übersicht" },
+  { key: "personen", label: "Personen" },
+  { key: "finanzen", label: "Finanzen" },
+  { key: "recherche", label: "Recherche" },
+  { key: "referenzen", label: "Referenzen & Partner" },
+  { key: "verflechtungen", label: "Verflechtungen" },
+  { key: "buyingcenter", label: "Buying Center" },
+  { key: "zeitachse", label: "Zeitachse" },
 ];
+/** Namen aus frueheren Fassungen (bis v0.1.1020) und aus der Web-App. */
+const FRUEHER: Record<string, Reiter> = {
+  management: "personen",
+  geschaeftsfuehrung: "personen",
+  contacts: "personen",
+  kontakte: "personen",
+  financials: "finanzen",
+  jobs: "recherche",
+  expansion: "recherche",
+  fokus: "recherche",
+  kunden: "referenzen",
+};
+/** Der Reiter steht in der Adresse („#personen“): So fuehren Links direkt hin, und Zurueck landet wieder dort. */
+function reiterAus(hash: string): Reiter {
+  const h = hash.replace(/^#/, "").toLowerCase();
+  return REITER.find((r) => r.key === h)?.key ?? FRUEHER[h] ?? "uebersicht";
+}
 
 // ---- Shared hooks ----------------------------------------------------------
 
@@ -147,14 +129,6 @@ interface CompanyProfile {
   ersatz?: "radar";
 }
 
-interface ManagingDirector {
-  id?: string;
-  firstName?: string;
-  lastName?: string;
-  birthDay?: string | null;
-  city?: string | null;
-}
-
 interface StructuredContent {
   companyId?: string;
   name?: string | null;
@@ -166,7 +140,7 @@ interface StructuredContent {
   zipCode?: string | null;
   city?: string | null;
   foundingYear?: string | number | null;
-  managingDirectors?: ManagingDirector[];
+  managingDirectors?: Registerperson[];
 }
 
 interface CompanySerp {
@@ -184,49 +158,6 @@ interface WebsiteCore {
   socialLinks?: Array<{ platform: string; url: string }>;
 }
 
-// v0.1.358 — Anzeige-Labels für Social-Media-Plattformen (Chips).
-const SOCIAL_LABEL: Record<string, string> = {
-  linkedin: "LinkedIn",
-  xing: "XING",
-  instagram: "Instagram",
-  facebook: "Facebook",
-  twitter: "X / Twitter",
-  youtube: "YouTube",
-  tiktok: "TikTok",
-};
-interface DeepResearch {
-  type?: string;
-  title?: string;
-  company?: string | null;
-  country?: string | null;
-  date?: string | null;
-  url?: string | null;
-  citations?: string[];
-  [k: string]: unknown;
-}
-interface JobPosting {
-  title?: string;
-  location?: string | null;
-  workingModel?: string | null;
-  releaseDate?: string | null;
-  sourceUrl?: string | null;
-  description?: string | null;
-  requirements?: string[];
-  technologies?: string[];
-  benefits?: string[];
-  [k: string]: unknown;
-}
-interface FokusBefund {
-  schluessel: string;
-  name: string;
-  status: "gefunden" | "nicht_gefunden" | "unklar";
-  zitat: string | null;
-  quelleUrl: string | null;
-  ueberschrift: string | null;
-  begruendung: string | null;
-  erstgesehenAt: string | null;
-  updatedAt: string;
-}
 interface Website {
   website?: WebsiteCore | null;
   /** Firmenlogos (docs/PLAN_FIRMENLOGOS.md): Zeichen und Wortmarke, Bild ueber ava-logo://<sha256>. */
@@ -236,62 +167,7 @@ interface Website {
   companySerp?: CompanySerp | null;
   deepResearches?: DeepResearch[];
   jobPostings?: JobPosting[];
-  /** Karriereseite: Leistungen für Beschäftigte (z. B. betriebliche Altersvorsorge). */
-  karriere?: { benefits: string[]; quelleUrl: string | null; auszug: string | null; updatedAt: string } | null;
-}
-
-interface KpiItem {
-  name: string;
-  value: string;
-  period?: string | null;
-  // v0.1.197 — LLM-assigned Bilanz-Kategorie. NULL on rows extracted
-  // before the categoriser shipped; the renderer's legacy
-  // name-heuristic kicks in as a back-compat fallback for those.
-  category?: string | null;
-}
-interface StateOfAffairs {
-  topic?: string | null;
-  isRelevant?: boolean | null;
-  bullets?: string[];
-  guidance?: string[];
-  risksOpportunities?: string[];
-  kpis?: KpiItem[];
-}
-interface Publication {
-  name?: string | null;
-  year?: number | null;
-  begin?: string | null;
-  end?: string | null;
-  salesVolume?:
-    | { value?: number | null; currency?: string | null }
-    | number
-    | null;
-  revenueVolume?:
-    | { value?: number | null; currency?: string | null }
-    | number
-    | null;
-  totalAssetsVolume?:
-    | { value?: number | null; currency?: string | null }
-    | number
-    | null;
-  stateOfAffairs?: StateOfAffairs | null;
-  employeeCount?: number | null;
-  /** K1: einzel | konzern. Bei konzern sind die Kennzahlen Angaben zur
-   *  Muttergesellschaft (nie konsolidierte Summen). */
-  art?: "einzel" | "konzern" | null;
-}
-
-/** K1 (docs/PLAN_KONZERNABSCHLUSS.md): Kennzeichnung eines Konzernabschlusses. */
-function KonzernBadge({ pub, kurz }: { pub?: Publication | null; kurz?: boolean }) {
-  if (pub?.art !== "konzern") return null;
-  return (
-    <span
-      className="pill pill--paused"
-      title="Konzernabschluss. Die hier gezeigten Kennzahlen sind die Angaben zur Muttergesellschaft selbst (z. B. Einzelergebnisse, Mitarbeiter am Stammsitz), nicht die konsolidierten Konzernsummen. Konzernzahlen stehen im Lagebericht-Auszug mit dem Vorsatz „Konzern:“."
-    >
-      {kurz ? "Konzern" : "Konzernabschluss · Kennzahlen der Muttergesellschaft"}
-    </span>
-  );
+  karriere?: Karriere | null;
 }
 
 interface Fact {
@@ -470,7 +346,7 @@ function QuellenLink({ url }: { url: string }) {
     const pfad = u.pathname.replace(/\/$/, "");
     label =
       pfad && pfad !== ""
-        ? `Quelle: ${pfad.slice(0, 28)}`
+        ? `Quelle: ${pfad.length > 28 ? `${pfad.slice(0, 27)}…` : pfad}`
         : `Quelle: ${u.hostname}`;
   } catch {
     /* Fallback bleibt "Quelle" */
@@ -482,28 +358,13 @@ function QuellenLink({ url }: { url: string }) {
   );
 }
 
-// v0.1.65 — per-stage LLM provenance.
-//
-// `llmTier` (1..4 → C/B/A/S, see /MODEL_TIERS.md) is the reliability
-// bucket the persist-bus uses for write/skip decisions. `llmModel` is
-// the exact model id ("gpt-4o", "qwen2.5:7b", …) — the audit trail.
-// Both null on non-LLM stages (structured-content, company-publication)
-// and on rows written before the column landed.
-interface StageState {
-  updatedAt: string | null;
-  llmTier: number | null;
-  llmModel: string | null;
-}
-interface CompanyStateResponse {
-  companyId: string;
-  stages: Record<string, StageState>;
-}
-
 // ---- Page ------------------------------------------------------------------
 
 export function CompanyDetail() {
   const { id } = useParams<{ id: string }>();
-  const [tab, setTab] = useState<TabKey>("overview");
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const gewaehlt = reiterAus(hash);
   // O3/v0.1.561 — Kontakte per Organisationsvorgabe abgeschaltet: Tab weg.
   const kontakteErlaubt = useFeature("kontakte");
   const verflechtungenErlaubt = useFeature("verflechtungen");
@@ -628,22 +489,12 @@ export function CompanyDetail() {
     `/v1/companies/${id}/kunden`,
     Boolean(id),
   );
-  const publications = useTabQuery<{ items: Publication[] }>(
+  const publications = useTabQuery<{ items: Publikation[] }>(
     "publications",
     id!,
     `/v1/companies/${id}/publications`,
     !!id && datenErlaubt
   );
-  // v0.1.65 — per-stage LLM provenance for the "Datenqualität" banner
-  // and per-cell tooltips. One row per stage in ContentFreshness;
-  // tier (1..4 / null) + exact model id (gpt-4o, qwen2.5:7b, …) + freshness.
-  const stageState = useTabQuery<CompanyStateResponse>(
-    "state",
-    id!,
-    `/v1/companies/${id}/state`,
-    !!id && datenErlaubt
-  );
-
   // Buying Center (docs/PLAN_BUYING_CENTER.md): Der Reiter erscheint NUR,
   // wenn der Nutzer selbst eines zu dieser Firma hat. Die der Kollegen
   // gehoeren nicht hierher — sie gehoeren ihm auch nicht.
@@ -655,45 +506,36 @@ export function CompanyDetail() {
   });
   const eigenesBcId = eigenesBc.data?.items[0]?.id ?? null;
 
-  // Ein Reiter ohne Inhalt ist eine Einladung ins Leere: Man klickt ihn an
-  // und bekommt "Keine Angaben". Deshalb erscheinen nur Reiter, hinter denen
-  // wirklich etwas steht.
+  // Register und Kontakte als eine Liste: jede Person einmal (lib/firma-personen.ts).
+  const personen = useMemo(
+    () => firmenPersonen(structured.data?.managingDirectors ?? [], kontaktPersonen(contactFallback.data, id)),
+    [structured.data, contactFallback.data, id],
+  );
+  const pubs = publications.data?.items ?? [];
+  const fokusBefunde = website.data?.themen ?? [];
+
+  // Ein Reiter ohne Inhalt ist eine Einladung ins Leere: Er erscheint nur, wenn etwas
+  // dahintersteht. Ausnahmen sind die Reiter, in denen man etwas anstoesst (Recherche,
+  // Verflechtungen, Zeitachse mit der Notiz-Eingabe): Waeren sie leer verborgen, gaebe
+  // es keinen Weg, sie zu fuellen.
   //
   // Dafuer muessen die Daten ALLER Reiter schon beim Oeffnen vorliegen —
-  // das tun sie: Die Abfragen oben laufen samt und sonders im Elternteil,
-  // und die Unter-Reiter greifen ueber denselben Abfrageschluessel auf den
-  // Zwischenspeicher zu, ohne ein zweites Mal zu holen.
-  const hatDaten: Record<TabKey, boolean> = {
-    // Die Uebersicht traegt Name, Register und Anschrift — die gibt es immer.
-    overview: true,
-    financials: (publications.data?.items ?? []).length > 0,
-    management:
-      (structured.data?.managingDirectors ?? []).length > 0 ||
-      leitungAusKontakten(contactFallback.data).length > 0,
-    contacts: (contactFallback.data?.companyFacts ?? []).length > 0,
-    // Erkenntnisse leben von Branche und Gruendungsjahr; ohne beides bleibt
-    // eine Seite mit Gedankenstrichen.
-    insights: Boolean(
-      parseNaceFromProfile(profile.data?.profile) || structured.data?.foundingYear,
-    ),
-    // Stellen ODER Leistungen laut Karriereseite — die Leistungen sind auch ohne
-    // einzelne Anzeigen ein Befund (docs/PLAN_RECHERCHE_PERSIST.md R4).
-    jobs:
-      (website.data?.jobPostings ?? []).length > 0 ||
-      (website.data?.karriere?.benefits ?? []).length > 0,
-    expansion: (website.data?.deepResearches ?? []).length > 0,
-    // Mein Fokus: sichtbar, sobald der Nutzer Fokus-Themen hat (auch vor der ersten Pruefung).
-    fokus: (website.data?.themen ?? []).length > 0 || (fokusThemen.data ?? []).some((t) => t.aktiv),
-    // Ausnahme, und zwar eine bewusste: Verflechtungen ist kein reiner
-    // Anzeige-Reiter, sondern der einzige Ort, an dem sich "Tiefer
-    // verfolgen" anstossen laesst. Waere er bei leerem Stand verborgen,
-    // gaebe es keinen Weg mehr, die Gesellschafterliste ueberhaupt zu
-    // holen — der Reiter waere genau dann weg, wenn man ihn braucht.
-    verflechtungen: true,
-    // Zeitachse: immer da, auch leer (Notiz-Eingabe oben).
-    zeitachse: true,
+  // das tun sie: Die Abfragen oben laufen samt und sonders im Elternteil.
+  const sichtbar: Record<Reiter, boolean> = {
+    uebersicht: true,
+    personen: personen.length > 0 || (contactFallback.data?.companyFacts ?? []).length > 0,
+    finanzen: !istAt && pubs.length > 0,
+    recherche: true,
+    referenzen: (kunden.data?.items ?? []).length > 0,
+    verflechtungen: verflechtungenSichtbar,
     buyingcenter: buyingcenterErlaubt && eigenesBcId !== null,
-    kunden: (kunden.data?.items ?? []).length > 0,
+    zeitachse: true,
+  };
+  const zaehler: Partial<Record<Reiter, number>> = {
+    personen: personen.length,
+    finanzen: pubs.length,
+    recherche: (website.data?.jobPostings ?? []).length + (website.data?.deepResearches ?? []).length + fokusBefunde.filter((b) => b.status === "gefunden").length,
+    referenzen: (kunden.data?.items ?? []).length,
   };
 
   // Erst urteilen, wenn die Daten da sind. Sonst erschiene ein Reiter kurz
@@ -708,22 +550,17 @@ export function CompanyDetail() {
     (!kontakteErlaubt || !contactFallback.isLoading) &&
     (!buyingcenterErlaubt || !eigenesBc.isLoading);
 
-  const sichtbareTabs = TABS.filter(
-    (t) =>
-      (kontakteErlaubt || t.key !== "contacts") &&
-      (!istAt || t.key !== "financials") &&
-      (verflechtungenSichtbar || t.key !== "verflechtungen") &&
-      hatDaten[t.key],
-  );
-  useEffect(() => {
-    if (!kontakteErlaubt && tab === "contacts") setTab("overview");
-    if (istAt && tab === "financials") setTab("overview");
-    if (!verflechtungenSichtbar && tab === "verflechtungen") setTab("overview");
-    // Auch dann zurueck zur Uebersicht, wenn der gewaehlte Reiter leer ist —
-    // etwa weil die Ansicht ueber einen Verweis direkt dort geoeffnet wurde.
-    if (tabsBereit && !hatDaten[tab]) setTab("overview");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kontakteErlaubt, istAt, verflechtungenSichtbar, tab, tabsBereit]);
+  // Fuehrt der Link auf einen Reiter, den es hier nicht gibt, steht dort die Uebersicht.
+  const tab: Reiter = !tabsBereit || sichtbar[gewaehlt] ? gewaehlt : "uebersicht";
+  const reiterAnfangRef = useRef<HTMLDivElement | null>(null);
+  const oeffne = (ziel: string) => {
+    const r = reiterAus(ziel);
+    navigate({ hash: r === "uebersicht" ? "" : r }, { replace: true });
+    // Die Leiste klebt oben: Nach dem Wechsel beginnt der neue Reiter an seinem Anfang.
+    const anfang = reiterAnfangRef.current;
+    const flaeche = anfang?.closest("main");
+    if (anfang && flaeche && anfang.getBoundingClientRect().top < flaeche.getBoundingClientRect().top) anfang.scrollIntoView({ block: "start" });
+  };
 
   // Relevanz (docs/PLAN_RELEVANZ.md): dieselbe Ansicht, aber als dauerhafte
   // Naehe — und erst, wenn die Firmendaten da sind. Dann kann das GEWICHT
@@ -766,18 +603,25 @@ export function CompanyDetail() {
     website: website.data,
     summary: summary.data,
   });
-  const pubs = publications.data?.items ?? [];
-  const sorted = [...pubs].sort((a, b) => (a.year ?? 0) - (b.year ?? 0));
-  const latest = sorted.length > 0 ? sorted[sorted.length - 1] : undefined;
-
   // Kopf: Name mit Marken und Registerzeile; mit Logo stehen beide als Block neben der Logo-Flaeche
   // (Grossbuchstabe oben bis Grundlinie unten so hoch wie das Logo, Befund Joyce 2026-11-27).
   const firmenName = structured.data?.name ?? summary.data?.name;
   const mitLogo = Boolean(logoFuerFlaeche(website.data?.logos, { groesse: KOPF_LOGO, breit: true }));
   const registerText = summary.data ? registerZeile(summary.data) : null;
+  const websiteUrl = website.data?.website?.url ?? website.data?.companySerp?.url ?? contactFallback.data?.websiteUrl ?? profile.data?.url ?? null;
+  const firmenFakten = (contactFallback.data?.companyFacts ?? []).filter((f) => f.entityType === "COMPANY");
+  const telefon = website.data?.companySerp?.phone?.trim() || firmenFakten.find((f) => f.field === "phone" && f.status === "ACTIVE" && f.value)?.value || null;
+  const bewertung = website.data?.companySerp?.rating;
+  // Ein Verfahren steht ueber allem; ohne Verfahren genuegt die Pruefzeile unter der Uebersicht.
+  const insolvent = Boolean(summary.data?.insolvencyStatus) && summary.data?.insolvencyStatus !== "NONE";
+  const insolvenz = <InsolvenzAbschnitt companyId={id!} status={summary.data?.insolvencyStatus} country={summary.data?.country} />;
+  const besprechen = () =>
+    navigate("/chat", {
+      state: { prefill: `Was weißt du über [${(firmenName ?? id ?? "").replace(/[[\]]/g, "")}](company:${id})? Fasse das Wichtigste für den Vertrieb zusammen und schlag einen nächsten Schritt vor.` },
+    });
   const kopfName = (
     <>
-          {structured.data?.name ?? summary.data?.name ?? "Firma"}
+          {firmenName ?? "Firma"}
           <LandBadge country={summary.data?.country} />
           <RegisterStatusBadge
             status={summary.data?.registerStatus}
@@ -823,109 +667,29 @@ export function CompanyDetail() {
           </div>
           )}
           <FirmaUebernehmen
-            name={structured.data?.name ?? summary.data?.name}
+            name={firmenName}
             ort={summary.data?.location ?? structured.data?.city}
             uebernommen={uebernommen}
             companyId={id}
-            onFertig={() => void stageState.refetch?.()}
+            vorne={
+              <>
+                {!ruhend && (
+                  <button type="button" className={uebernommen ? "primary" : "btn"} onClick={besprechen} title="Öffnet den Chat mit einer vorbereiteten Frage zu dieser Firma">
+                    <MessageCircle size={15} aria-hidden /> Mit AVA besprechen
+                  </button>
+                )}
+                {websiteUrl && (
+                  <a className="btn" href={websiteUrl} target="_blank" rel="noreferrer" title={websiteUrl}>
+                    <Globe size={15} aria-hidden /> Website
+                  </a>
+                )}
+              </>
+            }
           />
         </div>
         {mitLogo && <ThemaHinweis companyId={id} />}
 
-        {/* Unter dem Namen primär die Keywords als Chips. Nur wenn KEINE
-            Keywords vorhanden sind, fällt der Hero auf den Geschäftszweck
-            (corporatePurpose) zurück — bewusst NICHT auf den Profiltext,
-            der ist zu lang/roh für den Hero und lebt im Profil-Tab. */}
-        {profile.data?.keywords && profile.data.keywords.length > 0 ? (
-          <ul className="chips" style={{ marginTop: "0.5rem" }}>
-            {profile.data.keywords.slice(0, 12).map((k) => (
-              <li key={k} className="chip">
-                {k}
-              </li>
-            ))}
-          </ul>
-        ) : structured.data?.corporatePurpose ? (
-          <p className="muted" style={{ maxWidth: "60ch" }}>
-            {structured.data.corporatePurpose.slice(0, 240)}
-            {structured.data.corporatePurpose.length > 240 && "…"}
-          </p>
-        ) : null}
-
-        <div className="kpi-grid">
-          {adresse && (
-            <KpiTile label="Standort">
-              <AddressLink
-                parts={
-                  adresse.quelle === "Handelsregister"
-                    ? [structured.data?.zipCode, structured.data?.city]
-                    : [adresse.zeilen[adresse.zeilen.length - 1] ?? ""]
-                }
-              />
-            </KpiTile>
-          )}
-          {registerKennung(summary.data ?? {}) && (
-            <KpiTile
-              label={
-                summary.data?.registerType === "WEB"
-                  ? "Register"
-                  : summary.data?.country === "AT"
-                  ? "Firmenbuch"
-                  : summary.data?.country === "CH"
-                  ? "Handelsregister CH"
-                  : summary.data?.country === "NO"
-                  ? "Enhetsregisteret"
-                  : summary.data?.country === "FI"
-                  ? "Kaupparekisteri"
-                  : "Handelsregister"
-              }
-            >
-              {registerKennung(summary.data ?? {})}
-            </KpiTile>
-          )}
-          {structured.data?.foundingYear && (
-            <KpiTile label="Gegründet">
-              {String(structured.data.foundingYear)}
-            </KpiTile>
-          )}
-          {latest?.employeeCount != null && (
-            <KpiTile label={latest.art === "konzern" ? `Mitarbeiter (${latest.year ?? ""}, lt. Konzernabschluss)` : "Mitarbeiter"}>
-              {numFmt.format(latest.employeeCount)}
-            </KpiTile>
-          )}
-          {website.data?.companySerp?.url && (
-            <KpiTile label="Website">
-              <a
-                href={website.data.companySerp.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Aufrufen ↗
-              </a>
-            </KpiTile>
-          )}
-          {website.data?.website?.socialLinks &&
-            website.data.website.socialLinks.length > 0 && (
-              <KpiTile label="Social Media">
-                <span
-                  style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}
-                >
-                  {website.data.website.socialLinks.map((s) => (
-                    <a
-                      key={s.platform}
-                      href={s.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ct-pill ct-pill--muted"
-                      style={{ textDecoration: "none" }}
-                      title={s.url}
-                    >
-                      {SOCIAL_LABEL[s.platform] ?? s.platform}
-                    </a>
-                  ))}
-                </span>
-              </KpiTile>
-            )}
-        </div>
+        {!ruhend && <KopfzahlenZeile pubs={istAt ? [] : pubs} standort={publications.isLoading ? null : (adresse?.zeilen.at(-1) ?? null)} />}
       </header>
 
       {/* ---- P10: ruhend = Steckbrief ------------------------------------- */}
@@ -947,21 +711,23 @@ export function CompanyDetail() {
         <AktivierenDialog anfrage={aktivierenAnfrage} onSchliessen={() => setAktivierenAnfrage(null)} onFertig={(m) => setAktivierenMeldung(m)} />
       )}
 
-      {/* ---- Tabs --------------------------------------------------------- */}
+      {/* ---- Reiter ------------------------------------------------------- */}
+      {!ruhend && <div ref={reiterAnfangRef} />}
       {!ruhend && (
-      <nav className="tabs" ref={reiterLeisteRef}>
+      <nav className="tabs tabs--firma" ref={reiterLeisteRef}>
         {/* Bis die Daten da sind, bleibt die Leiste leer, behaelt aber ihre
             Hoehe — sonst springt der Inhalt darunter. */}
         {tabsBereit &&
-          sichtbareTabs.map((t) => (
+          REITER.filter((r) => sichtbar[r.key]).map((r) => (
           <button
-            key={t.key}
+            key={r.key}
             type="button"
-            className={`tab ${tab === t.key ? "active" : ""}`}
-            onClick={() => setTab(t.key)}
-            title={t.label}
+            className={`tab ${tab === r.key ? "active" : ""}`}
+            aria-current={tab === r.key ? "page" : undefined}
+            onClick={() => oeffne(r.key)}
           >
-            {t.label}
+            {r.label}
+            {(zaehler[r.key] ?? 0) > 0 && <span className="tab__zahl">{numFmt.format(zaehler[r.key]!)}</span>}
           </button>
           ))}
       </nav>
@@ -969,46 +735,55 @@ export function CompanyDetail() {
 
       {!ruhend && (
       <div className="tab-body">
-        {/* 2026-10-14: keine Modell-Tier-Pillen mehr in der Oberflaeche — die
-         *  Verarbeitung laeuft ueber AVAs Modell; das Tier bleibt in den Daten
-         *  (ContentFreshness) fuer den Betreiber. */}
-        {tab === "overview" && (
-          <InsolvenzAbschnitt
+        {tab === "uebersicht" && insolvent && insolvenz}
+        {tab === "uebersicht" && (
+          <Uebersicht
             companyId={id!}
-            status={summary.data?.insolvencyStatus}
-            country={summary.data?.country}
-          />
-        )}
-        {tab === "overview" && (
-          <OverviewTab
-            companyId={id!}
-            companyName={structured.data?.name ?? summary.data?.name ?? ""}
-            profile={profile.data}
-            structured={structured.data}
-            website={website.data}
+            companyName={firmenName ?? ""}
+            country={summary.data?.country ?? null}
+            registerType={summary.data?.registerType ?? null}
+            rechtsform={structured.data?.legalForm || summary.data?.legalForm || null}
+            profil={profile.data}
+            profilText={profile.data?.profile ? ohneBranchenzeile(normaliseProfileMarkdown(profile.data.profile)) : null}
+            gegenstand={structured.data?.corporatePurpose?.trim() || null}
+            kapital={structured.data?.shareCapital ?? null}
+            gruendungsjahr={structured.data?.foundingYear ?? null}
             adresse={adresse}
-            rechtsform={summary.data?.legalForm ?? null}
+            websiteUrl={websiteUrl}
+            social={website.data?.website?.socialLinks ?? []}
+            telefon={telefon}
+            bewertung={bewertung != null ? { note: Number(bewertung).toLocaleString("de-DE"), anzahl: website.data?.companySerp?.reviewCount ?? null } : null}
+            pubs={istAt ? [] : pubs}
+            personen={personen}
+            laedt={!tabsBereit}
+            an={datenErlaubt}
+            onReiter={oeffne}
+            fuss={insolvent ? null : insolvenz}
+            zusatz={<TechStackPanel facts={firmenFakten} belege={belegKarte(contactFallback.data?.companyObservations)} />}
           />
         )}
-        {tab === "financials" && <FinancialsTab pubs={sorted} />}
-        {tab === "management" && (
-          <ManagementTab
-            structured={structured.data}
-            contact={contactFallback.data}
+        {tab === "personen" && (
+          <PersonenTab
+            id={id!}
+            personen={personen}
+            data={contactFallback.data}
+            laedt={!tabsBereit}
+            fehler={contactFallback.error instanceof GatewayError && contactFallback.error.status === 404 ? null : (contactFallback.error?.message ?? null)}
+            country={summary.data?.country ?? null}
           />
         )}
-        {tab === "contacts" && kontakteErlaubt && <ContactsTab id={id!} />}
-        {tab === "insights" && (
-          <InsightsTab
-            structured={structured.data}
-            profile={profile.data}
-            latest={latest}
+        {tab === "finanzen" && <Finanzen pubs={pubs} />}
+        {tab === "recherche" && (
+          <RechercheTab
+            companyId={id!}
+            jobs={website.data?.jobPostings ?? []}
+            karriere={website.data?.karriere ?? null}
+            expansion={website.data?.deepResearches ?? []}
+            befunde={fokusBefunde}
+            themen={fokusThemen.data ?? []}
           />
         )}
-        {tab === "jobs" && <JobsTab jobs={website.data?.jobPostings ?? []} karriere={website.data?.karriere ?? null} />}
-        {tab === "expansion" && <ExpansionTab items={website.data?.deepResearches ?? []} />}
-        {tab === "fokus" && <FokusTab companyId={id!} befunde={website.data?.themen ?? []} themen={fokusThemen.data ?? []} />}
-        {tab === "kunden" && (
+        {tab === "referenzen" && (
           <KundenTab items={kunden.data?.items ?? []} onFertig={() => void kunden.refetch()} />
         )}
         {tab === "zeitachse" && (
@@ -1018,7 +793,7 @@ export function CompanyDetail() {
             country={summary.data?.country ?? null}
             websiteUrl={contactFallback.data?.websiteUrl ?? null}
             an={datenErlaubt}
-            onReiter={(r) => (r === "overview" || r === "financials") && setTab(r)}
+            onReiter={oeffne}
           />
         )}
         {tab === "verflechtungen" && verflechtungenSichtbar && <VerflechtungenTab id={id!} name={summary.data?.name ?? null} />}
@@ -1026,192 +801,6 @@ export function CompanyDetail() {
       </div>
       )}
     </section>
-  );
-}
-
-/** Map each tab to the LLM-driven stage keys whose data feeds it. Tabs
- *  that surface only non-LLM data (structured-content, publications)
- *  intentionally have empty arrays — no tier badge to show. */
-const STAGES_FOR_TAB: Record<TabKey, string[]> = {
-  overview: ["company-profile", "website"],
-  zeitachse: [],
-  financials: [],
-  management: [],
-  contacts: ["company-contact"],
-  kunden: ["company-contact"],
-  insights: ["website"],
-  jobs: ["website"],
-  expansion: ["website"],
-  fokus: ["website"],
-  verflechtungen: ["structured-content"],
-  buyingcenter: [],
-};
-
-function KpiTile({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="kpi-tile">
-      <div className="kpi-label">{label}</div>
-      <div className="kpi-value">{children}</div>
-    </div>
-  );
-}
-
-// ---- Mein Fokus (docs/PLAN_THEMEN.md, T4) ------------------------------------
-
-const FOKUS_STATUS: Record<FokusBefund["status"], { text: string; klasse: string }> = {
-  gefunden: { text: "Gefunden", klasse: "badge ok" },
-  unklar: { text: "Unklar", klasse: "badge warn" },
-  nicht_gefunden: { text: "Nicht gefunden", klasse: "badge" },
-};
-
-function FokusTab({ companyId, befunde, themen }: { companyId: string; befunde: FokusBefund[]; themen: Array<{ id: string; name: string; aktiv: boolean }> }) {
-  const qc = useQueryClient();
-  const [meldung, setMeldung] = useState<string | null>(null);
-  const pruefen = async () => {
-    setMeldung(null);
-    try {
-      const r = await gatewayFetch<{ angestossen: boolean; grund?: string }>(`/v1/companies/${encodeURIComponent(companyId)}/research`, { method: "POST", body: { feature: "themen", stufe: "standard" } });
-      setMeldung(r.angestossen ? "Prüfung läuft, das Ergebnis erscheint hier in etwa einer Minute." : (r.grund ?? "Nicht gestartet."));
-      await qc.invalidateQueries({ queryKey: ["company", companyId, "research-verlauf"] });
-    } catch (e) {
-      setMeldung(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const aktive = themen.filter((t) => t.aktiv);
-  const ungeprueft = aktive.filter((t) => !befunde.some((b) => b.name.toLowerCase() === t.name.toLowerCase()));
-  return (
-    <>
-      <p className="muted" style={{ marginTop: 0 }}>
-        Deine Fokus-Themen, geprüft auf der Website dieser Firma. Jeder Fund trägt ein wörtliches Zitat und die Seite als Quelle.{" "}
-        <Link to="/settings/recherche#themen-section">Fokus-Themen bearbeiten</Link>
-      </p>
-      {befunde.length === 0 && aktive.length > 0 && (
-        <p className="muted">Für diese Firma noch nicht geprüft. Die Prüfung läuft mit dem nächsten Website-Lauf oder jetzt:</p>
-      )}
-      {befunde.length === 0 && aktive.length === 0 && <p className="muted">Noch keine Fokus-Themen festgelegt.</p>}
-      <div className="grid-2">
-        {befunde.map((b) => (
-          <article key={b.schluessel} className="panel">
-            <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
-              <span className={FOKUS_STATUS[b.status].klasse}>{FOKUS_STATUS[b.status].text}</span>
-              <span className="muted" style={{ fontSize: 12 }}>{b.updatedAt ? fmtDate(b.updatedAt) : ""}</span>
-            </div>
-            <h3 style={{ margin: "0.5rem 0 0.25rem" }}>{b.name}</h3>
-            {b.zitat && (
-              <blockquote style={{ margin: "0.5rem 0", paddingLeft: 12, borderLeft: "3px solid var(--border, #ccc)" }}>
-                „{b.zitat}“
-              </blockquote>
-            )}
-            {b.begruendung && <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>{b.begruendung}</p>}
-            {b.quelleUrl && (
-              <p style={{ marginBottom: 0 }}>
-                <a href={b.quelleUrl} target="_blank" rel="noreferrer">
-                  Quelle: {hostVon(b.quelleUrl)}{b.ueberschrift ? ` · ${b.ueberschrift}` : ""} ↗
-                </a>
-              </p>
-            )}
-          </article>
-        ))}
-      </div>
-      {ungeprueft.length > 0 && befunde.length > 0 && (
-        <p className="muted small" style={{ marginTop: "0.75rem" }}>Noch nicht geprüft: {ungeprueft.map((t) => t.name).join(", ")}.</p>
-      )}
-      {aktive.length > 0 && (
-        <div style={{ marginTop: "0.75rem", display: "flex", gap: 8, alignItems: "center" }}>
-          <button type="button" className="btn small" onClick={() => void pruefen()}>Jetzt prüfen</button>
-          {meldung && <span className="muted small">{meldung}</span>}
-        </div>
-      )}
-    </>
-  );
-}
-
-// ---- Expansion & Ausschreibungen -------------------------------------------
-
-const EXPANSION_ART: Record<string, string> = {
-  EXPANSION: "Expansion",
-  TENDER: "Ausschreibung",
-  PROCUREMENT: "Beschaffung",
-};
-
-/** Gleiche Adresse trotz Schraegstrich, Gross-/Kleinschreibung oder http/https. */
-function urlGleich(a: string, b: string): boolean {
-  const n = (u: string) => u.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
-  return n(a) === n(b);
-}
-
-/** Quelle lesbar: Hostname ohne www. */
-function hostVon(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
-
-function ExpansionTab({ items }: { items: DeepResearch[] }) {
-  const [expanded, setExpanded] = useState(false);
-  if (items.length === 0) return <p className="muted">Noch keine Expansionen oder Ausschreibungen gefunden.</p>;
-  const more = items.length > 6;
-  const shown = expanded ? items : items.slice(0, 6);
-  return (
-    <>
-      <p className="muted" style={{ marginTop: 0 }}>
-        Expansionsankündigungen, öffentliche Ausschreibungen und Beschaffungsmeldungen laut Recherche. Jeder Eintrag
-        trägt seine Quelle.
-      </p>
-      <div className="grid-2">
-        {shown.map((r, i) => {
-          const belege = (r.citations ?? []).filter((c, i, arr) => c && !(r.url && urlGleich(c, r.url)) && arr.findIndex((x) => urlGleich(x, c)) === i);
-          return (
-            <article key={i} className="panel">
-              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
-                <span className="badge">{EXPANSION_ART[(r.type ?? "").toUpperCase()] ?? "Sonstiges"}</span>
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {[r.country, r.date ? fmtDate(r.date) : null].filter(Boolean).join(" · ")}
-                </span>
-              </div>
-              <h3 style={{ margin: "0.5rem 0 0.25rem" }}>{r.title ?? "Ohne Titel"}</h3>
-              {r.company && <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>{r.company}</p>}
-              {typeof r.value === "string" && r.value && <p style={{ marginTop: 0 }}>{r.value}</p>}
-              {r.url && (
-                <p style={{ marginBottom: belege.length ? "0.25rem" : 0 }}>
-                  <a href={r.url} target="_blank" rel="noreferrer">
-                    Quelle: {hostVon(r.url)} ↗
-                  </a>
-                </p>
-              )}
-              {belege.length > 0 && (
-                <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-                  Weitere Belege:{" "}
-                  {belege.slice(0, 3).map((c, j) => (
-                    <span key={j}>
-                      {j > 0 ? ", " : ""}
-                      <a href={c} target="_blank" rel="noreferrer">
-                        {hostVon(c)}
-                      </a>
-                    </span>
-                  ))}
-                </p>
-              )}
-            </article>
-          );
-        })}
-      </div>
-      {more && (
-        <div style={{ marginTop: "0.75rem" }}>
-          <button type="button" className="tab" onClick={() => setExpanded((p) => !p)}>
-            {expanded ? "Weniger anzeigen" : `Alle anzeigen (${items.length})`}
-          </button>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -1273,609 +862,62 @@ export function ermittleAdresse(q: {
   return null;
 }
 
-function OverviewTab({
-  companyId,
-  companyName,
-  profile,
-  structured,
-  website,
-  adresse,
-  rechtsform,
-}: {
-  companyId: string;
-  companyName: string;
-  profile?: CompanyProfile;
-  structured?: StructuredContent;
-  website?: Website;
-  adresse: ReturnType<typeof ermittleAdresse>;
-  /** Rechtsform aus den Stammdaten (AT/CH), wenn das Register nichts liefert. */
-  rechtsform?: string | null;
-}) {
-  // Fluktuation der Leitung (Zu- und Abgaenge in 24 Monaten): nur auffaellige Hinweise;
-  // fehlt die Route oder scheitert sie, bleibt die Zeile weg.
-  const fluktuation = useQuery<{ hinweise: string[]; leitungVerweildauer: { medianMonate: number; anzahl: number } | null }>({
-    queryKey: ["company", companyId, "fluktuation"],
-    queryFn: () => gatewayFetch(`/v1/companies/${encodeURIComponent(companyId)}/fluktuation`),
-    retry: false,
-    staleTime: 10 * 60_000,
+/** Personen aus den Kontakten. Eintraege ohne Namen kann man weder anschreiben noch zuordnen, sie bleiben draussen. */
+function kontaktPersonen(contact: CompanyContact | undefined, companyId: string | undefined): KontaktPerson[] {
+  const jePerson = groupBy(
+    nurRollenDieserFirma(contact?.companyFacts ?? [], companyId).filter((f) => f.entityType === "PERSON"),
+    (f) => f.entityId ?? "?",
+  );
+  return Object.entries(jePerson).flatMap(([id, facts]) => {
+    const name = facts.find((f) => f.field === "fullName")?.value?.trim();
+    if (!name) return [];
+    return [{ id, name, titel: facts.find((f) => f.field === "jobTitle" && f.status === "ACTIVE")?.value?.trim() || null }];
   });
-  const fluktuationHinweise = Array.isArray(fluktuation.data?.hinweise) ? fluktuation.data.hinweise : [];
-  if (!profile && !structured && !website) {
-    return <p className="muted">Noch keine Daten.</p>;
-  }
-  // Address parts get reused for the maps link AND the visible string.
-  const street = adresse?.zeilen[0] ?? "";
-  const cityLine = adresse?.zeilen[1] ?? "";
-  // Fuer die Karte mit Landesname, sonst landen gleichnamige Orte oder
-  // britische Postcodes irgendwo (und Google zeigt die Weltkarte).
-  const suche = adresse ? kartenSuche(adresse.zeilen, adresse.land) : null;
-  const mapsUrl = suche ? mapsHref([suche]) : null;
-  const mapsEmbed = suche ? mapsEmbedUrl([suche]) : null;
-  const legalForm = structured?.legalForm || rechtsform || null;
-  const zeigeKontaktKarte = Boolean(
-    adresse || website?.companySerp?.phone || website?.website?.url
-  );
-
-  return (
-    <div className="grid-2">
-      <article className="panel">
-        <h3>Firmenprofil</h3>
-        {profile?.ersatz === "radar" && (
-          <p className="muted" style={{ marginTop: 0 }}>
-            Kurzprofil aus dem Firmen-Radar. Die vollständige Auswertung läuft noch und ersetzt es, sobald sie fertig ist.
-            {profile.url && !website?.website?.url && (
-              <>
-                {" "}Website:{" "}
-                <a href={profile.url} target="_blank" rel="noreferrer">
-                  {profile.url.replace(/^https?:\/\//, "")}
-                </a>
-              </>
-            )}
-          </p>
-        )}
-        {profile?.profile ? (
-          <div className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {normaliseProfileMarkdown(profile.profile)}
-            </ReactMarkdown>
-          </div>
-        ) : (
-          <p className="muted">Noch kein Profil.</p>
-        )}
-        {profile?.businessPurpose && (
-          <>
-            <h4>Geschäftszweck</h4>
-            <p className="muted">{profile.businessPurpose}</p>
-          </>
-        )}
-        <dl className="tx-summary" style={{ marginTop: "1rem" }}>
-          {structured?.foundingYear && (
-            <div>
-              <dt>Gründungsjahr</dt>
-              <dd>{structured.foundingYear}</dd>
-            </div>
-          )}
-          {fmtShareCapital(structured?.shareCapital) && (
-            <div>
-              <dt>Stammkapital</dt>
-              <dd>{fmtShareCapital(structured?.shareCapital)}</dd>
-            </div>
-          )}
-          {legalForm && (
-            <div>
-              <dt>Rechtsform</dt>
-              <dd>{legalForm}</dd>
-            </div>
-          )}
-          {/* v0.1.331 — SERP-Kategorie entfernt (Daten kommen seit
-              v0.1.59 nicht mehr aus dem website-Producer, weil der
-              LLM-Judge-Pfad keine places-category mehr liefert).
-              Stattdessen Branche aus dem NACE-Block im Firmenprofil
-              (klassifiziert vom company-profile-Producer LLM). */}
-          {(() => {
-            const nace = parseNaceFromProfile(profile?.profile);
-            if (!nace) return null;
-            return (
-              <div>
-                <dt>Branche</dt>
-                <dd title={`NACE ${nace.code} (WZ 2008)`}>{nace.name}</dd>
-              </div>
-            );
-          })()}
-          {fluktuationHinweise.length > 0 && (
-            <div>
-              <dt>Wechsel in der Leitung</dt>
-              <dd>
-                {fluktuationHinweise.map((h) => (
-                  <span key={h} style={{ display: "block" }}>{h}</span>
-                ))}
-              </dd>
-            </div>
-          )}
-        </dl>
-      </article>
-
-      {zeigeKontaktKarte && (
-        <article className="panel">
-          <h3>Kontakt &amp; Standort</h3>
-          {adresse && (
-            <>
-              <h4>Adresse</h4>
-              <p>
-                {mapsUrl ? (
-                  <a href={mapsUrl} target="_blank" rel="noreferrer">
-                    {street}
-                    {cityLine && <br />}
-                    {cityLine}{" "}
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      (Karte ↗)
-                    </span>
-                  </a>
-                ) : (
-                  <>
-                    {street}
-                    {cityLine && <br />}
-                    {cityLine}
-                  </>
-                )}
-                {adresse.quelle !== "Handelsregister" && (
-                  <span
-                    className="muted small"
-                    style={{ display: "block" }}
-                    title="Kein Registereintrag mit Adresse; Angabe aus einer anderen Quelle"
-                  >
-                    Quelle: {adresse.quelle}
-                  </span>
-                )}
-              </p>
-            </>
-          )}
-          {mapsEmbed && (
-            // v0.1.319 — Google-Maps Basic-Embed direkt unter der Adresse.
-            // Kein API-Key (output=embed-Endpunkt). loading="lazy" damit
-            // der Iframe nicht beim ersten Render der Page lädt, sondern
-            // erst wenn er in den Viewport scrollt.
-            <iframe
-              title="Standort auf Google Maps"
-              src={mapsEmbed}
-              loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
-              style={{
-                width: "100%",
-                height: 220,
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                marginTop: 4,
-                marginBottom: 8,
-              }}
-            />
-          )}
-          {website?.companySerp?.phone && (
-            <>
-              <h4>Telefon</h4>
-              <p>
-                <a href={telHref(website.companySerp.phone)}>
-                  {website.companySerp.phone}
-                </a>
-              </p>
-            </>
-          )}
-          {website?.website?.url && (
-            <>
-              <h4>Website</h4>
-              <p>
-                <a href={website.website.url} target="_blank" rel="noreferrer">
-                  {website.website.url.replace(/^https?:\/\//, "")} ↗
-                </a>
-              </p>
-            </>
-          )}
-          {website?.companySerp?.rating != null && (
-            <>
-              <h4>Bewertung</h4>
-              <p>
-                {String(website.companySerp.rating)} ★{" "}
-                {website.companySerp.reviewCount != null && (
-                  <span className="muted">
-                    ({numFmt.format(website.companySerp.reviewCount)}{" "}
-                    Bewertungen)
-                  </span>
-                )}
-              </p>
-            </>
-          )}
-        </article>
-      )}
-
-      {/* 2026-09-24 — gezielte Recherche je Firma mit Protokoll, unten
-       *  neben der CRM-Verbindung (Nutzerwunsch: nicht im Kopf). */}
-      {companyId && <RechercheBereich companyId={companyId} />}
-
-      {/* Workstream C4 — CRM linkage. Spans both columns of the
-       *  grid-2 layout so deals + contacts have horizontal room. */}
-      {companyId && (
-        <CompanyCrmPanel companyId={companyId} companyName={companyName} />
-      )}
-    </div>
-  );
 }
 
-/** Render `parts` as a Google-Maps link when at least one part is non-empty. */
-function AddressLink({ parts }: { parts: Array<string | null | undefined> }) {
-  const text = parts.filter(Boolean).join(" ");
-  const url = mapsHref(parts);
-  if (!text) return <></>;
-  if (!url) return <>{text}</>;
+/** Person aus dem Register ohne Kontaktdaten: kurz, weil es nicht mehr zu sagen gibt. */
+function RegisterKarte({ p }: { p: FirmenPerson }) {
+  const angaben = registerAngaben(p.register);
   return (
-    <a href={url} target="_blank" rel="noreferrer">
-      {text}
-    </a>
-  );
-}
-
-function FinancialsTab({ pubs }: { pubs: Publication[] }) {
-  if (pubs.length === 0) {
-    return <p className="muted">Noch keine Veröffentlichungen.</p>;
-  }
-
-  // Build per-series rows for the four mini bar-charts. Each series is
-  // skipped if every value is missing.
-  // v0.1.140 — Umsatz / Erlöse / Bilanzsumme aus dem Producer
-  // wurden im Januar abgeschaltet (callMetrics block in
-  // company-publication/src/infrastructure/openai/index.ts), weil
-  // das LLM Finanzzahlen halluziniert hat. Im Frontend zeigen wir
-  // sie deshalb nicht mehr an — nur Mitarbeiter-Werte + KPI-/
-  // Lagebericht-Aggregate aus dem StateOfAffairs-Pfad. Bilanzsumme
-  // wieder einzublenden setzt voraus, dass Workstream A (numerische
-  // Extraktion) den Regex-first/LLM-fallback ausgebaut hat.
-  const series: Array<{
-    title: string;
-    format: "eur" | "num";
-    data: Array<{ year: number | null; value: number | null }>;
-  }> = [
-    {
-      title: "Mitarbeiter",
-      format: "num",
-      data: pubs.map((p) => ({
-        year: p.year ?? null,
-        value: p.employeeCount ?? null,
-      })),
-    },
-  ];
-
-  return (
-    <div className="grid-2">
-      {series
-        .filter((s) => s.data.some((d) => d.value != null && d.value !== 0))
-        .map((s) => (
-          <article key={s.title} className="panel">
-            <h3>{s.title}</h3>
-            <BarChart data={s.data} format={s.format} />
-          </article>
-        ))}
-
-      {/* v0.1.196 — hide the whole Jahresübersicht/Mitarbeiter table
-          when no publication has an employee count. Empty rows look
-          like extraction failed; if we genuinely have nothing, just
-          don't show the table. */}
-      {pubs.some((p) => p.employeeCount != null) && (
-        <article className="panel" style={{ gridColumn: "1 / -1" }}>
-          <h3>Jahresübersicht</h3>
-          <table className="matrix">
-            <thead>
-              <tr>
-                <th>Jahr</th>
-                <th>Mitarbeiter</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...pubs].reverse().map((p, i) => (
-                <tr key={i}>
-                  <td>
-                    {p.year ?? ""} <KonzernBadge pub={p} kurz />
-                  </td>
-                  <td>
-                    {p.employeeCount != null
-                      ? numFmt.format(p.employeeCount)
-                      : ""}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </article>
-      )}
-
-      {/* Per-publication detail: each year's KPIs, period, and full
-          stateOfAffairs aggregate. Reverse-chronological so the latest
-          is on top. */}
-      <section style={{ gridColumn: "1 / -1", display: "grid", gap: "1rem" }}>
-        <h3 style={{ margin: 0 }}>Jahresberichte</h3>
-        {[...pubs].reverse().map((p, i) => (
-          <PublicationCard key={i} pub={p} />
-        ))}
-      </section>
-    </div>
-  );
-}
-
-function PublicationCard({ pub }: { pub: Publication }) {
-  const soa = pub.stateOfAffairs;
-  const period = fmtDateRange(pub.begin, pub.end);
-  return (
-    <article className="panel">
-      <header
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "baseline",
-          gap: "1rem",
-          flexWrap: "wrap",
-          marginBottom: "0.75rem",
-        }}
-      >
-        <h3 style={{ margin: 0 }}>
-          {pub.year ?? ""}
-          {pub.name && (
-            <span
-              className="muted"
-              style={{ fontWeight: 400, marginLeft: "0.5rem" }}
-            >
-              {pub.name}
-            </span>
-          )}
-        </h3>
-        <span style={{ display: "inline-flex", gap: "0.5rem", alignItems: "center" }}>
-          <KonzernBadge pub={pub} />
-          {period && <span className="muted">{period}</span>}
-        </span>
-      </header>
-
-      {/* Finanz-KPI-Tiles (Umsatz/Erlöse/Bilanzsumme) wurden ausgeblendet
-          weil das LLM in der Numeric-Extraktion zu oft halluziniert hat
-          (Producer-Side seit Jan 2026 deaktiviert). Mitarbeiterzahl bleibt
-          — kommt aus einem separaten, deterministischen Extraktor. */}
-      {(pub.employeeCount != null || (pub.art === "konzern" && pub.salesVolume && typeof pub.salesVolume === "object" && pub.salesVolume.value != null)) && (
-        <div className="kpi-grid">
-          {pub.employeeCount != null && (
-            <KpiTile label={pub.art === "konzern" ? "Mitarbeiter (Muttergesellschaft)" : "Mitarbeiter"}>
-              {numFmt.format(pub.employeeCount)}
-            </KpiTile>
-          )}
-          {/* K1: Umsatz der Muttergesellschaft aus der Einzelergebnisse-Tabelle
-              des Konzernabschlusses (deterministisch gelesen, kein LLM). */}
-          {pub.art === "konzern" && pub.salesVolume && typeof pub.salesVolume === "object" && pub.salesVolume.value != null && (
-            <KpiTile label="Umsatz (Muttergesellschaft)">
-              {numFmt.format(Math.round(pub.salesVolume.value / 1_000_000))} Mio. EUR
-            </KpiTile>
-          )}
-        </div>
-      )}
-
-      {soa?.isRelevant ? (
-        <div style={{ marginTop: "1rem" }}>
-          {soa.topic && soa.topic.toUpperCase() !== "NOTHING" && (
-            <p style={{ margin: "0 0 0.75rem" }}>
-              <span className="badge">{topicLabel(soa.topic)}</span>
-            </p>
-          )}
-          <BulletList title="Kernpunkte" items={soa.bullets} />
-          <BulletList title="Ausblick" items={soa.guidance} />
-          <BulletList
-            title="Risiken &amp; Chancen"
-            items={soa.risksOpportunities}
-          />
-          {soa.kpis && soa.kpis.length > 0 && (
-            <>
-              <h4>KPIs</h4>
-              {/* v0.1.196 — group KPIs by Bilanz-Kategorie (GuV / Aktiva /
-                  Passiva / Bilanzsumme / Sonstiges) with a colour-coded dot
-                  in the top-right of each tile. Sort order matches the
-                  legend below so visually related numbers cluster. */}
-              <KpiCategoryLegend />
-              <div className="kpi-grid">
-                {sortKpisByCategory(
-                  filterKpisToYear(soa.kpis, pub.year ?? null)
-                ).map((k, i) => {
-                  const cat = resolveKpiCategory(k);
-                  return (
-                    <div key={i} className="kpi-tile">
-                      <span
-                        className={`kpi-cat-dot kpi-cat-${cat}`}
-                        title={kpiCategoryLabel(cat)}
-                        aria-label={kpiCategoryLabel(cat)}
-                      />
-                      <div className="kpi-label">{k.name}</div>
-                      <div className="kpi-value">{k.value}</div>
-                      {k.period && (
-                        <div className="muted" style={{ fontSize: 11 }}>
-                          {k.period}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        <p className="muted" style={{ marginTop: "1rem", marginBottom: 0 }}>
-          Keine Lagebericht-Zusammenfassung für diesen Bericht.
-        </p>
-      )}
+    <article className="fk-person">
+      <strong>{p.name}</strong>
+      {positionText(p) && <span>{positionText(p)}</span>}
+      {angaben && <span className="muted small">{angaben}</span>}
     </article>
   );
 }
-
-function BarChart({
-  data,
-  format,
-}: {
-  data: Array<{ year: number | null; value: number | null }>;
-  format: "eur" | "num";
-}) {
-  const filtered = data.filter((d) => d.value != null);
-  if (filtered.length === 0) return <p className="muted">Keine Daten.</p>;
-  const max = Math.max(...filtered.map((d) => d.value!));
-  return (
-    <div className="bar-chart">
-      {filtered.map((d, i) => (
-        <div key={i} className="bar-row">
-          <span className="bar-label">{d.year ?? "?"}</span>
-          <span className="bar-track">
-            <span
-              className="bar-fill"
-              style={{ width: max > 0 ? `${(d.value! / max) * 100}%` : "0%" }}
-            />
-          </span>
-          <span className="bar-value">
-            {format === "eur" ? fmtMoney(d.value!) : numFmt.format(d.value!)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
+function registerAngaben(r: Registerperson | null): string {
+  return [r?.city, r?.birthDay ? `geboren am ${fmtDate(r.birthDay)}` : null].filter(Boolean).join(" · ");
 }
-
-const LEITUNG_RE =
-  /geschäftsführ|geschaeftsfuehr|geschäftsleit|vorstand|\bceo\b|\bcfo\b|\bcoo\b|managing director|general manager|prokurist|inhaber|gründer|founder|verwaltungsrat|direktor/i;
 
 /**
- * Fallback fuer Firmen ohne Registerdaten (Oesterreich, Schweiz): Personen
- * aus dem Kontakt-Producer, deren Position nach Leitung aussieht. Register-
- * daten (structured-content) gehen immer vor, sobald sie vorliegen.
+ * Reiter „Personen“: oben, wer im Register steht (Vertretungsorgan zuerst, mit Kontaktdaten, wenn
+ * AVA sie kennt), darunter alle weiteren Ansprechpartner nach Rolle, am Ende die zentralen
+ * Kontaktdaten der Firma.
  */
-export function leitungAusKontakten(
-  contact?: CompanyContact
-): Array<{ id: string; name: string; position: string }> {
-  const personen = groupBy(
-    nurRollenDieserFirma(contact?.companyFacts ?? [], contact?.id).filter(
-      (f) => f.entityType === "PERSON" && f.status === "ACTIVE"
-    ),
-    (f) => f.entityId ?? "?"
-  );
-  const out: Array<{ id: string; name: string; position: string }> = [];
-  for (const [id, facts] of Object.entries(personen)) {
-    const name = facts.find((f) => f.field === "fullName")?.value?.trim();
-    const position = facts.find((f) => f.field === "jobTitle")?.value?.trim();
-    if (name && position && LEITUNG_RE.test(position))
-      out.push({ id, name, position });
-  }
-  return out;
-}
-
-function ManagementTab({
-  structured,
-  contact,
+function PersonenTab({
+  id,
+  personen,
+  data,
+  laedt,
+  fehler,
+  country,
 }: {
-  structured?: StructuredContent;
-  contact?: CompanyContact;
+  id: string;
+  personen: FirmenPerson[];
+  data?: CompanyContact;
+  laedt: boolean;
+  fehler: string | null;
+  country: string | null;
 }) {
-  const dirs = structured?.managingDirectors ?? [];
-  if (dirs.length === 0) {
-    const leitung = leitungAusKontakten(contact);
-    if (leitung.length === 0)
-      return <p className="muted">Keine Angaben zur Geschäftsführung.</p>;
-    return (
-      <>
-        <p className="muted small">
-          Quelle: Kontaktdaten der Website (kein Registereintrag mit
-          Geschäftsführung).
-        </p>
-        <div className="grid-2">
-          {leitung.map((l) => (
-            <article key={l.id} className="panel">
-              <h3 style={{ margin: 0 }}>{l.name}</h3>
-              <p className="muted" style={{ marginTop: "0.25rem" }}>
-                {l.position}
-              </p>
-            </article>
-          ))}
-        </div>
-      </>
-    );
-  }
-  return (
-    <div className="grid-2">
-      {dirs.map((d, i) => (
-        <article key={d.id ?? i} className="panel">
-          <h3 style={{ margin: 0 }}>
-            {[d.firstName, d.lastName].filter(Boolean).join(" ") || "Unbekannt"}
-          </h3>
-          <p className="muted" style={{ marginTop: "0.25rem" }}>
-            Geschäftsführer:in
-          </p>
-          {d.city && (
-            <p className="muted" style={{ fontSize: 12 }}>
-              {d.city}
-            </p>
-          )}
-          {d.birthDay && (
-            <p className="muted" style={{ fontSize: 12 }}>
-              Geboren am {fmtDate(d.birthDay)}
-            </p>
-          )}
-        </article>
-      ))}
-    </div>
-  );
-}
-
-// Contacts tab — fact-based view ported from legacy <Contacts/>. Groups
-// company-level facts by field (phone/email/address) and person-level facts
-// by entityId. Each fact row shows status + confidence.
-
-function ContactsTab({ id }: { id: string }) {
-  const q = useTabQuery<CompanyContact>(
-    "contacts",
-    id,
-    `/v1/companies/${id}/contacts`
-  );
-
-  if (q.isLoading) return <p>Lädt…</p>;
-  if (q.error) {
-    if (q.error instanceof GatewayError && q.error.status === 404) {
-      return <p className="muted">Noch keine Kontakte.</p>;
-    }
-    return <p className="error">{(q.error as Error).message}</p>;
-  }
-  const data = q.data;
-  if (
-    !data ||
-    !Array.isArray(data.companyFacts) ||
-    data.companyFacts.length === 0
-  ) {
-    return <p className="muted">Noch keine Kontakte.</p>;
-  }
-
-  const facts = nurRollenDieserFirma(data.companyFacts, id);
-  const companyFacts = facts.filter((f) => f.entityType === "COMPANY");
-  const personFacts = facts.filter((f) => f.entityType === "PERSON");
-
-  const byField = groupBy(companyFacts, (f) => f.field ?? "other");
   const [suche, setSuche] = useState("");
-  const byPerson = groupBy(personFacts, (f) => f.entityId ?? "?");
-  // Eintraege ohne Namen sind nicht verwendbar — man kann sie weder
-  // anschreiben noch zuordnen. Sie standen als "Unbekannte Person" in der
-  // Liste und verdraengten echte Kontakte aus dem Blick. Der Producer legt
-  // sie seit v0.1.700 nicht mehr an; hier werden die uebrigen aus dem
-  // Bestand ausgeblendet, damit die Ansicht sofort stimmt.
-  for (const [pid, pf] of Object.entries(byPerson)) {
-    const name = pf.find((f) => f.field === "fullName")?.value?.trim();
-    if (!name) delete byPerson[pid];
-  }
+  const facts = useMemo(() => nurRollenDieserFirma(data?.companyFacts ?? [], id), [data, id]);
+  const jePerson = useMemo(() => groupBy(facts.filter((f) => f.entityType === "PERSON"), (f) => f.entityId ?? "?"), [facts]);
   // v0.1.508 — Belegseiten je Fakt (Telefon/E-Mail/Adresse). Kommt aus
   // den ohnehin mitgelieferten Beobachtungen.
-  const belege = belegKarte(data.companyObservations);
-  const quellen = quellenKarte(data.companyObservations);
-  const obsHerkunft = herkunftKarte(data.companyObservations);
-
-  const phones = (byField.phone ?? []).filter((f) => f.status === "ACTIVE");
-  const emails = (byField.email ?? []).filter((f) => f.status === "ACTIVE");
-  const addresses = (byField.address ?? []).filter(
-    (f) => f.status === "ACTIVE"
-  );
+  const belege = useMemo(() => belegKarte(data?.companyObservations), [data]);
+  const quellen = useMemo(() => quellenKarte(data?.companyObservations), [data]);
+  const obsHerkunft = useMemo(() => herkunftKarte(data?.companyObservations), [data]);
 
   // Die Kontakte liegen vollstaendig vor — gesucht wird deshalb im Fenster,
   // ohne Abfrage. Durchsucht werden Name, Position, Abteilung, Kontaktdaten,
@@ -1884,42 +926,38 @@ function ContactsTab({ id }: { id: string }) {
   const wert = (pf: Fact[], feld: string) =>
     pf.find((f) => f.field === feld && f.status === "ACTIVE")?.value ??
     pf.find((f) => f.field === feld)?.value;
-  const gefundenePersonen: Array<[string, Fact[]]> = useMemo(() => {
-    const eintraege = Object.entries(byPerson);
-    const bewertet = eintraege.map((e) => {
-      const [, pf] = e;
-      const titel = wert(pf, "jobTitle");
-      const rang = rangFuerTitel(titel);
+  const gefunden = useMemo(() => {
+    const bewertet = personen.map((p) => {
+      const pf = p.kontaktId ? (jePerson[p.kontaktId] ?? []) : [];
+      const rang = rangFuerTitel(p.titel);
       return {
-        eintrag: e,
+        p,
         rang,
-        name: wert(pf, "fullName") ?? "",
         punkte: bewerte(
           [
-            { wert: wert(pf, "fullName"), gewicht: 3 },
-            { wert: titel, gewicht: 2 },
+            { wert: p.name, gewicht: 3 },
+            { wert: p.titel ?? undefined, gewicht: 2 },
+            { wert: p.register ? (rolleText(p.register) ?? undefined) : undefined, gewicht: 2 },
             { wert: wert(pf, "department"), gewicht: 1.5 },
             { wert: wert(pf, "email"), gewicht: 1.5 },
             { wert: wert(pf, "phone"), gewicht: 1 },
             { wert: wert(pf, "linkedinUrl"), gewicht: 1 },
             { wert: wert(pf, "xingUrl"), gewicht: 1 },
             { wert: quellenDerFakten(pf, quellen).join(" "), gewicht: 1 },
-            { wert: RANG_TITEL[rang], gewicht: 1 },
+            { wert: p.kontaktId ? RANG_TITEL[rang] : undefined, gewicht: 1 },
           ],
           suche,
         ),
       };
     });
     const treffer = bewertet.filter((x) => x.punkte > 0);
-    // Ohne Eingabe bleibt die gewohnte Ordnung nach Rolle. Mit Eingabe zaehlt
-    // zuerst die Trefferguete — wer sucht, will das Gesuchte oben sehen.
-    treffer.sort((a, b) =>
-      suche.trim()
-        ? b.punkte - a.punkte || b.rang - a.rang || a.name.localeCompare(b.name, "de")
-        : b.rang - a.rang || a.name.localeCompare(b.name, "de"),
-    );
-    return treffer.map((x) => x.eintrag);
-  }, [byPerson, suche, quellen]);
+    // Ohne Eingabe bleibt die gewohnte Ordnung: Register in seiner Reihenfolge, Kontakte nach
+    // Rolle. Mit Eingabe zaehlt zuerst die Trefferguete — wer sucht, will das Gesuchte oben sehen.
+    const sucht = Boolean(suche.trim());
+    return treffer
+      .sort((a, b) => (sucht ? b.punkte - a.punkte : 0) || (a.p.register && b.p.register && !sucht ? 0 : b.rang - a.rang || a.p.name.localeCompare(b.p.name, "de")))
+      .map((x) => x.p);
+  }, [personen, jePerson, suche, quellen]);
 
   // Relevanz (docs/PLAN_RELEVANZ.md, 3.2): Wer sucht und wenige Treffer
   // bekommt, hat genau die gemeint — dieselbe Regel wie bei
@@ -1929,108 +967,97 @@ function ContactsTab({ id }: { id: string }) {
   // Verzoegert, damit nicht jeder Tastendruck auf dem Weg zum Wort ein
   // Signal wirft: "m", "me", "mei" treffen zwischendurch immer mal wenige.
   useEffect(() => {
-    if (!suche.trim() || gefundenePersonen.length === 0 || gefundenePersonen.length > 3) {
-      return;
-    }
+    const ids = gefunden.flatMap((p) => (p.kontaktId ? [p.kontaktId] : []));
+    if (!suche.trim() || ids.length === 0 || ids.length > 3) return;
     const t = setTimeout(() => {
-      for (const [pid] of gefundenePersonen) {
-        void window.api.relevanz.erfasse("person.gesucht", pid, { firmaId: id });
-      }
+      for (const pid of ids) void window.api.relevanz.erfasse("person.gesucht", pid, { firmaId: id });
     }, 1200);
     return () => clearTimeout(t);
-  }, [suche, gefundenePersonen, id]);
+  }, [suche, gefunden, id]);
+
+  const zentral = (feld: string) => facts.filter((f) => f.entityType === "COMPANY" && f.field === feld && f.status === "ACTIVE");
+  const [phones, emails, addresses] = [zentral("phone"), zentral("email"), zentral("address")];
+  const ausRegister = gefunden.filter((p) => p.register);
+  const weitere = gefunden.filter((p) => !p.register);
+  const alleWeiteren = personen.filter((p) => !p.register).length;
+  const alleRegister = personen.length - alleWeiteren;
+  const anzahl = (gezeigt: number, alle: number) => (suche.trim() ? `${numFmt.format(gezeigt)} von ${numFmt.format(alle)}` : numFmt.format(alle));
+  const karte = (p: FirmenPerson) => (
+    <PersonCard
+      key={p.schluessel}
+      personId={p.kontaktId!}
+      facts={jePerson[p.kontaktId!] ?? []}
+      companyId={id}
+      belege={belege}
+      quellen={quellen}
+      obsHerkunft={obsHerkunft}
+      informiertAm={data?.personNotices?.find((n) => n.personId === p.kontaktId)?.informedAt ?? null}
+      leads={(data?.personLeads ?? []).filter((l) => l.personId === p.kontaktId)}
+      register={p.register}
+      registerAls={registerName(country)}
+    />
+  );
+
+  if (laedt) return <p className="muted">Lädt …</p>;
 
   return (
-    <div style={{ display: "grid", gap: "1.5rem" }}>
-      <article className="panel">
-        <h3 style={{ marginTop: 0 }}>Kontakte &amp; Personen</h3>
-        <div className="kpi-grid">
-          <KpiTile label="Telefonnummern">
-            {numFmt.format(phones.length)}
-          </KpiTile>
-          <KpiTile label="E-Mail-Adressen">
-            {numFmt.format(emails.length)}
-          </KpiTile>
-          <KpiTile label="Personen">
-            {numFmt.format(Object.keys(byPerson).length)}
-          </KpiTile>
-        </div>
-      </article>
-
-      <TechStackPanel facts={companyFacts} belege={belege} />
-
-      <FactGroup title="Telefon" kind="phone" facts={phones} belege={belege} />
-      <FactGroup title="E-Mail" kind="email" facts={emails} belege={belege} />
-      <FactGroup
-        title="Adressen"
-        kind="address"
-        facts={addresses}
-        belege={belege}
-      />
-
-      {Object.keys(byPerson).length > 0 && (
-        <section>
-          <div className="kontakt-suche__kopf">
-            <h3 style={{ margin: 0 }}>
-              Zugeordnete Personen (
-              {suche.trim()
-                ? `${numFmt.format(gefundenePersonen.length)} von ${numFmt.format(Object.keys(byPerson).length)}`
-                : numFmt.format(Object.keys(byPerson).length)}
-              )
-            </h3>
-            {/* Erst ab einer Handvoll Kontakte sichtbar: Bei drei Karten ist
-                ein Suchfeld nur im Weg. */}
-            {Object.keys(byPerson).length >= 6 && (
-              <div className="kontakt-suche">
-                <input
-                  type="search"
-                  className="kontakt-suche__feld"
-                  placeholder="Name, Position, Abteilung, Kontakt …"
-                  value={suche}
-                  onChange={(e) => setSuche(e.target.value)}
-                  aria-label="Ansprechpartner durchsuchen"
-                />
-                {suche && (
-                  <button
-                    type="button"
-                    className="kontakt-suche__leeren"
-                    onClick={() => setSuche("")}
-                    title="Suche zurücksetzen"
-                  >
-                    <span className="visually-hidden">Suche zurücksetzen</span>
-                    <XIcon size={14} />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          {suche.trim() && gefundenePersonen.length === 0 && (
-            <p className="muted small" style={{ marginTop: "0.75rem" }}>
-              Niemand gefunden. Gesucht wird in Name, Position, Abteilung,
-              Kontaktdaten, Profilen sowie Herkunft und Rolle.
-            </p>
+    <div className="fk-personen">
+      {fehler && <p className="error">Die Kontakte konnten nicht geladen werden: {fehler}</p>}
+      {/* Erst ab einer Handvoll Personen: Bei drei Karten ist ein Suchfeld nur im Weg. */}
+      {personen.length >= 6 && (
+        <div className="kontakt-suche kontakt-suche--breit">
+          <input
+            type="search"
+            className="kontakt-suche__feld"
+            placeholder="Name, Position, Abteilung, Kontakt …"
+            value={suche}
+            onChange={(e) => setSuche(e.target.value)}
+            aria-label="Personen durchsuchen"
+          />
+          {suche && (
+            <button type="button" className="kontakt-suche__leeren" onClick={() => setSuche("")} title="Suche zurücksetzen">
+              <span className="visually-hidden">Suche zurücksetzen</span>
+              <XIcon size={14} />
+            </button>
           )}
-          {/* v0.1.698 — nach Rolle sortiert statt nach Zufall: Die
-              Geschaeftsleitung steht oben, Namen ohne Rolle unten. Der
-              Rang wird aus dem Titel bestimmt und gilt damit fuer alle
-              Quellen, auch fuer die, die nie bewertet wurden. */}
-          <div className="grid-2">
-            {gefundenePersonen.map(([pid, pf]) => (
-              <PersonCard
-                key={pid}
-                personId={pid}
-                facts={pf}
-                companyId={id!}
-                belege={belege}
-                quellen={quellen}
-                obsHerkunft={obsHerkunft}
-                informiertAm={
-                  data.personNotices?.find((n) => n.personId === pid)
-                    ?.informedAt ?? null
-                }
-                leads={(data.personLeads ?? []).filter((l) => l.personId === pid)}
-              />
-            ))}
+        </div>
+      )}
+      {suche.trim() && gefunden.length === 0 && (
+        <p className="muted small">Niemand gefunden. Gesucht wird in Name, Position, Abteilung, Kontaktdaten, Profilen sowie Herkunft und Rolle.</p>
+      )}
+
+      {ausRegister.length > 0 && (
+        <section>
+          <h3>
+            Laut {registerName(country)} ({anzahl(ausRegister.length, alleRegister)})
+          </h3>
+          {ausRegister.some((p) => p.kontaktId) && <div className="grid-2">{ausRegister.filter((p) => p.kontaktId).map(karte)}</div>}
+          {ausRegister.some((p) => !p.kontaktId) && (
+            <div className="fk-personenliste">
+              {ausRegister.filter((p) => !p.kontaktId).map((p) => (
+                <RegisterKarte key={p.schluessel} p={p} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {weitere.length > 0 && (
+        <section>
+          <h3>
+            {alleRegister > 0 ? "Weitere Ansprechpartner" : "Ansprechpartner"} ({anzahl(weitere.length, alleWeiteren)})
+          </h3>
+          <div className="grid-2">{weitere.map(karte)}</div>
+        </section>
+      )}
+
+      {phones.length + emails.length + addresses.length > 0 && !suche.trim() && (
+        <section>
+          <h3>Zentrale Kontaktdaten</h3>
+          <div className="fk-personenliste fk-personenliste--breit">
+            <FactGroup title="Telefon" kind="phone" facts={phones} belege={belege} />
+            <FactGroup title="E-Mail" kind="email" facts={emails} belege={belege} />
+            <FactGroup title="Adressen" kind="address" facts={addresses} belege={belege} />
           </div>
         </section>
       )}
@@ -2255,6 +1282,8 @@ function PersonCard({
   personId,
   informiertAm = null,
   leads = [],
+  register = null,
+  registerAls = "Handelsregister",
 }: {
   facts: Fact[];
   companyId?: string;
@@ -2269,6 +1298,9 @@ function PersonCard({
   informiertAm?: string | null;
   /** PM-2026-0063 — Leads, aus denen diese Person bekannt ist (jüngster zuerst). */
   leads?: PersonLead[];
+  /** Dieselbe Person im Register: Rolle, Wohnort und Geburtstag. */
+  register?: Registerperson | null;
+  registerAls?: string;
 }) {
   // C1 — Herkunft, Art.-14-Hinweis, Informiert am, Loeschen.
   const qc = useQueryClient();
@@ -2551,6 +1583,11 @@ function PersonCard({
                   </span>
                 </>
               )}
+            </p>
+          )}
+          {register && (
+            <p className="pc__role pc__register">
+              {registerAls}: {[rolleText(register) ?? "eingetragen", registerAngaben(register)].filter(Boolean).join(" · ")}
             </p>
           )}
           {informiertAm && (
@@ -2913,181 +1950,6 @@ function ConfidenceBar({ confidence }: { confidence?: number }) {
   );
 }
 
-// v0.1.196 — KPI categorisation for the Jahresberichte panel.
-//
-// The publication producer's LLM returns a flat `kpis: [{name, value,
-// period}]` array per publication. Visually it helps to group them by
-// Bilanz-Kategorie so the user can scan "everything on the Aktiva
-// side", "everything on the Passiva side", etc. Each tile gets a
-// small coloured dot in the top-right; tiles are sorted by category
-// in this fixed order so the same KPI category always appears in the
-// same spot.
-//
-// The taxonomy is intentionally coarse (5 buckets) so most LLM names
-// fall cleanly into one bucket without arguing over edge cases like
-// "Rechnungsabgrenzungsposten" (which can technically be ARAP or
-// PRAP). Unmatched names land in "sonstiges" with a grey dot.
-type KpiCategory = "guv" | "aktiva" | "passiva" | "bilanzsumme" | "sonstiges";
-
-/**
- * v0.1.197 — prefer the LLM-assigned category on the KPI object;
- * fall back to a name-heuristic only when the producer didn't fill
- * it (legacy rows extracted before v0.1.197). The heuristic is
- * intentionally narrow — it only catches the most obvious names so
- * unrecognised legacy KPIs land in "sonstiges" rather than being
- * mis-categorised.
- */
-function resolveKpiCategory(kpi: {
-  name: string;
-  category?: string | null;
-}): KpiCategory {
-  const assigned = (kpi.category ?? "").toLowerCase();
-  if (
-    assigned === "bilanzsumme" ||
-    assigned === "aktiva" ||
-    assigned === "passiva" ||
-    assigned === "guv" ||
-    assigned === "sonstiges"
-  ) {
-    return assigned;
-  }
-  return kpiCategoryHeuristic(kpi.name);
-}
-
-function kpiCategoryHeuristic(name: string): KpiCategory {
-  const n = (name || "").toUpperCase();
-  // Bilanzsumme + Aktiva/Passiva-Summen — check first so they don't
-  // get misrouted by the "SUMME PASSIVA"-includes-PASSIV match below.
-  if (/BILANZSUMME|SUMME\s+AKTIVA|SUMME\s+PASSIVA|GESAMTKAPITAL/.test(n))
-    return "bilanzsumme";
-  // GuV: Jahresergebnis, Umsatz, Erlöse. Exclude "GEWINNVORTRAG"
-  // (that's equity → passiva).
-  if (
-    /JAHRES(ÜBERSCHUSS|FEHLBETRAG|ERGEBNIS)|UMSATZ|ERLÖSE?|BETRIEBSERGEBNIS|ABSCHREIBUNGEN|MATERIAL(?:AUFWAND|KOSTEN)|PERSONAL(?:AUFWAND|KOSTEN)/.test(
-      n
-    )
-  )
-    return "guv";
-  // Passiva (right side of balance sheet): equity components,
-  // provisions, liabilities.
-  if (
-    /EIGENKAPITAL|GEZEICHNETES\s+KAPITAL|KAPITALR[ÜU]CKLAGE|GEWINNR[ÜU]CKLAGE|GEWINNVORTRAG|VERLUSTVORTRAG|R[ÜU]CKSTELLUNG|VERBINDLICHKEIT|ANLEIHE|DARLEHEN|GENUSSRECHTSKAPITAL|SONDERPOSTEN|FREMDKAPITAL/.test(
-      n
-    )
-  )
-    return "passiva";
-  // Aktiva (left side): fixed assets, current assets, cash, inventory.
-  if (
-    /SACHANLAGE|IMMATERIELLE(?:N)?\s+VERMÖGEN|ANLAGEVERMÖGEN|FINANZANLAGEN|UMLAUFVERMÖGEN|FORDERUNG|KASSENBESTAND|GUTHABEN|BUNDESBANK|SCHECKS|VORR[ÄA]TE|WERTPAPIERE|BETEILIGUNG|GRUNDST[ÜU]CK/.test(
-      n
-    )
-  )
-    return "aktiva";
-  // Default for everything we don't recognise (ARAP/PRAP, etc.).
-  return "sonstiges";
-}
-
-function kpiCategoryLabel(cat: KpiCategory): string {
-  switch (cat) {
-    case "guv":
-      return "GuV (Gewinn & Verlust)";
-    case "aktiva":
-      return "Aktiva (Vermögen)";
-    case "passiva":
-      return "Passiva (Eigen- & Fremdkapital)";
-    case "bilanzsumme":
-      return "Bilanzsumme";
-    case "sonstiges":
-      return "Sonstiges";
-  }
-}
-
-const KPI_CATEGORY_ORDER: KpiCategory[] = [
-  "bilanzsumme",
-  "aktiva",
-  "passiva",
-  "guv",
-  "sonstiges",
-];
-
-/**
- * v0.1.201 — drop KPI entries that belong to a different fiscal year
- * than the surrounding Jahresabschluss block. German Jahresabschlüsse
- * always include a prior-year comparison column (e.g. the 2024 report
- * lists both 31.12.2024 and 31.12.2023 figures), so without this
- * filter the user sees their 2023 numbers twice: once in the 2023
- * card and again in the 2024 card.
- *
- * We extract the first 4-digit year from the KPI's `period` string
- * and keep only those that match the publication's `year`. Defensive
- * fall-throughs:
- *   - publication has no year context → keep everything
- *   - KPI has no period string → keep (assume current year)
- *   - period doesn't contain a 4-digit year → keep
- */
-function filterKpisToYear<T extends { name: string; value: string; period?: string | null }>(
-  kpis: T[],
-  pubYear: number | null
-): T[] {
-  // 2026-10-12: Vorjahreswerte stehen nicht mehr als eigene Zeile daneben
-  // ("Konzern: Verbindlichkeiten gesamt" zweimal mit verschiedenen Betraegen),
-  // sondern haengen an der Zeile des Berichtsjahres: "… (Vorjahr: …)". Die
-  // Periode erkennt das Vorjahr am Jahr (Berichtsjahr − 1) oder am Wort
-  // "Vorjahr" ("Vorjahr (Jahr nicht genannt)").
-  const jahrVon = (k: T): number | null => {
-    const m = String(k.period ?? "").match(/(?:19|20)\d{2}/g);
-    return m ? parseInt(m[m.length - 1]!, 10) : null;
-  };
-  const istVorjahr = (k: T) => {
-    const j = jahrVon(k);
-    if (j != null) return pubYear != null && j < pubYear;
-    return /vorjahr|vorperiode|previous/i.test(String(k.period ?? ""));
-  };
-  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-  const vorjahr = new Map<string, string>();
-  for (const k of kpis) if (istVorjahr(k) && !vorjahr.has(norm(k.name))) vorjahr.set(norm(k.name), k.value);
-  return kpis
-    .filter((k) => {
-      if (istVorjahr(k)) return false;
-      const j = jahrVon(k);
-      return pubYear == null || j == null || j === pubYear;
-    })
-    .map((k) => {
-      const v = vorjahr.get(norm(k.name));
-      return v && !/vorjahr/i.test(k.value) ? { ...k, value: `${k.value} (Vorjahr: ${v})` } : k;
-    });
-}
-
-function sortKpisByCategory<
-  T extends { name: string; category?: string | null }
->(kpis: T[]): T[] {
-  // Stable sort by (category-index, original-position). Within a
-  // category we preserve the LLM's natural order — the model usually
-  // walks down the Bilanz so leaves things in a sensible reading
-  // sequence.
-  return kpis
-    .map((k, idx) => ({
-      kpi: k,
-      catIdx: KPI_CATEGORY_ORDER.indexOf(resolveKpiCategory(k)),
-      idx,
-    }))
-    .sort((a, b) => a.catIdx - b.catIdx || a.idx - b.idx)
-    .map((x) => x.kpi);
-}
-
-function KpiCategoryLegend(): JSX.Element {
-  return (
-    <div className="kpi-cat-legend">
-      {KPI_CATEGORY_ORDER.map((cat) => (
-        <span key={cat}>
-          <span className={`kpi-cat-dot kpi-cat-${cat}`} />
-          {kpiCategoryLabel(cat)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 /**
  * v0.1.189 — paragraph-break the four standard Firmenprofil sections.
  *
@@ -3125,6 +1987,11 @@ function normaliseProfileMarkdown(raw: string): string {
   // label. Trim leading newlines that would render as an empty first
   // paragraph.
   return raw.replace(pattern, "\n\n$1").replace(/^\n+/, "");
+}
+
+/** Die Branche steht im Steckbrief; ihre Zeile im Profiltext entfaellt, sofern sie dort gelesen werden konnte. */
+function ohneBranchenzeile(text: string): string {
+  return parseNaceFromProfile(text) ? text.replace(/^\s*\*\*NACE[^\n]*\n+/i, "") : text;
 }
 
 function fieldLabel(field: string): string {
@@ -3169,212 +2036,3 @@ function groupBy<T>(items: T[], key: (item: T) => string): Record<string, T[]> {
     return acc;
   }, {} as Record<string, T[]>);
 }
-
-// Insights — derived signals (industry position, company age) plus a
-// latest-financials snapshot. The full per-publication stateOfAffairs
-// narrative lives on the Financials tab now (one card per year), so we
-// don't duplicate it here.
-
-function InsightsTab({
-  structured,
-  profile,
-  latest,
-}: {
-  structured?: StructuredContent;
-  profile?: CompanyProfile;
-  latest?: Publication;
-}) {
-  // Branche kommt aus dem NACE-Block im Firmenprofil (klassifiziert vom
-  // company-profile-Producer LLM) — dieselbe Quelle wie der Übersicht-Tab.
-  // Früher las dieser Tab fälschlich website.companySerp.category (= null
-  // seit v0.1.59, da der LLM-Judge-Pfad keine places-category mehr liefert).
-  const nace = parseNaceFromProfile(profile?.profile);
-  const founding = structured?.foundingYear
-    ? Number(structured.foundingYear)
-    : null;
-  const age =
-    founding && Number.isFinite(founding)
-      ? new Date().getFullYear() - founding
-      : null;
-
-  return (
-    <div className="grid-2">
-      <article className="panel">
-        <h3 style={{ marginTop: 0 }}>Erkenntnisse</h3>
-        <dl className="tx-summary">
-          <div>
-            <dt>Branche</dt>
-            <dd title={nace ? `NACE ${nace.code} (WZ 2008)` : undefined}>
-              {nace?.name ?? ""}
-            </dd>
-          </div>
-          <div>
-            <dt>Firmenalter</dt>
-            <dd>{age != null ? `${age} Jahre am Markt` : ""}</dd>
-          </div>
-          <div>
-            <dt>Unternehmensgegenstand</dt>
-            <dd>{structured?.corporatePurpose ?? ""}</dd>
-          </div>
-        </dl>
-      </article>
-
-      <article className="panel">
-        <h3 style={{ marginTop: 0 }}>Aktuelle Finanzen</h3>
-        {latest ? (
-          <dl className="tx-summary">
-            <div>
-              <dt>Letztes Berichtsjahr</dt>
-              <dd>
-                {latest.year ?? ""} <KonzernBadge pub={latest} kurz />
-              </dd>
-            </div>
-            <div>
-              <dt>Mitarbeiter</dt>
-              <dd>
-                {latest.employeeCount != null
-                  ? numFmt.format(latest.employeeCount)
-                  : ""}
-              </dd>
-            </div>
-            {/* Finanz-Volumina (Umsatz/Erlöse/Bilanzsumme) ausgeblendet:
-                Producer-Side ist die LLM-Numeric-Extraktion seit Jan 2026
-                deaktiviert wegen Halluzinations-Drift. Sobald Workstream A
-                den Regex-first/LLM-fallback Pfad gebaut hat, wieder
-                einblenden. */}
-          </dl>
-        ) : (
-          <p className="muted">Noch keine Veröffentlichungen.</p>
-        )}
-      </article>
-    </div>
-  );
-}
-
-function BulletList({ title, items }: { title: string; items?: string[] }) {
-  if (!items || items.length === 0) return null;
-  return (
-    <>
-      <h4>{title}</h4>
-      <ul>
-        {items.map((b, i) => (
-          <li key={i}>{b}</li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-function topicLabel(t?: string | null): string {
-  switch ((t ?? "").toUpperCase()) {
-    case "ECONOMIC_STATE":
-      return "Wirtschaftslage";
-    case "FORECAST":
-      return "Prognose";
-    case "ALL":
-      return "Gesamtüberblick";
-    default:
-      return t ?? "";
-  }
-}
-
-function JobsTab({ jobs, karriere }: { jobs: JobPosting[]; karriere: Website["karriere"] }) {
-  const [expanded, setExpanded] = useState(false);
-  // Leistungen aus Karriereseite und Anzeigen zusammen, Karriereseite zuerst.
-  const leistungen = [...new Set([...(karriere?.benefits ?? []), ...jobs.flatMap((j) => j.benefits ?? [])])];
-  if (jobs.length === 0 && leistungen.length === 0)
-    return <p className="muted">Noch keine Stellenanzeigen.</p>;
-  const more = jobs.length > 4;
-  const shown = expanded ? jobs : jobs.slice(0, 4);
-  return (
-    <>
-      {leistungen.length > 0 && (
-        <article className="panel" style={{ marginBottom: 12 }}>
-          <h3 style={{ marginTop: 0 }}>Was die Firma Beschäftigten bietet</h3>
-          <ul className="chips">
-            {leistungen.map((l) => (
-              <li key={l} className="chip">{l}</li>
-            ))}
-          </ul>
-          <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-            {karriere?.quelleUrl ? (
-              <>Laut <a href={karriere.quelleUrl} target="_blank" rel="noreferrer">Karriereseite</a>{jobs.some((j) => (j.benefits ?? []).length > 0) ? " und Stellenanzeigen" : ""}.</>
-            ) : (
-              "Laut Stellenanzeigen."
-            )}
-            {karriere?.auszug ? ` „${karriere.auszug}“` : ""}
-          </p>
-        </article>
-      )}
-      {jobs.length === 0 && <p className="muted">Noch keine einzelnen Stellenanzeigen.</p>}
-      <div className="grid-2">
-        {shown.map((j, i) => (
-          <article key={i} className="panel">
-            <h3 style={{ marginTop: 0 }}>{j.title ?? "Ohne Titel"}</h3>
-            <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-              {[
-                j.location,
-                j.workingModel,
-                j.releaseDate ? fmtDate(j.releaseDate) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-            {j.sourceUrl && (
-              <p>
-                <a href={j.sourceUrl} target="_blank" rel="noreferrer">
-                  Quelle: {hostVon(j.sourceUrl)} ↗
-                </a>
-              </p>
-            )}
-            {j.description && <p>{j.description}</p>}
-            {Array.isArray(j.requirements) && j.requirements.length > 0 && (
-              <>
-                <h4>Anforderungen</h4>
-                <ul>
-                  {j.requirements.map((r, k) => (
-                    <li key={k}>{r}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {Array.isArray(j.benefits) && j.benefits.length > 0 && (
-              <>
-                <h4>Leistungen</h4>
-                <ul className="chips">
-                  {j.benefits.map((b, k) => (
-                    <li key={k} className="chip">{b}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {Array.isArray(j.technologies) && j.technologies.length > 0 && (
-              <>
-                <h4>Technologien</h4>
-                <ul className="chips">
-                  {j.technologies.map((t, k) => (
-                    <li key={k} className="chip">
-                      {t}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </article>
-        ))}
-      </div>
-      {more && (
-        <div style={{ marginTop: "0.75rem" }}>
-          <button
-            type="button"
-            className="tab"
-            onClick={() => setExpanded((p) => !p)}
-          >
-            {expanded ? "Weniger anzeigen" : `Alle anzeigen (${jobs.length})`}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-

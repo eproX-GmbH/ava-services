@@ -18,6 +18,8 @@ import { listeRegisterVerlauf } from "../../lib/register-verlauf";
 import { applySingleEmployeeCandidate } from "../../lib/contact-extraction-apply";
 import { normalizeLinkedInProfileUrl } from "../../lib/contact-extraction/employee-contact";
 import { logger } from "../../lib/logger";
+import { kopfzahlenJeAbschluss, ladeKopfzahlen } from "../../lib/abschluss-kennzahlen";
+import { rollenArtAus } from "../../lib/register-rolle";
 import { radarErsatz } from "../../lib/radar-ersatz";
 import { firmenNachGruendungsjahr, gruendungsFilterAktiv } from "../../lib/companies-gruendungsjahr";
 import { requireFeature } from "../../lib/policy-guard";
@@ -625,7 +627,8 @@ companiesRouter.openapi(publicationsRoute, async (c) => {
     }>(
       `SELECT "aggregateId", name, value, period, category
        FROM "StateOfAffairsKPI"
-       WHERE "aggregateId" = ANY($1::int[])`,
+       WHERE "aggregateId" = ANY($1::int[])
+       ORDER BY id`,
       [aggregateIds],
     );
     for (const row of kpiRes.rows) {
@@ -643,14 +646,26 @@ companiesRouter.openapi(publicationsRoute, async (c) => {
     }
   }
 
+  const kopf = kopfzahlenJeAbschluss(
+    rows.rows.map((r) => ({
+      year: r.year,
+      end: r.end,
+      art: publikationsArt(r.name),
+      employeeCount: r.employeeCount,
+      umsatz: r.salesValue !== null && r.salesCurrency === "EURO" ? Number(r.salesValue) : null,
+      jahresergebnis: r.revenueValue !== null && r.revenueCurrency === "EURO" ? Number(r.revenueValue) : null,
+      kpis: r.soaId === null ? [] : (kpisByAggregate.get(r.soaId) ?? []),
+    })),
+  );
   const items: Array<z.infer<typeof CompanyPublicationShape>> = rows.rows.map(
-    (r) => ({
+    (r, i) => ({
       companyId: r.companyId,
       name: r.name ?? null,
       year: r.year ?? null,
       begin: r.begin ? r.begin.toISOString() : null,
       end: r.end ? r.end.toISOString() : null,
-      employeeCount: r.employeeCount ?? null,
+      employeeCount: kopf[i].mitarbeiter?.wert ?? null,
+      kennzahlen: kopf[i],
       art: publikationsArt(r.name),
       salesVolume: r.salesValue
         ? { value: Number(r.salesValue), currency: r.salesCurrency ?? "EURO" }
@@ -1068,21 +1083,16 @@ companiesRouter.openapi(icpFelderRoute, async (c) => {
       `SELECT "companyId", keyword FROM "CompanyKeyword" WHERE "companyId" = ANY($1::text[]) ORDER BY "companyId", keyword`,
       [companyIds],
     ),
-    // Juengster Abschluss je Firma, Einzelabschluss vor Konzernabschluss.
-    getProducerPool("company-publication").query<{ companyId: string; year: number | null; employeeCount: number | null; umsatz: string | null }>(
-      `SELECT DISTINCT ON (cp."companyId")
-              cp."companyId", cp.year, cp."employeeCount",
-              -- Umsatzerloese zuerst; RevenueVolume ist das Jahresergebnis (Ueberschuss/Fehlbetrag)
-              -- und nur Rueckfall wie an den anderen Stellen (docs/PLAN_KONTAKTSTRECKE.md 2.3).
-              COALESCE(sv.value, rv.value)::text AS umsatz
+    // Juengster Abschluss je Firma, Einzelabschluss vor Konzernabschluss; Zahlen geprueft gelesen.
+    getProducerPool("company-publication").query<{ id: number; companyId: string; year: number | null }>(
+      `SELECT DISTINCT ON (cp."companyId") cp.id, cp."companyId", cp.year
          FROM "CompanyPublication" cp
-         LEFT JOIN "RevenueVolume" rv ON rv."companyPublicationId" = cp.id
-         LEFT JOIN "SalesVolume" sv ON sv."companyPublicationId" = cp.id
         WHERE cp."companyId" = ANY($1::text[])
         ORDER BY cp."companyId", cp.year DESC NULLS LAST, (cp.name ILIKE '%konzern%') ASC`,
       [companyIds],
     ),
   ]);
+  const zahlen = await ladeKopfzahlen(companyIds, (sql, werte) => getProducerPool("company-publication").query(sql, werte) as never);
   // docs/PLAN_STELLEN_SIGNALE.md: offene Stellen (Titel) und Arbeitgeberleistungen
   // (aus Anzeigen und Karriereseite), damit ein ICP wie "bietet betriebliche
   // Altersvorsorge" oder "sucht SAP-Entwickler" im Bestand matchbar ist.
@@ -1125,8 +1135,9 @@ companiesRouter.openapi(icpFelderRoute, async (c) => {
   }
   for (const r of kennzahlen.rows) {
     const x = hole(r.companyId);
-    x.mitarbeiter = r.employeeCount ?? null;
-    x.umsatz = r.umsatz != null && Number.isFinite(Number(r.umsatz)) ? Number(r.umsatz) : null;
+    const z = zahlen.get(r.id)?.zahlen;
+    x.mitarbeiter = z?.mitarbeiter?.wert ?? null;
+    x.umsatz = z?.umsatz?.wert ?? null;
     x.jahr = r.year ?? null;
   }
   return c.json({ items: [...je.values()] }, 200);
@@ -1626,9 +1637,12 @@ companiesRouter.openapi(structuredContentRoute, async (c) => {
     lastName: string;
     birthDay: Date | null;
     city: string | null;
+    rolle: string | null;
   }>(
-    `SELECT "firstName", "lastName", "birthDay", city
-     FROM "ManagingDirector" WHERE "companyId" = $1
+    // "rolle" legt persist-bus (ensureGfSchema) erst beim Schreiben an; ueber den Datensatz
+    // gelesen fehlt sie notfalls einfach, statt die Seite abzubrechen.
+    `SELECT "firstName", "lastName", "birthDay", city, to_jsonb(md) ->> 'rolle' AS rolle
+     FROM "ManagingDirector" md WHERE "companyId" = $1
      ORDER BY id`,
     [companyId],
   );
@@ -1662,6 +1676,8 @@ companiesRouter.openapi(structuredContentRoute, async (c) => {
       lastName: md.lastName,
       birthDay: md.birthDay ? md.birthDay.toISOString() : null,
       city: md.city ?? null,
+      rolle: md.rolle ?? null,
+      rollenArt: rollenArtAus(md.rolle),
     })),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

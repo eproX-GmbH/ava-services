@@ -1518,12 +1518,12 @@ export async function ladeRohdaten(companyIds: string[], opts: { bisStufe: FeldS
  */
 export async function ladeFelder(
   companyIds: string[],
-  opts: { bisStufe: FeldStufe; actorId: string; tenantId: string; heute?: string; personenAus?: PersonenQuelle; rolleNachholen?: boolean },
+  opts: { bisStufe: FeldStufe; actorId: string; tenantId: string; heute?: string; jetzt?: Date; personenAus?: PersonenQuelle; rolleNachholen?: boolean },
   quellen: Partial<Quellen> = {},
 ): Promise<Map<string, FirmenDaten>> {
   const ids = eindeutig(companyIds);
   const roh = await ladeRohdaten(ids, { bisStufe: opts.bisStufe, tenantId: opts.tenantId, ...(opts.personenAus ? { personenAus: opts.personenAus } : {}) }, quellen);
-  return bildeFirmenDaten(ids, roh, { bisStufe: opts.bisStufe, heute: opts.heute, ...(opts.personenAus ? { personenAus: opts.personenAus } : {}), ...(opts.rolleNachholen ? { rolleNachholen: true } : {}) });
+  return bildeFirmenDaten(ids, roh, { bisStufe: opts.bisStufe, heute: opts.heute, ...(opts.jetzt ? { jetzt: opts.jetzt } : {}), ...(opts.personenAus ? { personenAus: opts.personenAus } : {}), ...(opts.rolleNachholen ? { rolleNachholen: true } : {}) });
 }
 
 // ── Sicht des Nutzers ────────────────────────────────────────────────────────

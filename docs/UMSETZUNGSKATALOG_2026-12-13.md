@@ -1604,7 +1604,7 @@ keine Fehler im Gateway-Protokoll. **Offen:** Die Konsole könnte ein abgelaufen
 nennen statt „gleich noch einmal versuchen“, und „Im Test“ zeigt nach einer Freigabe den höchsten
 offenen Kandidaten (jetzt 0.1.1016), obwohl der Staging-Kanal 0.1.1019 liefert.
 
-## Einstellungen vereinfacht (B26, Joyce 23.12.) – im Kandidaten v0.1.1020
+## Einstellungen vereinfacht (B26, Joyce 23.12.) – in Produktion seit 23.12. (v0.1.1020)
 
 **Wunsch:** Die ganze Einstellungen-Seite nach der Radar-Regel durchgehen. Was selbstverständlich
 ist, läuft immer; keine Schwellwerte, Intervalle und Einzelschritt-Knöpfe. Was wegfällt, bleibt
@@ -1639,13 +1639,88 @@ Felder erscheinen erst, wenn der Schalter darüber an ist. Rückfrage vor Trenne
 - Entwurfs-Postfach entfernt, „Öffnen in“ zeigte weiter darauf.
 - Ordner- und Dateiknöpfe wirkten unter Windows nicht; einzelne SKILL.md ließen sich nicht importieren.
 - Veraltete Wegbeschreibungen („Einstellungen → Modelle“, „Datenquellen → Mail“) in Meldungen.
+- Links auf einen eingeklappten Bereich klappen ihn jetzt auf; Textlinks waren im dunklen Design
+  kaum lesbar.
 
 **Geprüft:** `test:einstellungen` (neu), volle Desktop-Reihe (rot nur die drei bekannten),
 Prüfsatz 409: 404 Volltext, 399 mit Vektoren (unverändert), 33 Lösungskarten nachgezogen.
+In der lokalen App mit Joyces Daten (23.12.): alle sechs Reiter, hell geprüft, Meldungen und
+Recherche auch dunkel; gespeicherte Werte unverändert; „Verbindung testen“ beim Postfach mit leerem
+Passwortfeld ergibt IMAP ✓ und SMTP ✓; 39 von 40 Sprungzielen aus dem Chat gefunden
+(`lokale_modelle` fehlt bei Joyce wie zuvor, weil die Organisation den Anbieter vorgibt und die
+Liste dann ausgeblendet ist).
 
 **Offen (Frage an Joyce, kostet KI-Aufrufe):** Wöchentliche und monatliche Beobachtungen bewerten
 nur die Funde eines einzigen 15-Minuten-Laufs und gelten danach als geprüft; was in der Woche davor
 kam, sehen sie nicht.
+
+**Freigabe (23.12., 16:31):** über die Konsole, Lauf 51369694019 ohne Fehler: Gateway `e2a94831`,
+Desktop 0.1.1020 (Apple Silicon und Windows, Intel seit 16:48) und die drei Web-Apps. Geprüft:
+`/health`, Update-Dateien beider Kanäle, Gateway-Protokoll.
+
+**Dabei gefunden, behoben, nicht ausgeliefert:** `updates-feed.ts` merkte sich `latest-mac.yml` je
+Version dauerhaft. Wurde die Datei abgerufen, bevor der Intel-Build seine Teile anhängte, fehlte
+Intel bis zum nächsten Neustart des Gateways. Am 23.12. betraf das nur die Kopie im
+Produktions-Gateway; Kunden (GitHub) und Testkonten (Staging-Gateway) bekamen alle vier Dateien.
+Jetzt zählt der Stand der Datei auf GitHub mit (Test in `test:staging`).
+
+## Firmenseite neu geordnet (B27, Joyce 23.12.) – Kandidat v0.1.1021
+
+**Wunsch:** „Der ‚Erkenntnisse‘-Tab ist ja eigentlich mittlerweile völliger Quatsch“, dazu die ganze
+Firmenseite umfassend verbessern. Plan: docs/PLAN_FIRMENSEITE.md.
+
+**Richtige Zahlen (Gateway, wirkt beim Lesen, ohne Neuverarbeitung):**
+- `lib/abschluss-kennzahlen.ts` liest Umsatz, Mitarbeiter, Jahresergebnis, Bilanzsumme und
+  Eigenkapitalquote samt Vorjahr aus den Kennzahlen des Abschlusses. Teilgruppen wie
+  „Innovationsmitarbeiter“ zählen nicht als Belegschaft. DENIOS SE: 486 statt 37 Mitarbeiter,
+  Umsatz 146,8 Mio. €.
+- Messung an 224 Firmen mit 498 Abschlüssen: acht Mitarbeiterzahlen berichtigt, zwei ergänzt.
+- Das Feld `revenueVolume` ist das Jahresergebnis. Chat, CRM-Notiz, Meldungen, Neuigkeiten-Mail und
+  Heute-Liste gaben es zum Teil als Umsatz aus; jetzt stehen beide getrennt.
+- Rolle laut Register statt „Geschäftsführer:in“ für alle Personen; ohne gelesene Rolle steht
+  „laut Handelsregister“. „Satzung von“ statt „Gegründet“, wenn nur die Satzung bekannt ist.
+- company-publication: Prompt für die Mitarbeiterzahl neuer Abschlüsse geschärft.
+
+**Seite (Desktop und Web-App gleich):**
+- Kopf mit Umsatz, Mitarbeiter, Jahresergebnis und Eigenkapitalquote, je mit Jahr und Vorjahr.
+  Jahresergebnis statt Betriebsergebnis, weil es viel häufiger veröffentlicht ist.
+- Acht Reiter statt zwölf: „Erkenntnisse“ entfällt, Geschäftsführung und Kontakte stehen unter
+  „Personen“ (wer in beiden Quellen steht, nur einmal), Stellen, Expansion und Mein Fokus unter
+  „Recherche“ mit dem Suchknopf direkt am Abschnitt. Alte Links springen in den neuen Reiter.
+- Übersicht neu: was die Firma macht, Kernpunkte aus dem Abschluss, Neuestes, wichtigste Personen,
+  Steckbrief mit vollem Unternehmensgegenstand, eingesetzte Systeme, CRM.
+- Finanzen: weitere Kennzahlen, Entwicklung, Bilanzstruktur, Lagebericht, Abschlüsse zum Aufklappen.
+- Web-App nebenbei: Minuswerte im Balkendiagramm wachsen von der Null nach unten statt vom Rand.
+
+**Geprüft:** Typprüfungen, `test:abschluss-kennzahlen` (Gateway) und `test:firmenseite` (Desktop),
+beide neu; volle Desktop-Reihe 70 von 73 (rot nur die drei bekannten), alle 33 Gateway-Tests grün
+(`test:felder-lader` hing am heutigen Datum, jetzt mit festem Zeitpunkt); Web-App: Lint und
+vollständiger Bau. In einer Vorschau mit Beispieldaten: vier Firmenarten
+(groß, ohne Abschluss, ohne Registereintrag, Holding), hell, dunkel und schmal. Acht Lösungskarten
+nachgezogen, Prüfsatz 411: 406 Volltext, 401 mit Vektoren.
+
+**Prüfung in der lokalen App mit echten Firmen (23.12., Joyce: „AVA ist zu, prüfen“):** DENIOS SE,
+Sollich KG, MASA GmbH (ohne Registereintrag), Bode Holding, AFS Holding, M. A. T. Gefunden und behoben:
+- Liquide Mittel −6,0 Mio. € bei DENIOS: „Kassenbestand …, Veränderung“ wurde als Bestand gelesen.
+  Bilanzposten mit Pluszeichen oder Minus zählen jetzt nicht mehr als Bestand.
+- Anlage-, Umlaufvermögen und liquide Mittel fehlten bei Bode Holding: Die Periode
+  „31.12.2024 / 31.12.2023“ wurde als Jahr 2031 gelesen.
+- Assistenzen („Assistentin der Geschäftsführung“, „PA to the Managing Director“) standen unter
+  Geschäftsleitung; `rangFuerTitel` in Desktop und Web-App berichtigt. Der Kontakt-Dienst behält
+  sein Muster, dort geht es nur um die Auswahl der Profile.
+- Mail-Links in den Personenkarten im dunklen Modus kaum lesbar; „Stammkapital“ bei einer KG;
+  doppelte Angaben unter „Neuestes“; Lagebericht mit 20 Punkten am Stück (jetzt sechs, dann „Alle
+  anzeigen“; die Web-App schnitt nach acht still ab).
+- App-weit: Kopfleiste war unter etwa 1.330 px zu breit und die Seite ließ sich seitlich schieben;
+  ein zweiter Rollbalken durch unsichtbare Vorlesetexte.
+
+**Diagramm „Entwicklung“ (Joyce 23.12.):** Liegende Balken zeigten den Vergleich schlecht. Jetzt je
+Kennzahl stehende Säulen mit eigener Skala ab null (Umsatz, Jahresergebnis, Betriebsergebnis,
+Bilanzsumme, Eigenkapital, Mitarbeiter), jüngstes Jahr kräftig, Veränderung unter dem Titel, Verluste
+rot nach unten. Desktop und Web-App gleich (`entwicklung()`, `saeulen()` in `lib/finanzen.ts`).
+
+**Nicht geprüft:** Rollen aus dem Register und die berichtigten Zahlen direkt aus dem Gateway (in der
+lokalen App nur mit demselben Modul nachgestellt); das geht erst mit dem neuen Kandidaten in Staging.
 
 ## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
 

@@ -18,12 +18,20 @@
  *  kaufmaennisch, 0 = alles uebrige (auch: kein Titel bekannt). */
 export function rangFuerTitel(titel: string | null | undefined): number {
   if (!titel) return 0;
-  const t = titel.toLowerCase();
-  if (
-    /gesch(ä|ae)ftsf|managing director|\bceo\b|\bcfo\b|\bcto\b|\bcoo\b|founder|gr(ü|ue)nder|inhaber|(?<!\b(?:product|process|system|service|application|platform|data|risk|domain|feature|component|tool|release|control|budget|content|project)\s)\bowner\b|vorstand|prokurist/.test(t)
-  )
-    return 3;
-  if (/leit|\bhead\b|direktor|director|bereichs/.test(t)) return 2;
+  // Mehrere Aufgaben („Abteilungsleiter; Geschäftsführer Beratung“): die hoechste zaehlt.
+  return Math.max(...titel.toLowerCase().split(";").map(rangEines));
+}
+
+function rangEines(t: string): number {
+  // Assistenz zuerst: „Assistentin der Geschäftsführung“ und „PA to the Managing Director“ sind nicht die Geschaeftsleitung.
+  const assistenz = /assistent|assistenz|sekret(ä|ae)r|sekretariat|vorzimmer|\b(personal|executive) assistant|\bassistant to\b|\bpa to\b/.test(t);
+  if (!assistenz) {
+    if (
+      /gesch(ä|ae)ftsf|managing director|\bceo\b|\bcfo\b|\bcto\b|\bcoo\b|founder|gr(ü|ue)nder|inhaber|(?<!\b(?:product|process|system|service|application|platform|data|risk|domain|feature|component|tool|release|control|budget|content|project)\s)\bowner\b|vorstand|prokurist/.test(t)
+    )
+      return 3;
+    if (/leit|\bhead\b|direktor|director|bereichs/.test(t)) return 2;
+  }
   if (/vertrieb|\bsales\b|eink(a|ä|ae)uf|purchas|business development|marketing|key account/.test(t)) return 1;
   return 0;
 }

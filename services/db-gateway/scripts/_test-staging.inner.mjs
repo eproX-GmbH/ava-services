@@ -123,6 +123,34 @@ await pruefe("Update-Feed: relative Dateien werden absolute GitHub-Adressen, abs
   assert.equal(U.ymlAbsolut("  - url: https://x/y.zip", "1.0.0", "o/r"), "  - url: https://x/y.zip");
 });
 
+await pruefe("Update-Feed: nachgelieferter Intel-Teil erscheint, ohne dass das Gateway neu startet", async () => {
+  const U = (await import("../src/routes/v1/updates-feed.ts")).default ?? (await import("../src/routes/v1/updates-feed.ts"));
+  const P = (await import("../src/lib/producer-pools.ts")).default ?? (await import("../src/lib/producer-pools.ts"));
+  const pool = P.getGatewayPool();
+  const echt = { fetch: globalThis.fetch, jetzt: Date.now, query: pool.query };
+  const datei = { inhalt: "version: 9.9.1\nfiles:\n  - url: AVA-9.9.1-arm64.zip\n", stand: "2026-12-23T15:29:46Z", gelesen: 0 };
+  let vor = 0;
+  try {
+    Date.now = () => echt.jetzt() + vor;
+    pool.query = async () => ({ rows: [{ version: "9.9.1", status: "freigegeben", komponenten: ["desktop"] }] });
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("api.github.com")) return Response.json([{ tag_name: "v9.9.1", draft: false, prerelease: false, assets: [{ name: "latest-mac.yml", browser_download_url: "https://dl.test/latest-mac.yml", updated_at: datei.stand }] }]);
+      datei.gelesen++;
+      return new Response(datei.inhalt);
+    };
+    const lies = async () => (await U.updatesFeedRouter.request("/updates/prod/latest-mac.yml")).text();
+    assert.match(await lies(), /arm64\.zip/);
+    vor = 6 * 60_000;
+    await lies();
+    assert.equal(datei.gelesen, 1, "unverändert: aus dem Zwischenspeicher");
+    datei.inhalt += "  - url: AVA-9.9.1-x64.zip\n"; datei.stand = "2026-12-23T15:46:47Z"; vor = 12 * 60_000;
+    assert.match(await lies(), /v9\.9\.1\/AVA-9\.9\.1-x64\.zip/);
+    assert.equal(datei.gelesen, 2);
+  } finally {
+    globalThis.fetch = echt.fetch; Date.now = echt.jetzt; pool.query = echt.query;
+  }
+});
+
 // ---- Weiche gegen einen nachgebauten Staging-Server ---------------------------------------
 const gesehen = [];
 const staging = http.createServer((q, s) => {

@@ -18,6 +18,8 @@
 // und helpers.ts: deutsche Schreibweise, "T€" mal 1.000, "Mio. €" mal 1.000.000); das
 // Noetige ist hier nachgebaut, das Submodul wird nicht eingebunden.
 
+import { mitarbeiterJeAbschluss, SQL_BELEGSCHAFT_KPIS, type KpiZeile } from "../abschluss-kennzahlen";
+
 export type Herkunft = "tabelle" | "text" | "abgeleitet" | "gespeichert";
 
 export interface BilanzWert {
@@ -1363,6 +1365,9 @@ export interface PubZeile {
   ergebnisWaehrung: string | null;
   bilanzsumme: string | null;
   bilanzsummeWaehrung: string | null;
+  end?: Date | string | null;
+  /** Kennzahlen zur Belegschaft, um eine falsch gelesene Mitarbeiterzahl zu berichtigen. */
+  kpis?: KpiZeile[] | null;
 }
 
 export interface BlockZeile {
@@ -1430,7 +1435,8 @@ export async function ladeBilanzKennzahlen(companyIds: string[], opt: LadeOption
   for (let i = 0; i < ids.length; i += FIRMEN_JE_ABFRAGE) {
     const teil = ids.slice(i, i + FIRMEN_JE_ABFRAGE);
     const pubs = await abfrage<PubZeile>(
-      `SELECT cp."companyId", cp.name, cp.year, cp."employeeCount",
+      `SELECT cp."companyId", cp.name, cp.year, cp."end", cp."employeeCount",
+              ${SQL_BELEGSCHAFT_KPIS} AS kpis,
               sv.value::text AS umsatz, sv.currency::text AS "umsatzWaehrung",
               rv.value::text AS ergebnis, rv.currency::text AS "ergebnisWaehrung",
               tv.value::text AS bilanzsumme, tv.currency::text AS "bilanzsummeWaehrung"
@@ -1498,6 +1504,8 @@ export function fuegeZusammen(pubs: PubZeile[], bloecke: BlockZeile[], maxJahre 
   }
 
   // Strukturierte Zeile je Jahr: die Sortierung der Abfrage stellt den Einzelabschluss voran.
+  const mitarbeiter = new Map<PubZeile, number | null>();
+  mitarbeiterJeAbschluss(pubs.map((r) => ({ year: r.year, end: r.end ?? null, art: istKonzern(r.name) ? ("konzern" as const) : ("einzel" as const), employeeCount: r.employeeCount, kpis: r.kpis ?? [] }))).forEach((n, i) => mitarbeiter.set(pubs[i], n));
   const strukturiert = new Map<number, PubZeile>();
   for (const r of pubs) {
     if (typeof r.year !== "number") continue;
@@ -1537,7 +1545,7 @@ export function fuegeZusammen(pubs: PubZeile[], bloecke: BlockZeile[], maxJahre 
       quelleUrl = null;
     }
 
-    const j = { jahr, art: nurKonzern ? "konzern" : "einzel", quelle, quelleUrl, mitarbeiter: s?.employeeCount ?? null, guvVorhanden: eigen ? eigen.werte.guvVorhanden : null, hinweise } as BilanzJahr;
+    const j = { jahr, art: nurKonzern ? "konzern" : "einzel", quelle, quelleUrl, mitarbeiter: (s ? mitarbeiter.get(s) : null) ?? null, guvVorhanden: eigen ? eigen.werte.guvVorhanden : null, hinweise } as BilanzJahr;
     for (const f of BILANZ_FELDER) {
       const a = eigen?.werte[f] ?? null;
       const v = folge?.werte.vorjahr?.[f] ?? null;

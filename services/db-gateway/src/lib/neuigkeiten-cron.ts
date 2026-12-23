@@ -65,7 +65,7 @@ const name = (p: Record<string, unknown> | undefined): string => `${String(p?.fi
 const wert = (p: Record<string, unknown> | undefined): string => String(p?.value ?? "").trim();
 const liste = (xs: string[], max = 4): string => (xs.length <= max ? xs.join(", ") : `${xs.slice(0, max).join(", ")} und ${xs.length - max} weitere`);
 const geld = (v: { value: number | null; currency: string | null } | null): string | null =>
-  v?.value == null ? null : `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 }).format(v.value)} ${v.currency ?? "EUR"}`;
+  v?.value == null ? null : `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 }).format(v.value)} ${!v.currency || v.currency === "EURO" ? "EUR" : v.currency}`;
 
 /** Gewicht je Art: kleiner = wichtiger, kommt zuerst. */
 function gewicht(i: NeuheitItem): number {
@@ -103,7 +103,8 @@ function zeile(i: NeuheitItem, firma: string): Meldung | null {
     case "publication": {
       const kennzahlen = [
         i.employeeCount != null ? `${i.employeeCount} Mitarbeitende` : null,
-        geld(i.revenueVolume) ? `Umsatz ${geld(i.revenueVolume)}` : null,
+        geld(i.salesVolume) ? `Umsatz ${geld(i.salesVolume)}` : null,
+        geld(i.revenueVolume) ? `Jahresergebnis ${geld(i.revenueVolume)}` : null,
         geld(i.totalAssetsVolume) ? `Bilanzsumme ${geld(i.totalAssetsVolume)}` : null,
       ].filter((x): x is string => !!x);
       return { ...basis, art: "Veröffentlichung", titel: `Neue Veröffentlichung${i.year ? ` ${i.year}` : ""}: ${i.name ?? "Jahresabschluss"}`, text: kennzahlen.length ? kennzahlen.join(", ") : "Im Unternehmensregister eingegangen.", quelleUrl: null };

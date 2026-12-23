@@ -414,6 +414,9 @@ body {
 .app-shell {
   display: flex;
   flex-direction: column;
+  /* Nur .app-shell__main rollt. Absolut gesetzte Vorlesetexte (.visually-hidden) im Rollbereich
+   * verlaengerten sonst das Dokument: ein zweiter Rollbalken am Fensterrand. */
+  overflow: clip;
   /* v0.1.78 — lock to viewport so the topbar's height never pushes
    * the document past 100vh. Combined with `overflow: auto` on
    * `.app-shell__main`, only the route's content area scrolls;
@@ -1457,7 +1460,7 @@ code, pre { font-family: var(--font-mono); font-size: 12px; }
   margin: 1rem 0;
 }
 
-/* ---- Company detail (hero + KPIs + bar charts + facts) ------------------ */
+/* ---- Firmenansicht: Kopf, Balken, Fakten (Reiter siehe .fk-…) ------------ */
 .company-hero {
   padding: 1rem 0 1.25rem;
   border-bottom: 1px solid rgba(127,127,127,0.15);
@@ -1467,6 +1470,7 @@ code, pre { font-family: var(--font-mono); font-size: 12px; }
    den Namen, statt ihn zusammenzuquetschen. */
 .company-hero__kopf { display: flex; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
 .company-hero__titel { min-width: 0; flex: 1 1 22rem; }
+.company-hero__titel > h2, .company-hero__titel > p { margin-top: 0; }
 /* Mit Logo: Name und Registerzeile als Block neben der Logo-Flaeche (.logo-zeile, siehe unten).
    Die Aktion rechts bleibt oben. */
 .company-hero__kopf--logo { align-items: flex-start; }
@@ -1508,84 +1512,11 @@ code, pre { font-family: var(--font-mono); font-size: 12px; }
   .firma-aktion { margin-left: 0; text-align: left; }
   .firma-aktion__knoepfe { justify-content: flex-start; }
 }
-.kpi-grid {
-  display: grid; gap: 0.75rem;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  margin-top: 1rem;
-}
-.kpi-tile {
-  position: relative;            /* anchor for .kpi-cat-dot */
-  border: 1px solid rgba(127,127,127,0.2);
-  border-radius: 6px;
-  padding: 0.6rem 0.75rem;
-  background: rgba(127,127,127,0.04);
-  overflow: hidden;              /* clip stray children, not the wrapping label */
-  min-width: 0;                  /* let labels wrap inside the grid track */
-}
-.kpi-label {
-  font-size: 11px;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  /* v0.1.196 — long single tokens like RECHNUNGSABGRENZUNGSPOSTEN
-     were overflowing into the neighbouring tile. `overflow-wrap:
-     anywhere` is the modern, well-supported recipe to break inside
-     a long word when needed but still prefer space-breaks. The
-     padding-right reserves space for the category dot in the
-     top-right corner. */
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  padding-right: 14px;
-}
-.kpi-value { font-weight: 600; margin-top: 0.15rem; }
-
-/* v0.1.196 — category dot anchored to the top-right of each KPI tile.
-   The colour comes from the matching .kpi-cat-<category> class set
-   inline by the renderer. Sits on top of the label's reserved
-   padding-right so it never clips into the text. */
-.kpi-cat-dot {
-  position: absolute;
-  top: 0.55rem;
-  right: 0.6rem;
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  pointer-events: none;
-}
 .kpi-cat-guv        { background: #16a34a; }   /* P&L — green   */
 .kpi-cat-aktiva     { background: #2563eb; }   /* assets — blue */
 .kpi-cat-passiva    { background: #f97316; }   /* equity+debt — orange */
 .kpi-cat-bilanzsumme{ background: #a855f7; }   /* totals — purple */
 .kpi-cat-sonstiges  { background: #6b7280; }   /* other — grey  */
-
-.kpi-cat-legend {
-  display: flex; flex-wrap: wrap; gap: 0.75rem;
-  font-size: 11px; color: var(--muted);
-  margin-top: 0.25rem;
-}
-.kpi-cat-legend > span {
-  display: inline-flex; align-items: center; gap: 0.35rem;
-}
-.kpi-cat-legend .kpi-cat-dot {
-  position: static; /* override the absolute-positioning rule */
-  display: inline-block;
-}
-
-.bar-chart { display: grid; gap: 0.4rem; }
-.bar-row {
-  display: grid; grid-template-columns: 4rem 1fr 8rem;
-  gap: 0.5rem; align-items: center; font-size: 12px;
-}
-.bar-label { color: var(--muted); }
-.bar-track {
-  display: block; height: 10px; background: rgba(127,127,127,0.12);
-  border-radius: 5px; overflow: hidden;
-}
-.bar-fill {
-  display: block; height: 100%;
-  background: var(--accent, #3b82f6);
-  transition: width 200ms ease-out;
-}
-.bar-value { text-align: right; font-variant-numeric: tabular-nums; }
 
 .fact-row {
   display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
@@ -3694,6 +3625,8 @@ input.kontakt-suche__feld:focus { border-color: var(--accent); }
 .pc__fact-icon { color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
 .pc__fact-value { min-width: 0; font-weight: 500; overflow-wrap: break-word; word-break: normal; }
 .pc__fact-value a { overflow-wrap: anywhere; }
+.pc__fact-value a, .fact-value a { color: var(--accent); text-decoration: none; }
+.pc__fact-value a:hover, .fact-value a:hover { color: var(--accent-hover); }
 .pc__fact-value .fact-url__label { max-width: 100%; }
 .pc__fact-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; min-width: 0; }
 .pc__fact-meta .pill { white-space: nowrap; font-weight: 500; font-size: 11px; padding: 1px 7px; }
@@ -8940,7 +8873,11 @@ html.dark .wf-badge--err { color: #fca5a5; }
 /* v0.1.651 — Organisationsname im Konto-Pill nicht umbrechen, mit Auslassung */
 .topbar__account { white-space: nowrap; max-width: 320px; }
 .topbar__user-tenant { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-@media (max-width: 1100px) { .topbar__user-tenant { max-width: 90px; } .topbar__account-name { max-width: 120px; } }
+/* Die Leiste passt bis zur kleinsten Fensterbreite (960 px): erst faellt die Organisation weg, dann werden die Abstaende enger. */
+@media (max-width: 1380px) { .topbar__user-sep, .topbar__user-tenant { display: none; } }
+@media (max-width: 1280px) { .topbar__link { padding-inline: 0.5rem; } .topbar__brand { padding-right: 0.5rem; } }
+@media (max-width: 1180px) { .topbar__staging { max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+@media (max-width: 1060px) { :root .topbar { padding-right: 0.5rem; } .topbar__link { padding-inline: 0.3rem; } .topbar__account-name { max-width: 64px; } }
 
 /* Beenden-Anzeige: deckt die App ab, waehrend Main die Prozesse beendet. */
 .beenden-overlay {
@@ -9004,6 +8941,138 @@ html.dark .wf-badge--err { color: #fca5a5; }
 .bcg-eintrag a { text-decoration: none; }
 .bcg-eintrag a:hover strong { text-decoration: underline; }
 
+/* ---- Firmenansicht (docs/PLAN_FIRMENSEITE.md) ----------------------------- */
+.company-hero { padding-bottom: 1rem; margin-bottom: 0.5rem; }
+.company-hero .firma-aktion__knoepfe { flex-wrap: wrap; }
+.company-hero .firma-aktion__knoepfe .btn,
+.company-hero .firma-aktion__knoepfe .primary { display: inline-flex; align-items: center; gap: 0.4rem; text-decoration: none; }
+
+/* Reiterleiste klebt oben, damit der Wechsel auch weit unten in einer langen Liste geht. */
+.tabs--firma { position: sticky; top: -1.5rem; z-index: 5; background: var(--color-bg-0); padding-top: 0.35rem; margin: 0 0 1rem; }
+.tab__zahl {
+  display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px;
+  background: rgba(127, 127, 127, 0.15); color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+
+/* Zahlen: Kopf und Kennzahlen im Reiter Finanzen */
+.fk-zahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin: 1rem 0 0; }
+.company-hero .fk-zahlen { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) { .company-hero .fk-zahlen { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.fk-zahl { border: 1px solid var(--border); border-radius: 10px; background: var(--color-bg-1); padding: 0.65rem 0.85rem; min-width: 0; }
+.fk-zahl dt { font-size: 12px; color: var(--muted); }
+.fk-zahl dd { margin: 0; }
+.fk-zahl__wert { font-size: 1.25rem; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fk-zahl__zusatz { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.35rem; font-size: 12px; color: var(--muted); min-height: 1.2em; }
+.fk-delta { display: inline-flex; align-items: center; gap: 0.15rem; font-weight: 500; }
+.fk-delta svg { flex: none; }
+.fk-delta--gut { color: var(--color-emerald-600); }
+.fk-delta--schwach { color: var(--error); }
+:root.dark .fk-delta--gut { color: var(--color-emerald-500); }
+
+/* Uebersicht: links, was man liest; rechts, was man nachschlaegt */
+.fk-uebersicht { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.fk-spalte { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; min-width: 0; }
+.fk-uebersicht .chips, .fk-recherche .chips { border: 0; padding: 0; background: none; }
+.fk-uebersicht a, .fk-recherche a { color: var(--accent); text-decoration: none; }
+.fk-uebersicht a:hover, .fk-recherche a:hover { color: var(--accent-hover); }
+.fk-uebersicht > :not(.fk-spalte) { grid-column: 1 / -1; }
+@media (max-width: 900px) { .fk-uebersicht { grid-template-columns: minmax(0, 1fr); } }
+/* Die Karten dieser Seite sind keine Knoepfe: kein Anheben beim Ueberfahren. */
+.fk-uebersicht .panel:hover, .fk-finanzen .panel:hover, .fk-recherche .panel:hover, .fk-personen .panel:hover { transform: none; box-shadow: var(--shadow-soft); }
+.fk-uebersicht .panel > :last-child, .fk-finanzen .panel > :last-child, .fk-recherche .panel > :last-child { margin-bottom: 0; }
+
+button.fk-mehr { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; }
+button.fk-mehr:hover { color: var(--accent-hover); }
+.fk-liste { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.fk-liste li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+.fk-liste li:last-child { border-bottom: 0; }
+.fk-liste__text { min-width: 0; overflow-wrap: anywhere; }
+.fk-liste time { flex: none; }
+.fk-liste__text > .muted { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* .small bringt global Aussenabstaende mit; in diesen Zeilen regelt das der Rahmen. */
+.fk-liste .small, .fk-steckbrief .small, .fk-abschluss summary .small, .fk-abschluss--leer .small, .fk-person .small, .fk-struktur > .small, .fk-kopfzeile .small, .fk-abschnitt__kopf .small { margin: 0; }
+.fk-liste__rolle { text-align: right; max-width: 60%; }
+.fk-punkte { margin: 0 0 0.75rem; padding-left: 1.1rem; }
+.fk-punkte li { margin: 0.3rem 0; }
+.fk-steckbrief { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.fk-steckbrief > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.75rem; }
+.fk-steckbrief dt { color: var(--muted); font-size: 13px; }
+.fk-steckbrief dd { margin: 0; overflow-wrap: anywhere; }
+.fk-block { display: block; }
+.fk-karte { width: 100%; height: 220px; border: 1px solid var(--border); border-radius: 8px; }
+
+/* Finanzen */
+.fk-finanzen, .fk-recherche, .fk-personen { display: grid; gap: 1.5rem; }
+.fk-finanzen h3, .fk-personen > section > h3 { margin: 0 0 0.75rem; }
+.fk-finanzen .fk-zahlen { margin: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.fk-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); gap: 1.5rem; }
+.fk-paar--breit { grid-template-columns: minmax(0, 1fr); }
+.fk-paar:empty { display: none; }
+.fk-verlauf { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 1.75rem 2.5rem; }
+.fk-diagramm { margin: 0; min-width: 0; }
+.fk-diagramm h4 { margin: 0; font-weight: 600; }
+.fk-diagramm__delta { font-size: 13px; color: var(--muted); }
+.fk-diagramm__delta strong { font-weight: 600; }
+.fk-saeulen { list-style: none; display: flex; margin: 0.5rem 0 0; padding: 0; }
+.fk-saeule { flex: 1 1 0; min-width: 0; margin: 0; text-align: center; }
+.fk-saeule__flaeche { position: relative; display: block; height: 116px; margin-top: 24px; }
+.fk-saeulen--minus .fk-saeule__flaeche { height: 92px; margin-bottom: 30px; }
+.fk-saeule__null { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); }
+.fk-saeule__balken { position: absolute; left: 50%; width: 30px; max-width: 70%; min-height: 2px; transform: translateX(-50%); border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--accent) 38%, var(--color-bg-1)); }
+.fk-saeule--jetzt .fk-saeule__balken { background: var(--accent); }
+.fk-saeule__balken--minus { border-radius: 0 0 4px 4px; background: color-mix(in srgb, var(--error) 38%, var(--color-bg-1)); }
+.fk-saeule--jetzt .fk-saeule__balken--minus { background: var(--error); }
+.fk-saeule__wert { position: absolute; left: 50%; transform: translateX(-50%); padding: 3px 0; font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--muted); transition: opacity 120ms; }
+.fk-saeule--jetzt .fk-saeule__wert { font-weight: 600; color: var(--fg); }
+.fk-saeule__wert--still, .fk-saeulen:hover .fk-saeule__wert { opacity: 0; }
+.fk-saeulen:hover .fk-saeule:hover .fk-saeule__wert { opacity: 1; color: var(--fg); }
+.fk-saeule__jahr { display: block; margin-top: 0.35rem; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fk-strukturen { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.1rem 2.5rem; }
+.fk-struktur__balken { display: flex; gap: 2px; height: 14px; margin: 0.35rem 0; border-radius: 4px; overflow: hidden; }
+.fk-struktur ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0; padding: 0; font-size: 13px; }
+.fk-punkt { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 0.15rem; }
+.fk-teil--a1 { background: #0f766e; }
+.fk-teil--a2 { background: #14b8a6; }
+.fk-teil--a3 { background: #7dd3c8; }
+.fk-teil--p1 { background: #1d4ed8; }
+.fk-teil--p2 { background: #6d8df0; }
+.fk-teil--p3 { background: #d97706; }
+.fk-teil--rest { background: #94a3b8; }
+.fk-abschluesse { border: 1px solid var(--border); border-radius: 12px; background: var(--color-bg-1); overflow: hidden; }
+.fk-abschluss + .fk-abschluss { border-top: 1px solid var(--border); }
+.fk-abschluss summary, .fk-abschluss--leer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.8rem 1rem; }
+.fk-abschluss summary { cursor: pointer; list-style: none; }
+.fk-abschluss summary::-webkit-details-marker { display: none; }
+.fk-abschluss summary:hover { background: rgba(127, 127, 127, 0.06); }
+.fk-abschluss summary .muted { display: block; }
+.fk-abschluss summary svg { flex: none; color: var(--muted); transition: transform 0.15s; }
+.fk-abschluss[open] summary svg { transform: rotate(180deg); }
+.fk-abschluss__inhalt { padding: 0 1rem 1rem; }
+.fk-abschluss__inhalt h4 { margin: 1rem 0 0.4rem; }
+.fk-posten { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 0 2rem; margin: 0; }
+.fk-posten > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.fk-posten dt { min-width: 0; overflow-wrap: anywhere; }
+.fk-posten dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; max-width: 60%; }
+
+/* Recherche */
+.fk-abschnitt { display: grid; gap: 0.75rem; }
+.fk-abschnitt > p { margin: 0; }
+.fk-abschnitt__kopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.fk-abschnitt__kopf h3 { margin: 0; }
+.fk-abschnitt + .fk-abschnitt { border-top: 1px solid var(--border); padding-top: 1.25rem; }
+.fk-alle { justify-self: start; }
+.fk-kopfzeile { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+.fk-kopfzeile + h3 { margin-bottom: 0.25rem; }
+.fk-quelle { font-size: 13px; }
+.fk-zitat { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid var(--border); }
+
+/* Personen */
+.kontakt-suche--breit { margin-left: 0; max-width: 28rem; }
+.fk-personenliste { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; }
+.fk-personenliste--breit { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
+.grid-2 + .fk-personenliste { margin-top: 0.75rem; }
+.fk-person { display: grid; gap: 0.1rem; align-content: start; border: 1px solid var(--border); border-radius: 10px; background: var(--color-bg-1); padding: 0.7rem 0.9rem; }
+
 /* ---- Gezielte Recherche je Firma (2026-09-24) ---------------------------- */
 .rl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
 .rl--kompakt { margin: 0; }
@@ -9013,15 +9082,8 @@ html.dark .wf-badge--err { color: #fca5a5; }
 .rl__meldung { flex-basis: 100%; }
 .rl__hinweis { margin: 6px 0 10px; }
 .rl__fehler { color: var(--error, #ef4444); }
-.rl-block { grid-column: 1 / -1; margin-top: 0.5rem; }
-.rl-block__kopf { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
-.rl-block__titel { margin: 0 0 0.25rem; }
 .rl-verlauf { margin-top: 0.9rem; }
 .rl-verlauf .bc-verlauf__liste li { grid-template-columns: 7.5rem minmax(12rem, max-content) 1fr; }
-.rl-block__liste { display: grid; grid-template-columns: minmax(200px, max-content) 1fr; gap: 8px 16px; align-items: center; margin: 0.6rem 0 0; }
-.rl-block__liste dt { margin: 0; }
-.rl-block__liste dd { margin: 0; }
-@media (max-width: 640px) { .rl-block__liste { grid-template-columns: 1fr; } }
 
 /* ---- Sprachmodus (docs/PLAN_SPRACHMODUS.md) -------------------------------
  * Eigene Flaeche ueber der ganzen App (Portal an body). Folgt dem Farbmodus:
@@ -9182,7 +9244,7 @@ body.sprachmodus .upstream-banner, body.sprachmodus .tier-banner, body.sprachmod
 .kunden-tabelle th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .kunden-beleg { color: var(--muted); line-height: 1.45; }
 .kunden-beleg .kunden-zitat { display: block; }
-.kunden-beleg a { white-space: nowrap; }
+.kunden-beleg a { color: var(--accent); text-decoration: none; white-space: nowrap; }
 .kunden-treffer { display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .kunden-aktion { text-align: right; white-space: nowrap; }
 .kunden-aktion .firma-aktion__knoepfe { justify-content: flex-end; flex-direction: column; align-items: flex-end; gap: 0.2rem; }

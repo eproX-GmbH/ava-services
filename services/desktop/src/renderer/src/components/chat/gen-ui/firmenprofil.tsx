@@ -15,6 +15,8 @@ import { gatewayFetch } from "../../../api/gateway";
 import { useFirmenZustand } from "../../../api/firmen-zustand";
 import { useFeature } from "../../../store/policy";
 import { ermittleAdresse } from "../../../routes/CompanyDetail";
+import { neuesterWert, type Publikation } from "../../../lib/finanzen";
+import { gruendungsLabel, kapitalLabel } from "../../../lib/firma-personen";
 import { InsolvenzBadge, LandBadge, RegisterStatusBadge, registerZeile } from "../../RegisterStatusBadge";
 import { ExternalLink } from "../../ExternalLink";
 import { FirmenLogo, LogoZeile } from "../../FirmenLogo";
@@ -44,12 +46,6 @@ interface Stamm {
   closedAt?: string | null;
   insolvencyStatus?: string | null;
   insolvencyAt?: string | null;
-}
-
-interface Abschluss {
-  year?: number | null;
-  employeeCount?: number | null;
-  art?: "einzel" | "konzern" | null;
 }
 
 /** Gleiche Schluessel und Pfade wie die Firmenansicht (useTabQuery), damit beide denselben Stand teilen. */
@@ -82,7 +78,7 @@ export function Firmenprofil({ companyId, personen, children }: { companyId: str
   const website = useTeil<WebsiteDaten>("website", id, `/v1/companies/${id}/website`, daten);
   const profil = useTeil<{ keywords?: string[] }>("profile", id, `/v1/companies/${id}/profile?ersatz=radar`, daten);
   const kontakte = useTeil<Kontakte>("contacts", id, `/v1/companies/${id}/contacts`, daten && kontakteErlaubt);
-  const abschluesse = useTeil<{ items: Abschluss[] }>("publications", id, `/v1/companies/${id}/publications`, daten);
+  const abschluesse = useTeil<{ items: Publikation[] }>("publications", id, `/v1/companies/${id}/publications`, daten);
 
   const oeffnen = () => navigate(`/companies/${encodeURIComponent(id)}`);
   const s = stamm.data;
@@ -115,20 +111,14 @@ export function Firmenprofil({ companyId, personen, children }: { companyId: str
   const allePersonen = personenAusFakten(fakten, id);
   const gezeigt = personenAuswahl(allePersonen, personen, 4);
 
-  const letzter = [...(abschluesse.data?.items ?? [])].sort((a, b) => (a.year ?? 0) - (b.year ?? 0)).pop();
+  const mitarbeiter = neuesterWert(abschluesse.data?.items ?? [], "mitarbeiter");
   const kapital = fmtShareCapital(structured.data?.shareCapital);
   const kennzahlen: Array<{ label: string; wert: string; fuss?: string }> = [];
   const ortszeile = adresse ? (adresse.zeilen[adresse.zeilen.length - 1] ?? "") : "";
   if (ortszeile) kennzahlen.push({ label: "Standort", wert: ortszeile });
-  if (structured.data?.foundingYear) kennzahlen.push({ label: "Gegründet", wert: String(structured.data.foundingYear) });
-  if (letzter?.employeeCount != null) {
-    kennzahlen.push({
-      label: "Mitarbeiter",
-      wert: zahl.format(letzter.employeeCount),
-      ...(letzter.art === "konzern" ? { fuss: `laut Konzernabschluss${letzter.year ? ` ${letzter.year}` : ""}` } : letzter.year ? { fuss: `Stand ${letzter.year}` } : {}),
-    });
-  }
-  if (kapital) kennzahlen.push({ label: "Stammkapital", wert: kapital });
+  if (structured.data?.foundingYear) kennzahlen.push({ label: gruendungsLabel(s?.registerType).label, wert: String(structured.data.foundingYear) });
+  if (mitarbeiter) kennzahlen.push({ label: "Mitarbeiter", wert: zahl.format(mitarbeiter.z.wert), ...(mitarbeiter.jahr ? { fuss: `Stand ${mitarbeiter.jahr}` } : {}) });
+  if (kapital) kennzahlen.push({ label: kapitalLabel(structured.data?.legalForm ?? s?.legalForm), wert: kapital });
 
   const stichworte = (profil.data?.keywords ?? []).filter(Boolean).slice(0, 6);
   const register = s ? registerZeile(s) : null;

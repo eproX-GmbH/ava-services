@@ -901,7 +901,7 @@ export function eintraegeRecherche(items: Lauf[], firmaLink: string): Eintrag[] 
       titel: `Recherche: ${was}`,
       pille: l.state === "laufend" ? "läuft" : l.state === "fehler" ? "Fehler" : null,
       text: `${stand}${l.stufe === "deep" ? " · Deep Research" : ""}${l.eigener ? "" : " · von einem Kollegen gestartet"}`,
-      quelle: { text: "Gezielte Recherche", url: "#overview" },
+      quelle: { text: "Gezielte Recherche", url: "#recherche" },
       frage: `Was hat die Recherche „${was}“ vom ${datumKurz(l.gestartetAt)} zu ${firmaLink} ergeben, und was folgt daraus?`,
     };
   });
@@ -957,7 +957,7 @@ export function eintraegeAbschluesse(items: Abschluss[], firmaLink: string): Ein
       datum,
       titel: `${konzern ? "Konzernabschluss" : "Jahresabschluss"} ${jahr}`,
       text: p.employeeCount != null ? `${p.employeeCount.toLocaleString("de-DE")} Mitarbeitende` : null,
-      quelle: { text: "Finanzen", url: "#financials" },
+      quelle: { text: "Finanzen", url: "#finanzen" },
       frage: `Was sagt der ${konzern ? "Konzernabschluss" : "Jahresabschluss"} ${jahr} von ${firmaLink}? Fasse Lage, Ergebnis und Risiken zusammen.`,
       marke: true,
     });

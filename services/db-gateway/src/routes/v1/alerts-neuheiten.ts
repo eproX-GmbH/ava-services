@@ -36,6 +36,7 @@ import { listeProfilAenderungen } from "../../lib/profile-changes";
 import { gfDiffBereinigen } from "../../lib/stammdaten-vergleich";
 import { getGatewayPool } from "../../lib/producer-pools";
 import { logger } from "../../lib/logger";
+import { ladeKopfzahlen, type Kopfzahl } from "../../lib/abschluss-kennzahlen";
 import { beginnFuerTitel, rollenwechselBeleg, schreibweise } from "../../lib/rollenwechsel-beleg";
 import { beginnFuerZeitbezug } from "../../lib/wechsel-zeitbezug";
 import { belegtDieselbeSeite } from "../../lib/contact-extraction/geteilte-seite";
@@ -309,7 +310,11 @@ async function publikationen(ids: string[], seit: Date): Promise<NeuheitItem[]> 
       LIMIT 1000`,
     [ids, seit],
   );
-  return r.rows.map((p) => ({
+  // Zahlen geprueft lesen: Das gespeicherte Umsatzfeld traegt haeufig eine falsche 0, die
+  // gespeicherte Mitarbeiterzahl manchmal eine Teilgruppe (lib/abschluss-kennzahlen.ts).
+  const zahlen = r.rows.length === 0 ? null : await ladeKopfzahlen(r.rows.map((p) => p.companyId), (sql, werte) => pool.query(sql, werte) as never);
+  const euro = (z: Kopfzahl | null | undefined) => (z ? { value: z.wert, currency: "EURO" } : null);
+  return r.rows.map((p) => ({ p, z: zahlen?.get(p.id)?.zahlen ?? null })).map(({ p, z }) => ({
     art: "publication" as const,
     id: String(p.id),
     companyId: p.companyId,
@@ -317,10 +322,11 @@ async function publikationen(ids: string[], seit: Date): Promise<NeuheitItem[]> 
     year: p.year ?? null,
     begin: iso(p.begin),
     end: iso(p.end),
-    employeeCount: p.employeeCount ?? null,
-    revenueVolume: volumen(p.revenueValue, p.revenueCurrency),
-    salesVolume: volumen(p.salesValue, p.salesCurrency),
-    totalAssetsVolume: volumen(p.totalAssetsValue, p.totalAssetsCurrency),
+    employeeCount: z?.mitarbeiter?.wert ?? null,
+    /** Jahresergebnis (Ueberschuss oder Fehlbetrag), nicht der Umsatz. */
+    revenueVolume: euro(z?.jahresergebnis),
+    salesVolume: euro(z?.umsatz),
+    totalAssetsVolume: euro(z?.bilanzsumme) ?? volumen(p.totalAssetsValue, p.totalAssetsCurrency),
     stateOfAffairs: p.soaTopic ? { value: p.soaTopic } : null,
     createdAt: iso(p.createdAt) ?? new Date().toISOString(),
     updatedAt: iso(p.updatedAt) ?? new Date().toISOString(),

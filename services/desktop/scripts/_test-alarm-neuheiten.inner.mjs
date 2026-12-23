@@ -27,7 +27,7 @@ const { kandidatAus, buildRealCandidateSource } = S;
 // 3) Publikation: sourceRef stabil wie frueher, Datum = Periodenende
 {
   const p = { art: "publication", id: "77", companyId: "X_HRB_1", name: "Jahresabschluss 2024", year: 2024, begin: "2024-01-01T00:00:00.000Z", end: "2024-12-31T00:00:00.000Z",
-    employeeCount: 12, revenueVolume: { value: 1500000, currency: "EUR" }, salesVolume: null, totalAssetsVolume: null, stateOfAffairs: null,
+    employeeCount: 12, revenueVolume: { value: 90000, currency: "EUR" }, salesVolume: { value: 1500000, currency: "EUR" }, totalAssetsVolume: null, stateOfAffairs: null,
     createdAt: "2026-10-04T08:00:00.000Z", updatedAt: "2026-10-04T08:00:00.000Z" };
   const c = kandidatAus(p, "Beispiel GmbH");
   assert.equal(c.kind, "publication");
@@ -35,6 +35,7 @@ const { kandidatAus, buildRealCandidateSource } = S;
   assert.equal(c.occurredAt, "2024-12-31T00:00:00.000Z");
   assert.match(c.summary, /Geschäftsjahr 2024/);
   assert.match(c.summary, /Umsatz: 1\.500\.000 EUR/);
+  assert.match(c.summary, /Jahresergebnis: 90\.000 EUR/);
 }
 // 4) Stellenwechsel
 {

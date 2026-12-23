@@ -12,12 +12,12 @@ schlagworte: [kontakte, ansprechpartner, personen, kontaktdaten, telefon, email,
 aktionen:
   - { art: chat_vorschlag, ziel: "Zeig mir die wichtigsten Ansprechpartner dieser Firma.", label: "Ansprechpartner zeigen" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Sag mir einfach die Firma, dann nenne ich dir die Ansprechpartner mit Rolle, E-Mail, Telefon und Profil, die wichtigsten zuerst.
 
-In der Desktop-App findest du sie in der Firmenansicht im Reiter „Kontakte“. Oben stehen Telefonnummern, E-Mail-Adressen und Anschriften der Firma, darunter die „Zugeordneten Personen“. Die Karten sind nach Rolle geordnet: Geschäftsleitung, Leitung, Vertrieb und Einkauf, dann Weitere. Ab sechs Personen erscheint ein Suchfeld. Es durchsucht Name, Position, Abteilung, Kontaktdaten und Herkunft, findet also auch „linkedin“ oder „leitung“, und kommt mit Tippfehlern zurecht.
+In der App findest du sie in der Firmenansicht im Reiter „Personen“. Oben steht die Leitung laut Register, darunter die weiteren Ansprechpartner, geordnet nach Rolle: Geschäftsleitung, Leitung, Vertrieb und Einkauf, dann Weitere. Wer in beiden Quellen steht, erscheint nur einmal. Zentrale Telefonnummern, E-Mail-Adressen und Anschriften der Firma stehen am Ende. Ab sechs Personen erscheint ein Suchfeld. Es durchsucht Name, Position, Abteilung, Kontaktdaten und Herkunft, findet also auch „linkedin“ oder „leitung“, und kommt mit Tippfehlern zurecht.
 
 An jeder Karte kannst du direkt mailen, anrufen oder das LinkedIn- oder XING-Profil öffnen.
 
-Fehlt der Reiter, liegen noch keine Kontakte vor oder deine Organisation hat die Kontakt-Recherche nicht freigeschaltet.
+Siehst du dort nur die Leitung oder fehlt der Reiter, liegen noch keine Kontakte vor oder deine Organisation hat die Kontakt-Recherche nicht freigeschaltet.

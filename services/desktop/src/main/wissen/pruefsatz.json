@@ -1852,5 +1852,16 @@
       "radar-startet-nicht",
       "radar-automatik"
     ]
+  },
+  {
+    "frage": "wo ist der reiter erkenntnisse hin",
+    "erwartet": [
+      "firmenseite-reiter",
+      "reiter-fehlt-auf-firmenseite"
+    ]
+  },
+  {
+    "frage": "wo sehe ich umsatz und mitarbeiter auf der firmenseite",
+    "erwartet": "firmenseite-reiter"
   }
 ]

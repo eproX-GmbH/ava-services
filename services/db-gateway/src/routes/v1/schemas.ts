@@ -194,6 +194,10 @@ const ManagingDirectorShape = z
     lastName: z.string(),
     birthDay: z.string().nullable().optional(),
     city: z.string().nullable().optional(),
+    /** Rolle laut Register im Klartext („Vorstand“, „Prokurist(in)“); null = noch nicht gelesen. */
+    rolle: z.string().nullable().optional(),
+    /** Grobe Klasse der Rolle: organ | prokura | sonstige. */
+    rollenArt: z.enum(["organ", "prokura", "sonstige"]).nullable().optional(),
   })
   .openapi("ManagingDirector");
 
@@ -251,6 +255,25 @@ const StateOfAffairsShape = z
   })
   .passthrough();
 
+/** Zahl mit Vorjahreswert; `vorjahr` null = im Abschluss nicht genannt. */
+const KopfzahlShape = z.object({ wert: z.number(), vorjahr: z.number().nullable() }).nullable();
+export const KopfzahlenShape = z
+  .object({
+    umsatz: KopfzahlShape,
+    jahresergebnis: KopfzahlShape,
+    betriebsergebnis: KopfzahlShape,
+    eigenkapitalquote: KopfzahlShape,
+    bilanzsumme: KopfzahlShape,
+    eigenkapital: KopfzahlShape,
+    liquideMittel: KopfzahlShape,
+    anlagevermoegen: KopfzahlShape,
+    umlaufvermoegen: KopfzahlShape,
+    rueckstellungen: KopfzahlShape,
+    verbindlichkeiten: KopfzahlShape,
+    mitarbeiter: KopfzahlShape,
+  })
+  .openapi("Kopfzahlen");
+
 export const CompanyPublicationShape = z
   .object({
     companyId: z.string(),
@@ -268,6 +291,10 @@ export const CompanyPublicationShape = z
      *  NUR Angaben zur Muttergesellschaft (nie konsolidierte Summen); Lagebericht-
      *  Stichpunkte tragen Konzernzahlen mit Praefix "Konzern:". Abgeleitet aus `name`. */
     art: z.enum(["einzel", "konzern"]).optional(),
+    /** Geprueft gelesene Kopfzahlen dieses Abschlusses (Euro, Prozent, Koepfe). Fuer Anzeigen und
+     *  Uebergaben nur diese verwenden: salesVolume traegt im Bestand haeufig eine falsche 0,
+     *  revenueVolume ist das Jahresergebnis und nicht der Umsatz. */
+    kennzahlen: KopfzahlenShape.optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

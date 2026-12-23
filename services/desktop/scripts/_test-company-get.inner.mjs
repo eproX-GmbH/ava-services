@@ -7,7 +7,7 @@ const gateway = {
     aufrufe.push(path);
     if (path === "/v1/companies/X") return { companyId: "X", name: "Test GmbH", country: "DE", registerStatus: "ACTIVE" };
     if (path.endsWith("/profile")) return { branche: "IT" };
-    if (path.endsWith("/publications")) return { items: [{ year: 2025, name: "JA 2025", employeeCount: 12, salesVolume: { value: 1500000, currency: "EURO" }, stateOfAffairs: { topic: "GROWTH", bullets: ["Umsatz gestiegen"], kpis: [{ name: "EBIT", value: "100" }], guidance: ["x"], risksOpportunities: ["y"] } }] };
+    if (path.endsWith("/publications")) return { items: [{ year: 2025, name: "JA 2025", employeeCount: 12, salesVolume: { value: 0, currency: "EURO" }, revenueVolume: { value: 90000, currency: "EURO" }, kennzahlen: { umsatz: { wert: 1500000, vorjahr: null }, jahresergebnis: { wert: 90000, vorjahr: null } }, stateOfAffairs: { topic: "GROWTH", bullets: ["Umsatz gestiegen"], kpis: [{ name: "EBIT", value: "100" }], guidance: ["x"], risksOpportunities: ["y"] } }] };
     if (path.endsWith("/contacts")) return { companyName: "Test GmbH", companyFacts: [], companyObservations: [], employments: [] };
     if (path.endsWith("/structured-content")) throw new Error("gateway 404: nicht da");
     return {};
@@ -20,6 +20,7 @@ assert.equal(nur.name, "Test GmbH"); assert.equal(nur.bereiche, undefined);
 const r = await tools.company_get.run({ companyId: "X", bereiche: ["profil", "publikationen", "kontakte", "register", "profil"] }, ctx);
 assert.equal(r.bereiche.profil.branche, "IT");
 assert.equal(r.bereiche.publikationen.items[0].umsatz, "1.500.000 EUR", "kompakt: Betrag formatiert");
+assert.equal(r.bereiche.publikationen.items[0].jahresergebnis, "90.000 EUR", "Jahresergebnis steht getrennt vom Umsatz");
 assert.equal(r.bereiche.publikationen.items[0].guidance, undefined, "kompakt: keine Prognose");
 assert.equal(r.bereiche.kontakte.anzahlPersonen, 0);
 assert.match(r.bereiche.register.fehler, /404/, "Fehler je Bereich, nicht der ganze Aufruf");

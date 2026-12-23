@@ -749,7 +749,7 @@ const quellen = {
   abschluesse: async (ids) => { zaehler.dienst++; return new Map(ids.includes(ID) ? [[ID, [abschluss(2023, { bilanzsumme: kz(600_000, 2023), jahresergebnis: kz(12_000, 2023) })]]] : []); },
   funktionen: async () => ({}),
 };
-const lade = (ids, bisStufe, q = quellen) => ladeFelder(ids, { bisStufe, actorId: "anna", tenantId: "t1", heute: HEUTE }, q);
+const lade = (ids, bisStufe, q = quellen) => ladeFelder(ids, { bisStufe, actorId: "anna", tenantId: "t1", heute: HEUTE, jetzt: JETZT }, q);
 
 await pruefe("Stufe 0 braucht nur die Stammdaten, keine Datenbank", async () => {
   for (const k of Object.keys(zaehler)) zaehler[k] = 0;
@@ -796,7 +796,7 @@ await pruefe("alle Stufen für eine Firma, aus den Tabellen gelesen", async () =
   assert.match(juergen.werte["person.rolleSeitJahre"].hinweis, /kein Bestelldatum/);
 });
 await pruefe("Ansprechpartner aus den Kontakten, aus den Tabellen gelesen: alle aktuellen Personen mit Position", async () => {
-  const d = (await ladeFelder([ID], { bisStufe: 4, actorId: "anna", tenantId: "t1", heute: HEUTE, personenAus: "kontakte" }, quellen)).get(ID);
+  const d = (await ladeFelder([ID], { bisStufe: 4, actorId: "anna", tenantId: "t1", heute: HEUTE, jetzt: JETZT, personenAus: "kontakte" }, quellen)).get(ID);
   assert.equal(d.personenAus, "kontakte");
   assert.deepEqual(d.personen.map((x) => x.name).sort(), ["Dr. Anna Becker", "Juergen Mueller", "Max Beckermann", "Zoe Fremd"]);
   assert.equal(kandidat(d, "Max Beckermann").werte["person.position"].wert, "Einkauf");
