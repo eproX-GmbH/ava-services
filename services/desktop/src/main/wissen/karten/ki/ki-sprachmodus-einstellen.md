@@ -13,7 +13,7 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Stell die Ruhezeit im Sprachmodus auf 60 Sekunden.", label: "Ruhezeit auf 60 Sekunden setzen" }
   - { art: app_oeffnen, ziel: sprachmodus, label: "Sprachmodus einstellen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Den Sprachmodus stelle ich dir im Chat ein, du bestätigst die Änderung:
 - Stimme: Marin (Standard), Coral, Sage oder Shimmer.
@@ -21,6 +21,6 @@ Den Sprachmodus stelle ich dir im Chat ein, du bestätigst die Änderung:
 - Signalton beim Aktivieren: an oder aus.
 - Aktivierungswort „Hey AVA“: weckt mich aus dem Ruhezustand.
 
-In den Einstellungen unter KI & Kosten → Mit AVA sprechen findest du die Schalter für Aktivierungswort und Signalton. „Hey AVA“ braucht das lokale Sprachmodell unter KI & Kosten → Spracherkennung. Ohne es weckst du mich mit einem Klick auf die Kugel oder der Leertaste.
+In den Einstellungen unter KI & Kosten → Mit AVA sprechen schaltest du den Sprachmodus ein und siehst, was gerade gilt. „Hey AVA“ braucht das lokale Sprachmodell unter KI & Kosten → Spracherkennung. Ohne es weckst du mich mit einem Klick auf die Kugel oder der Leertaste.
 
 Im Gespräch selbst kannst du das Mikrofon stumm schalten und dann die Leertaste gedrückt halten, um zu sprechen.

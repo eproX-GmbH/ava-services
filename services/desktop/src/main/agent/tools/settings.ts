@@ -187,7 +187,7 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
   const setKey = defineTool({
     name: "settings_set_api_key",
     description:
-      "Store the user's API key for a hosted provider. Encrypted at rest via the OS keychain (safeStorage). Call this BEFORE switching to that provider. Never echo the key back in your reply. NOTE: Anthropic is intentionally NOT supported here — the user should connect via the Pro/Max subscription (Settings → Modelle → Anthropic).",
+      "Store the user's API key for a hosted provider. Encrypted at rest via the OS keychain (safeStorage). Call this BEFORE switching to that provider. Never echo the key back in your reply. NOTE: Anthropic is not supported here — the user enters that key in Settings → KI & Kosten → Anbieter & Modell → API-Schlüssel (use app_oeffnen ziel=modell). A Claude subscription does not work, only an API key.",
     parameters: {
       type: "object",
       properties: {
@@ -195,7 +195,7 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
           type: "string",
           enum: [...SETTABLE_KEY_KINDS],
           description:
-            "Hosted provider to store the key for. Anthropic is excluded — use the subscription flow instead.",
+            "Hosted provider to store the key for. Anthropic is excluded — entered in the settings instead.",
         },
         apiKey: {
           type: "string",

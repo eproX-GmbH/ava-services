@@ -13,10 +13,10 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Überwache diese Seite täglich auf Änderungen.", label: "Seite überwachen" }
   - { art: app_oeffnen, ziel: link_ueberwachung, label: "Link-Überwachung öffnen" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Schick mir den Link und sag, wie oft ich schauen soll und worauf ich achten soll, etwa „alle 30 Minuten, auf neue Produkte achten, alle Seiten der Liste durchgehen“. Nennst du keine Frequenz, frage ich nach. Möglich ist alle 5 Minuten bis wöchentlich. Ich öffne die Seite dann regelmäßig in einem Browser auf deinem Rechner und melde Änderungen wie neue Produkte, Preise oder Stellen als Meldung und Benachrichtigung. Das geht auch bei LinkedIn-Profilen und Unternehmensseiten.
 
-In der Desktop-App geht es auch unter Einstellungen → Recherche → Link-Überwachung: Link, „Worauf achten?“ und Frequenz, dann „Überwachung starten“.
+In der Desktop-App geht es auch unter Einstellungen → Recherche → Link-Überwachung: Link, „Worauf achten?“ und stündlich, täglich oder wöchentlich, dann „Überwachung starten“. Andere Abstände stelle ich dir hier im Chat ein.
 
 Höchstens fünf Überwachungen laufen gleichzeitig; weitere lege ich pausiert an.

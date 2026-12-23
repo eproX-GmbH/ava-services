@@ -18,11 +18,11 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Zeig mir die Einstellung meiner Heute-Liste.", label: "Einstellung zeigen" }
   - { art: app_oeffnen, ziel: heute_liste, label: "Einstellungen öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-12-13
+stand: 2026-12-23
 ---
-Die Heute-Liste stellst du unter Einstellungen → Meldungen → „Heute-Liste“ ein, oder du sagst es mir, zum Beispiel „starte wieder mit meiner letzten Unterhaltung“ oder „zeig keine Radar-Treffer auf der Liste“. Ich frage vor jeder Änderung kurz nach.
+Unter Einstellungen → Meldungen → „Heute-Liste“ schaltest du die Liste an oder ab und stellst ein, ob sie morgens per Telegram kommt. Alles andere sagst du mir hier, zum Beispiel „starte wieder mit meiner letzten Unterhaltung“ oder „zeig keine Radar-Treffer auf der Liste“. Ich frage vor jeder Änderung kurz nach.
 
-Du kannst die Liste ganz abschalten. Du kannst auch nur den Start ändern: Dann öffnet AVA wie früher die letzte Unterhaltung, und die Liste erreichst du über „Heute“ in der Seitenleiste des Chats. Eine Obergrenze für die Zahl der Einträge gibt es nicht: Die Liste zeigt immer alles, was dran ist, das Wichtigste oben. Du wählst aber, was auf der Liste stehen darf: Anrufe mit Anlass, vorgemerkte Anrufe aus Workflows und Chat, offene Freigaben von Workflows, LinkedIn-Leads ohne Entscheidung und heiße Radar-Treffer ohne Entscheidung.
+Du kannst also auch nur den Start ändern: Dann öffnet AVA wie früher die letzte Unterhaltung, und die Liste erreichst du über „Heute“ in der Seitenleiste des Chats. Und du kannst einzelne Arten weglassen: Anrufe mit Anlass, vorgemerkte Anrufe aus Workflows und Chat, offene Freigaben von Workflows, LinkedIn-Leads ohne Entscheidung und heiße Radar-Treffer ohne Entscheidung. Eine Obergrenze für die Zahl der Einträge gibt es nicht: Die Liste zeigt immer alles, was dran ist, das Wichtigste oben.
 
 Ist Telegram verbunden, schicke ich dir die Liste auf Wunsch werktags morgens als kurze Textnachricht aufs Handy, mit Namen, Nummern und Anlässen. Die Uhrzeit wählst du selbst, Standard ist 07:30 Uhr. An Tagen ohne Eintrag kommt keine Nachricht. Du kannst mir dort auch antworten, zum Beispiel „den ersten habe ich angerufen“.
 

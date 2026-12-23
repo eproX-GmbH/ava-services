@@ -87,7 +87,7 @@ function requireSupervisor(
   if (!sup) {
     return {
       error:
-        "Mail-Supervisor noch nicht initialisiert. Konto in Einstellungen → Datenquellen → Mail-Konto konfigurieren.",
+        "Mail-Supervisor noch nicht initialisiert. Konto in Einstellungen → Verbindungen → E-Mail konfigurieren.",
     };
   }
   return sup;
@@ -234,7 +234,7 @@ export function buildMailTools(deps: MailToolDeps): Tool[] {
         return {
           sent: false,
           error:
-            "Mail-Outbound ist deaktiviert (Settings → Datenquellen → Mail). Der Nutzer muss das erst freischalten.",
+            "Mail-Outbound ist deaktiviert (Einstellungen → Verbindungen → E-Mail). Der Nutzer muss das erst freischalten.",
         };
       }
 
@@ -452,7 +452,7 @@ export function buildMailTools(deps: MailToolDeps): Tool[] {
       if (!account?.outboundEnabled) {
         return {
           sent: false,
-          error: "Mail-Outbound ist deaktiviert (Settings → Datenquellen → Mail).",
+          error: "Mail-Outbound ist deaktiviert (Einstellungen → Verbindungen → E-Mail).",
         };
       }
 

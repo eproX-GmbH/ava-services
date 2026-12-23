@@ -1,16 +1,19 @@
 // Einstellungen: Heute-Liste (docs/PLAN_DASHBOARD.md, H6). Hat die Organisation die
 // Liste abgeschaltet, erscheint der Abschnitt gar nicht (gesperrte Funktionen
 // werden ausgeblendet, nicht ausgegraut).
+// B26 (2026-12-23): Startansicht und Auswahl der Arten stehen nicht mehr hier,
+// nur noch im Chat (heute_einstellen). Wer etwas davon umgestellt hat, sieht es
+// als Satz und weiss, wie es zurueckgeht.
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
 import type { HeuteArt, HeuteEinstellungen } from "../../../../shared/heute-types";
 
 const ARTEN: Array<{ art: HeuteArt; text: string }> = [
   { art: "anruf", text: "Anrufe mit Anlass" },
-  { art: "vorgemerkt", text: "Vorgemerkte Anrufe aus Workflows und Chat" },
-  { art: "freigabe", text: "Offene Freigaben von Workflows" },
-  { art: "lead", text: "LinkedIn-Leads ohne Entscheidung" },
-  { art: "radar", text: "Heiße Radar-Treffer ohne Entscheidung" },
+  { art: "vorgemerkt", text: "vorgemerkte Anrufe" },
+  { art: "freigabe", text: "offene Freigaben von Workflows" },
+  { art: "lead", text: "LinkedIn-Leads" },
+  { art: "radar", text: "Radar-Treffer" },
 ];
 
 export function HeuteSection(): JSX.Element | null {
@@ -20,6 +23,7 @@ export function HeuteSection(): JSX.Element | null {
   }, []);
   if (!s || !s.orgErlaubt) return null;
   const setze = (patch: Parameters<typeof window.api.heute.setSettings>[0]): void => void window.api.heute.setSettings(patch).then(setS);
+  const ausgeblendet = ARTEN.filter((a) => !s.arten[a.art]).map((a) => a.text);
   return (
     <section className="provider-section alerts-prefs" id="heute-section">
       <h3>Heute-Liste</h3>
@@ -35,26 +39,15 @@ export function HeuteSection(): JSX.Element | null {
       </div>
       {s.an && (
         <>
-          <div className="alerts-prefs__row">
-            <label className="alerts-prefs__check">
-              <input type="checkbox" checked={s.startansicht} onChange={(e) => setze({ startansicht: e.target.checked })} />
-              <span>Beim Start mit der Liste beginnen, wenn etwas wartet</span>
-            </label>
-            <p className="muted small">Ausgeschaltet öffnet AVA wie früher die letzte Unterhaltung; die Liste erreichst du über „Heute“ in der Seitenleiste des Chats.</p>
-          </div>
-          <h4 className="vs-anzeige__titel">Was auf der Liste stehen darf</h4>
-          {ARTEN.map((a) => (
-            <div key={a.art} className="alerts-prefs__row">
-              <label className="alerts-prefs__check">
-                <input type="checkbox" checked={s.arten[a.art]} onChange={(e) => setze({ arten: { [a.art]: e.target.checked } })} />
-                <span>{a.text}</span>
-              </label>
-            </div>
-          ))}
+          {ausgeblendet.length > 0 && (
+            <p className="muted small">Ausgeblendet auf deinen Wunsch: {ausgeblendet.join(", ")}. Zurück geht es im Chat: „Zeig wieder alles auf der Heute-Liste“.</p>
+          )}
+          {!s.startansicht && (
+            <p className="muted small">AVA startet mit deiner letzten Unterhaltung. Im Chat umstellen: „Starte mit der Heute-Liste“.</p>
+          )}
           {/* Morgentext nur anbieten, wenn Telegram verbunden und erlaubt ist (sonst ausblenden statt ausgrauen). */}
           {s.telegramBereit && (
             <>
-              <h4 className="vs-anzeige__titel">Morgens aufs Handy</h4>
               <div className="alerts-prefs__row">
                 <label className="alerts-prefs__check">
                   <input type="checkbox" checked={s.telegram.an} onChange={(e) => setze({ telegram: { an: e.target.checked } })} />

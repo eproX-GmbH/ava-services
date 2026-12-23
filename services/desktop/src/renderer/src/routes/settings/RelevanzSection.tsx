@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { RelevanzStatus } from "../../../../shared/types";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 interface Rohsignal {
   zielArt: string;
@@ -75,7 +76,8 @@ export function RelevanzSection() {
     });
   };
 
-  const allesLoeschen = () => {
+  const allesLoeschen = async () => {
+    if (!(await bestaetigen({ titel: "Alle erfassten Signale löschen?", text: "AVA beginnt danach von vorn zu lernen, womit du arbeitest. Das lässt sich nicht rückgängig machen.", bestaetigen: "Löschen", zerstoerend: true }))) return;
     void window.api.relevanz.vergessen().then((ok) => {
       setMeldung(ok ? "Alle Signale gelöscht." : "Löschen fehlgeschlagen.");
       setSignale(ok ? [] : signale);
@@ -104,7 +106,7 @@ export function RelevanzSection() {
               checked={status.an}
               onChange={(e) => umschalten(e.target.checked)}
             />
-            <span>Relevanz erfassen</span>
+            <span>Merken, womit ich arbeite</span>
           </label>
         </div>
       ) : (
@@ -116,11 +118,11 @@ export function RelevanzSection() {
 
       {meldung && <p className="muted small">{meldung}</p>}
 
-      <div className="alerts-prefs__row" style={{ gap: "0.6rem" }}>
+      <div className="u-row">
         <button type="button" className="btn" onClick={() => setOffen((o) => !o)}>
           {offen ? "Erfasste Signale ausblenden" : "Erfasste Signale ansehen"}
         </button>
-        <button type="button" className="btn" onClick={allesLoeschen}>
+        <button type="button" className="btn" onClick={() => void allesLoeschen()}>
           Alles löschen
         </button>
       </div>

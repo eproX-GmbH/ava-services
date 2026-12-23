@@ -465,7 +465,7 @@ function AutoTriagePill({
     return (
       <span
         className="pill pill--connected"
-        title="AVA liest eingehende Mails von vertrauten Absendern automatisch und antwortet selbst. In Einstellungen → Datenquellen → Mail kannst du das abschalten."
+        title="AVA liest eingehende Mails von vertrauten Absendern automatisch und antwortet selbst. In Einstellungen → Verbindungen → E-Mail kannst du das abschalten."
       >
         Auto-Antwort aktiv
       </span>
@@ -494,9 +494,9 @@ function ConnectionPill({
       : state === "connected"
         ? "verbunden"
         : state === "idling"
-          ? "IDLE"
+          ? "verbunden"
           : state === "polling"
-            ? "Polling"
+            ? "verbunden"
             : state === "disconnected"
               ? "getrennt"
               : "Fehler";

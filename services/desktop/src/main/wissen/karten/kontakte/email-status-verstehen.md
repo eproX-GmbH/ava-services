@@ -13,9 +13,9 @@ fragen:
 schlagworte: [bestätigt, wahrscheinlich, ungeprüft, abgelehnt, verifiziert, unbestätigt, unverifiziert, offen, catch-all, email status, abgeleitet, belastbar, schreibweisen, baseline]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wie belastbar ist die E-Mail-Adresse dieses Kontakts?", label: "Adresse prüfen" }
-  - { art: app_oeffnen, ziel: email_adressen, label: "E-Mail-Adressen öffnen" }
+  - { art: chat_vorschlag, ziel: "Blende ungeprüfte E-Mail-Adressen aus.", label: "Ungeprüfte ausblenden" }
 gilt_fuer: [alle]
-stand: 2026-11-10
+stand: 2026-12-23
 ---
 Jede E-Mail-Adresse eines Kontakts hat bei mir einen von vier Ständen:
 
@@ -26,4 +26,4 @@ Jede E-Mail-Adresse eines Kontakts hat bei mir einen von vier Ständen:
 
 „Abgeleitet“ beschreibt, wie eine Adresse entstanden ist, nicht wie sicher sie ist. Eine abgeleitete Adresse, die der Mail-Server bestätigt hat, ist belegt und nicht geraten.
 
-Ungeprüfte und abgelehnte Adressen speichere ich nur, solange unter Einstellungen → Recherche → E-Mail-Adressen „Unverifizierte Ableitungen anzeigen“ an ist. Was für eine Adresse genau gilt, steht im Herkunftsnachweis der Person, oder frag mich. Kennst du die richtige Adresse, sag sie mir, dann ersetze ich die abgeleitete.
+Ungeprüfte und abgelehnte Adressen speichere ich, solange du sie nicht ausblendest; sag mir dafür „Blende ungeprüfte E-Mail-Adressen aus“. Was für eine Adresse genau gilt, steht im Herkunftsnachweis der Person, oder frag mich. Kennst du die richtige Adresse, sag sie mir, dann ersetze ich die abgeleitete.

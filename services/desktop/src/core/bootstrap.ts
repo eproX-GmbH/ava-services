@@ -1421,11 +1421,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // Firmenhistorie H4: Fluktuation der Leitung als Zusatz fuer Personal-Kandidaten.
     fluktuation: async (companyId) =>
       (await gatewayClient.request<{ hinweise?: string[] }>(`/v1/companies/${encodeURIComponent(companyId)}/fluktuation`)).hinweise ?? [],
-    // 8.f3 — read cadence from persisted prefs (default 15 min). The
-    // store fires `changed` on every patch; we re-route that into
-    // `setIntervalMs` below so the cadence radio in Settings takes
-    // effect without an app restart.
-    intervalMs: alertPrefs.get().cadenceMinutes * 60_000,
+    // Takt fest: 15 Minuten, Standard des Heartbeats (B26, 2026-12-23).
     source: compositeCandidateSource,
     // 8.f2 — real LLM judge. Throws `JudgeProviderUnavailable` when no
     // provider is ready, which the heartbeat catches and turns into a
@@ -1648,13 +1644,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // v0.1.118 — heartbeat-driven auto-retry. Polls the gateway every
   // ~10 min for failed producer cells whose `nextRetryAt` has matured
   // and re-fires the per-stage retry endpoint. Independent of the alert
-  // judge so a slow LLM tick can't starve it. Gated behind
-  // `alertPrefs.autoRetryEnabled` (default on) and `cadenceMinutes > 0`
-  // — both checked on every tick, so Settings changes apply live.
-  const retryTicker = new RetryTicker({
-    gateway: gatewayClient,
-    alertPrefs,
-  });
+  // judge so a slow LLM tick can't starve it. Laeuft immer (B26).
+  const retryTicker = new RetryTicker({ gateway: gatewayClient });
 
   // App-Kanal (docs/PLAN_APP_PWA.md); wird nach dem Sprachmodus angelegt.
   let appKanalRef: AppKanal | null = null;
@@ -2259,10 +2250,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   lifecycle().onBeforeQuit(() => quitStep("telegramInbound.stop", () => telegramInbound?.stop()));
 
   alertPrefs.on("changed", (next: AlertPrefs) => {
-    // Apply the new cadence immediately. push / quiet-hours / threshold
-    // changes don't need a reschedule — `NotificationManager` re-reads
-    // prefs on every send.
-    heartbeat.setIntervalMs(next.cadenceMinutes * 60_000);
+    // `NotificationManager` re-reads prefs on every send.
     windows().broadcast("alert-prefs:changed", next);
   });
 
@@ -3914,8 +3902,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
               : "LLM-Provider";
     const body =
       provider === "anthropic"
-        ? `${label}-Anmeldung abgelaufen. In den Einstellungen → Modelle → ${label} bitte neu verbinden.`
-        : `${label}-API-Key wird nicht mehr akzeptiert. In den Einstellungen → Modelle → ${label} bitte neuen Key eintragen.`;
+        ? `${label}-Anmeldung abgelaufen. Bitte unter Einstellungen → KI & Kosten → Anbieter & Modell neu verbinden.`
+        : `${label}-API-Key wird nicht mehr akzeptiert. Bitte unter Einstellungen → KI & Kosten → Anbieter & Modell einen neuen Schlüssel eintragen.`;
     notifier().show({ title: "AVA: Anmeldung erforderlich", body });
     // Also broadcast to any open windows so the renderer can show an
     // in-app banner / Settings nudge. Renderer-side handler is best-
@@ -4976,7 +4964,9 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // Einschalten gesetzt, damit ein Absturz in beiden Faellen erkannt wird.
     workerModusMerkerPfad = join(paths().get("userData"), "worker-modus-start.flag");
     const workerModusMerker = workerModusMerkerPfad;
-    if (mithelfen?.status().nurRegister === true) {
+    // Hat die Organisation das Mithelfen abgeschaltet, gilt der Modus nicht: Sonst
+    // ruhte AVA, ohne dass noch jemand etwas am Register abarbeitet.
+    if (mithelfen?.status().nurRegister === true && mithelfen.status().orgErlaubt !== false) {
       let letzterStartGescheitert = false;
       try {
         letzterStartGescheitert = existsSyncMain(workerModusMerker);

@@ -125,7 +125,8 @@ export function MailAccountSection(): JSX.Element {
 
   const buildCreds = (): MailCredentialsPayload => ({
     imapPassword: form.imapPassword,
-    smtpPassword: form.smtpPassword || form.imapPassword, // viele Anbieter: gleicher PW
+    // Leer = unveraendert bzw. wie beim Empfang; loest der Main-Prozess auf (zugangErgaenzen).
+    smtpPassword: form.smtpPassword,
   });
 
   const onTest = async (): Promise<void> => {
@@ -471,9 +472,9 @@ function stateLabel(state: MailSnapshot["connectionState"]): string {
     case "connected":
       return "verbunden";
     case "idling":
-      return "IDLE (Push)";
+      return "verbunden";
     case "polling":
-      return "Polling";
+      return "verbunden, schaut regelmäßig nach";
     case "disconnected":
       return "getrennt";
     case "error":

@@ -868,7 +868,7 @@ export class LlmProviderManager extends EventEmitter {
       const hasToken = this.store.hasOpenAISubscriptionToken();
       if (!hasKey && !hasToken) {
         throw new Error(
-          `OpenAI credential is not set. Save an API key or connect ChatGPT first via Settings → Modelle.`,
+          `OpenAI credential is not set. Save an API key or connect ChatGPT first in Einstellungen → KI & Kosten → Anbieter & Modell.`,
         );
       }
       const mode = this.store.getConfig().openaiAuthMode ?? "api-key";
@@ -920,20 +920,10 @@ export class LlmProviderManager extends EventEmitter {
 
   async setApiKey(kind: HostedProviderKind, plaintext: string): Promise<void> {
     this.sperrePruefen("das Hinterlegen eigener Schluessel");
-    // v0.1.216 — Anthropic-API-Key-Pfad eingestellt. Defense in depth:
-    // selbst wenn ein veralteter Renderer-Build oder ein Chat-Tool den
-    // Call doch absetzt, halten wir hier hart. UI ist primärer Schutz
-    // (`Settings.tsx`, `FirstRunWizard.tsx`).
-    if (kind === "anthropic") {
-      throw new Error(
-        "Anthropic-API-Key-Anmeldung wird nicht mehr unterstützt. " +
-          "Bitte über das Pro/Max-Abo (Einstellungen → Modelle → Anthropic) " +
-          "anmelden.",
-      );
-    }
     this.store.setKey(kind, plaintext);
-    // Phase A1 — match the subscription-side "most recently saved
-    // wins" UX. Anthropic-Spezialpfad ist oben abgefangen.
+    // B26 (2026-12-23): Die Sperre fuer Anthropic-Schluessel stammte aus der Zeit
+    // der Claude-Abo-Anmeldung. Seit deren Wegfall (v0.1.505) ist der Schluessel
+    // der einzige eigene Weg; die Karte war da, nur das Speichern schlug fehl.
   }
 
   /**
@@ -1382,7 +1372,7 @@ export class LlmProviderManager extends EventEmitter {
     ) {
       const token = await this.store.getAnthropicSubscriptionToken();
       if (!token) {
-        return `Kein Anthropic-Subscription-Token hinterlegt. Token in Einstellungen → Modelle → LLM-Provider eintragen oder auf Ollama wechseln.`;
+        return `Kein Anthropic-Subscription-Token hinterlegt. Token in Einstellungen → KI & Kosten → Anbieter & Modell eintragen oder auf Ollama wechseln.`;
       }
       return null;
     }
@@ -1398,7 +1388,7 @@ export class LlmProviderManager extends EventEmitter {
     }
     const key = await this.store.getKey(kind as HostedProviderKind);
     if (!key) {
-      return `Kein API-Schlüssel für „${kind}" hinterlegt. Schlüssel in Einstellungen → Modelle → LLM-Provider eintragen oder auf Ollama wechseln.`;
+      return `Kein API-Schlüssel für „${kind}" hinterlegt. Schlüssel in Einstellungen → KI & Kosten → Anbieter & Modell eintragen oder auf Ollama wechseln.`;
     }
     return null;
   }

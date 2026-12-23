@@ -54,7 +54,7 @@ export function DiagnoseSection() {
             if (paths) void window.api.shell.showItemInFolder(paths.mainLog);
           }}
         >
-          Im Finder anzeigen
+          Protokolldatei zeigen
         </button>
         <button
           type="button"

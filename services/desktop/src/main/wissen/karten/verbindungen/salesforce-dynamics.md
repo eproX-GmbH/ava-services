@@ -6,13 +6,13 @@ fragen:
   - geht dynamics 365
   - verbinde mein salesforce
   - microsoft crm verbinden
-  - warum steht bei salesforce demnächst verfügbar
+  - warum finde ich salesforce nicht in den einstellungen
 schlagworte: [salesforce, dynamics, dynamics 365, microsoft dynamics, microsoft, crm, demnächst verfügbar, beta, testphase, export, excel]
 aktionen:
   - { art: chat_vorschlag, ziel: "Ich möchte meine Firmen als Excel-Liste importieren.", label: "Liste importieren" }
-stand: 2026-11-07
+stand: 2026-12-23
 ---
-Salesforce und Microsoft Dynamics 365 stehen in den Einstellungen unter Verbindungen → CRM, sind aber noch nicht freigeschaltet. Dort steht „Demnächst verfügbar“, und auch ich kann die Verbindung noch nicht herstellen. Heute direkt verbinden lassen sich HubSpot und Close.
+Salesforce und Microsoft Dynamics 365 lassen sich noch nicht verbinden, auch ich kann das noch nicht für dich herstellen. Beide folgen. Heute direkt verbinden lassen sich HubSpot und Close.
 
 Was du stattdessen tun kannst: Exportier deine Firmen aus Salesforce oder Dynamics als Excel- oder CSV-Datei und zieh sie in den Chat. Ich nehme sie auf und bereite sie auf. Was ich herausfinde, gebe ich dir als Übersicht oder Mail-Entwurf; ins CRM überträgst du es dann selbst.
 

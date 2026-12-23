@@ -12,7 +12,6 @@ import { UsageChip } from "./UsageChip";
 import { QuotaExhaustedBanner } from "./QuotaExhaustedBanner";
 import { DailyTokenLimitBanner } from "./DailyTokenLimitBanner";
 import { OrgQuotaBanner } from "./OrgQuotaBanner";
-import { ProducerModelBanner } from "./ProducerModelBanner";
 import { LinkedInActiveBanner } from "./LinkedInActiveBanner";
 import { WorkerModusBanner } from "./WorkerModusBanner";
 import {
@@ -147,7 +146,6 @@ export function AppShell({ children }: PropsWithChildren) {
       <TopBar />
       <DailyTokenLimitBanner />
       <OrgQuotaBanner />
-      <ProducerModelBanner />
       <QuotaExhaustedBanner />
       <ConnectionHealthBanner />
       <ExternalServiceBanner />

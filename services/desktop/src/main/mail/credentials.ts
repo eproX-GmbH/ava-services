@@ -15,6 +15,19 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { MailCredentialsPayload } from "../../shared/types";
 
+/**
+ * Leere Felder heissen „unveraendert“: Das Formular zeigt beim Bearbeiten kein
+ * Passwort und schreibt „(unverändert lassen)“ hinein. Bis B26 (2026-12-23)
+ * ueberschrieb jedes Speichern ohne neue Eingabe die Passwoerter mit "" und
+ * trennte damit das Postfach. Hatte der Versand kein eigenes Passwort, folgt er
+ * weiter dem des Empfangs.
+ */
+export function zugangErgaenzen(neu: MailCredentialsPayload, alt: MailCredentialsPayload | null): MailCredentialsPayload {
+  const imapPassword = neu.imapPassword || alt?.imapPassword || "";
+  const smtpEigen = alt && alt.smtpPassword && alt.smtpPassword !== alt.imapPassword ? alt.smtpPassword : "";
+  return { imapPassword, smtpPassword: neu.smtpPassword || smtpEigen || imapPassword };
+}
+
 export class MailCredentialsManager {
   private cached: MailCredentialsPayload | null = null;
 

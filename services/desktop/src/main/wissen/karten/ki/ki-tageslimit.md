@@ -14,10 +14,10 @@ aktionen:
   - { art: app_oeffnen, ziel: verbrauch, label: "Verbrauch öffnen" }
   - { art: app_oeffnen, ziel: verbrauch_limit, label: "Tageslimit öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
-Du kannst festlegen, wie viel KI ich pro Tag höchstens verbrauche. Gezählt wird in Textbausteinen, so wie die Anbieter abrechnen. Sag mir einfach eine Zahl, etwa „höchstens 200.000 am Tag“, dann setze ich die Grenze. „Limit entfernen“ hebt sie wieder auf. Standard ist: keine Grenze.
+Du kannst festlegen, wie viel KI deine Anfragen im Chat pro Tag höchstens verbrauchen. Gezählt wird in Textbausteinen, so wie die Anbieter abrechnen. Sag mir einfach eine Zahl, etwa „höchstens 200.000 am Tag“, dann setze ich die Grenze. „Limit entfernen“ hebt sie wieder auf. Standard ist: keine Grenze.
 
-Selbst geht es unter Einstellungen → KI & Kosten → Verbrauch → Tages-Obergrenze. Dort siehst du auch, wie viel heute schon verbraucht ist.
+Selbst geht es unter Einstellungen → KI & Kosten → Verbrauch, eingeklappt unter „Tages-Obergrenze“. Dort siehst du auch, wie viel heute schon verbraucht ist.
 
-Ist die Grenze erreicht, wird die laufende Anfrage noch fertig, danach pausiere ich neue Anfragen. Oben in der App erscheint dann ein Hinweis mit „Limit anpassen“. Es geht weiter, sobald du die Grenze erhöhst oder entfernst. Diese Grenze betrifft nur die KI-Nutzung über deinen Zugang. Dein Monatskontingent für Firmen ist etwas anderes und steht unter Konto → Plan & Abrechnung.
+Ist die Grenze erreicht, wird die laufende Anfrage noch fertig, danach pausiert der Chat. Oben in der App erscheint dann ein Hinweis mit „Limit anpassen“. Es geht weiter, sobald du die Grenze erhöhst oder entfernst. Diese Grenze betrifft nur die KI-Nutzung über deinen Zugang. Dein Monatskontingent für Firmen ist etwas anderes und steht unter Konto → Plan & Abrechnung.

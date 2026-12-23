@@ -122,18 +122,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   ipcMain.handle(
     "agent:setApiKey",
     async (_e, args: { kind: HostedProviderKind; apiKey: string }) => {
-      // v0.1.216 — Anthropic-API-Key-Pfad eingestellt. UI versteckt
-      // den Input bereits (Settings/FirstRunWizard); wir blockieren
-      // hier zusätzlich, damit weder ein stale Renderer noch ein
-      // direkter ipcRenderer.invoke vorbeikommt. Manager wirft
-      // ebenfalls als letzter Layer.
-      if (args.kind === "anthropic") {
-        throw new Error(
-          "Anthropic-API-Key-Anmeldung wird nicht mehr unterstützt. " +
-            "Bitte über das Pro/Max-Abo anmelden (Einstellungen → " +
-            "Modelle → Anthropic).",
-        );
-      }
       await providers.setApiKey(args.kind, args.apiKey);
     },
   );

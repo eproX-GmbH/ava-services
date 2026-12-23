@@ -1404,13 +1404,6 @@ export interface Alert {
 }
 
 /**
- * Heartbeat cadence options (Phase 8.f3). Minutes; 0 = aus (heartbeat
- * paused; user can still trigger manually). Constrained to a finite set
- * so the Settings UI can render a radio group without free-form input.
- */
-export type AlertCadenceMinutes = 0 | 5 | 15 | 30 | 60;
-
-/**
  * Local-time window during which native OS push notifications are
  * suppressed. Both ends are minutes-since-midnight in the local
  * timezone. A wrap-around window (e.g. 19:00–07:00) is supported and
@@ -1428,19 +1421,19 @@ export interface QuietHoursConfig {
 }
 
 /**
- * User-configurable preferences for the heartbeat + native push (8.f3).
+ * User-configurable preferences for native push (8.f3).
  * Persisted to `userData/agent/alert-prefs.json` with atomic writes.
+ *
+ * B26 (2026-12-23): Prueftakt (fest 15 Minuten) und automatische
+ * Wiederholung fehlgeschlagener Schritte (immer an) sind keine
+ * Einstellungen mehr. Alte Werte in der Datei werden beim Lesen ignoriert,
+ * auch ein frueheres "Aus".
  */
 export interface AlertPrefs {
-  cadenceMinutes: AlertCadenceMinutes;
   pushEnabled: boolean;
   /** Push only fires when alert.severity >= this threshold. */
   pushSeverityThreshold: AlertSeverity;
   quietHours: QuietHoursConfig;
-  /** v0.1.118 — auto-retry failed producer cells in the background.
-   *  Defaults to `true`. Gated behind the heartbeat: if cadence is 0
-   *  the auto-retry tick doesn't run either. */
-  autoRetryEnabled: boolean;
 }
 
 /**

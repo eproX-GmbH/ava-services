@@ -108,7 +108,6 @@ export type {
   AgentStreamFrame,
   ConversationSearchHit,
   Alert,
-  AlertCadenceMinutes,
   AlertCandidateDecision,
   AlertDecisionOutcome,
   AlertKind,

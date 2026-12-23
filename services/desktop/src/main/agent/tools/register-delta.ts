@@ -83,7 +83,9 @@ export function buildRegisterDeltaTools(deps: {
       });
       // Der Worker-Modus haelt die uebrigen Hintergrunddienste an oder laesst
       // sie wieder anlaufen; ohne diesen Schritt bliebe nur der Schalter gesetzt.
-      if (args.nurRegister !== undefined) await workerModus.setzen(args.nurRegister === true);
+      // Mithelfen aus nimmt den Worker-Modus mit weg (setSettings): Auch dann
+      // muessen die Dienste wieder anlaufen, sonst ruht AVA bis zum Neustart.
+      if (args.nurRegister !== undefined || args.aktiv === false) await workerModus.setzen(sup.status().nurRegister === true);
       return { geaendert: true, ...sup.status(), ...(args.nurRegister !== undefined ? { ruhendeDienste: args.nurRegister ? workerModus.angemeldet() : [] } : {}) };
     },
   });

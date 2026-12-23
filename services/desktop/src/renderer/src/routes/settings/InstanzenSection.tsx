@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gatewayFetch } from "../../api/gateway";
 import { ExternalLink } from "../../components/ExternalLink";
 import { bestaetigen } from "../../components/Bestaetigung";
+import { usePolicyStore } from "../../store/policy";
 import { radarZielText } from "../../../../shared/radar-ziel";
 
 interface Instanz {
@@ -57,6 +58,7 @@ export function InstanzenSection() {
     refetchInterval: 30_000,
   });
   const eigen = useQuery({ queryKey: ["instanz", "eigen"], queryFn: () => window.api.instanz.get() });
+  const mcpErlaubt = usePolicyStore((s) => s.policy.features["mcp"] === true);
   const setzen = useMutation({
     mutationFn: (patch: { name?: string; mcp?: boolean }) => window.api.instanz.set(patch),
     onSuccess: () => {
@@ -163,7 +165,7 @@ export function InstanzenSection() {
           </tbody>
         </table>
       )}
-      {eigen.data && (
+      {eigen.data && mcpErlaubt && (
         <label className="toggle u-row u-mt-2">
           <input type="checkbox" checked={eigen.data.mcp} disabled={setzen.isPending} onChange={(e) => setzen.mutate({ mcp: e.target.checked })} />
           <span>Dieses Gerät ({eigen.data.name}) darf Anfragen aus Claude und ChatGPT beantworten</span>

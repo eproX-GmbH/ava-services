@@ -28,7 +28,7 @@ import type {
   MailSnapshot,
 } from "../../shared/types";
 import { MailStore } from "./store";
-import { MailCredentialsManager } from "./credentials";
+import { MailCredentialsManager, zugangErgaenzen } from "./credentials";
 import { ImapClient, type ImapConnectionState } from "./imap-client";
 import { SmtpClient, type SmtpSendInput, type SmtpSendResult } from "./smtp-client";
 import { TrustEngine } from "./trust-engine";
@@ -144,8 +144,9 @@ export class MailSupervisor extends EventEmitter {
   /** Settings → User konfiguriert oder ändert das Konto. */
   async configureAccount(
     account: MailAccount,
-    creds: MailCredentialsPayload,
+    eingabe: MailCredentialsPayload,
   ): Promise<void> {
+    const creds = zugangErgaenzen(eingabe, await this.creds.load());
     // Alten Connect beenden
     if (this.imap) {
       await this.imap.stop();
@@ -165,8 +166,9 @@ export class MailSupervisor extends EventEmitter {
    *  Fehlermeldung wenn etwas nicht geht. */
   async testConnection(
     account: MailAccount,
-    creds: MailCredentialsPayload,
+    eingabe: MailCredentialsPayload,
   ): Promise<{ imap: boolean; smtp: boolean }> {
+    const creds = zugangErgaenzen(eingabe, await this.creds.load());
     const visionEnabled = this.currentVisionEnabled();
     const probeImap = new ImapClient({
       account,

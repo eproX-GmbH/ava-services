@@ -1,20 +1,20 @@
 ---
 id: ki-hintergrund-modell
-titel: Ein eigenes, günstiges Modell für die Hintergrund-Verarbeitung festlegen
+titel: Ein günstigeres Modell für die Arbeit im Hintergrund festlegen
 fragen:
   - günstigeres modell für hintergrund
   - modell für hintergrund-verarbeitung
-  - hinweis die hintergrund-verarbeitung läuft auf einem starken modell
+  - läuft radar auch über mein teures modell
   - kosten im hintergrund senken
   - anderes modell für radar als für chat
-schlagworte: [hintergrund, hintergrund-verarbeitung, hintergrundmodell, günstig, kosten, radar, workflows, modell, banner, starkes modell, billiger, günstiger]
+schlagworte: [hintergrund, hintergrund-verarbeitung, hintergrundmodell, günstig, kosten, radar, workflows, modell, starkes modell, billiger, günstiger]
 aktionen:
   - { art: app_oeffnen, ziel: modell, label: "Hintergrund-Modell wählen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
-Du kannst im Chat ein starkes Modell behalten und für die Arbeit im Hintergrund ein günstigeres nehmen. Das stellst du unter Einstellungen → KI & Kosten → Anbieter & Modell im Feld „Modell für Hintergrund-Verarbeitung“ ein. Steht dort „Wie oben (Standard)“, nutze ich auch im Hintergrund dein Chat-Modell. Die Auswahl umfasst die Modelle des aktiven Anbieters.
+Du kannst im Chat ein starkes Modell behalten und für die Arbeit im Hintergrund ein günstigeres nehmen. Unter Einstellungen → KI & Kosten → Anbieter & Modell klappst du dafür „Günstigeres Modell für die Arbeit im Hintergrund“ auf. Steht dort „Wie oben“, nutze ich auch im Hintergrund dein Chat-Modell. Zur Wahl stehen die Modelle des aktiven Anbieters.
 
-Im Hintergrund arbeite ich zum Beispiel für das Radar, für Workflows und beim Suchen neuer Firmen. Dort geht es meist um Heraussuchen statt um komplexes Denken, ein schnelles, günstiges Modell reicht oft. Läuft der Hintergrund auf einem sehr starken oder teuren Modell, zeigt die App einen Hinweis mit „Modell wählen“, den du für dieses Modell ausblenden kannst.
+Im Hintergrund arbeite ich mit deinem Modell zum Beispiel für das Radar, für Workflows und für Vorschläge. Dort geht es meist um Heraussuchen statt um komplexes Denken, ein schnelles, günstiges Modell reicht oft. Die Aufbereitung deiner Firmen betrifft das nicht: Sie läuft über AVAs eigenes Modell und ist im Plan enthalten.
 
-Ausnahme: Für Firmen-Verflechtungen braucht das Hintergrund-Modell mindestens Stufe A und muss Bilder verstehen. Legt deine Organisation das Hintergrund-Modell fest, steht es in der Karte „Organisationsvorgabe“.
+Läuft AVA über dein ChatGPT-Abo, gibt es diese Auswahl nicht, dann gilt überall das Modell des Abos. Legt deine Organisation das Hintergrund-Modell fest, steht es in der Karte „Organisationsvorgabe“.

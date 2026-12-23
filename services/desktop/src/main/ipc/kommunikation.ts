@@ -356,7 +356,7 @@ export function registerKommunikationIpc(deps: KommunikationIpcDeps): void {
         return {
           ok: false,
           error:
-            "Mail-Outbound ist deaktiviert (Datenquellen → Mail-Konto). Bitte erst freischalten.",
+            "Mail-Outbound ist deaktiviert (Einstellungen → Verbindungen → E-Mail). Bitte erst freischalten.",
         };
       }
       const allowlist = await mailSupervisor.current.getStore().listAllowlist();

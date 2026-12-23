@@ -53,7 +53,7 @@ export function VerbrauchTab() {
       </p>
       </header>
 
-      <DailyLimitSetting />
+      <ChatAnzeige />
 
       <div className="verbrauch-tab__controls">
         <div className="verbrauch-tab__range">
@@ -125,6 +125,11 @@ export function VerbrauchTab() {
 
           <TopModelsTable buckets={daily.data ?? []} />
 
+          <DailyLimitSetting />
+
+          <details className="settings-collapse">
+            <summary>Aufzeichnung löschen</summary>
+            <p className="muted small">Der Verbrauch wird nur auf diesem Rechner aufgezeichnet. Ohne die Aufzeichnung fehlen oben die Zahlen, sonst nichts.</p>
           <div className="verbrauch-tab__danger">
             <button
               type="button"
@@ -153,13 +158,41 @@ export function VerbrauchTab() {
               </span>
             )}
           </div>
+          </details>
         </>
       )}
     </section>
   );
 }
 
-// v0.1.405 — Konfigurierbares TAGES-Token-Limit (Chat + Agent zusammen).
+// Einzelne Arbeitsschritte und Verbrauch je Antwort im Chat (bis B26 unter
+// Meldungen → „Vorschläge im Chat“). Chat.tsx hoert auf "ava:chat-anzeige".
+function ChatAnzeige() {
+  const [an, setAn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void window.api.suggestions.getSettings().then((s) => setAn(s.arbeitsschritte === true));
+  }, []);
+  if (an === null) return null;
+  return (
+    <div id="chat-anzeige" className="alerts-prefs__row">
+      <label className="alerts-prefs__check">
+        <input
+          type="checkbox"
+          checked={an}
+          onChange={(e) =>
+            void window.api.suggestions.setSettings({ arbeitsschritte: e.target.checked }).then((s) => {
+              setAn(s.arbeitsschritte === true);
+              window.dispatchEvent(new CustomEvent("ava:chat-anzeige"));
+            })
+          }
+        />
+        <span>Im Chat jeden Arbeitsschritt und den Verbrauch je Antwort zeigen</span>
+      </label>
+    </div>
+  );
+}
+
+// v0.1.405 — Konfigurierbares TAGES-Token-Limit (Anfragen aus dem Chat).
 // Standard: KEIN Limit. Numerisches Ganzzahl-Feld (keine Kommazahlen).
 // Live-Status (heute verbraucht) kommt per Push aus dem Main-Prozess.
 function DailyLimitSetting() {
@@ -205,13 +238,13 @@ function DailyLimitSetting() {
   const dirty = (current === null ? "" : String(current)) !== draft.trim();
 
   return (
-    <section id="verbrauch-limit" className="verbrauch-tab__limit">
-      <h4>Tages-Obergrenze</h4>
+    <details id="verbrauch-limit" className="settings-collapse" open={current !== null}>
+      <summary>Tages-Obergrenze</summary>
       <p className="muted small">
-        Gemeinsame Obergrenze für Chat und Hintergrund je Tag, gezählt in
-        Textbausteinen (Tokens). Standard: keine. Die laufende Anfrage wird
-        immer fertig. Ist die Grenze danach erreicht, pausiert AVA neue
-        Anfragen, bis du sie erhöhst oder entfernst.
+        Obergrenze für deine Anfragen im Chat je Tag, gezählt in Textbausteinen
+        (Tokens). Standard: keine. Die laufende Anfrage wird immer fertig. Ist
+        die Grenze danach erreicht, pausiert der Chat, bis du sie erhöhst oder
+        entfernst.
       </p>
 
       <div className="verbrauch-tab__limit-row">
@@ -279,7 +312,7 @@ function DailyLimitSetting() {
           </>
         )}
       </p>
-    </section>
+    </details>
   );
 }
 

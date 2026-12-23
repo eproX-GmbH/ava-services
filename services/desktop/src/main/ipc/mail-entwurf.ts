@@ -55,6 +55,8 @@ export function registerMailEntwurfIpc(deps: { attachments: AttachmentStore | nu
 
   ipcMain.handle("mail-entwurf:postfach-entfernen", () => {
     postfachEntfernen();
+    // Wie im Chat-Werkzeug: Sonst zeigt „Öffnen in“ weiter auf ein Postfach, das es nicht mehr gibt.
+    if (mailEntwurfZiel() === "postfach") mailEntwurfZielSetzen("auto");
     return { ok: true };
   });
 

@@ -18,10 +18,10 @@ schlagworte: [profil, nutzerprofil, bio, rolle, branchen, regionen, schwerpunktt
 aktionen:
   - { art: app_oeffnen, ziel: profil, label: "Profil öffnen" }
   - { art: chat_vorschlag, ziel: "Zeig mir mein Profil.", label: "Profil zeigen" }
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Dein Profil sagt mir, wer du bist und was dich interessiert. Danach richte ich Antworten, Filter und Meldungen aus. Alle Felder sind freiwillig.
 
 Am einfachsten sagst du es mir direkt, etwa „Ich bin jetzt Vertriebsleiter DACH und betreue Maschinenbau und Logistik in Bayern“. Ich trage es ein. Was ich selbst aus dem Gespräch ableite, schlage ich dir vorher zur Bestätigung vor.
 
-Selbst bearbeiten kannst du es unter Einstellungen → Konto → Profil: Bio (bis 600 Zeichen), Rolle, Branchen, Regionen, Schwerpunktthemen, bevorzugter Ton und „Relevant auf LinkedIn“, also zusätzliche Kriterien, die passende LinkedIn-Beiträge stärker gewichten. Mit „Profil speichern“ übernimmst du die Änderungen, „Profil zurücksetzen“ leert alles.
+Selbst bearbeiten kannst du es unter Einstellungen → Konto → Profil: „Über dich“ (bis 600 Zeichen), Rolle, Branchen, Regionen, Schwerpunktthemen, bevorzugter Ton und „Worauf soll AVA bei LinkedIn-Beiträgen besonders achten?“. Beschreibung, Branchen und Regionen fülle ich aus deinem Idealkundenprofil, solange du sie nicht selbst änderst. Mit „Profil speichern“ übernimmst du die Änderungen, „Profil zurücksetzen“ leert alles.

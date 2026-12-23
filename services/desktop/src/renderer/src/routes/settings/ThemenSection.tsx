@@ -2,6 +2,7 @@
 // Themen anlegen, Begriffe pflegen, ein-/ausschalten, Begriffe von AVA ergaenzen lassen.
 import { useEffect, useState } from "react";
 import type { Thema } from "../../../../shared/themen-types";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 const MAX_AKTIV = 5;
 
@@ -28,6 +29,11 @@ export function ThemenSection() {
     } catch (err) {
       setFehler(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': Error: /, "") : String(err));
     }
+  };
+  const loeschen = async (t: Thema) => {
+    if (!(await bestaetigen({ titel: `Thema „${t.name}“ löschen?`, text: "Begriffe und Beschreibung gehen verloren. Zum Pausieren reicht es, den Haken „aktiv“ zu entfernen.", bestaetigen: "Löschen", zerstoerend: true }))) return;
+    await window.api.themen.remove(t.id);
+    laden();
   };
   const ergaenzen = async (id: string) => {
     setFehler(null);
@@ -81,7 +87,7 @@ export function ThemenSection() {
                   <button type="button" onClick={() => void ergaenzen(t.id)} disabled={laeuft === t.id} title="Synonyme, Schreibweisen und englische Entsprechungen mit dem Hintergrund-Modell ergänzen">
                     {laeuft === t.id ? "Ergänzt…" : "Begriffe ergänzen lassen"}
                   </button>
-                  <button type="button" className="link" onClick={() => void window.api.themen.remove(t.id).then(laden)}>Löschen</button>
+                  <button type="button" className="link" onClick={() => void loeschen(t)}>Löschen</button>
                 </div>
               </>
             )}

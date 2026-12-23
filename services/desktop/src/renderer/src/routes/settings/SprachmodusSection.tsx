@@ -35,17 +35,10 @@ export function SprachmodusSection() {
             <span>Sprachmodus aktivieren <span className="muted small">(läuft {stand.quelle === "organisation" ? "über den Schlüssel der Organisation" : "über deinen OpenAI-Schlüssel"})</span></span>
           </label>
           {e.aktiv && (
-            <>
-              <label className="alerts-prefs__row">
-                <input type="checkbox" checked={e.wachwort} onChange={(ev) => setzen({ wachwort: ev.target.checked })} disabled={!stand.whisperBereit} />
-                <span>Aktivierungswort „Hey AVA“ im Ruhezustand{!stand.whisperBereit && <span className="muted small"> (braucht das lokale Sprachmodell, siehe unten)</span>}</span>
-              </label>
-              <label className="alerts-prefs__row">
-                <input type="checkbox" checked={e.signalton} onChange={(ev) => setzen({ signalton: ev.target.checked })} />
-                <span>Signalton beim Aktivieren</span>
-              </label>
-              <p className="muted small">Stimme: Marin. Ruhezustand nach {e.ruheSekunden} Sekunden Stille.</p>
-            </>
+            <p className="muted small">
+              Aktivierungswort „Hey AVA“: {e.wachwort && stand.whisperBereit ? "an" : e.wachwort ? "braucht das lokale Sprachmodell, siehe unten" : "aus"}. Ruhezustand nach {e.ruheSekunden} Sekunden Stille.
+              Beides, den Signalton und die Stimme stellst du im Chat um, zum Beispiel „Schalte Hey AVA ein“.
+            </p>
           )}
         </>
       )}

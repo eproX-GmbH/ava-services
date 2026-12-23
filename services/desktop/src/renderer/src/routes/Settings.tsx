@@ -28,7 +28,6 @@ import { classifyProducerError } from "../lib/producer-error";
 import { USER_PROFILE_BIO_CAP, type ChatgptPlanStand } from "../../../shared/types";
 import chatgptLogo from "../assets/chatgpt-logo-white.svg";
 import type {
-  AlertCadenceMinutes,
   AlertCandidateDecision,
   AlertPrefs,
   AlertSeverity,
@@ -92,22 +91,22 @@ const PROVIDER_FEATURES: Record<HostedProviderKind, string> = {
     "Mit einem OpenAI-Schlüssel kann AVA den Sprachmodus und die Websuche im Chat " +
     "nutzen. Ohne Schlüssel läuft alles andere weiter.",
   anthropic:
-    "Claude-Modelle für den Chat und die Verarbeitung deiner Firmen. " +
+    "Claude-Modelle für den Chat und die Arbeit im Hintergrund. " +
     "Anmeldung nur mit einem Schlüssel, ein Claude-Abo reicht dafür nicht.",
   google:
-    "Gemini-Modelle für den Chat und die Verarbeitung deiner Firmen, " +
+    "Gemini-Modelle für den Chat und die Arbeit im Hintergrund, " +
     "zum Beispiel für anspruchsvolle Recherche.",
   mistral:
-    "Mistral-Modelle für den Chat und die Verarbeitung deiner Firmen, " +
+    "Mistral-Modelle für den Chat und die Arbeit im Hintergrund, " +
     "stark bei deutschsprachigen Inhalten.",
   deepseek:
     "Mit Abstand der günstigste Anbieter für den Chat und die Verarbeitung " +
     "im Hintergrund. Versteht keine Bilder.",
   xai:
-    "Grok-Modelle für den Chat und die Verarbeitung deiner Firmen, " +
+    "Grok-Modelle für den Chat und die Arbeit im Hintergrund, " +
     "mit Bild-Verständnis.",
   qwen:
-    "Qwen-Modelle für den Chat und die Verarbeitung deiner Firmen. " +
+    "Qwen-Modelle für den Chat und die Arbeit im Hintergrund. " +
     "Versteht keine Bilder.",
 };
 
@@ -181,6 +180,7 @@ const ANCHOR_FEATURE: Record<string, import("../../../shared/types").OrgFeatureK
   "telegram-section": "telegram",
   "mithelfen-section": "stammdaten.mithelfen",
   "relevanz-section": "relevanz",
+  "heute-section": "heute",
   "sprachmodus-section": "sprachmodus",
   "weitere-dienste-section": "mcp.dienste",
 };
@@ -205,7 +205,6 @@ export const SETTINGS_TAB_SUB_ITEMS: Record<
   ki: [
     { anchor: "provider-section", label: "Anbieter & Modell" },
     { anchor: "installed-models", label: "Modelle auf diesem Rechner" },
-    { anchor: "ollama-version", label: "Lokale KI" },
     { anchor: "verbrauch-section", label: "Verbrauch" },
     { anchor: "sprachmodus-section", label: "Mit AVA sprechen" },
     { anchor: "voice-settings", label: "Spracherkennung" },
@@ -214,13 +213,12 @@ export const SETTINGS_TAB_SUB_ITEMS: Record<
     { anchor: "themen-section", label: "Fokus-Themen" },
     { anchor: "watches-section", label: "Beobachtungen" },
     { anchor: "link-monitor-section", label: "Link-Überwachung" },
-    { anchor: "email-muster-section", label: "E-Mail-Adressen" },
     { anchor: "mithelfen-section", label: "Stammdaten mitpflegen" },
   ],
   verbindungen: [
     { anchor: "crm-connections", label: "CRM" },
     { anchor: "linkedin-section", label: "LinkedIn" },
-    { anchor: "signal-kalibrierung", label: "LinkedIn-Kalibrierung" },
+    { anchor: "signal-kalibrierung", label: "Gelerntes zu LinkedIn" },
     { anchor: "mail-section", label: "E-Mail" },
     { anchor: "telegram-section", label: "Telegram" },
     { anchor: "wissensquellen-section", label: "Notizen" },
@@ -228,8 +226,8 @@ export const SETTINGS_TAB_SUB_ITEMS: Record<
   ],
   meldungen: [
     { anchor: "alerts-section", label: "Meldungen & Ruhezeiten" },
+    { anchor: "heute-section", label: "Heute-Liste" },
     { anchor: "relevanz-section", label: "Nähe & Vorrang" },
-    { anchor: "vorschlaege-section", label: "Vorschläge im Chat" },
   ],
   erweitert: [
     { anchor: "skills-list", label: "Skills" },
@@ -258,9 +256,13 @@ export const SETTINGS_ANCHOR_TO_TAB: Record<string, SettingsTabId> = Object.assi
     "profile-topics": "konto",
     "profile-tone": "konto",
     "chatgpt-abo": "ki",
+    "ollama-version": "erweitert",
     "verbrauch-limit": "ki",
     "linkedin-image-analysis": "verbindungen",
     "alerts-cadence": "meldungen",
+    "vorschlaege-section": "ki",
+    "chat-anzeige": "ki",
+    "email-muster-section": "recherche",
     "alerts-severity": "meldungen",
     "browser-section": "erweitert",
     "local-producers": "erweitert",
@@ -359,6 +361,8 @@ export function Settings() {
       if (cancelled) return;
       const el = document.getElementById(id);
       if (el) {
+        // Liegt das Ziel in einem eingeklappten Bereich (oder ist selbst einer): aufklappen.
+        for (let d = el.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
         el.scrollIntoView({ behavior: "smooth", block: "start" });
         return;
       }
@@ -693,7 +697,7 @@ function MithelfenZeile() {
   }, []);
   if (!s) return null;
   const grund: Record<string, string> = {
-    aus: "aus (Automatisierungen → Stammdaten mitpflegen)",
+    aus: "aus (Recherche → Stammdaten mitpflegen)",
     organisation: "von der Organisation abgeschaltet",
     abgemeldet: "nicht angemeldet",
     akku: "pausiert im Akkubetrieb",
@@ -887,7 +891,6 @@ const CRM_PROVIDER_LABELS: Record<
   {
     label: string;
     helper: string;
-    requiresOrgUrl: boolean;
     comingSoon: boolean;
     /** 2026-11-05 (C1): Verbindung ueber einen API-Schluessel statt OAuth. */
     apiKey?: boolean;
@@ -897,7 +900,6 @@ const CRM_PROVIDER_LABELS: Record<
     label: "Close",
     helper:
       "Verbindung über deinen persönlichen Schlüssel aus Close: dort unter Einstellungen erzeugen und hier eintragen. AVA liest Leads für den Import und verknüpft Firmen; Kontakte, Aktivitäten und Chancen folgen über die Close-Werkzeuge.",
-    requiresOrgUrl: false,
     comingSoon: false,
     apiKey: true,
   },
@@ -905,21 +907,18 @@ const CRM_PROVIDER_LABELS: Record<
     label: "Salesforce",
     helper:
       "Die Anbindung kommt in den nächsten Wochen. Wenn du Salesforce einsetzt, gib uns kurz Bescheid, dann nehmen wir dich zuerst in die Testphase.",
-    requiresOrgUrl: false,
     comingSoon: true,
   },
   hubspot: {
     label: "HubSpot",
     helper:
       "Anmeldung bei HubSpot im Browser. AVA bekommt Lese- und Schreibrechte für Kontakte, Firmen und Deals.",
-    requiresOrgUrl: false,
     comingSoon: false,
   },
   dynamics: {
     label: "Microsoft Dynamics 365",
     helper:
       "Microsoft-Identity-Integration ist verdrahtet, wird in den nächsten Wochen freigeschaltet. Wenn du Dynamics einsetzt, gib uns gerne kurz Bescheid, dann priorisieren wir dich für die Beta-Phase.",
-    requiresOrgUrl: true,
     comingSoon: true,
   },
 };
@@ -948,11 +947,15 @@ export function CrmSection() {
       {list.isLoading ? (
         <p className="muted small">Lädt …</p>
       ) : (
-        <ul className="crm-cards">
-          {(list.data ?? []).map((s) => (
-            <CrmCard key={s.provider} status={s} />
-          ))}
-        </ul>
+        <>
+          <ul className="crm-cards">
+            {/* Angekuendigte Dienste nur, wenn sie (Pilot) schon verbunden sind. */}
+            {(list.data ?? []).filter((s) => s.connected || !CRM_PROVIDER_LABELS[s.provider].comingSoon).map((s) => (
+              <CrmCard key={s.provider} status={s} />
+            ))}
+          </ul>
+          <p className="muted small u-mt-1">Salesforce und Microsoft Dynamics 365 folgen. Setzt du eines davon ein, sag uns kurz Bescheid.</p>
+        </>
       )}
     </section>
   );
@@ -970,7 +973,6 @@ function CrmCard({
   };
 }) {
   const meta = CRM_PROVIDER_LABELS[status.provider];
-  const [orgUrl, setOrgUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -984,10 +986,7 @@ function CrmCard({
         setApiKey("");
         return;
       }
-      await window.api.crm.connect(
-        status.provider,
-        meta.requiresOrgUrl ? { orgUrl: orgUrl.trim() } : undefined,
-      );
+      await window.api.crm.connect(status.provider);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -996,6 +995,7 @@ function CrmCard({
   };
 
   const onDisconnect = async () => {
+    if (!(await bestaetigen({ titel: `Verbindung zu ${meta.label} trennen?`, text: "Verknüpfungen und Importe bleiben. Zum Weiterarbeiten musst du dich neu anmelden.", bestaetigen: "Trennen", zerstoerend: true }))) return;
     setBusy(true);
     setLocalError(null);
     try {
@@ -1009,7 +1009,7 @@ function CrmCard({
 
   const tone = status.connected ? "ok" : "muted";
   const canConnect =
-    !busy && (!meta.requiresOrgUrl || orgUrl.trim().length > 0) && (!meta.apiKey || apiKey.trim().length >= 8);
+    !busy && !meta.comingSoon && (!meta.apiKey || apiKey.trim().length >= 8);
   const errorMessage = localError ?? status.lastError;
 
   return (
@@ -1028,10 +1028,6 @@ function CrmCard({
             // nicht hängenbleibt.
             <button onClick={() => void onDisconnect()} disabled={busy}>
               {busy ? "Trenne…" : "Verbindung trennen"}
-            </button>
-          ) : meta.comingSoon ? (
-            <button disabled aria-disabled="true">
-              Demnächst verfügbar
             </button>
           ) : (
             <button onClick={() => void onConnect()} disabled={!canConnect}>
@@ -1065,17 +1061,6 @@ function CrmCard({
           onChange={(e) => setApiKey(e.target.value)}
           disabled={busy}
           aria-label="Schlüssel aus Close"
-        />
-      )}
-
-      {meta.requiresOrgUrl && !status.connected && !meta.comingSoon && (
-        <input
-          type="text"
-          className="crm-card-orginput"
-          placeholder="contoso.crm4.dynamics.com"
-          value={orgUrl}
-          onChange={(e) => setOrgUrl(e.target.value)}
-          disabled={busy}
         />
       )}
 
@@ -1151,7 +1136,6 @@ export function LinkedInSection() {
   const [scanError, setScanError] = useState<string | null>(null);
   const [signalStatus, setSignalStatus] =
     useState<LinkedInSignalStatus | null>(null);
-  const [signalError, setSignalError] = useState<string | null>(null);
   const [imageStatus, setImageStatus] =
     useState<LinkedInImageAnalysisStatus | null>(null);
   // v0.1.109: "Letzte Läufe" panel — per-run screenshot folders.
@@ -1324,31 +1308,6 @@ export function LinkedInSection() {
     }
   };
 
-  const onRunSignals = async () => {
-    if (signalStatus?.running) {
-      try {
-        await window.api.linkedin.signals.cancel();
-      } catch {
-        // ignore
-      }
-      return;
-    }
-    setSignalError(null);
-    setSignalStatus((prev) => (prev ? { ...prev, running: true } : prev));
-    try {
-      const result = await window.api.linkedin.signals.run();
-      setSignalStatus(result);
-      // Force counts refresh so the "Erfasste Daten" line catches up.
-      const c = await window.api.linkedin.feed.counts();
-      setCounts(c);
-      if (result.lastError) setSignalError(result.lastError);
-    } catch (err) {
-      setSignalError(
-        err instanceof Error ? err.message : "Auswertung fehlgeschlagen.",
-      );
-    }
-  };
-
   const onScanNow = async () => {
     if (scanStatus?.running) {
       // Cancel an in-flight scan
@@ -1409,7 +1368,8 @@ export function LinkedInSection() {
         LinkedIn-Nutzungsbedingungen — LinkedIn kann dein Konto deshalb
         sperren oder einschränken. Du bist als Verantwortliche/r für die
         DSGVO-konforme Verarbeitung der dabei beobachteten personenbezogenen
-        Daten zuständig. Alle Daten bleiben ausschließlich auf diesem Gerät.{" "}
+        Daten zuständig. Gespeichert wird alles auf diesem Gerät; zur Bewertung
+        liest dein KI-Modell die Beiträge mit.{" "}
         <a href="#/datenschutz/linkedin">Datenschutz-Hinweise</a>
       </p>
 
@@ -1511,12 +1471,19 @@ export function LinkedInSection() {
         </fieldset>
       )}
 
+      {/* Traegt den Anker weiter, damit das Sprungziel „Bildanalyse“ nicht ins Leere geht. */}
+      {!enabled && (
+        <p id="linkedin-image-analysis" className="muted small">
+          Anmeldung, Durchläufe{bildanalyseErlaubt ? " und Bildanalyse" : ""} erscheinen hier, sobald der Beobachter an ist.
+        </p>
+      )}
+
       {/* Image analysis controls — O3: bei Organisationsvorgabe „Bildanalyse aus" ausgeblendet */}
-      {bildanalyseErlaubt && (
+      {bildanalyseErlaubt && enabled && (
       <fieldset
         id="linkedin-image-analysis"
         className="linkedin-fieldset"
-        disabled={!enabled || busy}
+        disabled={busy}
       >
         <legend>Bildanalyse</legend>
         <label className="linkedin-radio">
@@ -1609,8 +1576,10 @@ export function LinkedInSection() {
       </fieldset>
       )}
 
-      {/* Scan schedule */}
-      <fieldset className="linkedin-fieldset" disabled={!enabled || busy}>
+      {/* Durchlaeufe. Abstand und Vorsichtsmodus stellt der Chat ein (B26,
+          linkedin_beobachter); hier steht nur, was gerade gilt. */}
+      {enabled && (
+      <fieldset className="linkedin-fieldset" disabled={busy}>
         <legend>Durchläufe</legend>
         <label className="linkedin-toggle">
           <input
@@ -1621,21 +1590,6 @@ export function LinkedInSection() {
             }
           />
           <span>Automatisch im Hintergrund durchlaufen</span>
-        </label>
-        <label className="linkedin-number">
-          <span>Intervall (Stunden)</span>
-          <input
-            type="number"
-            min={1}
-            max={24}
-            step={1}
-            value={settings.scanIntervalHours}
-            disabled={!settings.automaticScans}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) void update({ scanIntervalHours: n });
-            }}
-          />
         </label>
         <div className="linkedin-row">
           <button
@@ -1663,31 +1617,21 @@ export function LinkedInSection() {
           )}
         </div>
         {scanError && <p className="crm-card-error">{scanError}</p>}
-        <label className="linkedin-toggle">
-          <input
-            type="checkbox"
-            checked={settings.aggressiveMode === true}
-            onChange={(e) =>
-              void update({ aggressiveMode: e.target.checked })
-            }
-          />
-          <span>Vorsichtsmodus</span>
-        </label>
         <p className="muted small">
-          Längere Pausen, langsameres Scrollen, weniger Beiträge je Durchlauf.
-          So drosselt LinkedIn den Zugriff seltener. Jeder Durchlauf dauert
-          dafür spürbar länger.
+          {settings.automaticScans ? `Alle ${settings.scanIntervalHours} Stunden, solange AVA läuft. ` : ""}
+          Vorsichtsmodus: {settings.aggressiveMode === true ? "an (längere Pausen, weniger Beiträge)" : "aus"}. Beides stellst du im
+          Chat um, zum Beispiel „Lauf bei LinkedIn vorsichtiger“.
         </p>
       </fieldset>
+      )}
 
+      {enabled && (
+      <details className="settings-collapse">
+        <summary>Letzte Läufe und erfasste Daten</summary>
       {/* v0.1.109 — per-run screenshot artefacts. */}
-      <fieldset className="linkedin-fieldset" disabled={!enabled}>
-        <legend>Letzte Läufe</legend>
         <p className="muted small">
-          Jeder Durchlauf legt einen Ordner mit Screenshots und einer
-          run.json ab. Praktisch, wenn ein Lauf 0 Beiträge gesehen
-          hat. Es werden die letzten 10 Läufe behalten, ältere werden
-          automatisch gelöscht.
+          Zu jedem Durchlauf liegen Bildschirmfotos im Ordner. Das hilft, wenn
+          ein Lauf 0 Beiträge gesehen hat. AVA behält die letzten 10 Läufe.
         </p>
         {runs.length === 0 && (
           <p className="muted small">Noch keine Läufe.</p>
@@ -1741,12 +1685,10 @@ export function LinkedInSection() {
             })}
           </ul>
         )}
-      </fieldset>
 
       {/* Erfasste Daten — counts row */}
       {counts && (
-        <fieldset className="linkedin-fieldset" disabled={!enabled}>
-          <legend>Erfasste Daten</legend>
+        <div className="u-mt-2">
           <p className="muted small">
             Insgesamt erfasst:{" "}
             {counts.posts.toLocaleString("de-DE")} Beiträge ·{" "}
@@ -1783,9 +1725,7 @@ export function LinkedInSection() {
                     <>
                       Bildanalyse ist auf lokal beschränkt. Wechsle das
                       Modell auf einen lokalen Anbieter, oder{" "}
-                      <a href="#linkedin-image-analysis">
-                        erlaube Cloud-Analyse
-                      </a>
+                      <Link to="/settings/verbindungen#linkedin-image-analysis">erlaube die Cloud-Analyse</Link>
                       .
                     </>
                   ) : imageStatus.lastError.includes(
@@ -1794,7 +1734,7 @@ export function LinkedInSection() {
                     <>
                       Das aktuelle Modell versteht keine Bilder. Wähle eines
                       mit Bild-Verständnis.{" "}
-                      <a href="#provider-section">Modell wählen</a>
+                      <Link to="/settings/ki#provider-section">Modell wählen</Link>
                     </>
                   ) : (
                     <>{imageStatus.lastError}</>
@@ -1819,62 +1759,21 @@ export function LinkedInSection() {
               Firmen
             </p>
           )}
-          <div className="linkedin-row">
-            <button
-              type="button"
-              onClick={() => void onRunSignals()}
-              disabled={
-                !enabled ||
-                (!signalStatus?.running &&
-                  (counts.signalsPending === 0 ||
-                    !!signalStatus?.lastError?.includes(
-                      "Kein LLM konfiguriert",
-                    )))
-              }
-              title={
-                !enabled
-                  ? "Beobachter aktivieren."
-                  : signalStatus?.running
-                    ? "Auswertung abbrechen."
-                    : "Auswertung jetzt ausführen."
-              }
-            >
-              {signalStatus?.running
-                ? "Werte aus… (Abbrechen)"
-                : "Auswertung jetzt ausführen"}
-            </button>
-            {signalStatus?.lastRunAt && !signalStatus.running && (
-              <span className="muted small">
-                Letzter Auswertungs-Lauf vor{" "}
-                {Math.max(
-                  1,
-                  Math.round(
-                    (Date.now() - signalStatus.lastRunAt) / 60000,
-                  ),
-                )}
-                {" Min"}
-              </span>
-            )}
-          </div>
           {signalStatus?.lastError && (
             <p className="muted small">
               {signalStatus.lastError.includes("Kein LLM konfiguriert") ? (
                 <>
                   Letzter Fehler: {signalStatus.lastError}{" "}
-                  {/* v0.1.326 — vorher <a href="#provider-section"> ins
-                      Nichts; "provider-section" existiert in Settings
-                      gar nicht, Keys werden unter /whoami konfiguriert.
-                      Mit React Router <Link> wird sauber zur richtigen
-                      Route navigiert. */}
-                  <Link to="/whoami">Provider in Status wählen</Link>
+                  <Link to="/settings/ki#provider-section">Modell wählen</Link>
                 </>
               ) : (
                 <>Letzter Fehler: {signalStatus.lastError}</>
               )}
             </p>
           )}
-          {signalError && <p className="crm-card-error">{signalError}</p>}
-        </fieldset>
+        </div>
+      )}
+      </details>
       )}
 
       {/* Kill switch */}
@@ -2060,14 +1959,6 @@ export function ProviderSection() {
   const modelsByKind = groupBy(models.data, (m) => m.provider);
   const activeList = modelsByKind[activeKind] ?? [];
   const activeEntry = activeList.find((m) => m.id === activeModelId);
-  // Firmen-Verflechtungen (docs/MODEL_TIERS.md, Gate 2026-09-16): Gesellschafterlisten
-  // werden nur mit einem Bild-Modell ab Stufe A ausgewertet. Der Producer blockiert
-  // darunter komplett; hier steht der Grund, damit niemand auf Daten wartet.
-  const verflechtungenAn = useFeature("verflechtungen");
-  const producerModelId = cfg.data?.config.producerModels?.[activeKind] || activeModelId;
-  const producerEntry = activeList.find((m) => m.id === producerModelId);
-  const verflechtungenBlockiert = !producerEntry || !producerEntry.vision || producerEntry.tier < 3;
-
   const showOllamaDownload =
     activeKind === "ollama" &&
     activeEntry !== undefined &&
@@ -2288,74 +2179,51 @@ export function ProviderSection() {
 
         )}
 
-        <label className="field">
-          <span>Modell für Hintergrund-Verarbeitung</span>
-          <select
-            value={cfg.data?.config.producerModels?.[activeKind] ?? ""}
-            onChange={(e) => {
-              setProducerModel.mutate({
-                kind: activeKind,
-                model: e.target.value,
-              });
-            }}
-            disabled={setProducerModel.isPending || activeList.length === 0}
-          >
-            <option value="">
-              {chatUeberAbo
-                ? `Standard (${policyModels?.producerModel ?? activeEntry?.label ?? activeModelId ?? "Modell des Schlüssels"})`
-                : "Wie oben (Standard)"}
-            </option>
-            {activeKind === "ollama"
-              ? groupOllamaByVendor(activeList).map((g) => (
-                  <optgroup key={g.vendor} label={g.vendor}>
-                    {g.models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {modelOptionLabel(m)}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))
-              : activeList.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {modelOptionLabel(m)}
-                  </option>
-                ))}
-          </select>
-        </label>
       </div>
 
-      {verflechtungenAn && verflechtungenBlockiert && (
-        <p className="muted small" role="status">
-          <strong>Firmen-Verflechtungen sind mit diesem Modell blockiert.</strong>{" "}
-          {producerEntry
-            ? `${producerEntry.label} hat Stufe ${["", "C", "B", "A", "S"][producerEntry.tier] ?? producerEntry.tier}${producerEntry.vision ? "" : " und versteht keine Bilder"}.`
-            : "Kein Modell für die Hintergrund-Verarbeitung gewählt."}{" "}
-          Gesellschafterlisten sind gescannte Dokumente; schwächere Modelle lesen Namen falsch, deshalb lädt AVA sie erst ab einem
-          Bild-Modell der Stufe A (zum Beispiel GPT-5.6 Luna, Claude Sonnet, Gemini Flash). Wähle oben ein solches Modell für die
-          Hintergrund-Verarbeitung, dann läuft die Auswertung automatisch mit.
-        </p>
+      {/* B26 (2026-12-23): Das Hintergrund-Modell ist eine Kostenfrage fuer Leute mit
+          eigenem Schluessel und steht deshalb eingeklappt. Ueber das ChatGPT-Abo gilt
+          immer das Abo-Modell, dann waere die Auswahl wirkungslos. Die Firmenverarbeitung
+          laeuft ohnehin ueber AVAs Modell. */}
+      {!chatUeberAbo && (
+        <details className="settings-collapse" open={Boolean(cfg.data?.config.producerModels?.[activeKind])}>
+          <summary>Günstigeres Modell für die Arbeit im Hintergrund</summary>
+          <p className="muted small">
+            Für Radar, Workflows und Vorschläge. Ohne Auswahl nimmt AVA auch dort das Modell von oben.
+          </p>
+          <label className="field">
+            <span>Modell im Hintergrund</span>
+            <select
+              value={cfg.data?.config.producerModels?.[activeKind] ?? ""}
+              onChange={(e) => {
+                setProducerModel.mutate({
+                  kind: activeKind,
+                  model: e.target.value,
+                });
+              }}
+              disabled={setProducerModel.isPending || activeList.length === 0}
+            >
+              <option value="">Wie oben</option>
+              {activeKind === "ollama"
+                ? groupOllamaByVendor(activeList).map((g) => (
+                    <optgroup key={g.vendor} label={g.vendor}>
+                      {g.models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {modelOptionLabel(m)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))
+                : activeList.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {modelOptionLabel(m)}
+                    </option>
+                  ))}
+            </select>
+          </label>
+        </details>
       )}
-
-      <p className="muted small">
-        Die Hintergrund-Verarbeitung (Jahresabschlüsse, Firmenprofile,
-        Publikationen) schickt <strong>tausende Textblöcke pro Firma</strong> an
-        das Modell — ein einzelner Jahresabschluss kann über 1.000 Abschnitte
-        haben. Hier lohnt sich ein <strong>günstiges, schnelles Modell</strong>:
-        Es geht um einfaches Heraussuchen von Kennzahlen, nicht um komplexes
-        Denken. Im Chat kannst du trotzdem das starke Modell behalten. Ohne
-        eigene Wahl wird das oben gewählte Modell verwendet.
-      </p>
       </>)}
-
-      {activeEntry && (
-        <p className="muted small">
-          {activeEntry.label} · Kontext{" "}
-          {formatContext(activeEntry.contextWindow)}
-          {activeEntry.approxBytes
-            ? ` · ${formatBytes(activeEntry.approxBytes)} auf der Festplatte`
-            : ""}
-        </p>
-      )}
 
       {showOllamaDownload && (
         <OllamaDownloadAffordance modelId={activeEntry.id} />
@@ -2373,7 +2241,7 @@ export function ProviderSection() {
           nicht überläuft. Auf, wenn bereits ein Key gespeichert ist. */}
       {!providerLock && (<>
       <details className="settings-collapse" open={anyHostedKey || aboNurChat}>
-        <summary>API-Schlüssel (OpenAI, Anthropic, Google, Mistral, …) — nötig für die Hintergrund-Verarbeitung</summary>
+        <summary>API-Schlüssel (OpenAI, Anthropic, Google, Mistral, …)</summary>
         {!encryptionAvailable && (
           <p className="muted">
             ⚠ OS-Schlüsselbund nicht verfügbar: Schlüssel werden unverschlüsselt
@@ -2503,6 +2371,11 @@ function OpenAISubscriptionContent({
     },
   });
 
+  const trennen = async () => {
+    if (!(await bestaetigen({ titel: "ChatGPT-Abo trennen?", text: "Chat, Radar und Workflows laufen dann über einen hinterlegten Schlüssel. Ohne Schlüssel nimmt AVA das lokale Modell.", bestaetigen: "Trennen", zerstoerend: true }))) return;
+    clear.mutate();
+  };
+
   const waehleModell = useMutation({
     mutationFn: async (modell: string) => {
       const r = await window.api.agent.setChatgptPlanModell(modell || null);
@@ -2608,13 +2481,13 @@ function OpenAISubscriptionContent({
               </span>
             </label>
           )}
-          <div className="row">
+          <div className="u-row">
             {/* Verbunden und freigegeben: kein Anmelde-Knopf mehr (Befund Joyce 2026-12-16:
                 er stand nach der Anmeldung weiter da und sah nach „nicht verbunden“ aus).
                 Er bleibt nur, wo der Text darüber ihn verlangt: ohne Plan-Freigabe. */}
             {istPlan && !plan.planScope && siwcButton("Continue with ChatGPT", true)}
             <a className="btn" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Verbrauch bei ChatGPT ansehen</a>
-            <button type="button" className="danger" onClick={() => clear.mutate()} disabled={clear.isPending}>
+            <button type="button" className="danger" onClick={() => void trennen()} disabled={clear.isPending}>
               Trennen
             </button>
           </div>
@@ -2897,14 +2770,26 @@ function ApiKeyCard({
     mutationFn: (next: "eigen" | "organisation") => window.api.agent.setKeySource({ kind, source: next }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["agent", "providerConfig"] }),
   });
-  const viaOrg = source === "organisation";
+  // „Eigener Schlüssel“ gewaehlt, aber noch keiner da: Erst das Eingabefeld zeigen
+  // und nach dem Speichern umschalten. Vorher lehnte der Main-Prozess die Umstellung
+  // ab, und das Feld blieb unerreichbar (Befund B26, 2026-12-23).
+  const [eigenEingeben, setEigenEingeben] = useState(false);
+  const viaOrg = source === "organisation" && !eigenEingeben;
 
   const save = useMutation({
-    mutationFn: (apiKey: string) =>
-      window.api.agent.setApiKey({ kind, apiKey }),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: ["agent", "providerConfig"] }),
+    mutationFn: async (apiKey: string) => {
+      await window.api.agent.setApiKey({ kind, apiKey });
+      if (eigenEingeben) await window.api.agent.setKeySource({ kind, source: "eigen" });
+    },
+    onSuccess: () => {
+      setEigenEingeben(false);
+      void qc.invalidateQueries({ queryKey: ["agent", "providerConfig"] });
+    },
   });
+  const entfernen = async () => {
+    if (!(await bestaetigen({ titel: `Schlüssel für ${PROVIDER_LABEL[kind]} entfernen?`, text: "Ist das dein aktiver Anbieter, wechselt AVA auf das lokale Modell, bis du einen anderen wählst.", bestaetigen: "Entfernen", zerstoerend: true }))) return;
+    clear.mutate();
+  };
   const clear = useMutation({
     mutationFn: () => window.api.agent.clearApiKey({ kind }),
     onSuccess: () =>
@@ -2930,13 +2815,16 @@ function ApiKeyCard({
         <div className="provider-key-card__input-row u-row">
           <label className="u-row">
             <input type="radio" name={`ks-${kind}`} checked={viaOrg} disabled={locked || setSource.isPending}
-              onChange={() => setSource.mutate("organisation")} />
+              onChange={() => {
+                setEigenEingeben(false);
+                if (source !== "organisation") setSource.mutate("organisation");
+              }} />
             Schlüssel der Organisation (…{orgHint})
           </label>
           <label className="u-row">
             <input type="radio" name={`ks-${kind}`} checked={!viaOrg} disabled={locked || setSource.isPending}
-              onChange={() => setSource.mutate("eigen")} />
-            Eigener Schlüssel / Abo
+              onChange={() => (hasKey ? setSource.mutate("eigen") : setEigenEingeben(true))} />
+            Eigener Schlüssel
           </label>
           {setSource.error && <span className="provider-key-card__error">{(setSource.error as Error).message}</span>}
         </div>
@@ -2977,7 +2865,7 @@ function ApiKeyCard({
               <button
                 type="button"
                 className="link"
-                onClick={() => clear.mutate()}
+                onClick={() => void entfernen()}
                 disabled={clear.isPending}
                 title="Gespeicherten Schlüssel für diesen Anbieter entfernen"
               >
@@ -3047,8 +2935,7 @@ interface GeneralMemoryEntry {
 // in chat, not for here.
 
 // v0.1.345 — die aus dem 👍/👎-Signal-Feedback destillierte, gedeckelte
-// Kalibrierungs-Notiz. Anzeige + Editor + „zurücksetzen" + „Jetzt aus
-// Feedback lernen". Transparenz: der Nutzer sieht/korrigiert, was AVA
+// Kalibrierungs-Notiz. Anzeige + Editor + „zurücksetzen". Transparenz: der Nutzer sieht/korrigiert, was AVA
 // aus seinem Feedback über seine Signalstärke-Vorlieben gelernt hat.
 export function LinkedInCalibrationNote() {
   const [status, setStatus] = useState<LinkedInCalibrationStatus | null>(null);
@@ -3096,25 +2983,11 @@ export function LinkedInCalibrationNote() {
       setBusy(false);
     }
   };
-  const onRunNow = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const s = await window.api.linkedin.calibration.runNow();
-      setStatus(s);
-      setDraft(s.note);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const hasNote = Boolean(status?.note?.trim());
 
   return (
     <section className="provider-section" id="signal-kalibrierung">
-      <h3>LinkedIn-Kalibrierung</h3>
+      <h3>Gelerntes zu LinkedIn</h3>
       <p className="muted">
         Was AVA aus deinen Daumen hoch und runter auf der LinkedIn-Seite gelernt hat. Es fließt in die Bewertung neuer Signale und damit in deine Meldungen ein. Du kannst es ansehen, anpassen oder zurücksetzen.
       </p>
@@ -3126,7 +2999,7 @@ export function LinkedInCalibrationNote() {
         maxLength={800}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="Noch nichts gelernt. Bewerte ein paar Signale auf der LinkedIn-Seite mit 👍 / 👎 — AVA destilliert daraus automatisch eine kompakte Kalibrierung, die hier erscheint."
+        placeholder="Noch nichts gelernt. Bewerte ein paar Signale auf der LinkedIn-Seite mit 👍 / 👎 : AVA fasst daraus von selbst eine kurze Notiz zusammen, die hier erscheint."
         style={{
           width: "100%",
           resize: "vertical",
@@ -3150,16 +3023,7 @@ export function LinkedInCalibrationNote() {
           disabled={busy}
           title="Deine Änderungen an der Kalibrierungs-Notiz übernehmen"
         >
-          {busy ? "…" : "Kalibrierung speichern"}
-        </button>
-        <button
-          type="button"
-          className="link"
-          onClick={() => void onRunNow()}
-          disabled={busy}
-          title="Offene 👍/👎-Bewertungen jetzt sofort einarbeiten (statt auf den Hintergrund-Lauf zu warten)"
-        >
-          Jetzt aus Feedback lernen
+          {busy ? "…" : "Speichern"}
         </button>
         {hasNote && (
           <button
@@ -3281,14 +3145,15 @@ export function ProfileSection() {
     <section className="provider-section alerts-prefs" id="profile-section">
       <h3>Profil</h3>
       <p className="muted">
-        Wird in jeden Agenten-Turn als Lese-Kontext eingewoben. Der
-        Agent passt Antworten daran an. Felder optional; was du
-        ausfüllst, beeinflusst Tonfall, Filter und Priorisierung.
+        Wer du bist und was dich interessiert. AVA richtet Antworten, Filter
+        und Meldungen danach aus. Beschreibung, Branchen und Regionen füllt
+        sie aus deinem Idealkundenprofil, solange du sie nicht selbst
+        änderst. Alle Felder sind freiwillig.
       </p>
 
       <div className="alerts-prefs__row">
         <label className="alerts-prefs__label" htmlFor="profile-bio">
-          Bio (max. {USER_PROFILE_BIO_CAP} Zeichen)
+          Über dich
         </label>
         <textarea className="u-full"
           id="profile-bio"
@@ -3316,7 +3181,7 @@ export function ProfileSection() {
 
       <div className="alerts-prefs__row">
         <label className="alerts-prefs__label" htmlFor="profile-industries">
-          Branchen (Komma-getrennt)
+          Branchen (durch Komma getrennt)
         </label>
         <input className="u-full"
           id="profile-industries"
@@ -3376,7 +3241,7 @@ export function ProfileSection() {
           className="alerts-prefs__label"
           htmlFor="profile-signal-interests"
         >
-          Relevant auf LinkedIn (zusätzliche Signal-Kriterien)
+          Worauf soll AVA bei LinkedIn-Beiträgen besonders achten?
         </label>
         <textarea className="u-full"
           id="profile-signal-interests"
@@ -3387,9 +3252,8 @@ export function ProfileSection() {
           placeholder="z. B. „Wettbewerbsaktivität von Firma X/Y; jemand aus meiner Branche berichtet von Werksbesuchen oder Investitionen; neue Förderprogramme im Maschinenbau."
         />
         <p className="muted small">
-          Erhöht die Signalstärke neuer LinkedIn-Beiträge, die dazu
-          passen, und zeigt den Treffer als Chip an. Wirkt ab dem
-          nächsten Scan. {signalInterests.length} / 600
+          Passende Beiträge stuft AVA ab dem nächsten Durchlauf höher ein.{" "}
+          {signalInterests.length} / 600
         </p>
       </div>
 
@@ -3475,8 +3339,8 @@ export function VoiceSection() {
     <section className="provider-section" id="voice-settings">
       <h3>Spracherkennung</h3>
       <p className="muted">
-        Lokale Spracherkennung über Whisper. Modell wird auf der Festplatte
-        gespeichert; Audio verlässt das Gerät nicht.
+        Erkennt deine Sprache auf diesem Rechner. Das Modell liegt auf der
+        Festplatte, Aufnahmen verlassen das Gerät nicht.
       </p>
 
       <div className="voice-status">
@@ -3679,20 +3543,13 @@ function fmtBytes(n: number): string {
 
 // -- Alerts / heartbeat section (Phase 8.f3) --------------------------
 //
-// Surfaces every knob in `AlertPrefs`: cadence, push toggle + severity
-// threshold, quiet hours. Lives in Settings instead of `/alerts`
+// Surfaces every knob in `AlertPrefs`: push toggle + severity threshold,
+// quiet hours. Prueftakt und automatische Wiederholung sind seit B26
+// (2026-12-23) fest. Lives in Settings instead of `/alerts`
 // because all of these are user preferences, not per-row actions.
 // Permission status is read-only; if the OS reports push unsupported
 // (Linux without libnotify, headless test env, …), the toggle is
 // disabled with a hint instead of falsely claiming push works.
-
-const CADENCE_OPTIONS: Array<{ value: AlertCadenceMinutes; label: string }> = [
-  { value: 5, label: "Alle 5 Minuten" },
-  { value: 15, label: "Alle 15 Minuten" },
-  { value: 30, label: "Alle 30 Minuten" },
-  { value: 60, label: "Stündlich" },
-  { value: 0, label: "Aus (nur von Hand)" },
-];
 
 const SEVERITY_OPTIONS: Array<{ value: AlertSeverity; label: string }> = [
   { value: "info", label: "Alle" },
@@ -3704,11 +3561,10 @@ export function AlertsSection() {
   const [prefs, setPrefs] = useState<AlertPrefs | null>(null);
   const [permission, setPermission] =
     useState<NotificationPermissionStatus | null>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Recent heartbeats with full per-candidate decisions (newest first).
-  // Bootstrapped on mount, refreshed after every "Jetzt auslösen" or
-  // when an `alerts:changed` push lands. Capped at 10 main-side.
+  // Bootstrapped on mount, refreshed when an `alerts:changed` push lands.
+  // Capped at 10 main-side.
   const [recent, setRecent] = useState<AlertTickInfo[]>([]);
   // v0.1.160 — Heartbeat scheduling status. Tells us when the next
   // sweep is scheduled even before any sweep has produced a history
@@ -3735,8 +3591,7 @@ export function AlertsSection() {
     const offChanged = window.api.alerts.onChanged(() => {
       // The store fires `alerts:changed` after every persisted alert.
       // That's a reasonable proxy for "the heartbeat just finished a
-      // tick" — refetch the history so the panel stays current even
-      // when ticks fire on schedule (not just from this button).
+      // tick" — refetch the history so the panel stays current.
       void window.api.alerts.recentTicks().then(setRecent);
       void window.api.alerts.heartbeatStatus().then(setHbStatus);
     });
@@ -3773,20 +3628,6 @@ export function AlertsSection() {
     }
   };
 
-  const onTrigger = async () => {
-    setBusy(true);
-    try {
-      await window.api.alerts.triggerNow();
-      // Always refresh history — the new tick is the first row.
-      const ticks = await window.api.alerts.recentTicks();
-      setRecent(ticks);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const pushDisabled = permission ? !permission.available : false;
 
   return (
@@ -3796,26 +3637,7 @@ export function AlertsSection() {
         AVA prüft im Hintergrund, ob bei deinen Firmen etwas passiert, und legt Meldungen ab. Die Liste findest du unter Meldungen in der Navigation; die Glocke oben zeigt Ungelesenes.
       </p>
 
-      <div className="alerts-prefs__row">
-        <label className="alerts-prefs__label" htmlFor="alerts-cadence">
-          Wie oft prüft AVA?
-        </label>
-        <select
-          id="alerts-cadence"
-          value={prefs.cadenceMinutes}
-          onChange={(e) =>
-            void patch({
-              cadenceMinutes: Number(e.target.value) as AlertCadenceMinutes,
-            })
-          }
-        >
-          {CADENCE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      <p className="muted small">{formatScheduleLine(hbStatus)}</p>
 
       <div className="alerts-prefs__row">
         <label className="alerts-prefs__check">
@@ -3833,31 +3655,12 @@ export function AlertsSection() {
       </div>
 
       <div className="alerts-prefs__row">
-        <label className="alerts-prefs__check">
-          <input
-            type="checkbox"
-            checked={prefs.autoRetryEnabled}
-            onChange={(e) =>
-              void patch({ autoRetryEnabled: e.target.checked })
-            }
-          />
-          <span>Fehlgeschlagene Schritte automatisch erneut versuchen</span>
-        </label>
-        <p className="muted small">
-          Wenn aktiv, schaut AVA alle 10 Minuten nach fehlgeschlagenen
-          Verarbeitungsschritten und startet sie neu. Nach fünf Versuchen in
-          24 Stunden gibt sie auf; von Hand geht es weiter.
-        </p>
-      </div>
-
-      <div className="alerts-prefs__row">
         <label className="alerts-prefs__label" htmlFor="alerts-severity">
           Benachrichtigen ab
         </label>
         <select
           id="alerts-severity"
           value={prefs.pushSeverityThreshold}
-          disabled={!prefs.pushEnabled}
           onChange={(e) =>
             void patch({
               pushSeverityThreshold: e.target.value as AlertSeverity,
@@ -3870,6 +3673,7 @@ export function AlertsSection() {
             </option>
           ))}
         </select>
+        <p className="muted small">Gilt für diesen Rechner und für die AVA-App auf dem Handy.</p>
       </div>
 
       <fieldset className="alerts-prefs__quiet">
@@ -3884,15 +3688,16 @@ export function AlertsSection() {
               })
             }
           />
-          <span>In diesem Zeitfenster keine Benachrichtigungen</span>
+          <span>In Ruhezeiten keine Benachrichtigungen</span>
         </label>
+        {prefs.quietHours.enabled && (
+        <>
         <div className="alerts-prefs__quiet-row">
           <label>
             Von
             <input
               type="time"
               value={minutesToHHMM(prefs.quietHours.startMinute)}
-              disabled={!prefs.quietHours.enabled}
               onChange={(e) =>
                 void patch({
                   quietHours: {
@@ -3908,7 +3713,6 @@ export function AlertsSection() {
             <input
               type="time"
               value={minutesToHHMM(prefs.quietHours.endMinute)}
-              disabled={!prefs.quietHours.enabled}
               onChange={(e) =>
                 void patch({
                   quietHours: {
@@ -3935,17 +3739,13 @@ export function AlertsSection() {
           />
           <span>Wochenenden ganztägig stumm</span>
         </label>
+        </>
+        )}
       </fieldset>
-
-      <div className="alerts-prefs__actions">
-        <button type="button" onClick={onTrigger} disabled={busy}>
-          {busy ? "Prüflauf läuft …" : "Jetzt prüfen"}
-        </button>
-      </div>
 
       {error && <p className="error small">{error}</p>}
 
-      <HeartbeatHistory recent={recent} status={hbStatus} />
+      <HeartbeatHistory recent={recent} />
     </section>
   );
 }
@@ -3969,48 +3769,20 @@ const OUTCOME_LABEL: Record<AlertCandidateDecision["outcome"], string> = {
   gesammelt: "gesammelt",
 };
 
-function HeartbeatHistory({
-  recent,
-  status,
-}: {
-  recent: AlertTickInfo[];
-  status: {
-    running: boolean;
-    intervalMs: number;
-    nextScheduledAt: string | null;
-    lastTickAt: string | null;
-    inflight: boolean;
-    historyCount: number;
-    rueckstand: number;
-  } | null;
-}) {
+// Eingeklappt (B26): Wer wissen will, warum AVA etwas gemeldet oder verworfen
+// hat, klappt auf; alle anderen sehen nur die Statuszeile darueber.
+function HeartbeatHistory({ recent }: { recent: AlertTickInfo[] }) {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
 
-  // v0.1.160 — scheduler banner. Always visible above the history list
-  // so the user can see the cadence + next scheduled run, even when no
-  // sweeps have produced rows yet (e.g. fresh app start, before the
-  // first tick lands). Recent-tick history is in-memory, restart-loss
-  // is by design — this banner is what tells the user "the scheduler
-  // IS running, you just haven't been around for a sweep yet".
-  const scheduleLine = formatScheduleLine(status);
-
-  if (recent.length === 0) {
-    return (
-      <div className="heartbeat-history heartbeat-history--empty">
+  return (
+    <details className="settings-collapse">
+      <summary>Letzte Prüfläufe</summary>
+      {recent.length === 0 && (
         <p className="muted small">
-          {scheduleLine}
-          <br />
           Noch kein Prüflauf in dieser Sitzung. Die Liste füllt sich nach
           dem ersten Lauf.
         </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="heartbeat-history">
-      <h4 className="heartbeat-history__title">Letzte Prüfläufe</h4>
-      <p className="muted small heartbeat-history__schedule">{scheduleLine}</p>
+      )}
       <ul className="heartbeat-history__list">
         {recent.map((tick, idx) => {
           const open = openIdx === idx;
@@ -4040,7 +3812,7 @@ function HeartbeatHistory({
           );
         })}
       </ul>
-    </div>
+    </details>
   );
 }
 
@@ -4115,7 +3887,7 @@ function formatScheduleLine(
   } | null,
 ): string {
   if (!status) return "Lädt …";
-  if (!status.running) return "Prüfläufe sind aus.";
+  if (!status.running) return "Prüfläufe ruhen gerade.";
   const cadenceMin = Math.round(status.intervalMs / 60_000);
   const parts: string[] = [`AVA prüft alle ${cadenceMin} Minuten`];
   if (status.inflight) {
@@ -4290,6 +4062,9 @@ export function WatchesSection() {
   );
 }
 
+/** Fundstellen-Arten, die eine Beobachtung eingrenzen koennen (Auswahl nur im Chat). */
+const WATCH_TOPIC_LABELS: Record<string, string> = { publication: "Veröffentlichungen", "profile-change": "Änderungen im Firmenprofil", "contact-change": "Ansprechpartner" };
+
 function WatchRow({
   watch,
   busy,
@@ -4309,19 +4084,18 @@ function WatchRow({
       : watch.cadence === "weekly"
         ? "wöchentlich"
         : "monatlich";
-  const topics =
-    watch.trigger.topics && watch.trigger.topics.length > 0
-      ? watch.trigger.topics.join(", ")
-      : null;
+  const topics = (watch.trigger.topics ?? []).map((t) => WATCH_TOPIC_LABELS[t]).filter(Boolean).join(", ");
   const companies = watch.trigger.companyIds?.length ?? 0;
 
   return (
     <li className={"watches-list__row" + (watch.enabled ? "" : " is-paused")}>
       <div className="watches-list__main">
         <div className="watches-list__prompt">{watch.prompt}</div>
-        <div className="watches-list__rubric muted small">
-          Rubrik: {watch.trigger.rubric}
-        </div>
+        {watch.trigger.rubric.trim() !== watch.prompt.trim() && (
+          <div className="watches-list__rubric muted small">
+            Treffer, wenn: {watch.trigger.rubric}
+          </div>
+        )}
         <div className="watches-list__meta muted small">
           {cadenceLabel}
           {companies > 0 && (
@@ -4333,7 +4107,7 @@ function WatchRow({
           {topics && (
             <>
               {" · "}
-              Arten: {topics}
+              nur {topics}
             </>
           )}
           {" · "}
@@ -4371,39 +4145,21 @@ function WatchRow({
 }
 
 // v0.1.275 — Inline-Create-Form für Watches. Direkter Pfad ohne
-// Chat/propose-and-confirm (das Formular IST der Confirm). Topics +
-// CompanyIds sind in V1 freitext-Eingaben (Komma-getrennt) — bei
-// CompanyIds würde ein company-Picker mit search-as-you-type besser
-// passen, das kann eine Folge-Iteration nachziehen.
-const WATCH_TOPIC_VALUES = [
-  "publication",
-  "financial-delta",
-  "profile-change",
-  "evaluation-flag",
-] as const;
-const WATCH_TOPIC_LABELS: Record<(typeof WATCH_TOPIC_VALUES)[number], string> = {
-  publication: "Publikationen",
-  "financial-delta": "Finanz-Delta",
-  "profile-change": "Profil-Änderung",
-  "evaluation-flag": "Evaluations-Flag",
-};
-
+// Chat/propose-and-confirm (das Formular IST der Confirm).
+// B26 (2026-12-23): ein Feld statt zwei. Der Satz geht als `prompt` und als
+// `rubric` mit, weil der Pruefer nur die Rubrik liest. Auswahl bestimmter
+// Firmen oder Fundstellen-Arten gibt es nur noch im Chat; die frueheren
+// Haken „Finanz-Delta“ und „Evaluations-Flag“ hatten keine Quelle mehr.
 function WatchesCreateForm({ atCap }: { atCap: boolean }) {
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const [rubric, setRubric] = useState("");
   const [cadence, setCadence] = useState<"daily" | "weekly" | "monthly">("weekly");
-  const [companyIds, setCompanyIds] = useState("");
-  const [selectedTopics, setSelectedTopics] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reset = () => {
     setPrompt("");
-    setRubric("");
     setCadence("weekly");
-    setCompanyIds("");
-    setSelectedTopics(new Set());
     setError(null);
   };
 
@@ -4412,18 +4168,8 @@ function WatchesCreateForm({ atCap }: { atCap: boolean }) {
     setSubmitting(true);
     setError(null);
     try {
-      const cIds = companyIds
-        .split(/[,;\n]/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      const topics = Array.from(selectedTopics);
-      const r = await window.api.watches.create({
-        prompt: prompt.trim(),
-        rubric: rubric.trim(),
-        cadence,
-        ...(cIds.length > 0 ? { companyIds: cIds } : {}),
-        ...(topics.length > 0 ? { topics } : {}),
-      });
+      const satz = prompt.trim();
+      const r = await window.api.watches.create({ prompt: satz, rubric: satz, cadence });
       if (!r.ok) {
         setError(r.error);
         return;
@@ -4444,9 +4190,9 @@ function WatchesCreateForm({ atCap }: { atCap: boolean }) {
           type="button"
           onClick={() => setOpen(true)}
           disabled={atCap}
-          title={atCap ? "Maximalanzahl Watches erreicht" : ""}
+          title={atCap ? "Höchstzahl an Beobachtungen erreicht" : ""}
         >
-          + Neuen Watch anlegen
+          + Beobachtung anlegen
         </button>
       </div>
     );
@@ -4456,28 +4202,18 @@ function WatchesCreateForm({ atCap }: { atCap: boolean }) {
     <form className="scheduler-form" onSubmit={onSubmit}>
       <h4>Neue Beobachtung</h4>
       <p className="muted">
-        AVA prüft neue Fundstellen regelmäßig gegen dein Kriterium. Bei einem
-        Treffer landet eine Meldung in <Link to="/alerts">Meldungen</Link>.
+        AVA achtet bei allen Firmen deiner Liste darauf. Bei einem Treffer
+        landet eine Meldung in <Link to="/alerts">Meldungen</Link>. Nur
+        bestimmte Firmen? Sag es AVA im Chat: „Beobachte bei ACME …“.
       </p>
       <label>
-        <span>Worauf soll AVA achten?</span>
+        <span>Worauf soll AVA achten? Ein Satz, konkret und beobachtbar.</span>
         <input
           type="text"
           required
           maxLength={500}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="z. B. wenn bei meinen Firmen Geschäftsführer wechseln"
-        />
-      </label>
-      <label>
-        <span>Woran erkennt sie einen Treffer? Ein Satz, konkret und beobachtbar.</span>
-        <input
-          type="text"
-          required
-          maxLength={500}
-          value={rubric}
-          onChange={(e) => setRubric(e.target.value)}
           placeholder="z. B. Wechsel in Geschäftsführung oder Vorstand"
         />
       </label>
@@ -4495,43 +4231,7 @@ function WatchesCreateForm({ atCap }: { atCap: boolean }) {
             <option value="monthly">monatlich</option>
           </select>
         </label>
-        <label>
-          <span>Nur diese Arten von Fundstellen (optional)</span>
-          <div className="u-row u-mt-1">
-            {WATCH_TOPIC_VALUES.map((t) => (
-              <label
-                key={t}
-                className="field-inline"
-              >
-                <input
-                  type="checkbox"
-                  checked={selectedTopics.has(t)}
-                  onChange={(e) => {
-                    const next = new Set(selectedTopics);
-                    if (e.target.checked) next.add(t);
-                    else next.delete(t);
-                    setSelectedTopics(next);
-                  }}
-                />
-                <span>{WATCH_TOPIC_LABELS[t]}</span>
-              </label>
-            ))}
-          </div>
-        </label>
       </div>
-      <label>
-        <span>Nur diese Firmen (optional)</span>
-        <input
-          type="text"
-          value={companyIds}
-          onChange={(e) => setCompanyIds(e.target.value)}
-          placeholder="Firmen-Kennungen, durch Komma getrennt"
-        />
-        <span className="muted small">
-          Am einfachsten im Chat: „Beobachte bei ACME …“, dann erkennt AVA die
-          Firma selbst. Die Kennung findest du sonst in „Meine Firmen“.
-        </span>
-      </label>
       {error && <div className="scheduler-form__error">Fehler: {error}</div>}
       <div className="scheduler-form__actions">
         <button type="submit" disabled={submitting} className="primary">
@@ -4670,15 +4370,7 @@ function formatContext(tokens: number): string {
   return `${tokens} ctx`;
 }
 
-function formatBytes(bytes: number): string {
-  const gb = bytes / 1_000_000_000;
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  const mb = bytes / 1_000_000;
-  return `${Math.round(mb)} MB`;
-}
-
-// `installed[].size` from Ollama is reported in binary GB (1024^3) — we
-// keep both helpers because the catalog's `approxBytes` is decimal.
+// `installed[].size` from Ollama is reported in binary GB (1024^3).
 function formatBytesGB(bytes: number): string {
   if (!bytes) return "0 MB";
   const gib = bytes / (1024 * 1024 * 1024);

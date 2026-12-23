@@ -185,7 +185,7 @@ export function buildSchedulerTools(deps: SchedulerToolDeps): Tool[] {
         return {
           applied: false,
           error:
-            "Mail-Outbound ist deaktiviert (Settings → Datenquellen → Mail). Bitte erst freischalten.",
+            "Mail-Outbound ist deaktiviert (Einstellungen → Verbindungen → E-Mail). Bitte erst freischalten.",
         };
       }
 

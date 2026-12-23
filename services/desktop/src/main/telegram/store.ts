@@ -108,6 +108,11 @@ export class TelegramStore extends EventEmitter {
     if (patch.inboundEnabled !== undefined) {
       next.inboundEnabled = patch.inboundEnabled === true;
     }
+    // Fehlte bis B26 (2026-12-23) hier und beim Lesen: „immer per
+    // Sprachnachricht“ wurde bestaetigt, aber nie gespeichert.
+    if (patch.antwortModus !== undefined) {
+      next.antwortModus = patch.antwortModus === "sprache" ? "sprache" : "text";
+    }
     if (patch.inboundConfirmEnabled !== undefined) {
       next.inboundConfirmEnabled = patch.inboundConfirmEnabled === true;
     }
@@ -157,6 +162,7 @@ export class TelegramStore extends EventEmitter {
         inboundConfirmEnabled:
           parsed.inboundEnabled === true &&
           parsed.inboundConfirmEnabled === true,
+        antwortModus: parsed.antwortModus === "sprache" ? "sprache" : "text",
         lastUpdateId:
           typeof parsed.lastUpdateId === "number" ? parsed.lastUpdateId : null,
       };

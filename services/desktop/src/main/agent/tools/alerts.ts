@@ -4,16 +4,13 @@ import type { Tool } from "../types";
 import type { AlertsStore } from "../alerts-store";
 import type { AlertPrefsStore } from "../alert-prefs-store";
 import type { Heartbeat } from "../heartbeat";
-import type {
-  AlertCadenceMinutes,
-  AlertSeverity,
-} from "../../../shared/types";
+import type { AlertSeverity } from "../../../shared/types";
 
 // Alert / heartbeat self-service tools (Phase 8.f5).
 //
 // The Settings panel exposes the same knobs as IPC, but the user often
-// wants to drive these from chat — "lösche alle Meldungen", "stell den
-// heartbeat auf stündlich", "schau jetzt nach". One tool per intent so
+// wants to drive these from chat — "lösche alle Meldungen", "nur
+// dringende melden", "schau jetzt nach". One tool per intent so
 // small models pick the right one from name + description alone, no
 // "action: 'list'|'set'|'clear'" mega-tool.
 //
@@ -22,7 +19,6 @@ import type {
 // channel main-side, so the bell + /alerts route refresh live without
 // the agent having to call a separate UI tool.
 
-const CADENCE_VALUES: readonly AlertCadenceMinutes[] = [0, 5, 15, 30, 60];
 const SEVERITY_VALUES: readonly AlertSeverity[] = ["info", "warn", "urgent"];
 
 export interface AlertsToolDeps {
@@ -203,27 +199,21 @@ export function buildAlertsTools(deps: AlertsToolDeps): Tool[] {
   const getPrefs = defineTool({
     name: "alerts_get_prefs",
     description:
-      "Read the current heartbeat / push preferences (cadence, push toggle, severity threshold, quiet hours). Call this before `alerts_set_prefs` if you're unsure of the current state.",
+      "Read the current notification preferences (push toggle, severity threshold, quiet hours). The check interval is fixed at 15 minutes and failed processing steps are always retried automatically; neither is a setting. Call this before `alerts_set_prefs` if you're unsure of the current state.",
     parameters: { type: "object", properties: {} },
     schema: yup.object({}).noUnknown(true),
-    preview: (r: { cadenceMinutes: number; pushEnabled: boolean }) =>
-      `cadence ${r.cadenceMinutes} min · push ${r.pushEnabled ? "on" : "off"}`,
+    preview: (r: { pushEnabled: boolean }) =>
+      `push ${r.pushEnabled ? "on" : "off"}`,
     run: async () => deps.prefs.get(),
   });
 
   const setPrefs = defineTool({
     name: "alerts_set_prefs",
     description:
-      "Patch heartbeat / push preferences. Only fields you set are changed; everything else stays. Use when the user says things like 'heartbeat alle 30 Minuten', 'push aus', 'nur dringende Meldungen pushen', 'ruhezeiten von 20 bis 8 Uhr', 'keine Push am Wochenende'. For ruhezeiten pass `quietHours.startMinute` / `endMinute` as minutes-since-midnight in local time (e.g. 19:00 = 1140, 7:00 = 420).",
+      "Patch notification preferences. Only fields you set are changed; everything else stays. The check interval is fixed (15 minutes) and cannot be changed or switched off; if the user wants less noise, offer the severity threshold or quiet hours instead. Use when the user says things like 'push aus', 'nur dringende Meldungen pushen', 'ruhezeiten von 20 bis 8 Uhr', 'keine Push am Wochenende'. For ruhezeiten pass `quietHours.startMinute` / `endMinute` as minutes-since-midnight in local time (e.g. 19:00 = 1140, 7:00 = 420).",
     parameters: {
       type: "object",
       properties: {
-        cadenceMinutes: {
-          type: "integer",
-          enum: [0, 5, 15, 30, 60],
-          description:
-            "Heartbeat cadence in minutes. 0 disables the timer (manual triggers still work).",
-        },
         pushEnabled: {
           type: "boolean",
           description: "Toggle native OS notifications.",
@@ -249,7 +239,6 @@ export function buildAlertsTools(deps: AlertsToolDeps): Tool[] {
     },
     schema: yup
       .object({
-        cadenceMinutes: yup.number().oneOf(CADENCE_VALUES).optional(),
         pushEnabled: yup.boolean().optional(),
         pushSeverityThreshold: yup
           .string()
@@ -266,8 +255,8 @@ export function buildAlertsTools(deps: AlertsToolDeps): Tool[] {
           .noUnknown(true),
       })
       .noUnknown(true),
-    preview: (r: { cadenceMinutes: number; pushEnabled: boolean }) =>
-      `prefs updated: cadence ${r.cadenceMinutes} min · push ${r.pushEnabled ? "on" : "off"}`,
+    preview: (r: { pushEnabled: boolean }) =>
+      `prefs updated: push ${r.pushEnabled ? "on" : "off"}`,
     run: async (args) => {
       // yup's `oneOf` widens to `number` / `string` rather than the
       // narrowed enum unions on `AlertPrefs`. Cast here at the boundary;

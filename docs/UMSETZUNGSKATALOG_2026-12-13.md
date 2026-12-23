@@ -1555,7 +1555,7 @@ worker --update-only`, Release 34, 68 Tests grün); sie arbeitet wieder Aufträg
 zehn Länder-Maschinen blieben gestoppt und auf Release 32. Stammdatendienst, Gateway und
 Desktop waren schon aktuell; Router, Keycloak und pgbouncer haben keinen offenen Code.
 
-## Firmen-Radar vereinfacht (B25, Patrick per Sprachnachricht 22.12., Joyce 23.12.) – im Kandidaten v0.1.1019
+## Firmen-Radar vereinfacht (B25, Patrick per Sprachnachricht 22.12., Joyce 23.12.) – in Produktion seit 23.12. (v0.1.1019)
 
 **Wunsch:** Der Radar ist mit Einstellungen überladen. Patrick: Idealkundenprofil bearbeiten, an
 oder aus, und eine Angabe, bis wann gesucht wird („30 oder 50 Firmen über einem bestimmten
@@ -1593,8 +1593,59 @@ umstellen wird gespeichert. Sechs Websites gleichzeitig in Arbeit; die sechs Feh
 sind tote Websites, die seit Tagen auch mit dem alten Stand scheitern (Gegenprobe ohne AVA).
 
 **Offen:** Kosten: Bis das Ziel erreicht ist, sind es bis zu
-vier Suchen am Tag statt einer (je bis zu rund 20 Google-Abfragen). Die Einstellungen-Seite ist als
-Nächstes dran.
+vier Suchen am Tag statt einer (je bis zu rund 20 Google-Abfragen). Die Einstellungen-Seite folgt
+als B26.
+
+**Freigabe (23.12.):** Um 12:06 lehnte die Konsole zweimal ab („GitHub antwortet mit 401“), weil das
+GitHub-Token des Freigabe-Knopfs (`GH_FREIGABE_TOKEN`) abgelaufen war; ausgeliefert wurde dabei
+nichts. Joyce hat es erneuert, Freigabe um 14:58: Gateway `ff2bdf1c`, Desktop 0.1.1019 (Apple
+Silicon, Intel, Windows) und die drei Web-Apps. Geprüft: `/health`, Update-Dateien beider Kanäle,
+keine Fehler im Gateway-Protokoll. **Offen:** Die Konsole könnte ein abgelaufenes Token beim Namen
+nennen statt „gleich noch einmal versuchen“, und „Im Test“ zeigt nach einer Freigabe den höchsten
+offenen Kandidaten (jetzt 0.1.1016), obwohl der Staging-Kanal 0.1.1019 liefert.
+
+## Einstellungen vereinfacht (B26, Joyce 23.12.) – im Kandidaten v0.1.1020
+
+**Wunsch:** Die ganze Einstellungen-Seite nach der Radar-Regel durchgehen. Was selbstverständlich
+ist, läuft immer; keine Schwellwerte, Intervalle und Einzelschritt-Knöpfe. Was wegfällt, bleibt
+entweder fest oder lässt sich im Chat ändern; gespeicherte Werte wirken dort weiter.
+
+**Weggefallen und fest:**
+- Meldungen: „Wie oft prüft AVA?“ (jetzt immer alle 15 Minuten), „Fehlgeschlagene Schritte
+  automatisch erneut versuchen“ (läuft immer), „Jetzt prüfen“. **Folge:** Wer die Prüfung auf „Aus“
+  gestellt hatte, bekommt sie zurück.
+- LinkedIn: „Auswertung jetzt ausführen“ und „Jetzt aus Feedback lernen“ (beides läuft von selbst).
+- CRM: die Karten „Demnächst verfügbar“ für Salesforce und Dynamics (jetzt ein Satz).
+- Banner „Hintergrund-Verarbeitung läuft auf einem starken Modell“ und die Warnung zu den
+  Verflechtungen: Die Aussage stimmte nicht mehr, die Firmenverarbeitung läuft über AVAs Modell.
+
+**Von der Seite in den Chat:** E-Mail-Ableitung (`email_muster_config`), Vorschläge im Chat
+(`vorschlaege_config`), Startansicht und Arten der Heute-Liste, Sprachmodus (Stimme, Ruhezeit,
+Signalton, „Hey AVA“), LinkedIn-Abstand und Vorsichtsmodus (`linkedin_beobachter`, neu:
+`einstellen`), Sprachantwort auf Telegram, „Nur Handelsregister verarbeiten“ (auf der Seite nur
+noch der Hinweis mit „Beenden“), freie Minutenangabe der Link-Überwachung.
+
+**Vereinfacht:** Beobachtungen mit einem Feld statt vier; Hintergrund-Modell, Tages-Obergrenze,
+letzte Prüfläufe, LinkedIn-Läufe und Beitragstabelle eingeklappt; Lokale KI unter „Erweitert“;
+Felder erscheinen erst, wenn der Schalter darüber an ist. Rückfrage vor Trennen und Löschen.
+
+**Dabei gefundene Fehler, behoben:**
+- **Postfach verlor das Passwort:** Bearbeiten ohne neue Eingabe überschrieb es mit einem leeren.
+- Telegram „immer per Sprachnachricht“ wurde bestätigt, aber nie gespeichert.
+- Ein eigener Anthropic-Schlüssel ließ sich nicht speichern; mit Organisationsschlüssel kam man gar
+  nicht an das Feld für einen eigenen Schlüssel.
+- „Nur Handelsregister verarbeiten“ blieb aktiv, wenn man das Mithelfen im Chat ausschaltete, und
+  auch dann, wenn die Organisation das Mithelfen abgeschaltet hatte.
+- Entwurfs-Postfach entfernt, „Öffnen in“ zeigte weiter darauf.
+- Ordner- und Dateiknöpfe wirkten unter Windows nicht; einzelne SKILL.md ließen sich nicht importieren.
+- Veraltete Wegbeschreibungen („Einstellungen → Modelle“, „Datenquellen → Mail“) in Meldungen.
+
+**Geprüft:** `test:einstellungen` (neu), volle Desktop-Reihe (rot nur die drei bekannten),
+Prüfsatz 409: 404 Volltext, 399 mit Vektoren (unverändert), 33 Lösungskarten nachgezogen.
+
+**Offen (Frage an Joyce, kostet KI-Aufrufe):** Wöchentliche und monatliche Beobachtungen bewerten
+nur die Funde eines einzigen 15-Minuten-Laufs und gelten danach als geprüft; was in der Woche davor
+kam, sehen sie nicht.
 
 ## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
 

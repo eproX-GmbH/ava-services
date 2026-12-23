@@ -398,7 +398,7 @@ export class AiSdkProvider extends EventEmitter implements LlmProvider {
         this.hasStoredOpenAISubscriptionToken?.()
       ) {
         throw new Error(
-          `${labelFor(this.kind)} subscription token is unreadable. The OS keychain may have changed since it was saved. Open Settings → Modelle and re-connect ChatGPT.`,
+          `${labelFor(this.kind)} subscription token is unreadable. The OS keychain may have changed since it was saved. Open Einstellungen → KI & Kosten → Anbieter & Modell and re-connect ChatGPT.`,
         );
       }
     } else {
@@ -1058,7 +1058,7 @@ function humanizeProviderError(
         `Das Abo-Budget setzt sich nicht sofort zurück, sondern erst nach einem ` +
         `festen Zeitfenster (bei Pro oft mehrere Stunden — die genaue Restzeit ` +
         `steht in der ${aboLabel}-App unter „Nutzung"). Für die Zwischenzeit ` +
-        `kannst du in den Einstellungen → Modelle auf ein lokales Ollama-Modell ` +
+        `kannst du unter Einstellungen → KI & Kosten auf ein lokales Ollama-Modell ` +
         `umschalten (kostenlos, ohne Limit).`
       );
     }

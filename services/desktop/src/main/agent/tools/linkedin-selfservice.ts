@@ -243,23 +243,33 @@ export function buildLinkedInSelfserviceTools(
   const beobachter = defineTool({
     name: "linkedin_beobachter",
     summary:
-      "LinkedIn-Feed-Beobachter: Status abfragen oder an-/ausschalten.",
+      "LinkedIn-Feed-Beobachter: Status, an-/ausschalten, automatische Durchläufe, Abstand und Vorsichtsmodus.",
     category: "linkedin signale einstellungen",
     description:
       "action 'status' zeigt den Zustand. 'aus' deaktiviert den " +
       "Beobachter (Consent bleibt erhalten). 'an' aktiviert ihn — das " +
       "geht per Chat NUR, wenn der Nutzer den Consent frueher schon in " +
       "der UI erteilt hat; sonst muss er einmalig auf der Signale-Seite " +
-      "durch das Consent-Modal (hartes Opt-in, nicht delegierbar).",
+      "durch das Consent-Modal (hartes Opt-in, nicht delegierbar). " +
+      "'einstellen' aendert automatisch (Durchlaeufe im Hintergrund; ohne " +
+      "sie liest AVA den Feed nur auf Knopfdruck), intervallStunden (1-24) " +
+      "und vorsichtsmodus (laengere Pausen, weniger Beitraege je Durchlauf, " +
+      "damit LinkedIn seltener drosselt). Abstand und Vorsichtsmodus gibt es nur hier, nicht in den Einstellungen.",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["status", "an", "aus"] },
+        action: { type: "string", enum: ["status", "an", "aus", "einstellen"] },
+        automatisch: { type: "boolean", description: "Nur bei 'einstellen'" },
+        intervallStunden: { type: "integer", minimum: 1, maximum: 24, description: "Nur bei 'einstellen'" },
+        vorsichtsmodus: { type: "boolean", description: "Nur bei 'einstellen'" },
       },
       required: ["action"],
     },
     schema: yup.object({
-      action: yup.string().oneOf(["status", "an", "aus"]).required(),
+      action: yup.string().oneOf(["status", "an", "aus", "einstellen"]).required(),
+      automatisch: yup.boolean().optional(),
+      intervallStunden: yup.number().integer().min(1).max(24).optional(),
+      vorsichtsmodus: yup.boolean().optional(),
     }),
     preview: (r) => JSON.stringify(r).slice(0, 80),
     run: async (args, c) => {
@@ -268,7 +278,37 @@ export function buildLinkedInSelfserviceTools(
         return {
           aktiv: cur.enabled === true,
           consentErteilt: cur.consentAcceptedAt != null,
+          automatisch: cur.automaticScans === true,
+          intervallStunden: cur.scanIntervalHours,
+          vorsichtsmodus: cur.aggressiveMode === true,
         };
+      }
+      if (args.action === "einstellen") {
+        const teile: string[] = [];
+        if (args.automatisch !== undefined) teile.push(`automatische Durchläufe → ${args.automatisch ? "an" : "aus"}`);
+        if (args.intervallStunden !== undefined) teile.push(`Abstand → alle ${args.intervallStunden} Stunden`);
+        if (args.vorsichtsmodus !== undefined) teile.push(`Vorsichtsmodus → ${args.vorsichtsmodus ? "an" : "aus"}`);
+        if (teile.length === 0) return { error: "Was soll sich aendern? automatisch, intervallStunden oder vorsichtsmodus angeben." };
+        const ja = await c.ui.confirmAction(
+          {
+            kind: "mutating",
+            prompt: `LinkedIn-Beobachter ändern: ${teile.join(", ")}?`,
+            confirmValue: "ja",
+            options: [
+              { value: "ja", label: "Ändern" },
+              { value: "cancel", label: "Abbrechen" },
+            ],
+          },
+          c.signal,
+        );
+        if (ja !== "ja") return userDeclined();
+        const neu = writeLinkedInSettings({
+          ...(args.automatisch !== undefined ? { automaticScans: args.automatisch } : {}),
+          ...(args.intervallStunden !== undefined ? { scanIntervalHours: args.intervallStunden } : {}),
+          // Das Feld heisst aus historischen Gruenden andersherum, meint aber den Vorsichtsmodus.
+          ...(args.vorsichtsmodus !== undefined ? { aggressiveMode: args.vorsichtsmodus } : {}),
+        });
+        return { aktiv: neu.enabled === true, automatisch: neu.automaticScans, intervallStunden: neu.scanIntervalHours, vorsichtsmodus: neu.aggressiveMode === true, ...(neu.enabled ? {} : { hinweis: "Der Beobachter selbst ist aus." }) };
       }
       if (args.action === "an") {
         if (cur.enabled) return { aktiv: true, hinweis: "war schon an" };

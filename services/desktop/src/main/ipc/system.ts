@@ -2,6 +2,7 @@
 // Die Handler sind unverändert; die Abhängigkeiten kommen explizit über `deps`.
 // Spät gesetzte Dienste (vormals `let` in index.ts) werden als Getter übergeben.
 
+import { isAbsolute } from "node:path";
 import { BrowserWindow, app, clipboard, ipcMain, protocol, shell } from "electron";
 import type { resolveConfig } from "../../shared/config";
 import { paths } from "../../core/platform";
@@ -117,12 +118,12 @@ export function registerSystemIpc(deps: SystemIpcDeps): void {
   // so the renderer can't trick main into opening relative paths from
   // CWD. file:// schemes are blocked at the openExternal layer above.
   ipcMain.handle("shell:showItemInFolder", (_e, path: string) => {
-    if (typeof path !== "string" || !path.startsWith("/")) return;
+    if (typeof path !== "string" || !isAbsolute(path)) return;
     shell.showItemInFolder(path);
   });
 
   ipcMain.handle("shell:openPath", async (_e, path: string) => {
-    if (typeof path !== "string" || !path.startsWith("/")) return;
+    if (typeof path !== "string" || !isAbsolute(path)) return;
     await shell.openPath(path);
   });
 

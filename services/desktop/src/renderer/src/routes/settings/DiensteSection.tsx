@@ -11,6 +11,7 @@ import type { McpDienstAnzeige } from "../../../../shared/types";
 import { gatewayFetch } from "../../api/gateway";
 import { ZugangFormular } from "../../components/ZugangFormular";
 import { vorlageFuer, type ZugangAnfrage } from "../../../../shared/dienst-vorlagen";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 export function DiensteSection() {
   const qc = useQueryClient();
@@ -147,6 +148,7 @@ function DienstKarte({ dienst }: { dienst: McpDienstAnzeige }) {
     }
   };
   const entfernen = async () => {
+    if (!(await bestaetigen({ titel: `„${dienst.name}“ entfernen?`, text: "Adresse und Zugangsdaten werden gelöscht. AVA kann den Dienst danach nicht mehr nutzen.", bestaetigen: "Entfernen", zerstoerend: true }))) return;
     setBusy(true);
     try {
       await window.api.mcpDienste.entfernen(dienst.id);

@@ -42,7 +42,7 @@ const ZIELE: Record<string, Ziel> = {
   mail_entwuerfe: { pfad: "/settings/verbindungen#mail-entwurf-section", text: "Einstellungen → Verbindungen → Mail-Entwürfe" },
   telegram_verbinden: { pfad: "/settings/verbindungen#telegram-section", text: "Einstellungen → Verbindungen → Telegram", feature: "telegram" },
   notizen: { pfad: "/settings/verbindungen#wissensquellen-section", text: "Einstellungen → Verbindungen → Notizen" },
-  linkedin_kalibrierung: { pfad: "/settings/verbindungen#signal-kalibrierung", text: "Einstellungen → Verbindungen → LinkedIn-Kalibrierung", feature: "linkedin.beobachter" },
+  linkedin_kalibrierung: { pfad: "/settings/verbindungen#signal-kalibrierung", text: "Einstellungen → Verbindungen → Gelerntes zu LinkedIn", feature: "linkedin.beobachter" },
   linkedin_bildanalyse: { pfad: "/settings/verbindungen#linkedin-image-analysis", text: "Einstellungen → Verbindungen → LinkedIn" },
   verbundene_apps: { pfad: "/settings/konto#verbindungen", text: "Einstellungen → Konto → Verbundene Apps" },
   organisation: { pfad: "/settings/konto#organisation", text: "Einstellungen → Konto → Organisation" },
@@ -56,7 +56,6 @@ const ZIELE: Record<string, Ziel> = {
   spracherkennung: { pfad: "/settings/ki#voice-settings", text: "Einstellungen → KI & Kosten → Spracherkennung" },
   beobachtungen: { pfad: "/settings/recherche#watches-section", text: "Einstellungen → Recherche → Beobachtungen" },
   link_ueberwachung: { pfad: "/settings/recherche#link-monitor-section", text: "Einstellungen → Recherche → Link-Überwachung" },
-  email_adressen: { pfad: "/settings/recherche#email-muster-section", text: "Einstellungen → Recherche → E-Mail-Adressen" },
   naehe_vorrang: { pfad: "/settings/meldungen#relevanz-section", text: "Einstellungen → Meldungen → Nähe & Vorrang", feature: "relevanz" },
   heute_liste: { pfad: "/settings/meldungen#heute-section", text: "Einstellungen → Meldungen → Heute-Liste", feature: "heute" },
   skills: { pfad: "/settings/erweitert#skills-list", text: "Einstellungen → Erweitert → Skills" },
@@ -75,7 +74,7 @@ const ZIELE: Record<string, Ziel> = {
   themen: { pfad: "/settings/recherche#themen-section", text: "Einstellungen → Recherche → Fokus-Themen" },
   meldungen_einstellen: { pfad: "/settings/meldungen#alerts-section", text: "Einstellungen → Meldungen" },
   stammdaten_mitpflegen: { pfad: "/settings/recherche#mithelfen-section", text: "Einstellungen → Recherche → Stammdaten mitpflegen", feature: "stammdaten.mithelfen" },
-  chat_anzeige: { pfad: "/settings/meldungen#vorschlaege-section", text: "Einstellungen → Meldungen → Vorschläge im Chat" },
+  chat_anzeige: { pfad: "/settings/ki#chat-anzeige", text: "Einstellungen → KI & Kosten → Verbrauch" },
 };
 
 /** Vorlagen der Dienste-Seite (DiensteSection.tsx); andere Namen fuellen nur das Namensfeld. */

@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ProviderConfigBundle } from "../../../../shared/types";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 interface Zeile {
   modell: string;
@@ -58,6 +59,10 @@ export function AzureOpenAIKarte() {
     onSuccess: (r) => setPruefung(r.ok ? "Verbindung zu Azure OpenAI steht." : r.reason),
   });
 
+  const ausschaltenFragen = async () => {
+    if (!(await bestaetigen({ titel: "Azure OpenAI ausschalten?", text: "Endpunkt und Zuordnung der Modelle gehen verloren. AVA ruft OpenAI danach direkt auf.", bestaetigen: "Ausschalten", zerstoerend: true }))) return;
+    ausschalten.mutate();
+  };
   const setZeile = (i: number, teil: Partial<Zeile>) => setZeilen(zeilen.map((z, j) => (j === i ? { ...z, ...teil } : z)));
 
   return (
@@ -68,7 +73,7 @@ export function AzureOpenAIKarte() {
           checked={an}
           onChange={(e) => {
             if (e.target.checked) setAn(true);
-            else if (aktuell) ausschalten.mutate();
+            else if (aktuell) void ausschaltenFragen();
             else setAn(false);
           }}
           disabled={ausschalten.isPending}

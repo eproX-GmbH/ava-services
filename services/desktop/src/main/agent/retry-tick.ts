@@ -14,12 +14,9 @@
 //     a quiet background process. Heartbeat's UI affordances (tick log
 //     panel, severity buckets) don't apply.
 //
-// Gating: the tick is silently a no-op when EITHER
-//   - `alertPrefs.cadenceMinutes === 0` (the user paused the whole
-//     heartbeat subsystem), OR
-//   - `alertPrefs.autoRetryEnabled === false`.
-// Both are read live from the prefs store on every tick boundary so a
-// Settings change takes effect without a restart.
+// Laeuft immer (B26, 2026-12-23): Dass AVA gescheiterte Schritte wiederholt,
+// ist selbstverstaendlich und keine Einstellung. Nur der Worker-Modus haelt
+// den Ticker an.
 //
 // Staggered dispatches: each retry is fired after a 200–400 ms jitter
 // from the previous one. With limit=10 that adds up to ~2–4 s of
@@ -28,7 +25,6 @@
 // for the same captcha.
 
 import type { GatewayClient } from "./gateway-client";
-import type { AlertPrefsStore } from "./alert-prefs-store";
 
 const DEFAULT_INTERVAL_MS = 10 * 60_000;
 const JITTER = 0.2;
@@ -63,7 +59,6 @@ const SERVICE_TO_STAGE: Record<string, string> = {
 
 export interface RetryTickOptions {
   gateway: GatewayClient;
-  alertPrefs: AlertPrefsStore;
   intervalMs?: number;
   /** Cap on rows per tick. Default 10. */
   maxPerTick?: number;
@@ -73,7 +68,6 @@ export interface RetryTickOptions {
 
 export class RetryTicker {
   private readonly gateway: GatewayClient;
-  private readonly alertPrefs: AlertPrefsStore;
   private intervalMs: number;
   private readonly maxPerTick: number;
   private readonly log: (msg: string, ctx?: Record<string, unknown>) => void;
@@ -83,7 +77,6 @@ export class RetryTicker {
 
   constructor(options: RetryTickOptions) {
     this.gateway = options.gateway;
-    this.alertPrefs = options.alertPrefs;
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.maxPerTick = options.maxPerTick ?? DEFAULT_LIMIT;
     this.log =
@@ -136,10 +129,6 @@ export class RetryTicker {
   }
 
   private async runTick(): Promise<{ picked: number; dispatched: number }> {
-    const prefs = this.alertPrefs.get();
-    if (!prefs.autoRetryEnabled || prefs.cadenceMinutes === 0) {
-      return { picked: 0, dispatched: 0 };
-    }
     if (this.inflight) return { picked: 0, dispatched: 0 };
     this.inflight = true;
     let picked = 0;

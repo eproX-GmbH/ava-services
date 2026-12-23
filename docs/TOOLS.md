@@ -524,7 +524,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/alerts.ts`
 
-Read the current heartbeat / push preferences (cadence, push toggle, severity threshold, quiet hours). Call this before `alerts_set_prefs` if you're unsure of the current state.
+Read the current notification preferences (push toggle, severity threshold, quiet hours). The check interval is fixed at 15 minutes and failed processing steps are always retried automatically; neither is a setting. Call this before `alerts_set_prefs` if you're unsure of the current state.
 
 _Parameter:_ keine.
 
@@ -557,10 +557,9 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/alerts.ts`
 
-Patch heartbeat / push preferences. Only fields you set are changed; everything else stays. Use when the user says things like 'heartbeat alle 30 Minuten', 'push aus', 'nur dringende Meldungen pushen', 'ruhezeiten von 20 bis 8 Uhr', 'keine Push am Wochenende'. For ruhezeiten pass `quietHours.startMinute` / `endMinute` as minutes-since-midnight in local time (e.g. 19:00 = 1140, 7:00 = 420).
+Patch notification preferences. Only fields you set are changed; everything else stays. The check interval is fixed (15 minutes) and cannot be changed or switched off; if the user wants less noise, offer the severity threshold or quiet hours instead. Use when the user says things like 'push aus', 'nur dringende Meldungen pushen', 'ruhezeiten von 20 bis 8 Uhr', 'keine Push am Wochenende'. For ruhezeiten pass `quietHours.startMinute` / `endMinute` as minutes-since-midnight in local time (e.g. 19:00 = 1140, 7:00 = 420).
 
 _Parameter:_
-- `cadenceMinutes: integer (enum: 0, 5, 15, 30, 60)` — Heartbeat cadence in minutes. 0 disables the timer (manual triggers still work).
 - `pushEnabled: boolean` — Toggle native OS notifications.
 - `pushSeverityThreshold: string (enum: info, warn, urgent)` — Minimum severity that fires a native push. Lower-severity alerts still land in the bell.
 - `quietHours: object` — Window during which native push is silenced. Wrap-around (e.g. 19:00→07:00) is supported.
@@ -773,7 +772,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/settings.ts`
 
-Store the user's API key for a hosted provider. Encrypted at rest via the OS keychain (safeStorage). Call this BEFORE switching to that provider. Never echo the key back in your reply. NOTE: Anthropic is intentionally NOT supported here — the user should connect via the Pro/Max subscription (Settings → Modelle → Anthropic).
+Store the user's API key for a hosted provider. Encrypted at rest via the OS keychain (safeStorage). Call this BEFORE switching to that provider. Never echo the key back in your reply. NOTE: Anthropic is not supported here — the user enters that key in Settings → KI & Kosten → Anbieter & Modell → API-Schlüssel (use app_oeffnen ziel=modell). A Claude subscription does not work, only an API key.
 
 _Parameter:_ keine.
 
@@ -2164,10 +2163,9 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/linkedin-selfservice.ts`
 
-action 'status' zeigt den Zustand. 'aus' deaktiviert den Beobachter (Consent bleibt erhalten). 'an' aktiviert ihn — das geht per Chat NUR, wenn der Nutzer den Consent frueher schon in der UI erteilt hat; sonst muss er einmalig auf der Signale-Seite durch das Consent-Modal (hartes Opt-in, nicht delegierbar).
+action 'status' zeigt den Zustand. 'aus' deaktiviert den Beobachter (Consent bleibt erhalten). 'an' aktiviert ihn — das geht per Chat NUR, wenn der Nutzer den Consent frueher schon in der UI erteilt hat; sonst muss er einmalig auf der Signale-Seite durch das Consent-Modal (hartes Opt-in, nicht delegierbar). 'einstellen' aendert automatisch (Durchlaeufe im Hintergrund; ohne sie liest AVA den Feed nur auf Knopfdruck), intervallStunden (1-24) und vorsichtsmodus (laengere Pausen, weniger Beitraege je Durchlauf, damit LinkedIn seltener drosselt). Abstand und Vorsichtsmodus gibt es nur hier, nicht in den Einstellungen.
 
-_Parameter:_
-- `action: string (enum: status, an, aus)` (required)
+_Parameter:_ keine.
 
 ### `personen_radar_check_now`
 

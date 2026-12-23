@@ -12,11 +12,6 @@ import type {
   LinkMonitorFrequencyPreset,
   LinkMonitorSnapshot,
 } from "../../../../shared/types";
-import {
-  LINK_MONITOR_MAX_INTERVAL_MINUTES,
-  LINK_MONITOR_MIN_INTERVAL_MINUTES,
-  LINK_MONITOR_PRESET_MINUTES,
-} from "../../../../shared/types";
 import { bestaetigen } from "../../components/Bestaetigung";
 
 const EMPTY_SNAPSHOT: LinkMonitorSnapshot = {
@@ -42,13 +37,7 @@ export function LinkMonitorSection(): JSX.Element {
     <section id="link-monitor-section" className="provider-section alerts-prefs">
       <h3>Link-Überwachung</h3>
       <p className="muted">
-        AVA schaut regelmäßig auf einen Link und meldet dir, wenn sich dort etwas ändert: neue Produkte, Preise, Stellen, Profil- oder Unternehmensseiten. Mindestens alle 5 Minuten, höchstens wöchentlich.
-      </p>
-      <p className="muted small">
-        Tipp: Sehr kurze Intervalle lösen bei vielen Shops den Bot-Schutz aus
-        (z. B. Cloudflare-Sicherheitsprüfung) — die Seite lädt dann gar nicht
-        erst. Für Verfügbarkeits- und Preisprüfungen sind 30–60 Minuten meist
-        die verlässlichere Wahl.
+        AVA schaut regelmäßig auf einen Link und meldet dir, wenn sich dort etwas ändert: neue Produkte, Preise, Stellen, Profil- oder Unternehmensseiten.
       </p>
 
       {snap == null ? (
@@ -108,7 +97,7 @@ function MonitorRow({
         window.alert(r.error ?? "Prüfung konnte nicht gestartet werden.");
       } else if (r.outcome === "error") {
         window.alert(
-          "Die Prüfung ist fehlgeschlagen. Details stehen im Verlauf (Einstellungen → Verlauf).",
+          "Die Prüfung ist fehlgeschlagen. Details stehen im Verlauf (Einstellungen → Erweitert → Verlauf).",
         );
       }
     } catch (err) {
@@ -266,16 +255,17 @@ const OUTCOME_LABEL: Record<string, string> = {
 
 // ---- Form (create + edit) -------------------------------------------------
 
-type FreqOption = LinkMonitorFrequencyPreset;
+// B26 (2026-12-23): Drei Abstaende reichen. Andere Werte (5 oder 15 Minuten,
+// eigene Minutenzahl) stellt der Chat ein; steht so ein Wert schon drin, bleibt
+// er als „wie bisher“ waehlbar und geht beim Speichern nicht verloren.
+type FreqOption = Extract<LinkMonitorFrequencyPreset, "hourly" | "daily" | "weekly">;
 
 const FREQ_OPTIONS: { value: FreqOption; label: string }[] = [
-  { value: "5min", label: "Alle 5 Minuten" },
-  { value: "15min", label: "Alle 15 Minuten" },
   { value: "hourly", label: "Stündlich" },
   { value: "daily", label: "Täglich" },
   { value: "weekly", label: "Wöchentlich" },
-  { value: "custom", label: "Benutzerdefiniert (Minuten)" },
 ];
+const istFreqOption = (v: string): v is FreqOption => FREQ_OPTIONS.some((o) => o.value === v);
 
 function MonitorForm({
   mode,
@@ -290,9 +280,9 @@ function MonitorForm({
 }): JSX.Element {
   const [url, setUrl] = useState(monitor?.url ?? "");
   const [instructions, setInstructions] = useState(monitor?.instructions ?? "");
-  const [freq, setFreq] = useState<FreqOption>(monitor?.frequencyPreset ?? "daily");
-  const [customMinutes, setCustomMinutes] = useState<number>(
-    monitor?.intervalMinutes ?? LINK_MONITOR_PRESET_MINUTES.daily,
+  const sonderwert = monitor !== undefined && !istFreqOption(monitor.frequencyPreset);
+  const [freq, setFreq] = useState<FreqOption | "bisher">(
+    monitor && !istFreqOption(monitor.frequencyPreset) ? "bisher" : ((monitor?.frequencyPreset as FreqOption | undefined) ?? "daily"),
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -302,10 +292,7 @@ function MonitorForm({
     setError(null);
     setBusy(true);
     try {
-      const freqPayload =
-        freq === "custom"
-          ? { intervalMinutes: clamp(customMinutes) }
-          : { frequencyPreset: freq };
+      const freqPayload = freq === "bisher" ? {} : { frequencyPreset: freq };
       if (mode === "create") {
         const r = await window.api.linkMonitor.create({
           url: url.trim(),
@@ -359,11 +346,12 @@ function MonitorForm({
       </label>
       <div className="scheduler-form__row">
         <label>
-          <span>Frequenz</span>
+          <span>Wie oft?</span>
           <select
             value={freq}
-            onChange={(e) => setFreq(e.target.value as FreqOption)}
+            onChange={(e) => setFreq(e.target.value as FreqOption | "bisher")}
           >
+            {sonderwert && <option value="bisher">Wie bisher ({intervalLabel(monitor.intervalMinutes)})</option>}
             {FREQ_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -371,20 +359,6 @@ function MonitorForm({
             ))}
           </select>
         </label>
-        {freq === "custom" && (
-          <label>
-            <span>Minuten (5–10080)</span>
-            <input
-              type="number"
-              min={LINK_MONITOR_MIN_INTERVAL_MINUTES}
-              max={LINK_MONITOR_MAX_INTERVAL_MINUTES}
-              value={customMinutes}
-              onChange={(e) =>
-                setCustomMinutes(clamp(parseInt(e.target.value, 10) || 0))
-              }
-            />
-          </label>
-        )}
       </div>
       {error && <div className="scheduler-form__error">Fehler: {error}</div>}
       <div className="scheduler-form__actions">
@@ -400,13 +374,6 @@ function MonitorForm({
 }
 
 // ---- Helpers --------------------------------------------------------------
-
-function clamp(n: number): number {
-  return Math.max(
-    LINK_MONITOR_MIN_INTERVAL_MINUTES,
-    Math.min(LINK_MONITOR_MAX_INTERVAL_MINUTES, Math.round(n)),
-  );
-}
 
 function intervalLabel(minutes: number): string {
   if (minutes % (24 * 60) === 0) {

@@ -5,6 +5,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MAIL_ENTWURF_ZIELE, ZIEL_TEXT, type MailEntwurfPostfachEingabe, type MailEntwurfZiel } from "../../../../shared/mail-entwurf";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -112,6 +113,7 @@ function Postfach({ d, onGeaendert }: { d: Einstellungen; onGeaendert: () => voi
               type="button"
               className="btn small"
               onClick={async () => {
+                if (!(await bestaetigen({ titel: "Entwurfs-Postfach entfernen?", text: "Die Zugangsdaten werden gelöscht. Entwürfe, die schon im Postfach liegen, bleiben dort.", bestaetigen: "Entfernen", zerstoerend: true }))) return;
                 await window.api.mailEntwurf.postfachEntfernen();
                 setMeldung(null);
                 onGeaendert();

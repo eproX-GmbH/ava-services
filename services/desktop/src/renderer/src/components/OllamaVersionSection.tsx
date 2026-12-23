@@ -68,8 +68,8 @@ export function OllamaVersionSection() {
   };
 
   return (
-    <section className="provider-section" id="ollama-version">
-      <h3>Lokale KI</h3>
+    <div className="ek__teil" id="ollama-version">
+      <h4>Lokale KI</h4>
       <p className="muted">
         AVA bringt eine lokale KI mit und hält sie auf der Version, die mit dieser AVA-Fassung geprüft wurde. Der Abgleich läuft beim Start von selbst.
       </p>
@@ -129,7 +129,7 @@ export function OllamaVersionSection() {
           </button>
         )}
       </div>
-    </section>
+    </div>
   );
 }
 

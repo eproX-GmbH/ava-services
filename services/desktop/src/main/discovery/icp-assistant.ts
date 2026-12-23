@@ -578,7 +578,7 @@ export async function icpAusText(
 ): Promise<IcpImportErgebnis | { error: string }> {
   const text = input.text.trim();
   if (text.length < 80) return { error: "Der Text ist zu kurz, um ein Idealkundenprofil daraus abzuleiten." };
-  if (!providers.getStatus().ready) return { error: "Kein KI-Modell bereit. Richte unter Einstellungen → Modelle einen Zugang ein." };
+  if (!providers.getStatus().ready) return { error: "Kein KI-Modell bereit. Richte unter Einstellungen → KI & Kosten einen Zugang ein." };
   const teile = text.length > DIREKT_BIS_ZEICHEN ? abschnitte(text) : [text];
   const total = teile.length > 1 ? teile.length + 1 : 1;
   const hinweise: string[] = [];

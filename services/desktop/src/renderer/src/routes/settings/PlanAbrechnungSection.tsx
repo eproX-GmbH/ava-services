@@ -382,7 +382,7 @@ function LinkedinKarte({ stand, kannWechseln, onChanged, onError }: { stand: Lin
     onError(null);
     const roh = (entwurf ?? "").trim().replace(",", ".");
     const limitCents = roh === "" ? null : Math.round(Number(roh) * 100);
-    if (limitCents != null && (!Number.isFinite(limitCents) || limitCents < 0)) { onError("Bitte einen Betrag in Euro eingeben (leer = kein Limit, dann läuft keine Beobachtung)."); return; }
+    if (limitCents != null && (!Number.isFinite(limitCents) || limitCents < 0)) { onError("Bitte einen Betrag in Euro eingeben (leer = aus, dann läuft keine Beobachtung)."); return; }
     setLaeuft(true);
     try {
       await gatewayFetch("/v1/usage/linkedin-limit", { method: "PUT", body: { limitCents } });
@@ -413,7 +413,7 @@ function LinkedinKarte({ stand, kannWechseln, onChanged, onError }: { stand: Lin
       )}
       <div className="u-row">
         <label className="muted small" htmlFor="linkedin-limit">Monatslimit</label>
-        <input id="linkedin-limit" type="text" inputMode="decimal" placeholder="kein Limit" value={wert} disabled={!kannWechseln || laeuft} onChange={(e) => setEntwurf(e.target.value)} style={{ width: "7rem" }} />
+        <input id="linkedin-limit" type="text" inputMode="decimal" placeholder="aus" value={wert} disabled={!kannWechseln || laeuft} onChange={(e) => setEntwurf(e.target.value)} style={{ width: "7rem" }} />
         <span className="muted small">€</span>
         {kannWechseln && entwurf !== null && (
           <button type="button" className="btn btn--primaer" disabled={laeuft} onClick={() => void speichern()}>{laeuft ? "Speichert…" : "Speichern"}</button>

@@ -191,7 +191,7 @@ export function FirstRunWizard({
               ? " Nutze unten den Schlüssel deiner Organisation und du kannst direkt loslegen."
               : " Hinterlege unten einen eigenen API-Schlüssel und du kannst direkt loslegen."}{" "}
             Die lokale Laufzeit kannst du jederzeit später unter
-            Einstellungen → Modelle nachrüsten oder reparieren.
+            Einstellungen → KI & Kosten nachrüsten oder reparieren.
           </p>
           {memoryWarning}
           <ProviderChooserGrid
@@ -364,7 +364,7 @@ export function FirstRunWizard({
           <p className="muted">
             {config?.providerLock
               ? "Deine Organisation legt Anbieter, Schlüssel und Modell fest. Bestätige unten den Organisationsschlüssel."
-              : "Ein ChatGPT-Abo (Plus oder Pro), ein eigener API-Schlüssel oder ein lokales Modell: Einer der drei Wege reicht, AVA nutzt ihn für Chat und Hintergrund-Verarbeitung. Die Wahl lässt sich später unter Einstellungen → Modelle ändern."}
+              : "Ein ChatGPT-Abo (Plus oder Pro), ein eigener API-Schlüssel oder ein lokales Modell: Einer der drei Wege reicht, AVA nutzt ihn für Chat und Hintergrund-Verarbeitung. Die Wahl lässt sich später unter Einstellungen → KI & Kosten ändern."}
           </p>
           {memoryWarning}
           <ProviderChooserGrid
@@ -774,7 +774,7 @@ function ProviderChooserGrid({
             <p className="muted small">
               Nach der Wahl startet der Download im Hintergrund (siehe
               Mini-Fenster unten rechts). Du kannst dein Modell jederzeit
-              unter Einstellungen → Modelle wechseln.
+              unter Einstellungen → KI & Kosten wechseln.
             </p>
             <button
               type="button"

@@ -11,8 +11,8 @@ schlagworte: [arbeitsschritte, schritte, werkzeuge, tools, verbrauch, tokens, an
 aktionen:
   - { art: app_oeffnen, ziel: chat_anzeige, label: "Anzeige einstellen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
 Während ich arbeite, steht im Chat nur „Denkt nach“ und kurz, was gerade passiert. Danach bleibt eine Zeile „Nachgedacht“, die du aufklappen kannst, wenn du die einzelnen Schritte sehen willst.
 
-Willst du immer alle Arbeitsschritte und den Verbrauch je Antwort sehen, schalte „Arbeitsschritte und Verbrauch anzeigen“ ein. Das findest du in den Einstellungen unter Meldungen bei den Vorschlägen im Chat. Ich kann es auch direkt für dich umstellen.
+Willst du immer alle Arbeitsschritte und den Verbrauch je Antwort sehen, schalte „Im Chat jeden Arbeitsschritt und den Verbrauch je Antwort zeigen“ ein. Das findest du unter Einstellungen → KI & Kosten → Verbrauch. Ich kann es auch direkt für dich umstellen.

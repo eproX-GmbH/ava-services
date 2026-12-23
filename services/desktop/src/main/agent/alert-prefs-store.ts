@@ -8,31 +8,25 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../../core/platform";
-import type {
-  AlertCadenceMinutes,
-  AlertPrefs,
-  AlertSeverity,
-} from "../../shared/types";
+import type { AlertPrefs, AlertSeverity } from "../../shared/types";
 
 // AlertPrefsStore (Phase 8.f3).
 //
-// Persists user preferences for the heartbeat + native OS push to
+// Persists user preferences for native OS push to
 // `userData/agent/alert-prefs.json`. Mirrors `ProviderConfigStore`'s
 // atomic write-temp + rename pattern so a crash mid-write can't strand
 // a zero-byte file.
 //
-// Defaults reflect the §8.f spec: 15 min cadence, push off (user has
-// to opt in once — D7 privacy stance), info-and-up threshold so the
-// toggle starts noisy but not redundant, quiet hours 19:00–07:00 +
+// Defaults reflect the §8.f spec: push off (user has to opt in once — D7
+// privacy stance), warn-and-up threshold, quiet hours 19:00–07:00 +
 // weekends silenced.
 //
-// Cadence and push are decoupled from each other on purpose: a user
-// might want alerts collected silently in the bell while they sleep
-// (cadence on, push off), or want push but pause heartbeat collection
-// (push on, cadence 0 — manual triggers only).
+// B26 (2026-12-23): Der Prueftakt (15 Minuten, Standard des Heartbeats) und
+// die automatische Wiederholung sind fest. `cadenceMinutes` und
+// `autoRetryEnabled` aus aelteren Dateien liest `normalise` nicht mehr und
+// der naechste Schreibvorgang laesst sie weg.
 
 const DEFAULT_PREFS: AlertPrefs = {
-  cadenceMinutes: 15,
   pushEnabled: false,
   pushSeverityThreshold: "warn",
   quietHours: {
@@ -41,10 +35,6 @@ const DEFAULT_PREFS: AlertPrefs = {
     endMinute: 7 * 60, // 07:00 (next day)
     silenceWeekends: true,
   },
-  // v0.1.118 — auto-retry is on by default. The user can flip it off
-  // in Settings → Heartbeat if a producer chain is misbehaving and
-  // they want to stop the retry loop while they investigate.
-  autoRetryEnabled: true,
 };
 
 export interface AlertPrefsStoreEvents {
@@ -98,13 +88,10 @@ export class AlertPrefsStore extends EventEmitter {
   set(patch: Partial<AlertPrefs>): AlertPrefs {
     const current = this.get();
     const merged: AlertPrefs = this.normalise({
-      cadenceMinutes: patch.cadenceMinutes ?? current.cadenceMinutes,
       pushEnabled: patch.pushEnabled ?? current.pushEnabled,
       pushSeverityThreshold:
         patch.pushSeverityThreshold ?? current.pushSeverityThreshold,
       quietHours: { ...current.quietHours, ...(patch.quietHours ?? {}) },
-      autoRetryEnabled:
-        patch.autoRetryEnabled ?? current.autoRetryEnabled,
     });
     this.cache = merged;
     try {
@@ -122,7 +109,6 @@ export class AlertPrefsStore extends EventEmitter {
   // ---- Internal -----------------------------------------------------------
 
   private normalise(input: Partial<AlertPrefs>): AlertPrefs {
-    const cadence = sanitiseCadence(input.cadenceMinutes);
     const severity = sanitiseSeverity(input.pushSeverityThreshold);
     const qhIn: Partial<AlertPrefs["quietHours"]> = input.quietHours ?? {};
     const startMinute = clampMinute(
@@ -136,7 +122,6 @@ export class AlertPrefsStore extends EventEmitter {
         : DEFAULT_PREFS.quietHours.endMinute,
     );
     return {
-      cadenceMinutes: cadence,
       pushEnabled: input.pushEnabled === true,
       pushSeverityThreshold: severity,
       quietHours: {
@@ -145,16 +130,8 @@ export class AlertPrefsStore extends EventEmitter {
         endMinute,
         silenceWeekends: qhIn.silenceWeekends !== false,
       },
-      // v0.1.118 — default true. Only treat an explicit `false` as off
-      // so the existing prefs file (without this field) reads as on.
-      autoRetryEnabled: input.autoRetryEnabled !== false,
     };
   }
-}
-
-function sanitiseCadence(v: unknown): AlertCadenceMinutes {
-  if (v === 0 || v === 5 || v === 15 || v === 30 || v === 60) return v;
-  return DEFAULT_PREFS.cadenceMinutes;
 }
 
 function sanitiseSeverity(v: unknown): AlertSeverity {

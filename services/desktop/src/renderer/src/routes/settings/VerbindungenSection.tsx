@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gatewayFetch, GatewayError } from "../../api/gateway";
 import { usePolicyStore } from "../../store/policy";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 interface Verbindung {
   clientId: string;
@@ -70,7 +71,9 @@ export function VerbindungenSection() {
                 <td>{datum(v.erteiltAt)}</td>
                 <td>{datum(v.zuletztAt)}</td>
                 <td className="kunden-aktion">
-                  <button type="button" className="danger" disabled={widerruf.isPending} onClick={() => widerruf.mutate(v.clientId)}>
+                  <button type="button" className="danger" disabled={widerruf.isPending} onClick={async () => {
+                    if (await bestaetigen({ titel: `${v.name ?? "Diese App"} trennen?`, text: "Die App kann AVA dann nicht mehr nutzen, bis du sie neu verbindest.", bestaetigen: "Trennen", zerstoerend: true })) widerruf.mutate(v.clientId);
+                  }}>
                     Trennen
                   </button>
                 </td>

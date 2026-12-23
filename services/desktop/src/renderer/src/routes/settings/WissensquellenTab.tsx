@@ -4,6 +4,7 @@ import type {
   KnowledgeProviderStatus,
   KnowledgeProvidersSnapshot,
 } from "../../../../shared/types";
+import { bestaetigen } from "../../components/Bestaetigung";
 
 // v0.1.225 — Settings → Wissensquellen mit Notion-Connect/Disconnect.
 //
@@ -142,6 +143,7 @@ function ProviderCard({
           type="button"
           className="link bad"
           onClick={async () => {
+            if (!(await bestaetigen({ titel: "Verbindung trennen?", text: "AVA kann deine Notizen dann nicht mehr lesen. Die Notizen selbst bleiben, wo sie sind.", bestaetigen: "Trennen", zerstoerend: true }))) return;
             const next = await window.api.knowledge.disconnect({
               kind: status.kind,
             });

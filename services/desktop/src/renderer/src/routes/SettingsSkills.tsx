@@ -221,26 +221,8 @@ export function SettingsSkills() {
     setError(null);
     setBusy(true);
     try {
-      const isMd = /\.md$/i.test(path);
-      let res: SkillImportResult;
-      if (isMd) {
-        // .md drops: read via importMarkdown using a tiny file:// fetch.
-        // The renderer can't read arbitrary disk paths directly, so
-        // we route through importZip if it's a zip and ask the main
-        // process to read the markdown via a dedicated channel. To
-        // keep the surface small, we treat .md the same as .zip and
-        // let the main-side importZip path fail with a clear error,
-        // OR we fall back to reading it via the picker round-trip.
-        // Simpler: pipe it through importZip — adm-zip rejects a
-        // non-zip, but we'd rather support .md cleanly. Workaround:
-        // re-use importMarkdown if a renderer DataTransfer item is a
-        // text/markdown drop (handled in onDrop). For path-only flow
-        // .md drops go through importZip too; if that fails the user
-        // can paste instead. (Documented in SKILLS.md.)
-        res = await window.api.skills.importZip(path);
-      } else {
-        res = await window.api.skills.importZip(path);
-      }
+      // Paket (.zip) oder einzelne SKILL.md; der Main-Prozess unterscheidet.
+      const res: SkillImportResult = await window.api.skills.importZip(path);
       handleStagingResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

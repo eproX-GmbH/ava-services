@@ -8,6 +8,7 @@ import { VerlaufTab } from "./VerlaufTab";
 import { BrowserSection } from "./BrowserSection";
 import { ProfilPruefungSection } from "./ProfilPruefungSection";
 import { StorageSection } from "../../components/StorageSection";
+import { OllamaVersionSection } from "../../components/OllamaVersionSection";
 import { DiagnoseSection } from "../../components/DiagnoseSection";
 import { ProblemSection } from "../../components/ProblemSection";
 import { DangerZoneSection } from "../../components/DangerZoneSection";
@@ -30,6 +31,7 @@ export function ErweitertTab() {
           AVA verarbeitet deine Firmen auf diesem Rechner. Hier siehst du, ob alles läuft.
         </p>
         <PostgresSection />
+        <OllamaVersionSection />
         <ProducersSection />
         <BrowserSection />
         <ProfilPruefungSection />

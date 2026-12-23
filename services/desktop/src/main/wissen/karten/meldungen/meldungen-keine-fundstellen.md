@@ -12,9 +12,9 @@ aktionen:
   - { art: app_oeffnen, ziel: meldungen_einstellen, label: "Letzte Prüfläufe ansehen" }
   - { art: chat_vorschlag, ziel: "Prüf jetzt, ob es neue Meldungen gibt", label: "Jetzt prüfen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2026-12-23
 ---
-Ja, das ist normal. Jeder Lauf schaut nur, was seit dem letzten Lauf neu dazugekommen ist. Bei einem Takt von 15 Minuten ist das meistens nichts, dann steht dort „keine neuen Fundstellen“ und „nichts zu bewerten“. Der erste Lauf nach dem Start der App schaut dagegen bis zu 30 Tage zurück und findet entsprechend mehr.
+Ja, das ist normal. Jeder Lauf schaut nur, was seit dem letzten Lauf neu dazugekommen ist. Alle 15 Minuten ist das meistens nichts, dann steht dort „keine neuen Fundstellen“ und „nichts zu bewerten“. Der erste Lauf nach dem Start der App schaut dagegen bis zu 30 Tage zurück und findet entsprechend mehr.
 
 Was die anderen Angaben unter Einstellungen → Meldungen bei „Letzte Prüfläufe“ bedeuten:
 

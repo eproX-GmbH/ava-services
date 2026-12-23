@@ -238,6 +238,8 @@ export function TelegramSection(): JSX.Element {
             </span>
           </label>
 
+          {cfg.enabled && (
+          <>
           <label className="field">
             <span>Ab welcher Wichtigkeit?</span>
             <select
@@ -256,6 +258,19 @@ export function TelegramSection(): JSX.Element {
               ))}
             </select>
           </label>
+          <label className="field-inline">
+            <input
+              type="checkbox"
+              checked={cfg.respectQuietHours}
+              disabled={busy}
+              onChange={(e) =>
+                void patch({ respectQuietHours: e.target.checked })
+              }
+            />
+            <span>Ruhezeiten auch für Telegram beachten</span>
+          </label>
+          </>
+          )}
 
           <label className="field-inline">
             <input
@@ -281,6 +296,10 @@ export function TelegramSection(): JSX.Element {
 
           {cfg.inboundEnabled && (
             <>
+              <p className="muted small">
+                AVA antwortet {cfg.antwortModus === "sprache" ? "per Sprachnachricht" : "per Text"}. Umstellen kannst du das direkt in
+                Telegram: „antworte immer per Sprachnachricht“ oder „immer per Text“.
+              </p>
               <label className="field-inline">
                 <input
                   type="checkbox"
@@ -292,22 +311,6 @@ export function TelegramSection(): JSX.Element {
                 />
                 <span>Rückfragen aufs Handy erlauben</span>
               </label>
-              <label className="field-inline">
-                <input
-                  type="checkbox"
-                  checked={cfg.antwortModus === "sprache"}
-                  disabled={busy}
-                  onChange={(e) =>
-                    void patch({ antwortModus: e.target.checked ? "sprache" : "text" })
-                  }
-                />
-                <span>Standardmäßig als Sprachnachricht antworten</span>
-              </label>
-              <p className="muted small">
-                AVA antwortet dann mit ihrer Stimme (OpenAI, braucht einen OpenAI-Schlüssel; wenige Cent je Antwort).
-                In Telegram steuerst du es je Nachricht: „gerne per Sprachnachricht“ oder „gerne per Textnachricht“;
-                mit „immer“ stellst du den Standard um.
-              </p>
               {cfg.inboundConfirmEnabled && (
                 <p className="muted small">
                   Braucht eine Aktion eine Bestätigung oder Auswahl, stellt
@@ -330,17 +333,6 @@ export function TelegramSection(): JSX.Element {
             </>
           )}
 
-          <label className="field-inline">
-            <input
-              type="checkbox"
-              checked={cfg.respectQuietHours}
-              disabled={busy}
-              onChange={(e) =>
-                void patch({ respectQuietHours: e.target.checked })
-              }
-            />
-            <span>Ruhezeiten auch für Telegram beachten</span>
-          </label>
         </>
       )}
 

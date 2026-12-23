@@ -239,6 +239,14 @@ export function registerSkillsIpc(deps: SkillsIpcDeps): void {
         return { ok: false, error: "skills:importZip erwartet einen Dateipfad" };
       }
       try {
+        // Der Auswahldialog bietet auch einzelne SKILL.md an; bis B26 (2026-12-23)
+        // landeten sie im Zip-Leser und scheiterten dort.
+        if (/\.md$/i.test(localPath)) {
+          return await stageImportMarkdown(readFileSync(localPath, "utf8"), {
+            userSkillsDir: join(app.getPath("userData"), "skills"),
+            trustStore: skillsTrust,
+          });
+        }
         return await stageImportZip(localPath, {
           userSkillsDir: join(app.getPath("userData"), "skills"),
           trustStore: skillsTrust,
