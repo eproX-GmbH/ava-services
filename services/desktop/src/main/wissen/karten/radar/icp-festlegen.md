@@ -20,6 +20,6 @@ Das Idealkundenprofil beschreibt, welche Firmen deine perfekten Kunden sind. Dan
 
 Der einfachste Weg: Beschreib es mir im Chat, etwa „Maschinenbauer mit 50 bis 500 Mitarbeitern rund um Hannover, keine Agenturen“. Ich speichere nur, was du sagst, und erfinde nichts dazu.
 
-In der Desktop-App gibt es dafür die Seite Idealkundenprofil (Firmen → Radar → „ICP bearbeiten“) mit drei Wegen: aus deiner Website und bis zu fünf Kunden-Websites, aus einem bestehenden Dokument oder von Hand mit neun kurzen Fragen. Abgefragt werden Angebot, Nutzen, Standorte mit Umkreis, Zielbranchen, Größe, weitere Merkmale, Ausschlüsse, beste Bestandskunden und eine Zusammenfassung in deinen Worten, die beim Bewerten am stärksten zählt.
+In der Desktop-App gibt es dafür die Seite Idealkundenprofil (Firmen → Radar → „Idealkundenprofil bearbeiten“) mit drei Wegen: aus deiner Website und bis zu fünf Kunden-Websites, aus einem bestehenden Dokument oder von Hand mit neun kurzen Fragen. Abgefragt werden Angebot, Nutzen, Standorte mit Umkreis, Zielbranchen, Größe, weitere Merkmale, Ausschlüsse, beste Bestandskunden und eine Zusammenfassung in deinen Worten, die beim Bewerten am stärksten zählt.
 
 Damit der Radar starten kann, braucht das Profil mindestens einen Ort, eine Zielbranche und eine Beschreibung oder dein Angebot.

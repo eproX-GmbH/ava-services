@@ -7,6 +7,8 @@
 // 2026-11-12 (Wunsch Marc-Antonio): Importieren/Ignorieren auch je Zeile. Jeder
 // Klick geht in die Warteschlange im Hauptprozess und die Zeile ist sofort weg;
 // entschieden wird gesammelt nach kurzer Pause (Rückgängig bis dahin).
+// 2026-12-22 (Patrick, Joyce): Einstellbar sind nur noch an/aus und bis wann gesucht wird
+// (shared/radar-ziel.ts). Websites lesen, bewerten und die Liste auffrischen geschieht von selbst.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
@@ -15,6 +17,7 @@ import { useUsage } from "../api/usage";
 import type { OrgShareRow } from "../../../shared/types";
 import { RadarActivityIndicator } from "../components/RadarActivityIndicator";
 import type { RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
+import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, radarPausiert, radarStandText, type RadarEinstellung } from "../../../shared/radar-ziel";
 
 interface RadarRow {
   discoveryId: string;
@@ -56,7 +59,7 @@ export function DiscoveryRadar(): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<"decide" | "match" | "profile" | null>(null);
+  const [busy, setBusy] = useState<"decide" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [warte, setWarte] = useState<RadarWarteStand | null>(null);
   // Ids, die die Warteschlange erfolgreich verlassen haben: bis zum naechsten
@@ -81,25 +84,17 @@ export function DiscoveryRadar(): JSX.Element {
   const [lastImportTx, setLastImportTx] = useState<string | null>(null);
   // Free-Plan: so viele weitere Treffer gibt es (nur die Zahl, keine Daten).
   const [weitereGesperrt, setWeitereGesperrt] = useState(0);
+  /** Passende und alle offenen Firmen, ueber den ganzen Bestand gezaehlt (nicht nur die Zeilen). */
+  const [zahlen, setZahlen] = useState<{ passende: number; gesamtOffen: number }>({ passende: 0, gesamtOffen: 0 });
   const [icpGesetzt, setIcpGesetzt] = useState<boolean>(true);
   // v0.1.574 — Radar-Lauf nur mit vollstaendigem ICP.
   const [icpVollstaendig, setIcpVollstaendig] = useState<boolean>(true);
   const [icpFehlend, setIcpFehlend] = useState<string[]>([]);
-  const [radarConfig, setRadarConfig] = useState<{
-    enabled: boolean;
-    intervalHours: 6 | 24 | 168;
-    profileSofort?: boolean;
-    maxOffeneKandidaten?: number;
-    lastRunDetails?: {
-      quellen: { osm: number; serp: number; register: number };
-      neu: number;
-      bereitsBekannt: number;
-      serpQueries: string[];
-      hinweise: string[];
-    } | null;
-    lastRunAt: string | null;
-    lastOutcome: string | null;
-  } | null>(null);
+  const [radarConfig, setRadarConfig] = useState<RadarEinstellung | null>(null);
+  // Eben entschiedene Firmen zaehlen sofort nicht mehr, auch wenn die Liste noch nicht neu geladen ist.
+  const entschieden = useMemo(() => alleRows.filter((r) => ausblenden.has(r.discoveryId)), [alleRows, ausblenden]);
+  const passendeOffen = Math.max(0, zahlen.passende - entschieden.filter(istPassend).length);
+  const gesamtOffen = Math.max(0, zahlen.gesamtOffen - entschieden.length);
   const [radarRunning, setRadarRunning] = useState(false);
   // O9 — Freigaben aus der Organisation (unabhaengig vom eigenen ICP).
   const [geteilt, setGeteilt] = useState<OrgShareRow[]>([]);
@@ -158,8 +153,9 @@ export function DiscoveryRadar(): JSX.Element {
     }
   };
 
-  const reload = useCallback(async () => {
-    setLoading(true);
+  /** `leise`: im Hintergrund auffrischen, ohne die Tabelle gegen „Lade …“ zu tauschen. */
+  const reload = useCallback(async (leise = false) => {
+    if (!leise) setLoading(true);
     setError(null);
     try {
       const [r, icp, cfg] = await Promise.all([
@@ -177,6 +173,7 @@ export function DiscoveryRadar(): JSX.Element {
       } else {
         setRows(r.candidates);
         setWeitereGesperrt(r.gesperrt?.weitere ?? 0);
+        setZahlen({ passende: r.passende ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length });
         setWeg(new Set());
         setSelected((prev) => {
           const ids = new Set(r.candidates!.map((c) => c.discoveryId));
@@ -192,6 +189,17 @@ export function DiscoveryRadar(): JSX.Element {
 
   useEffect(() => {
     void reload();
+  }, [reload]);
+
+  // Statt der Knoepfe „Aktualisieren“, „Mini-Profile erstellen“ und „ICP-Match aktualisieren“:
+  // Sobald das Radar mit einem Schritt fertig ist, zieht die Liste von selbst nach.
+  useEffect(() => {
+    let vorher: string | null = null;
+    return window.api.discovery.onActivity((s) => {
+      // Neue Firmen gibt es nach einer Suche, neue Punkte nach einer Bewertung.
+      if ((vorher === "scan" || vorher === "match") && vorher !== s.phase) void reload(true);
+      vorher = s.phase;
+    });
   }, [reload]);
 
   const toggle = (id: string): void => {
@@ -222,49 +230,13 @@ export function DiscoveryRadar(): JSX.Element {
     void p.then(warteUebernehmen);
   };
 
-  const runProfile = async (): Promise<void> => {
-    if (busy) return;
-    setBusy("profile");
-    setNotice(null);
-    try {
-      const result = await window.api.discovery.profile();
-      if ("error" in result) {
-        setNotice(result.error);
-      } else {
-        setNotice(
-          `Profil-Lauf: ${result.profiliert} von ${result.betrachtet} Kandidaten profiliert` +
-            (result.crawlFehler > 0 ? `, ${result.crawlFehler} Website(s) nicht erreichbar` : "") +
-            (result.llmFehler > 0 ? `, ${result.llmFehler} KI-Fehler` : "") +
-            ` (${result.dauerSek}s).`,
-        );
-        await reload();
-      }
-    } finally {
-      setBusy(null);
-    }
+  const einstellen = (patch: { enabled?: boolean; ziel?: number }): void => {
+    void window.api.discovery.setRadarConfig(patch).then((c) => {
+      if (c) setRadarConfig(c);
+    });
   };
 
-  const runMatch = async (): Promise<void> => {
-    if (busy) return;
-    setBusy("match");
-    setNotice(null);
-    try {
-      const result = await window.api.discovery.match();
-      if ("error" in result) {
-        setNotice(result.error);
-      } else {
-        setNotice(
-          `Match abgeschlossen: ${result.bewertet} von ${result.kandidatenMitProfil} profilierten Kandidaten bewertet.` +
-            (result.hinweise.length > 0 ? ` ${result.hinweise.join(" ")}` : ""),
-        );
-        await reload();
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  // Kostenloser Plan: Mini-Profile laufen im Wochenkontingent, der Sofort-Modus entfaellt.
+  // Kostenloser Plan: das Radar sucht nicht von selbst, dafuer eine Suche pro Woche auf Knopfdruck.
   const usage = useUsage();
   const kostenlos = usage.data !== undefined && usage.data.tier !== "starter" && usage.data.tier !== "pro" && usage.data.tier !== "enterprise";
 
@@ -272,11 +244,6 @@ export function DiscoveryRadar(): JSX.Element {
   const toggleAll = (): void => {
     setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.discoveryId)));
   };
-
-  const hotCount = useMemo(
-    () => rows.filter((r) => (r.matchScore ?? 0) >= 70).length,
-    [rows],
-  );
 
   return (
     <div className="radar-page">
@@ -287,158 +254,64 @@ export function DiscoveryRadar(): JSX.Element {
             <RadarActivityIndicator />
           </div>
           <p className="radar-sub">
-            Neue Firmen aus deiner Region, die noch nicht in AVA sind —
-            heißeste Kandidaten oben. Importieren startet die volle Verarbeitung,
-            Ignorieren blendet dauerhaft aus. Beides geht direkt an der Zeile oder
-            gesammelt über die Auswahl.
+            Neue Firmen, die zu deinem Idealkundenprofil passen und noch nicht in AVA sind. Die besten stehen oben: Importiere,
+            was dich interessiert, und ignoriere den Rest.
           </p>
         </div>
-        <div className="radar-actions">
-          <Link to="/icp-assistent" className="proc-toggle radar-icplink">
-            ICP bearbeiten
-          </Link>
-          <button
-            className="proc-toggle"
-            onClick={() => void reload()}
-            disabled={loading || busy !== null}
-          >
-            Aktualisieren
-          </button>
-          <button
-            className="proc-toggle"
-            onClick={() => void runProfile()}
-            disabled={busy !== null}
-            title="Fehlende Mini-Profile jetzt erstellen (kompletter Backlog; läuft sonst automatisch im Hintergrund) — ICP-Branchen zuerst"
-          >
-            {busy === "profile" ? "Profiliert…" : "Mini-Profile erstellen"}
-          </button>
-          <button
-            className="proc-toggle"
-            onClick={() => void runMatch()}
-            disabled={busy !== null || !icpGesetzt}
-            title={
-              icpGesetzt
-                ? "Profilierte Kandidaten gegen dein ICP bewerten"
-                : "Erst ICP festlegen (im Chat beschreiben)"
-            }
-          >
-            {busy === "match" ? "Matcht…" : "ICP-Match aktualisieren"}
-          </button>
-        </div>
+        <Link to="/icp-assistent" className="proc-toggle radar-icplink">
+          Idealkundenprofil bearbeiten
+        </Link>
       </div>
 
-      {radarConfig && (
+      {radarConfig && icpVollstaendig && usage.data !== undefined && (
         <div className="radar-auto">
-          <label className="radar-auto-toggle">
-            <input
-              type="checkbox"
-              checked={radarConfig.enabled}
-              onChange={(e) =>
-                void window.api.discovery
-                  .setRadarConfig({ enabled: e.target.checked })
-                  .then((c) => setRadarConfig(c))
-              }
-            />
-            <strong>Automatik</strong> — Radar läuft selbstständig
-          </label>
-          {!kostenlos && (
-          <label
-            className="radar-auto-toggle"
-            title="Alle offenen Kandidaten so schnell wie möglich profilieren: mehr parallel, Minutentakt. Der Chat behält Vorrang. Braucht entsprechend mehr KI-Aufrufe in kurzer Zeit."
-          >
-            <input
-              type="checkbox"
-              checked={radarConfig.profileSofort === true}
-              onChange={(e) =>
-                void window.api.discovery
-                  .setRadarConfig({ profileSofort: e.target.checked })
-                  .then((c) => setRadarConfig(c))
-              }
-            />
-            <strong>Sofortige Mini-Profil-Verarbeitung</strong> — Backlog ohne Schonung abarbeiten
-          </label>
-          )}
-          <label
-            className="radar-auto-toggle radar-auto-deckel"
-            title="Höchstzahl offener, noch nicht entschiedener Kandidaten. Ist sie erreicht, startet kein Scan mehr, bis du Kandidaten importierst oder ignorierst. 0 = unbegrenzt."
-          >
-            <strong>Offene Kandidaten höchstens</strong>
-            <input
-              type="number"
-              min={0}
-              step={50}
-              value={radarConfig.maxOffeneKandidaten ?? 300}
-              onChange={(e) => setRadarConfig({ ...radarConfig, maxOffeneKandidaten: Math.max(0, Number(e.target.value) || 0) })}
-              onBlur={(e) =>
-                void window.api.discovery
-                  .setRadarConfig({ maxOffeneKandidaten: Math.max(0, Number(e.target.value) || 0) })
-                  .then((c) => c && setRadarConfig(c))
-              }
-            />
-            <span className="muted small">{(radarConfig.maxOffeneKandidaten ?? 300) === 0 ? "unbegrenzt" : "0 = unbegrenzt"}</span>
-          </label>
-          <select
-            value={radarConfig.intervalHours}
-            disabled={!radarConfig.enabled}
-            onChange={(e) =>
-              void window.api.discovery
-                .setRadarConfig({
-                  intervalHours:
-                    Number(e.target.value) === 168
-                      ? 168
-                      : Number(e.target.value) === 6
-                        ? 6
-                        : 24,
-                })
-                .then((c) => setRadarConfig(c))
-            }
-          >
-            <option value={6}>4x täglich (Pro)</option>
-            <option value={24}>täglich</option>
-            <option value={168}>wöchentlich</option>
-          </select>
-          <button
-            className="proc-toggle"
-            disabled={radarRunning || busy !== null || !icpVollstaendig}
-            onClick={() => {
-              setRadarRunning(true);
-              setNotice(null);
-              void window.api.discovery
-                .radarRunNow()
-                .then((r) => {
-                  setNotice(r.outcome ?? r.error ?? null);
-                  return reload();
-                })
-                .finally(() => setRadarRunning(false));
-            }}
-            title="Voller Lauf: Scan → Profile → Match → Alerts (dauert einige Minuten)"
-          >
-            {radarRunning ? "Radar läuft…" : "Jetzt komplett laufen lassen"}
-          </button>
-          <span className="radar-auto-meta">
-            {radarConfig.lastRunAt
-              ? `Letzter Lauf: ${new Date(radarConfig.lastRunAt).toLocaleString("de-DE")}${radarConfig.lastOutcome ? ` — ${radarConfig.lastOutcome}` : ""}`
-              : "Noch kein Lauf."}
-          </span>
-          {radarConfig.lastRunDetails && (
-            <details className="settings-collapse" style={{ width: "100%" }}>
-              <summary>Details zum letzten Lauf</summary>
-              <p className="muted small">
-                Neu im Bestand: {radarConfig.lastRunDetails.neu} · bereits bekannt: {radarConfig.lastRunDetails.bereitsBekannt}. Ein Scan
-                bringt nur Firmen, die noch nicht im geteilten Bestand sind; alles, was du ignoriert oder importiert hast, kommt nicht
-                wieder. Mehr Zulauf: weitere Orte oder Branchen im ICP, größerer Radius.
+          {kostenlos ? (
+            <>
+              <button
+                className="proc-toggle radar-import"
+                disabled={radarRunning || busy !== null}
+                onClick={() => {
+                  setRadarRunning(true);
+                  setNotice(null);
+                  void window.api.discovery
+                    .radarRunNow()
+                    .then((r) => {
+                      setNotice(r.outcome ?? r.error ?? null);
+                      return reload(true);
+                    })
+                    .finally(() => setRadarRunning(false));
+                }}
+              >
+                {radarRunning ? "Radar sucht …" : "Jetzt suchen"}
+              </button>
+              <span className="radar-auto-meta">Im kostenlosen Plan geht eine Suche pro Woche. Im Plan Pro sucht der Radar von selbst.</span>
+            </>
+          ) : (
+            <>
+              <label className="wf-switch radar-schalter">
+                <input type="checkbox" role="switch" checked={radarConfig.enabled} onChange={(e) => einstellen({ enabled: e.target.checked })} />
+                <span>{radarConfig.enabled ? "Radar an" : "Radar aus"}</span>
+              </label>
+              {radarConfig.enabled && (
+                <label className="radar-ziel">
+                  <span>Suchen,</span>
+                  <select value={radarConfig.ziel} onChange={(e) => einstellen({ ziel: Number(e.target.value) })}>
+                    {/* Im Chat geht jede Zahl; ein eigener Wert bleibt hier sichtbar. */}
+                    {[...new Set([...RADAR_ZIELE, ...(radarConfig.ziel > 0 ? [radarConfig.ziel] : [])])]
+                      .sort((a, b) => a - b)
+                      .map((n) => (
+                        <option key={n} value={n}>
+                          bis {n} passende Firmen offen sind
+                        </option>
+                      ))}
+                    <option value={RADAR_OHNE_ENDE}>ohne Ende</option>
+                  </select>
+                </label>
+              )}
+              <p className={`radar-stand${radarConfig.enabled && radarPausiert(radarConfig.ziel, passendeOffen) ? " radar-stand--pause" : ""}`} role="status">
+                {loading ? "Lade …" : radarStandText({ ...radarConfig, passende: passendeOffen, fehlgeschlagen: radarConfig.letzteFehlgeschlagen })}
               </p>
-              {radarConfig.lastRunDetails.serpQueries.length > 0 && (
-                <p className="muted small">Google-Suchen: {radarConfig.lastRunDetails.serpQueries.join(" · ")}</p>
-              )}
-              {radarConfig.lastRunDetails.hinweise.length > 0 && (
-                <ul className="muted small">
-                  {radarConfig.lastRunDetails.hinweise.map((h, i) => (
-                    <li key={i}>{h}</li>
-                  ))}
-                </ul>
-              )}
-            </details>
+            </>
           )}
         </div>
       )}
@@ -453,7 +326,7 @@ export function DiscoveryRadar(): JSX.Element {
       ) : !icpVollstaendig ? (
         <div className="radar-hint">
           Der Radar startet erst mit vollständigem <strong>Idealkundenprofil</strong>. Es fehlt noch: {icpFehlend.join("; ")} —{" "}
-          <Link to="/icp-assistent">ICP ergänzen</Link>.
+          <Link to="/icp-assistent">jetzt ergänzen</Link>.
         </div>
       ) : null}
       {notice && (
@@ -546,18 +419,15 @@ export function DiscoveryRadar(): JSX.Element {
         <div className="radar-empty">Lade Kandidaten…</div>
       ) : rows.length === 0 ? (
         <div className="radar-empty">
-          Keine offenen Kandidaten. Starte im <Link to="/chat">Chat</Link>{" "}
-          einen Scan: <em>„Finde neue Firmen im Umkreis von 30 km um …"</em> —
-          danach Mini-Profile erstellen lassen und hier priorisieren.
+          {radarConfig?.enabled
+            ? "Noch keine offenen Firmen. Sobald der Radar etwas findet, erscheint es hier von selbst."
+            : "Keine offenen Firmen. Schalte den Radar ein, oder bitte mich im Chat: „Finde neue Firmen im Umkreis von 30 km um …“"}
         </div>
       ) : (
         <>
           <div className="radar-meta">
-            {rows.length + weitereGesperrt} offene Kandidaten
-            {hotCount > 0 ? ` · ${hotCount} heiß (Score ≥ 70)` : ""}
-            {rows.filter((r) => !r.profiliert).length > 0
-              ? ` · ${rows.filter((r) => !r.profiliert).length} ohne Mini-Profil (⧗) — „Mini-Profile erstellen" arbeitet den Rückstand in 25er-Schritten ab`
-              : ""}
+            {passendeOffen} passende {passendeOffen === 1 ? "Firma" : "Firmen"} (ab {RADAR_PASSEND_AB} Punkten) von {gesamtOffen.toLocaleString("de-DE")} offenen
+            {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}
           </div>
           {weitereGesperrt > 0 && (
             <div className="radar-lockbanner">
@@ -591,7 +461,7 @@ export function DiscoveryRadar(): JSX.Element {
                   return (
                   <tr
                     key={r.discoveryId}
-                    className={(r.matchScore ?? 0) >= 70 ? "radar-row radar-hot" : "radar-row"}
+                    className={(r.matchScore ?? 0) >= RADAR_PASSEND_AB ? "radar-row radar-hot" : "radar-row"}
                   >
                     <td className="radar-check">
                       <input
@@ -661,13 +531,13 @@ export function DiscoveryRadar(): JSX.Element {
                           {r.matchScore}
                         </span>
                       ) : r.profiliert ? (
-                        <span className="radar-score radar-score-none" title="Noch nicht gematcht — „ICP-Match aktualisieren“">
+                        <span className="radar-score radar-score-none" title="Wird noch bewertet">
                           –
                         </span>
                       ) : (
                         <span
                           className="radar-score radar-score-none"
-                          title="Noch kein Mini-Profil — im Chat „Erstelle Mini-Profile“"
+                          title="Die Website wird noch gelesen"
                         >
                           ⧗
                         </span>

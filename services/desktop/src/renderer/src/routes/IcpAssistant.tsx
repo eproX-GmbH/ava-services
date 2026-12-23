@@ -612,11 +612,11 @@ export function IcpAssistant(): JSX.Element {
               className="proc-toggle radar-import"
               onClick={() => {
                 void window.api.discovery
-                  .setRadarConfig({ enabled: true, intervalHours: 24 })
+                  .setRadarConfig({ enabled: true })
                   .then(() => navigate("/radar"));
               }}
             >
-              Automatik aktivieren (täglich)
+              Radar einschalten
             </button>{" "}
             <button className="proc-toggle" onClick={() => setShowAutoCta(false)}>
               Nicht jetzt

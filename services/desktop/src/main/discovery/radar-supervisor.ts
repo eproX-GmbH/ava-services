@@ -10,8 +10,9 @@
 // importiert wird ausschliesslich durch explizite Nutzer-Entscheidung.
 //
 // Konfig: userData/discovery/radar-config.json — enabled (Default AUS,
-// Opt-in!), intervalHours (24 = taeglich, 168 = woechentlich). Ort,
-// Radius und Branchen kommen aus dem ICP.
+// Opt-in!) und ziel (suchen, bis so viele passende Firmen offen sind; 0 =
+// ohne Ende). Mehr Einstellungen gibt es bewusst nicht (2026-12-22, siehe
+// shared/radar-ziel.ts). Ort, Radius und Branchen kommen aus dem ICP.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,28 +29,28 @@ import { runMatch } from "./matcher";
 import type { ProfileWorker } from "./profile-worker";
 import { radarActivity } from "./activity";
 import { arbeitAbbrechen } from "../worker-modus";
+import { kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "./list";
+import { istPassend, RADAR_PASSEND_AB, RADAR_ZIEL_STANDARD, radarAbstandStunden, radarPausiert, radarZiel, zielAusDatei } from "../../shared/radar-ziel";
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 // v0.1.466 — Hinweis, wenn die Automatik am Free-Plan haengt (landet in
 // lastOutcome und ist damit im Radar-UI-Status sichtbar).
 const FREE_AUTOMATIK_HINT =
-  "Automatik ist im Free-Plan nicht enthalten — 1 manueller Scan pro Woche. Mehr im Starter-/Pro-Plan (Einstellungen → Abo).";
+  "Im kostenlosen Plan sucht der Radar nicht von selbst: eine Suche pro Woche, von Hand gestartet. Mehr im Plan Pro (Einstellungen → Abo).";
+
+/** Nach dem Einschalten gleich suchen, aber nicht bei jedem Hin- und Herschalten. */
+const EINSCHALTEN_ABSTAND_STUNDEN = 1;
 
 export interface RadarConfig {
   enabled: boolean;
-  /** 6 = 4x taeglich (nur Pro/Enterprise), 24 = taeglich, 168 = woechentlich. */
-  intervalHours: 6 | 24 | 168;
-  /** v0.1.576 — Sofortige Mini-Profil-Verarbeitung (Worker ohne Chat-
-   *  Ruecksicht, mehr Parallelitaet, Minuten-Takt). */
-  profileSofort: boolean;
-  /** v0.1.638 — Deckel fuer OFFENE (unentschiedene) Kandidaten. Ist er
-   *  erreicht, startet kein Scan mehr, bis der Nutzer Kandidaten
-   *  entscheidet. 0 = unbegrenzt. Operator-Default 300, nach oben offen. */
-  maxOffeneKandidaten: number;
+  /** Suchen, bis so viele passende Firmen offen sind; 0 = ohne Ende (shared/radar-ziel.ts). */
+  ziel: number;
   lastRunAt: string | null;
   lastOutcome: string | null;
-  /** v0.1.582 — Details des letzten Laufs fuer die Radar-Seite. */
+  /** Die letzte Suche ist gescheitert (Oberflaeche sagt es in einem Satz). */
+  letzteFehlgeschlagen: boolean;
+  /** v0.1.582 — Details des letzten Laufs (Suchabstand, Chat). */
   lastRunDetails: RadarRunDetails | null;
   /** v0.1.582 — zuletzt verwendete SERP-Anfragen (Rotation, max 60). */
   serpHistory: string[];
@@ -66,11 +67,10 @@ export interface RadarRunDetails {
 
 const DEFAULT_CONFIG: RadarConfig = {
   enabled: false,
-  intervalHours: 24,
-  profileSofort: false,
-  maxOffeneKandidaten: 300,
+  ziel: RADAR_ZIEL_STANDARD,
   lastRunAt: null,
   lastOutcome: null,
+  letzteFehlgeschlagen: false,
   lastRunDetails: null,
   serpHistory: [],
   runCount: 0,
@@ -140,28 +140,19 @@ export class RadarSupervisor {
       return this.config;
     }
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.configPath, "utf8"),
-      ) as Partial<RadarConfig>;
+      const parsed = JSON.parse(readFileSync(this.configPath, "utf8")) as Partial<RadarConfig> & { maxOffeneKandidaten?: unknown };
+      // Stand vor der Vereinfachung, dessen letzter "Lauf" nur am Deckel gescheitert ist: Gesucht
+      // wurde da nicht. Meldung und Zeitpunkt verwerfen, sonst wartet das Radar noch einen Tag.
+      const amDeckel = parsed.ziel === undefined && typeof parsed.lastOutcome === "string" && parsed.lastOutcome.startsWith("Kein Radar-Scan:");
       this.config = {
         enabled: parsed.enabled === true,
-        intervalHours:
-          parsed.intervalHours === 168
-            ? 168
-            : parsed.intervalHours === 6
-              ? 6
-              : 24,
-        profileSofort: parsed.profileSofort === true,
-        maxOffeneKandidaten:
-          typeof parsed.maxOffeneKandidaten === "number" && Number.isFinite(parsed.maxOffeneKandidaten) && parsed.maxOffeneKandidaten >= 0
-            ? Math.floor(parsed.maxOffeneKandidaten)
-            : 300,
+        ziel: zielAusDatei(parsed),
         lastRunDetails: parsed.lastRunDetails && typeof parsed.lastRunDetails === "object" ? parsed.lastRunDetails : null,
         serpHistory: Array.isArray(parsed.serpHistory) ? parsed.serpHistory.filter((q): q is string => typeof q === "string").slice(-60) : [],
         runCount: typeof parsed.runCount === "number" ? parsed.runCount : 0,
-        lastRunAt: typeof parsed.lastRunAt === "string" ? parsed.lastRunAt : null,
-        lastOutcome:
-          typeof parsed.lastOutcome === "string" ? parsed.lastOutcome : null,
+        lastRunAt: typeof parsed.lastRunAt === "string" && !amDeckel ? parsed.lastRunAt : null,
+        lastOutcome: typeof parsed.lastOutcome === "string" && !amDeckel ? parsed.lastOutcome : null,
+        letzteFehlgeschlagen: parsed.letzteFehlgeschlagen === true,
       };
     } catch {
       this.config = { ...DEFAULT_CONFIG };
@@ -169,13 +160,17 @@ export class RadarSupervisor {
     return this.config;
   }
 
-  setConfig(patch: Partial<Pick<RadarConfig, "enabled" | "intervalHours" | "profileSofort" | "maxOffeneKandidaten">>): RadarConfig {
-    const next = { ...this.getConfig(), ...patch };
-    if (patch.maxOffeneKandidaten !== undefined) {
-      next.maxOffeneKandidaten = Number.isFinite(patch.maxOffeneKandidaten) && patch.maxOffeneKandidaten >= 0 ? Math.floor(patch.maxOffeneKandidaten) : 300;
-    }
+  setConfig(patch: Partial<Pick<RadarConfig, "enabled" | "ziel">>): RadarConfig {
+    const vorher = this.getConfig();
+    const next: RadarConfig = {
+      ...vorher,
+      ...(typeof patch.enabled === "boolean" ? { enabled: patch.enabled } : {}),
+      ...(patch.ziel !== undefined ? { ziel: radarZiel(patch.ziel) } : {}),
+    };
     this.config = next;
     this.persistConfig();
+    // Eingeschaltet heisst: es geht los, nicht erst beim naechsten Takt.
+    if (next.enabled) void this.tick(!vorher.enabled);
     return next;
   }
 
@@ -188,7 +183,7 @@ export class RadarSupervisor {
     }
   }
 
-  private async tick(): Promise<void> {
+  private async tick(geradeEingeschaltet = false): Promise<void> {
     const cfg = this.getConfig();
     if (!cfg.enabled || this.running) return;
     if (arbeitAbbrechen()) return;
@@ -198,16 +193,13 @@ export class RadarSupervisor {
     // Beschreibung/Angebot); Grund sichtbar machen statt still zu warten.
     const fehlt = this.deps.icp.fehlendeFelder();
     if (fehlt.length > 0) {
-      const hinweis = `Radar wartet: ICP unvollstaendig — es fehlt ${fehlt.join("; ")}.`;
+      const hinweis = `Der Radar wartet: Im Idealkundenprofil fehlt noch ${fehlt.join("; ")}.`;
       if (this.getConfig().lastOutcome !== hinweis) this.setConfigInternal({ lastOutcome: hinweis });
       return;
     }
 
-    // v0.1.466 — Plan-Staffelung: Free hat keine Automatik (nur den
-    // manuellen Wochen-Scan); das 6-Stunden-Intervall ist Pro/Enterprise
-    // vorbehalten (Starter wird still auf taeglich geklammert). Das
-    // Gateway erzwingt die Scan-Quota ohnehin — das hier spart nur die
-    // sinnlosen 429-Laeufe und macht den Grund sichtbar.
+    // v0.1.466 — Plan-Staffelung: Free hat keine Automatik (nur den manuellen Wochen-Scan). Das
+    // Gateway erzwingt die Scan-Quota ohnehin; das hier spart die sinnlosen 429-Laeufe.
     const tier = this.deps.getTier?.() ?? null;
     if (tier === "free") {
       if (this.getConfig().lastOutcome !== FREE_AUTOMATIK_HINT) {
@@ -215,12 +207,12 @@ export class RadarSupervisor {
       }
       return;
     }
-    // Z9 (2026-10-13): bezahlte Plaene ohne Einschraenkung — das gewaehlte
-    // Intervall gilt, auch fuer Starter-Altvertraege.
-    const effectiveInterval: number = cfg.intervalHours;
-
+    const abstand = geradeEingeschaltet ? EINSCHALTEN_ABSTAND_STUNDEN : radarAbstandStunden(cfg.ziel, cfg.lastRunDetails?.neu ?? null);
     const last = cfg.lastRunAt ? Date.parse(cfg.lastRunAt) : 0;
-    if (Date.now() - last < effectiveInterval * 3600 * 1000) return;
+    if (Date.now() - last < abstand * 3600 * 1000) return;
+    // Genug passende Firmen offen: Pause, bis der Nutzer entschieden hat. Kein Lauf, also bleibt
+    // lastRunAt stehen; sobald Platz ist, geht es beim naechsten Takt weiter.
+    if (await this.zielErreicht()) return;
     await this.runNow("automatik");
   }
 
@@ -231,44 +223,34 @@ export class RadarSupervisor {
     this.persistConfig();
   }
 
-  /** v0.1.638 — Radar-Deckel pruefen: offene Kandidaten gegen
-   *  maxOffeneKandidaten (0 = unbegrenzt). Zaehlt am Gateway; faellt bei
-   *  altem Gateway (kein count-Endpunkt) auf die 500er-Liste zurueck. */
-  async deckel(): Promise<{ voll: boolean; offen: number; limit: number }> {
-    const limit = this.getConfig().maxOffeneKandidaten;
-    if (limit <= 0) return { voll: false, offen: 0, limit };
-    let offen = 0;
+  /**
+   * Sind schon so viele passende Firmen offen wie gewuenscht? Die Scores liegen lokal; das Gateway
+   * wird nur gefragt (welche davon sind noch offen?), wenn ueberhaupt genug bewertet sind. Laesst
+   * es sich gerade nicht zaehlen, wird gesucht.
+   */
+  async zielErreicht(): Promise<boolean> {
+    const { ziel } = this.getConfig();
+    if (ziel <= 0) return false;
+    const bewertet = Object.values(this.deps.matchStore.getAll()).filter((m) => m.score >= RADAR_PASSEND_AB).length;
+    if (bewertet < ziel) return false;
     try {
-      const r = await this.deps.gateway.request<{ offen: number }>("/v1/discovery/candidates/count");
-      offen = r.offen;
+      const { rows } = await kandidatenRangliste(this.deps.gateway, this.deps.matchStore, { limit: RANGLISTE_ABRUF_MAX });
+      return radarPausiert(ziel, rows.filter(istPassend).length);
     } catch {
-      try {
-        const r = await this.deps.gateway.request<{ candidates: unknown[] }>("/v1/discovery/candidates?limit=500");
-        offen = r.candidates.length;
-      } catch {
-        return { voll: false, offen: 0, limit };
-      }
+      return false;
     }
-    return { voll: offen >= limit, offen, limit };
   }
 
   /** Ein voller Radar-Lauf. `trigger` nur fuers Audit. */
   async runNow(trigger: "automatik" | "manuell"): Promise<string> {
-    if (this.running) return "Radar-Lauf laeuft bereits.";
+    if (this.running) return "Der Radar sucht gerade schon.";
     this.running = true;
     const startedAt = new Date().toISOString();
     try {
-      const d = await this.deckel();
-      if (d.voll) {
-        const msg = `Kein Radar-Scan: ${d.offen} offene Kandidaten, Deckel ${d.limit}. Erst Kandidaten importieren oder ignorieren, oder den Deckel unter Firmen → Radar erhöhen (0 = unbegrenzt).`;
-        radarActivity.ereignis(msg);
-        this.finishRun(startedAt, msg, trigger, "info", { offen: d.offen, limit: d.limit });
-        return msg;
-      }
       const icp = this.deps.icp.get();
       const fehlt = this.deps.icp.fehlendeFelder();
       if (fehlt.length > 0) {
-        const msg = `Kein Radar-Lauf: Idealkundenprofil unvollstaendig — es fehlt ${fehlt.join("; ")}. Bitte unter Firmen → Radar → ICP bearbeiten ergaenzen.`;
+        const msg = `Keine Suche: Im Idealkundenprofil fehlt noch ${fehlt.join("; ")}. Ergänzen unter Firmen → Radar → Idealkundenprofil bearbeiten.`;
         this.finishRun(startedAt, msg, trigger, "warning");
         return msg;
       }
@@ -335,14 +317,9 @@ export class RadarSupervisor {
       const emitted = this.deps.radarAlerts.emit(match.ergebnisse);
 
       const outcome =
-        `${scan.kandidatenGesamt} Kandidaten (OSM ${scan.quellen.osm}, ` +
-        `SERP ${scan.quellen.serp}, Register ${scan.quellen.register}; ` +
-        `${scan.added} neu, ${scan.bereitsBekannt} bereits bekannt), ` +
-        `${profNote}, ${match.bewertet} bewertet, ` +
-        `${emitted.neu} neue heisse Treffer` +
-        (emitted.bereitsGemeldet > 0
-          ? ` (${emitted.bereitsGemeldet} heisse bereits frueher gemeldet)`
-          : "");
+        scan.added === 0
+          ? "Keine neuen Firmen gefunden. Mehr Zulauf bringen weitere Orte oder Branchen im Idealkundenprofil oder ein größerer Umkreis."
+          : `${scan.added} neue ${scan.added === 1 ? "Firma" : "Firmen"} gefunden, ${emitted.neu} passende Treffer gemeldet.`;
       // Auditierbarkeit: die geplanten SERP-Recherchen gesammelt in die
       // Metadaten des Lauf-Eintrags.
       this.finishRun(startedAt, outcome, trigger, "info", {
@@ -350,6 +327,11 @@ export class RadarSupervisor {
         queryPlanung: scan.queryPlanung,
         serpQueries: scan.serpQueries,
         quellen: scan.quellen,
+        hinweise: scan.hinweise,
+        bereitsBekannt: scan.bereitsBekannt,
+        profile: profNote,
+        bewertet: match.bewertet,
+        bereitsGemeldet: emitted.bereitsGemeldet,
       });
       return outcome;
     } catch (err) {
@@ -370,7 +352,7 @@ export class RadarSupervisor {
     severity: "info" | "warning" | "error",
     extraMetadata: Record<string, unknown> = {},
   ): void {
-    this.config = { ...this.getConfig(), lastRunAt: startedAt, lastOutcome: outcome };
+    this.config = { ...this.getConfig(), lastRunAt: startedAt, lastOutcome: outcome, letzteFehlgeschlagen: severity !== "info" };
     this.persistConfig();
     radarActivity.letzterLauf(startedAt, outcome);
     this.deps.onAudit({

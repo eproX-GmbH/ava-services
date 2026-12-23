@@ -1,7 +1,7 @@
 // v0.1.636 — Aktivitaets-Indikator des Firmen-Radars mit Live-Popup.
 //
 // Ein Punkt neben der Ueberschrift: grau = nichts in Arbeit, gruen
-// pulsierend = Scan / Mini-Profile / ICP-Match laeuft, rot = letzter
+// pulsierend = Suche / Websites lesen / Bewertung laeuft, rot = letzter
 // Schritt fehlgeschlagen. Klick oeffnet ein Popup mit Suchbegriffen,
 // Zaehlern, Firmen in Arbeit und den juengsten Ereignissen; alles live
 // ueber discovery:activity:changed.
@@ -10,9 +10,9 @@ import type { RadarActivityState } from "../../../shared/radar-activity-types";
 
 const PHASE_LABEL: Record<RadarActivityState["phase"], string> = {
   idle: "Nichts in Arbeit",
-  scan: "Scan läuft",
-  profile: "Mini-Profile werden erstellt",
-  match: "ICP-Match läuft",
+  scan: "Sucht neue Firmen",
+  profile: "Liest Websites",
+  match: "Bewertet Firmen",
   fehler: "Fehler",
 };
 
@@ -91,7 +91,7 @@ export function RadarActivityIndicator() {
 
           {(s.scan.laeuft || s.scan.queries.length > 0) && (
             <section className="radar-act__sec">
-              <h4>Scan</h4>
+              <h4>Suche</h4>
               <p className="small">
                 Karte {s.scan.gefunden.osm} · Google {s.scan.gefunden.serp} · Register {s.scan.gefunden.register}
                 {s.scan.hochgeladen > 0 ? ` · ${s.scan.hochgeladen} gespeichert` : ""}
@@ -111,7 +111,7 @@ export function RadarActivityIndicator() {
 
           <section className="radar-act__sec">
             <h4>
-              Mini-Profile
+              Websites lesen
               {s.profile.laeuft ? <span className="radar-act__live">live</span> : null}
               {s.profile.pausiert ? <span className="muted small"> · pausiert, Chat hat Vorrang</span> : null}
             </h4>
@@ -137,7 +137,7 @@ export function RadarActivityIndicator() {
 
           <section className="radar-act__sec">
             <h4>
-              ICP-Match
+              Bewerten
               {s.match.laeuft ? <span className="radar-act__live">live</span> : null}
             </h4>
             <p className="small">

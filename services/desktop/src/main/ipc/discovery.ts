@@ -10,8 +10,8 @@ import { RadarImportWarteschlange } from "../discovery/import-warteschlange";
 import { windows } from "../../core/platform";
 import type { RadarWarteKandidat } from "../../shared/radar-warteschlange-types";
 import { buildCustomerInputs, icpAusText, runIcpAnalysis } from "../discovery/icp-assistant";
-import { aktuellerTier, freePlanAusschnitt, listCandidatesWithMatches } from "../discovery/list";
-import { runMatch } from "../discovery/matcher";
+import { aktuellerTier, freePlanAusschnitt, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
+import { istPassend, radarZielText } from "../../shared/radar-ziel";
 import { domainFromUrl } from "../discovery/scan";
 import { join } from "node:path";
 import type { AgentOrchestrator, GatewayClient, LlmProviderManager, UserProfileStore } from "../agent";
@@ -21,8 +21,10 @@ import type { CustomerProfileStore } from "../discovery/customer-profiles";
 import type { DecideInput } from "../discovery/decide";
 import type { MatchStore } from "../discovery/match-store";
 import type { ProfileWorker } from "../discovery/profile-worker";
-import type { RadarAlertEmitter } from "../discovery/radar-alerts";
 import type { RadarSupervisor } from "../discovery/radar-supervisor";
+
+/** So viele Zeilen zeigt die Radar-Tabelle, die besten zuerst. */
+const RADAR_TABELLE_ZEILEN = 300;
 
 export interface DiscoveryIpcDeps {
   agent: AgentOrchestrator;
@@ -35,13 +37,12 @@ export interface DiscoveryIpcDeps {
   icpStore: IcpStore;
   profileWorker: { readonly current: ProfileWorker | null };
   providers: LlmProviderManager;
-  radarAlertEmitter: { readonly current: RadarAlertEmitter | null };
   radarSupervisor: { readonly current: RadarSupervisor | null };
   userProfile: UserProfileStore;
 }
 
 export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
-  const { agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning, icpStore, profileWorker, providers, radarAlertEmitter, radarSupervisor, userProfile } = deps;
+  const { agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning, icpStore, profileWorker, providers, radarSupervisor, userProfile } = deps;
 
   // v0.1.636 — Live-Aktivitaet des Radars (Indikator + Popup).
   ipcMain.handle("discovery:activity", () => radarActivity.get());
@@ -50,14 +51,18 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     try {
       // Plan frisch lesen: im Free-Plan verlassen nur die ersten beiden Treffer den
       // Hauptprozess, der Rest erreicht die Oberflaeche nie (auch nicht geblurred).
-      const [rows, tier] = await Promise.all([
-        listCandidatesWithMatches(gatewayClient, discoveryMatches, { limit: 300 }),
+      const [alle, tier] = await Promise.all([
+        kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX }),
         aktuellerTier(gatewayClient),
       ]);
-      const ausschnitt = freePlanAusschnitt(tier, rows);
+      const ausschnitt = freePlanAusschnitt(tier, alle.rows.slice(0, RADAR_TABELLE_ZEILEN));
       return {
         ok: true,
         candidates: ausschnitt.rows,
+        // Ueber ALLE offenen Firmen gezaehlt, nicht nur ueber die gezeigten Zeilen: dieselbe Zahl,
+        // nach der die Automatik pausiert.
+        passende: alle.rows.filter(istPassend).length,
+        gesamtOffen: alle.gesamtOffen,
         ...(ausschnitt.weitere > 0 ? { gesperrt: { weitere: ausschnitt.weitere } } : {}),
       };
     } catch (err) {
@@ -120,40 +125,6 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     warteschlange.erneut(String(id), entscheidung === "dismissed" || entscheidung === "imported" ? entscheidung : undefined),
   );
   ipcMain.handle("discovery:warteschlange:verwerfen", (_e, id: string) => warteschlange.verwerfen(String(id)));
-
-  ipcMain.handle("discovery:match", async () => {
-    const result = await runMatch(
-      gatewayClient,
-      providers,
-      icpStore,
-      discoveryMatches,
-      customerProfiles,
-    );
-    // Alerts feuern auch beim MANUELLEN Match (Glocke + Push +
-    // Telegram) — vorher nur im Automatik-Lauf, wodurch heisse Treffer
-    // stumm blieben.
-    if (!("error" in result) && radarAlertEmitter.current) {
-      const emitted = radarAlertEmitter.current.emit(result.ergebnisse);
-      if (emitted.neu > 0 || emitted.bereitsGemeldet > 0) {
-        result.hinweise.push(
-          `${emitted.neu} neue heisse Treffer gemeldet` +
-            (emitted.bereitsGemeldet > 0
-              ? ` (${emitted.bereitsGemeldet} bereits frueher gemeldet)`
-              : "") +
-            ".",
-        );
-      }
-    }
-    return result;
-  });
-
-  // v0.1.474 — Backlog-Abbau: der Button stoesst jetzt den
-  // kontinuierlichen Worker an (voller Drain statt 25er-Happen);
-  // laeuft schon einer, haengt sich der Klick an dessen Ergebnis.
-  ipcMain.handle("discovery:profile", async () => {
-    if (!profileWorker.current) return { error: "Profil-Worker nicht bereit." };
-    return profileWorker.current.drain();
-  });
 
   ipcMain.handle("discovery:getIcp", () => ({
     ...icpStore.get(),
@@ -259,6 +230,8 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
       // ICP-abgeleitete Felder werden aktualisiert; vom Nutzer
       // bearbeitete bleiben unangetastet und werden gemeldet.
       const sync = fillProfileFromIcp(userProfile, next);
+      // Neues Profil, alte Bewertungen: gleich neu bewerten, nicht erst beim naechsten Takt.
+      void profileWorker.current?.drain();
       const profilErgaenzt = sync.aktualisiert;
       const profilBeibehalten = sync.beibehalten;
       audit({
@@ -283,17 +256,16 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     },
   );
 
-  // Phase 4 — Radar-Automatik (Opt-in).
+  // Phase 4 — Radar an/aus und Ziel (Opt-in).
   ipcMain.handle("discovery:getRadarConfig", () =>
     radarSupervisor.current ? radarSupervisor.current.getConfig() : null,
   );
 
   ipcMain.handle(
     "discovery:setRadarConfig",
-    (_e, patch: { enabled?: boolean; intervalHours?: 6 | 24 | 168; profileSofort?: boolean; maxOffeneKandidaten?: number }) => {
+    (_e, patch: { enabled?: boolean; ziel?: number }) => {
       if (!radarSupervisor.current) return null;
       const next = radarSupervisor.current.setConfig(patch ?? {});
-      profileWorker.current?.setSofort(next.profileSofort);
       audit({
         actorType: "user",
         actorId: null,
@@ -302,11 +274,8 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         severity: "info",
         subjectType: null,
         subjectId: null,
-        summary:
-          (next.enabled
-            ? `Radar-Automatik AN (${next.intervalHours === 168 ? "wöchentlich" : next.intervalHours === 6 ? "4x täglich" : "täglich"})`
-            : "Radar-Automatik AUS") + (next.profileSofort ? " · Mini-Profile sofort" : ""),
-        metadata: { enabled: next.enabled, intervalHours: next.intervalHours, profileSofort: next.profileSofort, maxOffeneKandidaten: next.maxOffeneKandidaten },
+        summary: next.enabled ? `Firmen-Radar an, sucht ${radarZielText(next.ziel)}` : "Firmen-Radar aus",
+        metadata: { enabled: next.enabled, ziel: next.ziel },
       });
       return next;
     },

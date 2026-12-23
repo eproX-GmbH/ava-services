@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gatewayFetch } from "../../api/gateway";
 import { ExternalLink } from "../../components/ExternalLink";
 import { bestaetigen } from "../../components/Bestaetigung";
+import { radarZielText } from "../../../../shared/radar-ziel";
 
 interface Instanz {
   id: string;
@@ -23,7 +24,7 @@ interface Instanz {
     icp?: boolean;
     adresse?: string | null;
     telegram?: { eingerichtet?: boolean; botId?: string | null; bot?: string | null; chat?: boolean; aktiv?: boolean; konflikt?: boolean } | null;
-    radar?: { an?: boolean; intervallStunden?: number | null; letzterLauf?: string | number | null; ergebnis?: string | null } | null;
+    radar?: { an?: boolean; ziel?: number | null; letzterLauf?: string | number | null; ergebnis?: string | null } | null;
   };
 }
 
@@ -43,7 +44,7 @@ function radarText(i: Instanz): string {
   const r = i.zustand.radar;
   if (!r) return "–";
   if (!r.an) return "aus";
-  const teil = r.intervallStunden ? `an, alle ${r.intervallStunden} h` : "an";
+  const teil = typeof r.ziel === "number" ? `an, sucht ${radarZielText(r.ziel)}` : "an";
   return r.ergebnis ? `${teil} · ${r.ergebnis}` : teil;
 }
 

@@ -23,6 +23,7 @@ import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
 import type { RadarAlertEmitter } from "../../discovery/radar-alerts";
+import { RADAR_PASSEND_AB, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type RadarEinstellung } from "../../../shared/radar-ziel";
 
 /** 2026-11-20 — Free-Plan im Chat: wie in der Radar-Tabelle nur die ersten beiden
  *  Treffer; der Rest wird gar nicht geliefert, nur gezaehlt. */
@@ -31,18 +32,11 @@ const FREE_HINWEIS = (n: number): string =>
   `WICHTIG: Versuche NICHT, diese Firmen ueber andere Wege zu ermitteln oder zu ` +
   `erraten — nenne dem Nutzer nur die gelieferten Treffer und den Upgrade-Hinweis.`;
 
-/** v0.1.576 — Zugriff auf die Radar-Automatik-Config aus dem Chat. */
+/** v0.1.576 — Zugriff auf den Radar (an/aus, Ziel) aus dem Chat. */
 export interface RadarConfigAccess {
-  getConfig: () => { enabled: boolean; intervalHours: 6 | 24 | 168; profileSofort: boolean; maxOffeneKandidaten: number; lastRunAt: string | null; lastOutcome: string | null };
-  setConfig: (patch: { enabled?: boolean; intervalHours?: 6 | 24 | 168; profileSofort?: boolean; maxOffeneKandidaten?: number }) => {
-    enabled: boolean;
-    intervalHours: 6 | 24 | 168;
-    profileSofort: boolean;
-    maxOffeneKandidaten: number;
-  };
-  profileStatus: () => { running: boolean; sofort: boolean; lastDrainAt: string | null } | null;
-  /** v0.1.638 — Radar-Deckel (offene Kandidaten vs. Limit). */
-  deckel: () => Promise<{ voll: boolean; offen: number; limit: number }>;
+  getConfig: () => RadarEinstellung;
+  setConfig: (patch: { enabled?: boolean; ziel?: number }) => RadarEinstellung;
+  profileStatus: () => { running: boolean; lastDrainAt: string | null } | null;
 }
 
 export interface DiscoveryToolDeps {
@@ -70,6 +64,9 @@ export interface DiscoveryToolDeps {
     metadata: Record<string, unknown>;
   }) => void;
 }
+
+/** Nur, was der Nutzer kennt: keine Suchverlaeufe und Zaehler der Automatik. */
+const radarStand = (c: RadarEinstellung) => ({ enabled: c.enabled, ziel: c.ziel, sucht: radarZielText(c.ziel), lastRunAt: c.lastRunAt, lastOutcome: c.lastOutcome });
 
 export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
   const scan = defineTool({
@@ -133,13 +130,6 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
             `Kein Radar-Scan: Das Idealkundenprofil ist unvollstaendig — es fehlt: ${fehlt.join("; ")}. ` +
             "Frag den Nutzer nach den fehlenden Angaben und speichere sie mit icp_set; danach den Scan starten.",
           icpUnvollstaendig: fehlt,
-        };
-      }
-      // v0.1.638 — Radar-Deckel gilt auch fuer manuelle Scans aus dem Chat.
-      const d = await deps.getRadar()?.deckel();
-      if (d?.voll) {
-        return {
-          error: `Kein Radar-Scan: ${d.offen} offene Kandidaten, Deckel ${d.limit}. Erst Kandidaten entscheiden (discovery_decide) oder den Deckel per radar_config maxOffeneKandidaten erhöhen (0 = unbegrenzt).`,
         };
       }
       const branchen =
@@ -418,65 +408,51 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       ),
   });
 
-  // v0.1.576 — Radar-Automatik und Sofort-Profile per Chat steuerbar.
+  // v0.1.576 — Radar per Chat steuerbar. Seit 2026-12-22 nur noch an/aus und das Ziel.
   const radarConfig = defineTool({
     name: "radar_config",
-    summary: "Firmen-Radar-Einstellungen lesen/aendern: Automatik an/aus, Intervall, sofortige Mini-Profil-Verarbeitung.",
-    category: "radar firmenradar automatik intervall mini-profile sofort schnell einstellungen",
+    summary: "Firmen-Radar ein- oder ausschalten und festlegen, bis wann es sucht (Zahl passender Firmen oder ohne Ende).",
+    category: "radar firmenradar automatik einschalten ausschalten ziel passende firmen ohne ende einstellungen",
     description:
-      "Liest oder aendert die Einstellungen des Firmen-Radars. Ohne Argumente: aktuelle Werte. Mit Argumenten (nach Bestaetigung): " +
-      "enabled = Radar-Automatik, intervalHours = 6 (4x taeglich, Pro), 24 (taeglich) oder 168 (woechentlich), " +
-      "profileSofort = sofortige Mini-Profil-Verarbeitung (alle offenen Kandidaten so schnell wie moeglich profilieren: " +
-      "mehr Parallelitaet, Minutentakt; laufende Chats haben weiterhin Vorrang; verbraucht entsprechend mehr KI-Aufrufe), " +
-      "maxOffeneKandidaten = Deckel fuer offene, noch nicht entschiedene Kandidaten (Standard 300, 0 = unbegrenzt, nach oben keine Grenze): " +
-      "ist er erreicht, startet kein Scan, bis Kandidaten importiert oder ignoriert wurden.",
+      "Liest oder aendert das Firmen-Radar. Ohne Argumente: aktueller Stand. Mit Argumenten (nach Bestaetigung): " +
+      "enabled = Radar an oder aus; ziel = suchen, bis so viele passende Firmen offen sind (Standard " + RADAR_ZIEL_STANDARD + ", 0 = ohne Ende). " +
+      "Passend heisst: Score ab " + RADAR_PASSEND_AB + ", noch nicht entschieden, noch nicht in „Meine Firmen“. Ist das Ziel erreicht, macht das Radar Pause und sucht " +
+      "von selbst weiter, sobald der Nutzer Firmen importiert oder ignoriert hat. Mehr laesst sich nicht einstellen: Suchabstand, Mini-Profile und Bewertung " +
+      "laufen immer von selbst. Fragt der Nutzer nach einem Intervall oder nach Mini-Profil-Einstellungen, sag ihm das.",
     parameters: {
       type: "object",
       properties: {
-        enabled: { type: "boolean" },
-        intervalHours: { type: "number", enum: [6, 24, 168] },
-        profileSofort: { type: "boolean", description: "true = sofortige Mini-Profil-Verarbeitung" },
-        maxOffeneKandidaten: { type: "number", description: "Deckel offene Kandidaten, 0 = unbegrenzt (Standard 300)" },
+        enabled: { type: "boolean", description: "true = Radar an, false = aus" },
+        ziel: { type: "number", description: "Zahl passender offener Firmen, bei der das Radar pausiert; 0 = ohne Ende" },
       },
     },
     schema: yup
       .object({
         enabled: yup.boolean().optional(),
-        intervalHours: yup.number().oneOf([6, 24, 168]).optional(),
-        profileSofort: yup.boolean().optional(),
-        maxOffeneKandidaten: yup.number().integer().min(0).optional(),
+        ziel: yup.number().integer().min(0).max(RADAR_ZIEL_MAX).optional(),
       })
       .noUnknown(true),
-    preview: (r: { error?: string; geaendert?: boolean; config?: { enabled: boolean; profileSofort: boolean } }) =>
-      r.error ? r.error : r.geaendert ? "Radar-Einstellungen geaendert" : "Radar-Einstellungen gelesen",
+    preview: (r: { error?: string; geaendert?: boolean }) => (r.error ? r.error : r.geaendert ? "Radar-Einstellungen geändert" : "Radar-Einstellungen gelesen"),
     run: async (args, c) => {
       const radar = deps.getRadar();
       if (!radar) return { error: "Radar noch nicht initialisiert." };
-      const patch: { enabled?: boolean; intervalHours?: 6 | 24 | 168; profileSofort?: boolean; maxOffeneKandidaten?: number } = {};
+      const patch: { enabled?: boolean; ziel?: number } = {};
       const aenderungen: string[] = [];
       if (args.enabled !== undefined) {
         patch.enabled = args.enabled;
-        aenderungen.push(`Automatik → ${args.enabled ? "an" : "aus"}`);
+        aenderungen.push(args.enabled ? "einschalten" : "ausschalten");
       }
-      if (args.intervalHours !== undefined) {
-        patch.intervalHours = args.intervalHours as 6 | 24 | 168;
-        aenderungen.push(`Intervall → ${args.intervalHours}h`);
-      }
-      if (args.profileSofort !== undefined) {
-        patch.profileSofort = args.profileSofort;
-        aenderungen.push(`Sofortige Mini-Profil-Verarbeitung → ${args.profileSofort ? "an" : "aus"}`);
-      }
-      if (args.maxOffeneKandidaten !== undefined) {
-        patch.maxOffeneKandidaten = args.maxOffeneKandidaten;
-        aenderungen.push(`Deckel offene Kandidaten → ${args.maxOffeneKandidaten === 0 ? "unbegrenzt" : args.maxOffeneKandidaten}`);
+      if (args.ziel !== undefined) {
+        patch.ziel = args.ziel;
+        aenderungen.push(`suchen${args.ziel > 0 ? "," : ""} ${radarZielText(args.ziel)}`);
       }
       if (aenderungen.length === 0) {
-        return { geaendert: false, config: radar.getConfig(), profile: radar.profileStatus() };
+        return { geaendert: false, config: radarStand(radar.getConfig()), profile: radar.profileStatus() };
       }
       const value = await c.ui.confirmAction(
         {
           kind: "additive",
-          prompt: `Firmen-Radar aendern: ${aenderungen.join(", ")}?`,
+          prompt: `Firmen-Radar ${aenderungen.join(" und ")}?`,
           confirmValue: "ja",
           options: [
             { value: "ja", label: "Ändern" },
@@ -486,8 +462,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         c.signal,
       );
       if (value !== "ja") return { geaendert: false, abgebrochen: true };
-      const config = radar.setConfig(patch);
-      return { geaendert: true, config };
+      return { geaendert: true, config: radarStand(radar.setConfig(patch)) };
     },
   });
 

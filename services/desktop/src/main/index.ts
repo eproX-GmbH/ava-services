@@ -450,7 +450,7 @@ app.whenReady().then(async () => {
   registerHeuteIpc({ heuteDienst: core.heuteDienst, heuteEinstellungen: core.heuteEinstellungen, telegramVerbunden: () => telegramStore.hasToken() && telegramStore.getConfig().chatId !== null });
   registerErlaubnisseIpc({ audit });
   registerAblaeufeIpc({ wf });
-  registerDiscoveryIpc({ agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning: core.icpAnalysisRunning, icpStore, profileWorker: core.profileWorker, providers, radarAlertEmitter: core.radarAlertEmitter, radarSupervisor: core.radarSupervisor, userProfile });
+  registerDiscoveryIpc({ agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning: core.icpAnalysisRunning, icpStore, profileWorker: core.profileWorker, providers, radarSupervisor: core.radarSupervisor, userProfile });
   registerKontoIpc({ auth });
   registerRelevanzIpc({ crmManager, gatewayClient });
   registerSystemIpc({ alerts, APP_CONFIG, audit, auth, eigenerBrowser: core.eigenerBrowser, gatewayClient, pendingWakeAcks, statusWatcher });

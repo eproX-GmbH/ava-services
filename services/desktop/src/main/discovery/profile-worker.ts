@@ -26,14 +26,12 @@ import { FREE_PROFIL_HINWEIS, profilBudget } from "./profil-budget";
 
 const TICK_MS = 10 * 60_000;
 const FIRST_TICK_DELAY_MS = 2 * 60_000;
-// v0.1.576 — "Sofortige Mini-Profil-Verarbeitung": Nutzer wollen den
-// Backlog nicht ueber Stunden tröpfeln sehen. Im Sofort-Modus tickt der
-// Worker jede Minute und faehrt doppelt so viele Kandidaten parallel.
-// Laufende Chat-Turns haben AUCH im Sofort-Modus Vorrang (Entscheidung
-// 2026-09-08): der Chat darf nie wegen Hintergrund-Profilen stocken.
-const SOFORT_TICK_MS = 60_000;
-const CONCURRENCY_SCHONEND = 3;
-const CONCURRENCY_SOFORT = 6;
+// 2026-12-22 (Patrick, Joyce): Die „sofortige Mini-Profil-Verarbeitung“ ist keine Einstellung mehr,
+// sondern der Normalfall. Sie aendert nur das Tempo, nicht die Zahl der KI-Aufrufe. Mit einem
+// lokalen Modell bleibt es bei drei Firmen gleichzeitig, sonst waere der Rechner ausgelastet.
+// Laufende Chat-Turns haben immer Vorrang (Entscheidung 2026-09-08).
+const PARALLEL = 6;
+const PARALLEL_LOKALES_MODELL = 3;
 const ROUND_LIMIT = 100;
 const MAX_ROUNDS_PER_DRAIN = 20;
 const FAIL_BACKOFF_MS = 24 * 3600_000;
@@ -64,7 +62,6 @@ export class ProfileWorker {
   private readonly failedAt = new Map<string, number>();
   private lastSummary: ProfilerSummary | null = null;
   private lastDrainAt: string | null = null;
-  private sofort = false;
 
   constructor(deps: ProfileWorkerDeps) {
     this.deps = deps;
@@ -72,25 +69,10 @@ export class ProfileWorker {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.drain(), this.sofort ? SOFORT_TICK_MS : TICK_MS);
-    this.ersterLauf = setTimeout(() => void this.drain(), this.sofort ? 5_000 : FIRST_TICK_DELAY_MS);
+    this.timer = setInterval(() => void this.drain(), TICK_MS);
+    this.ersterLauf = setTimeout(() => void this.drain(), FIRST_TICK_DELAY_MS);
   }
   private ersterLauf: ReturnType<typeof setTimeout> | null = null;
-
-  /** v0.1.576 — Sofort-Modus umschalten; beim Einschalten sofort loslegen. */
-  setSofort(on: boolean): void {
-    if (this.sofort === on) return;
-    this.sofort = on;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = setInterval(() => void this.drain(), on ? SOFORT_TICK_MS : TICK_MS);
-    }
-    if (on) void this.drain();
-  }
-
-  isSofort(): boolean {
-    return this.sofort;
-  }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
@@ -101,13 +83,11 @@ export class ProfileWorker {
 
   getStatus(): {
     running: boolean;
-    sofort: boolean;
     lastDrainAt: string | null;
     lastSummary: ProfilerSummary | null;
   } {
     return {
       running: this.current !== null,
-      sofort: this.sofort,
       lastDrainAt: this.lastDrainAt,
       lastSummary: this.lastSummary,
     };
@@ -167,12 +147,12 @@ export class ProfileWorker {
         limit: rest === null ? ROUND_LIMIT : Math.min(ROUND_LIMIT, rest),
         prioritizeTerms: this.deps.getPrioritizeTerms(),
         exclude: this.exclude(),
-        // Chat-Turns haben immer Vorrang, auch im Sofort-Modus.
+        // Chat-Turns haben immer Vorrang.
         shouldPause: this.deps.isLlmBusy,
         // Der Zeitgeber allein reicht nicht: eine schon laufende Runde muss
         // selbst merken, dass sie aufhoeren soll.
         shouldStop: () => arbeitAbbrechen(),
-        concurrency: this.sofort ? CONCURRENCY_SOFORT : CONCURRENCY_SCHONEND,
+        concurrency: this.deps.providers.getStatus().kind === "ollama" ? PARALLEL_LOKALES_MODELL : PARALLEL,
       });
       if ("error" in r) {
         radarActivity.fehler(`Mini-Profile: ${r.error}`);

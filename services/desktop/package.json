@@ -94,6 +94,7 @@
     "test:erlaubnisse": "../../node_modules/.bin/tsx scripts/test-erlaubnisse.mts",
     "test:abo-rueckfall": "../../node_modules/.bin/tsx scripts/test-abo-rueckfall.mts",
     "test:producer-waechter": "../../node_modules/.bin/tsx scripts/test-producer-waechter.mts",
+    "test:radar-ziel": "../../node_modules/.bin/tsx scripts/test-radar-ziel.mts",
     "test:workflow-zeitplan": "../../node_modules/.bin/tsx scripts/test-workflow-zeitplan.mts",
     "test:versand": "../../node_modules/.bin/tsx scripts/test-versand.mts",
     "test:kontaktstrecke": "../../node_modules/.bin/tsx scripts/test-kontaktstrecke.mts",

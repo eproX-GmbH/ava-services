@@ -16,7 +16,7 @@ stand: 2026-11-08
 ---
 Wenn du dich registrierst, sehe ich mir die Website deiner Firma an, abgeleitet aus deiner E-Mail-Adresse. Ich lese, was ihr anbietet, suche die Referenzkunden auf eurer Website und lege daraus dein erstes Idealkundenprofil an. In deinem ersten Chat begrüße ich dich mit dem Ergebnis: Angebot, ideale Kunden, Branchen, Region mit Umkreis und die Referenzkunden, an denen ich mich orientiere.
 
-Passt das Profil, sag es mir, dann starte ich den Firmen-Radar und zeige dir die besten Treffer. Sonst passt du es unter Firmen → Radar → „ICP bearbeiten“ an oder sagst mir einfach, was anders sein soll.
+Passt das Profil, sag es mir, dann starte ich den Firmen-Radar und zeige dir die besten Treffer. Sonst passt du es unter Firmen → Radar → „Idealkundenprofil bearbeiten“ an oder sagst mir einfach, was anders sein soll.
 
 Hast du dich mit einer privaten Adresse wie Gmail registriert oder fand ich keine Website, frage ich dich einmal nach der Website deiner Firma. Nenn sie mir, dann sehe ich sie mir an; das dauert meist unter einer Minute, das Ergebnis kommt als neue Nachricht.
 

@@ -1,6 +1,6 @@
 ---
 id: radar-automatik
-titel: Den Radar automatisch laufen lassen (täglich oder wöchentlich)
+titel: Den Firmen-Radar ein- oder ausschalten und festlegen, bis wann er sucht
 fragen:
   - radar automatisch laufen lassen
   - such jeden tag nach neuen firmen
@@ -8,17 +8,20 @@ fragen:
   - benachrichtige mich bei neuen passenden firmen
   - radar nur wöchentlich
   - radar automatik ausschalten
-schlagworte: [radar, automatik, täglich, wöchentlich, intervall, zeitplan, meldung, heiße treffer, sofortige mini-profil-verarbeitung, jetzt komplett laufen lassen]
+  - radar soll nach 50 passenden firmen aufhören
+  - warum macht der radar pause
+  - wo stelle ich die mini profile im radar ein
+schlagworte: [radar, automatik, einschalten, ausschalten, an, aus, ziel, pause, ohne ende, täglich, wöchentlich, intervall, zeitplan, meldung, heiße treffer, mini-profile, einstellungen]
 aktionen:
-  - { art: chat_vorschlag, ziel: "Schalte die Radar-Automatik auf täglich ein.", label: "Radar täglich laufen lassen" }
+  - { art: chat_vorschlag, ziel: "Schalte den Firmen-Radar ein.", label: "Radar einschalten" }
   - { art: app_oeffnen, ziel: radar, label: "Radar öffnen" }
 gilt_fuer: [alle]
-stand: 2026-11-20
+stand: 2026-12-23
 ---
-Die Automatik ist anfangs aus. Ich schalte sie dir nach deinem OK ein: täglich, wöchentlich oder in den bezahlten Plänen auch viermal täglich. Dann läuft der Radar selbstständig: Scan, Mini-Profile, Bewertung und bei heißen Treffern eine Meldung. Jede Firma melde ich nur einmal. Stehen mehrere Orte in deinem Profil, kommen sie abwechselnd dran.
+Am Radar stellst du zwei Dinge ein: ob er an ist, und bis wann er sucht. Anfangs ist er aus. Schalte ihn unter Firmen → Radar mit „Radar an“ ein, oder sag mir „Schalte den Firmen-Radar ein“. Dann sucht er sofort los und danach von selbst weiter.
 
-In der Desktop-App schaltest du das unter Firmen → Radar mit „Automatik“ und der Auswahl daneben. „Jetzt komplett laufen lassen“ startet sofort einen vollen Lauf, das dauert einige Minuten. Daneben steht, wann der letzte Lauf war und was er gebracht hat.
+Bis wann er sucht, wählst du daneben: bis 30, 50 oder 100 passende Firmen offen sind, oder ohne Ende. Voreingestellt sind 50. Im Chat geht auch jede andere Zahl. Passend heißt: mindestens 70 Punkte gegen dein Idealkundenprofil, noch nicht entschieden und noch nicht in „Meine Firmen“. Ist das Ziel erreicht, macht der Radar Pause. Sobald du Firmen importierst oder ignorierst, sucht er weiter.
 
-„Sofortige Mini-Profil-Verarbeitung“ arbeitet alle offenen Kandidaten so schnell wie möglich ab. Der Chat behält Vorrang, es braucht aber mehr KI-Aufrufe in kurzer Zeit.
+Alles andere läuft von selbst: Ich lese die Websites, bewerte die Firmen und melde dir neue Treffer, jede Firma höchstens einmal. Stehen mehrere Orte in deinem Profil, kommen sie abwechselnd dran. Einen festen Rhythmus wie „nur wöchentlich“ gibt es nicht. Solange das Ziel offen ist, suche ich alle sechs Stunden; ohne Ende, oder wenn die letzte Suche nichts Neues brachte, einmal am Tag. Was der Radar gerade tut, steht neben der Überschrift.
 
-Im kostenlosen Plan gibt es keine Automatik und keine sofortige Mini-Profil-Verarbeitung, nur einen Scan pro Woche und höchstens 30 Mini-Profile pro Woche.
+Im kostenlosen Plan sucht der Radar nicht von selbst. Dort startest du eine Suche pro Woche mit „Jetzt suchen“, und ich lese höchstens 30 Websites pro Woche.

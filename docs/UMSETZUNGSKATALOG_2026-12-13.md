@@ -6,7 +6,7 @@ Meldungen PM-2026-0068 / PM-2026-0069 (13.12., über den Chat). Anlass: Workflow
 ex_04e8b774-59a. Alles unten ist am Code geprüft (Stand main b56aa340); was nur an
 echten Daten zu belegen ist, steht unter „Daten prüfen“.
 
-## Stand der Umsetzung (16.12., 14:47 Uhr: v0.1.1017 in Produktion mit B19–B22 und dem ChatGPT-Abo-Teil, siehe „Befunde vom 16.12.“; davor v0.1.1015 seit 01:40 Uhr mit B10–B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz; B17 und B18 im Stammdatendienst in Produktion seit 15.12.)
+## Stand der Umsetzung (18.12., 18:31 Uhr: v0.1.1018 in Produktion mit B23, B24 und dem Nachholen versäumter Zeitplan-Termine; davor 16.12., 14:47 Uhr: v0.1.1017 mit B19–B22 und dem ChatGPT-Abo-Teil, siehe „Befunde vom 16.12.“; davor v0.1.1015 seit 01:40 Uhr mit B10–B16, G6, den Korrekturen aus der Code-Prüfung, B14 und dem Trockenlauf-Schutz; B17 und B18 im Stammdatendienst in Produktion seit 15.12.)
 
 Lokal gegen die Produktivsysteme geprüft (Radar, Workflows, Einstellungen, Verflechtungen einer
 GmbH und einer KG, ohne Fehler). Commits: ava-services `db76174e` (im Commit-Text sind die
@@ -1555,7 +1555,58 @@ worker --update-only`, Release 34, 68 Tests grün); sie arbeitet wieder Aufträg
 zehn Länder-Maschinen blieben gestoppt und auf Release 32. Stammdatendienst, Gateway und
 Desktop waren schon aktuell; Router, Keycloak und pgbouncer haben keinen offenen Code.
 
+## Firmen-Radar vereinfacht (B25, Patrick per Sprachnachricht 22.12., Joyce 23.12.) – im Kandidaten v0.1.1019
+
+**Wunsch:** Der Radar ist mit Einstellungen überladen. Patrick: Idealkundenprofil bearbeiten, an
+oder aus, und eine Angabe, bis wann gesucht wird („30 oder 50 Firmen über einem bestimmten
+Score“ oder endlos). Joyce: Mini-Profile und alles andere laufen immer, das ist keine Einstellung.
+
+**Befund dabei:** Der Deckel „Offene Kandidaten höchstens“ (Standard 300) zählte alle offenen Firmen
+des gemeinsamen Bestands statt der passenden. Bei Joyce standen am 22.12. 3.228 gegen 300; der
+Radar suchte nicht mehr („Kein Radar-Scan …“). Das trifft jeden bezahlten Plan mit größerem Bestand.
+
+**Umgesetzt (Desktop):**
+- Seite: Schalter „Radar an/aus“, Auswahl „bis 30 / 50 / 100 passende Firmen offen sind“ oder „ohne
+  Ende“ (Standard 50), ein Satz zum Stand. Weg: Intervall, sofortige Mini-Profil-Verarbeitung,
+  Deckel, „Mini-Profile erstellen“, „ICP-Match aktualisieren“, „Aktualisieren“, „Jetzt komplett
+  laufen lassen“, technische Lauf-Details. Die Liste frischt sich nach Suche und Bewertung selbst
+  auf. Kostenloser Plan: statt des Schalters der Knopf „Jetzt suchen“ (eine Suche pro Woche).
+- Regel in `src/shared/radar-ziel.ts`: passend = ab 70 Punkten, offen, nicht in „Meine Firmen“
+  (fest). Ziel erreicht → Pause; nach Entscheidungen geht es von selbst weiter. Suchabstand sechs
+  Stunden, solange das Ziel offen ist und die letzte Suche Neues brachte, sonst ein Tag.
+- Einschalten sucht sofort los. Neues Idealkundenprofil → sofort neu bewerten.
+- Mini-Profile immer mit sechs Firmen gleichzeitig (lokales Modell: drei). Gleich viele KI-Aufrufe,
+  nur schneller; der Chat behält Vorrang.
+- Alte Dateien: an/aus bleibt; Deckel 0 → ohne Ende, sonst Ziel 50; die Deckel-Meldung zählt nicht
+  als Suche.
+- Chat: `radar_config` kennt nur `enabled` und `ziel`; alte Angaben aus Workflows stören nicht. Eine
+  Suche auf Ansage (`discovery_scan`) hält das Ziel nicht auf.
+- Lösungskarten `radar-automatik`, `radar-startet-nicht`, `radar-kandidaten-verstehen`, `icp-*`,
+  `start-analyse`; Prüfsatz 409: 404 Volltext, 399 mit Vektoren (Fehlgriffe unverändert).
+
+**Geprüft:** `test:radar-ziel` (echter Supervisor, u. a. mit Joyces Stand vom 22.12.), Typprüfung,
+Darstellung hell und dunkel in einer Vorschau der echten Seite mit erfundenen Daten.
+
+**In der lokalen App geprüft (23.12., Joyces Daten):** Aus dem alten Stand wird Ziel 50; 174 passende
+von 3.028 offenen Firmen, der Radar macht Pause und startet beim ersten Takt keine Suche. Ziel
+umstellen wird gespeichert. Sechs Websites gleichzeitig in Arbeit; die sechs Fehlschläge dabei
+sind tote Websites, die seit Tagen auch mit dem alten Stand scheitern (Gegenprobe ohne AVA).
+
+**Offen:** Kosten: Bis das Ziel erreicht ist, sind es bis zu
+vier Suchen am Tag statt einer (je bis zu rund 20 Google-Abfragen). Die Einstellungen-Seite ist als
+Nächstes dran.
+
 ## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
+
+**Freigabe 18.12. (v0.1.1018):** Kandidat getaggt 14:23 Uhr (Commits `103e896d`, `90dcb4ae`;
+Joyce: „bitte alles ausrollen“). Der macOS-Build für Apple Silicon brach um 15:11 Uhr ab
+(GitHub verlor die Verbindung zum Runner); das wurde erst um 17:50 Uhr bemerkt. Um 17:50 Uhr
+lief die Freigabe über die Konsole: Gateway (`90dcb4ae`, Maschine Version 435, Health-Check grün,
+Warteschlangen gebunden) und Web-Apps ausgeliefert, der Desktop-Schritt scheiterte („Latest
+release cannot be draft“). Den macOS-Build neu gestartet (grün 18:29 Uhr), danach den
+Desktop-Schritt der Freigabe nachgeholt: 0.1.1018 ist „Latest“ für Apple Silicon und Windows.
+Der Intel-Mac-Teil kam um 18:55 Uhr dazu; `latest-mac.yml` nennt seitdem beide Architekturen. Lehre: Wächter-Ergebnisse sofort
+melden, auch wenn sie zwischen zwei Nachrichten von Joyce eintreffen.
 
 Stand 16.12., 09:25 Uhr: B19, B20, B21 und der ChatGPT-Abo-Teil sind gebaut, getestet und im
 Kandidaten v0.1.1016. B19, B20 und die Abo-Anzeige sind in der lokalen App am echten Fall
@@ -1792,7 +1843,7 @@ die Warteschlangen eines Dienstes noch nicht gebunden sind (B14, Wiederaufnahme 
 Der Register-Dienst sendet das Ereignis ohne Empfänger weiter bei jedem Lauf mit
 („published 3 downstream events“); das setzt keinen Stand und stört nicht.
 
-### B23 Heute-Liste zeigt das LinkedIn-Profil eines GGF nicht (Patrick, 17.12.) – gebaut, nicht committet
+### B23 Heute-Liste zeigt das LinkedIn-Profil eines GGF nicht (Patrick, 17.12.) – in Produktion seit 18.12. (v0.1.1018)
 
 **Beobachtet (Patrick, über Joyce):** Die Erkennung der geschäftsführenden Gesellschafter hat
 geklappt. Auf der Heute-Liste stand der Name aber ohne LinkedIn-Profil, obwohl der Kontakt-Tab
@@ -1854,7 +1905,7 @@ Gateway sieht Personen mit geschlossener Beschäftigung weiter nicht; der Workfl
 mit `person_recherche` gezielt nach dem Profil. Der Kontakt-Tab zeigt ein deaktiviertes Profil
 wie ein gültiges.
 
-### B24 Verwaister Producer läuft mit 99 % CPU weiter (Befund 18.12.) – gebaut, nicht committet
+### B24 Verwaister Producer läuft mit 99 % CPU weiter (Befund 18.12.) – in Produktion seit 18.12. (v0.1.1018)
 
 **Beobachtet:** Beim Start der lokalen App für B23 lief ein company-publication-Producer der
 installierten AVA seit dem 16.12., 15:15 Uhr ohne Elternprozess weiter: keine Netzverbindung,

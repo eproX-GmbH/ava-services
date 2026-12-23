@@ -1837,5 +1837,20 @@
   {
     "frage": "ava ist beendet aber der lüfter läuft und ein ava prozess frisst cpu",
     "erwartet": "rechner-ausgelastet"
+  },
+  {
+    "frage": "der radar soll aufhören wenn er 50 gute firmen gefunden hat",
+    "erwartet": "radar-automatik"
+  },
+  {
+    "frage": "wo ist die sofortige mini profil verarbeitung hin",
+    "erwartet": "radar-automatik"
+  },
+  {
+    "frage": "warum steht mein radar auf pause",
+    "erwartet": [
+      "radar-startet-nicht",
+      "radar-automatik"
+    ]
   }
 ]

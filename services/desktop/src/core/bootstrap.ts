@@ -1878,13 +1878,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       radarSupervisor
         ? {
             getConfig: () => radarSupervisor!.getConfig(),
-            setConfig: (patch: { enabled?: boolean; intervalHours?: 6 | 24 | 168; profileSofort?: boolean; maxOffeneKandidaten?: number }) => {
-              const next = radarSupervisor!.setConfig(patch);
-              profileWorker?.setSofort(next.profileSofort);
-              return next;
-            },
+            setConfig: (patch: { enabled?: boolean; ziel?: number }) => radarSupervisor!.setConfig(patch),
             profileStatus: () => profileWorker?.getStatus() ?? null,
-            deckel: () => radarSupervisor!.deckel(),
           }
         : null,
     getWatchlistKeyStore: () => watchlistKeyStore,
@@ -2153,11 +2148,11 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   const mcpRelaisZustand = async (): Promise<Record<string, unknown>> => {
     const tg = telegramStore.getConfig();
     const token = await telegramStore.getToken().catch(() => null);
-    const rc = radarSupervisor?.getConfig() as { enabled?: boolean; intervalHours?: number; lastRunAt?: string | number | null; lastOutcome?: string | null } | undefined;
+    const rc = radarSupervisor?.getConfig() as { enabled?: boolean; ziel?: number; lastRunAt?: string | number | null; lastOutcome?: string | null } | undefined;
     const icp = icpStore.get() as { beschreibung?: string; branchen?: string[] };
     return {
       telegram: { eingerichtet: Boolean(token), botId: token ? token.split(":")[0] : null, bot: tg.botUsername ?? null, chat: Boolean(tg.chatId), aktiv: tg.enabled === true, eingang: tg.inboundEnabled === true, konflikt: telegramInbound?.konflikt() != null },
-      radar: rc ? { an: rc.enabled === true, intervallStunden: rc.intervalHours ?? null, letzterLauf: rc.lastRunAt ?? null, ergebnis: rc.lastOutcome ?? null } : null,
+      radar: rc ? { an: rc.enabled === true, ziel: rc.ziel ?? null, letzterLauf: rc.lastRunAt ?? null, ergebnis: rc.lastOutcome ?? null } : null,
       icp: Boolean(icp?.beschreibung?.trim() || (icp?.branchen ?? []).length),
       modell: providers.getConfig().kind,
       // Öffentliche Adresse einer bereitgestellten Server-Instanz (ohne Setup-Token).
@@ -3224,7 +3219,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     radarAlerts: radarAlertEmitter,
     profileWorker,
     isSignedIn: () => auth.getStatus().signedIn,
-    // v0.1.466 — Automatik-Klammer nach Plan (free: aus, 6h nur Pro).
+    // v0.1.466 — Automatik-Klammer nach Plan (free: aus).
     getTier: () => getTenantTierCached(),
     onAudit: ({ action, severity, summary, metadata }) => {
       audit({
@@ -3246,8 +3241,6 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     const rc = radarSupervisor.getConfig();
     radarActivity.letzterLauf(rc.lastRunAt, rc.lastOutcome);
   }
-  // v0.1.576 — Sofort-Modus des Profil-Workers aus der Radar-Config.
-  profileWorker.setSofort(radarSupervisor.getConfig().profileSofort);
 
   // W1 — Workflow-Service: Store, Engine, Zeitplan-Trigger, Freigaben.
   workflowService = new WorkflowService({

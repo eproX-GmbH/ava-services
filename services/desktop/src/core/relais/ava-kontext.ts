@@ -8,6 +8,7 @@
 // Text kompakt (ein Werkzeugergebnis, kein Datenexport).
 
 import type { UserProfile } from "../../shared/types";
+import { radarZielText } from "../../shared/radar-ziel";
 import type { IcpProfile } from "../../main/agent/icp-store";
 
 export interface AvaKontextDeps {
@@ -109,8 +110,8 @@ export async function avaKontextText(d: AvaKontextDeps): Promise<string> {
 
   const lage = await d.lage().catch(() => ({}) as Record<string, unknown>);
   const zl: string[] = [`- Instanz: ${d.instanzName()}`];
-  const radar = lage.radar as { an?: boolean; intervallStunden?: number | null } | null | undefined;
-  if (radar) zl.push(`- Firmen-Radar: ${radar.an ? `an${radar.intervallStunden ? `, alle ${radar.intervallStunden} h` : ""}` : "aus"}`);
+  const radar = lage.radar as { an?: boolean; ziel?: number | null } | null | undefined;
+  if (radar) zl.push(`- Firmen-Radar: ${radar.an ? `an${typeof radar.ziel === "number" ? `, sucht ${radarZielText(radar.ziel)}` : ""}` : "aus"}`);
   const tg = lage.telegram as { eingerichtet?: boolean; aktiv?: boolean } | null | undefined;
   if (tg) zl.push(`- Telegram: ${tg.eingerichtet ? (tg.aktiv ? "eingerichtet, Zustellung an" : "eingerichtet, Zustellung aus") : "nicht eingerichtet"}`);
   if (typeof lage.modell === "string") zl.push(`- KI-Anbieter dieser AVA: ${lage.modell}`);

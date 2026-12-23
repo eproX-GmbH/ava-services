@@ -388,6 +388,9 @@ const api = {
       }>;
       /** Free-Plan: so viele weitere Treffer gibt es, ohne dass sie geliefert werden. */
       gesperrt?: { weitere: number };
+      /** Passende (ab 70 Punkten) und alle offenen Firmen, ueber den ganzen Bestand gezaehlt. */
+      passende?: number;
+      gesamtOffen?: number;
     }> => ipcRenderer.invoke("discovery:candidates"),
     decide: (
       decisions: Array<{
@@ -407,57 +410,14 @@ const api = {
         }
       | { error: string }
     > => ipcRenderer.invoke("discovery:decide", decisions),
-    match: (): Promise<
-      | {
-          kandidatenMitProfil: number;
-          bewertet: number;
-          hinweise: string[];
-        }
-      | { error: string }
-    > => ipcRenderer.invoke("discovery:match"),
-    profile: (): Promise<
-      | {
-          betrachtet: number;
-          profiliert: number;
-          crawlFehler: number;
-          llmFehler: number;
-          dauerSek: number;
-        }
-      | { error: string }
-    > => ipcRenderer.invoke("discovery:profile"),
     getIcp: (): Promise<IcpDto> => ipcRenderer.invoke("discovery:getIcp"),
     setIcp: (
       patch: Partial<Omit<IcpDto, "gesetzt" | "vollstaendig" | "fehlend">>,
     ): Promise<IcpDto & { profilErgaenzt?: string[] }> =>
       ipcRenderer.invoke("discovery:setIcp", patch),
-    getRadarConfig: (): Promise<{
-      enabled: boolean;
-      intervalHours: 6 | 24 | 168;
-      profileSofort: boolean;
-      maxOffeneKandidaten: number;
-      lastRunAt: string | null;
-      lastOutcome: string | null;
-      lastRunDetails?: {
-        quellen: { osm: number; serp: number; register: number };
-        neu: number;
-        bereitsBekannt: number;
-        serpQueries: string[];
-        hinweise: string[];
-      } | null;
-    } | null> => ipcRenderer.invoke("discovery:getRadarConfig"),
-    setRadarConfig: (patch: {
-      enabled?: boolean;
-      intervalHours?: 6 | 24 | 168;
-      profileSofort?: boolean;
-      maxOffeneKandidaten?: number;
-    }): Promise<{
-      enabled: boolean;
-      intervalHours: 6 | 24 | 168;
-      profileSofort: boolean;
-      maxOffeneKandidaten: number;
-      lastRunAt: string | null;
-      lastOutcome: string | null;
-    } | null> => ipcRenderer.invoke("discovery:setRadarConfig", patch),
+    getRadarConfig: (): Promise<import("../shared/radar-ziel").RadarEinstellung | null> => ipcRenderer.invoke("discovery:getRadarConfig"),
+    setRadarConfig: (patch: { enabled?: boolean; ziel?: number }): Promise<import("../shared/radar-ziel").RadarEinstellung | null> =>
+      ipcRenderer.invoke("discovery:setRadarConfig", patch),
     radarRunNow: (): Promise<{ outcome?: string; error?: string }> =>
       ipcRenderer.invoke("discovery:radarRunNow"),
     // v0.1.636 — Live-Aktivitaet (Indikator + Popup auf der Radar-Seite).
