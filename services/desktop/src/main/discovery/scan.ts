@@ -21,6 +21,7 @@ import type { GatewayClient } from "../agent/gateway-client";
 import { radarActivity } from "./activity";
 import type { LlmProviderManager } from "../agent/providers";
 import { sanitizeCategory } from "./category";
+import { RegisterStand } from "./register-stand";
 import { LAND_PROFILE, SPRACHE_NAME, parseAdresse, type RadarLand } from "./land";
 import {
   buildMessages,
@@ -222,7 +223,25 @@ async function fetchOsmCandidates(
   return out;
 }
 
+/** Der Radar sucht mehrmals am Tag, die Karte aendert sich kaum: jede Kachel gilt sieben Tage. Das
+ *  schont die oeffentliche Overpass-Instanz. Nur im Speicher; Fehler werden nicht gemerkt. */
+const OSM_GILT_MS = 7 * 24 * 3600_000;
+const osmKacheln = new Map<string, { am: number; treffer: Candidate[] }>();
+
 async function fetchOsmTile(
+  geo: GeoResponse,
+  radiusKm: number,
+  bbox: string,
+): Promise<Candidate[] | { error: string }> {
+  const schluessel = `${geo.origin.lat}|${geo.origin.lon}|${radiusKm}|${bbox}`;
+  const gemerkt = osmKacheln.get(schluessel);
+  if (gemerkt && Date.now() - gemerkt.am < OSM_GILT_MS) return gemerkt.treffer;
+  const r = await ladeOsmTile(geo, radiusKm, bbox);
+  if (!("error" in r)) osmKacheln.set(schluessel, { am: Date.now(), treffer: r });
+  return r;
+}
+
+async function ladeOsmTile(
   geo: GeoResponse,
   radiusKm: number,
   bbox: string,
@@ -366,7 +385,8 @@ async function planSerpQueries(
       ? `- Das Suchgebiet liegt in ${LAND_PROFILE[land].name}: Suchanfragen auf Deutsch, landesuebliche Begriffe.\n`
       : `- Das Suchgebiet liegt in ${LAND_PROFILE[land].name}: Suchanfragen auf ${SPRACHE_NAME[LAND_PROFILE[land].sprache].toUpperCase()} formulieren (Kategoriebegriffe, wie jemand vor Ort googelt).\n`) +
     'Antworte NUR als JSON: {"queries": ["...", "..."]}';
-  const zuletzt = rotation.recentQueries.slice(-40);
+  // Suche an Suche: ein ganzer Tag (bis zehn Suchen) muss hineinpassen, sonst wiederholt sich der Planer.
+  const zuletzt = rotation.recentQueries.slice(-150);
   const user =
     `ICP:\n${icpText}\n\nZentrums-Ort: ${ort}\n` +
     `Orte im Radius (nach Groesse): ${orte.join(", ")}` +
@@ -581,10 +601,17 @@ async function fetchRegisterCandidates(
   hinweise: string[],
   maxLookups: number = MAX_REGISTER_LOOKUPS,
   land: RadarLand = "DE",
+  stand: RegisterStand = new RegisterStand(),
 ): Promise<{ candidates: Candidate[]; lookups: number }> {
   let regs: Array<{ companyId: string; name: string; location: string }>;
+  const gebiet = `${land}|${ort.trim().toLowerCase()}|${radiusKm}`;
+  const nach = stand.lesen(gebiet);
+  if (nach === null) return { candidates: [], lookups: 0 };
+  // Fehlt in der Antwort eines aelteren Gateways: dann gibt es keine Position zu merken.
+  let naechster: string | null | undefined;
   try {
     const qs = new URLSearchParams({
+      ...(nach ? { nach } : {}),
       near: ort,
       radiusKm: String(radiusKm),
       limit: String(Math.min(maxLookups, MAX_REGISTER_LOOKUPS)),
@@ -592,8 +619,10 @@ async function fetchRegisterCandidates(
     });
     const r = await gateway.request<{
       candidates: Array<{ companyId: string; name: string; location: string }>;
+      naechster?: string | null;
     }>(`/v1/discovery/register-candidates?${qs.toString()}`);
     regs = r.candidates;
+    naechster = r.naechster;
   } catch (err) {
     hinweise.push(
       `Register-Kanal uebersprungen (${err instanceof Error ? err.message : String(err)}).`,
@@ -631,15 +660,39 @@ async function fetchRegisterCandidates(
       hinweise.push(
         `Register-Kanal nach ${lookups} Website-Lookups abgebrochen (SERP-Fehler/Quota).`,
       );
+      // Nicht alle angesehen: Position stehen lassen, naechstes Mal dieselben.
+      naechster = undefined;
       break;
     }
   }
+  if (naechster !== undefined) stand.merken(gebiet, naechster);
   if (ohneWebsite > 0) {
     hinweise.push(
       `${ohneWebsite} Register-Firmen ohne aufloesbare Website uebersprungen.`,
     );
   }
   return { candidates: out, lookups };
+}
+
+/** So viele IDs nimmt das Gateway je Nachschlag an. */
+const NACHSCHLAGEN_BATCH = 500;
+
+/** Welche Websites stehen schon im gemeinsamen Radar-Bestand? Nicht pruefbar: dann wie frueher alle melden. */
+async function schonImBestand(gateway: GatewayClient, domains: string[], hinweise: string[]): Promise<Set<string>> {
+  const bekannt = new Set<string>();
+  try {
+    for (let i = 0; i < domains.length; i += NACHSCHLAGEN_BATCH) {
+      const r = await gateway.request<{ candidates: Array<{ discoveryId: string }> }>("/v1/discovery/candidates/nachschlagen", {
+        method: "POST",
+        body: { discoveryIds: domains.slice(i, i + NACHSCHLAGEN_BATCH) },
+      });
+      for (const c of r.candidates) bekannt.add(c.discoveryId);
+    }
+  } catch (err) {
+    hinweise.push(`Abgleich mit dem Radar-Bestand nicht moeglich (${err instanceof Error ? err.message : String(err)}).`);
+    bekannt.clear();
+  }
+  return bekannt;
 }
 
 export async function runDiscoveryScan(
@@ -819,7 +872,10 @@ export async function runDiscoveryScan(
     seen.add(c.domain);
     merged.push(c);
   }
+  // Google- und Registertreffer zuerst: Sie passen zur Branche und haben eine Abfrage gekostet. Die
+  // Karte fuellt den Rest auf, was heute nicht hineinpasst, kommt mit der naechsten Suche.
   merged.sort((a, b) => {
+    if ((a.source === "osm") !== (b.source === "osm")) return a.source === "osm" ? 1 : -1;
     const da =
       a.lat != null && a.lon != null
         ? haversineKm(geo.origin.lat, geo.origin.lon, a.lat, a.lon)
@@ -830,10 +886,14 @@ export async function runDiscoveryScan(
         : Number.MAX_SAFE_INTEGER;
     return da - db;
   });
-  const capped = merged.slice(0, scan.maxCandidatesPerScan);
-  if (merged.length > capped.length) {
+  // Bekannte VOR dem Deckel abziehen (B28): In dichten Gegenden fuellten dieselben naechstgelegenen
+  // 300 jede Suche, neue Firmen weiter draussen kamen nie an die Reihe.
+  const bekannt = await schonImBestand(gateway, merged.map((c) => c.domain), hinweise);
+  const neue = merged.filter((c) => !bekannt.has(c.domain));
+  const capped = neue.slice(0, scan.maxCandidatesPerScan);
+  if (neue.length > capped.length) {
     hinweise.push(
-      `${merged.length - capped.length} Kandidaten wegen Scan-Cap (${scan.maxCandidatesPerScan}) nicht uebertragen — die naechstgelegenen wurden bevorzugt.`,
+      `${neue.length - capped.length} Kandidaten wegen Scan-Cap (${scan.maxCandidatesPerScan}) nicht uebertragen — die naechstgelegenen wurden bevorzugt.`,
     );
   }
 
@@ -842,7 +902,7 @@ export async function runDiscoveryScan(
   let added = 0;
   let updated = 0;
   let cappedRemote = 0;
-  let bereitsBekannt = 0;
+  const bereitsBekannt = bekannt.size;
   for (let i = 0; i < capped.length; i += BATCH_SIZE) {
     const batch = capped.slice(i, i + BATCH_SIZE);
     try {
@@ -859,7 +919,6 @@ export async function runDiscoveryScan(
       updated += r.updated;
       cappedRemote += r.capped;
       radarActivity.scanHochgeladen(batch.length);
-      bereitsBekannt += Object.keys(r.known).length;
     } catch (err) {
       hinweise.push(
         `Kandidaten-Batch ${i / BATCH_SIZE + 1} fehlgeschlagen (${err instanceof Error ? err.message : String(err)}).`,
@@ -876,7 +935,7 @@ export async function runDiscoveryScan(
       serp: serp.candidates.length,
       register: register.candidates.length,
     },
-    kandidatenGesamt: capped.length,
+    kandidatenGesamt: merged.length,
     added,
     updated,
     bereitsBekannt,

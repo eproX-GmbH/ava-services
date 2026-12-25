@@ -56,6 +56,8 @@ export interface AlertCreateInput {
   quellen?: Array<{ url: string; titel: string }> | null;
   /** Personenbezug fuer die Heute-Liste (siehe Alert.bezug). */
   bezug?: Alert["bezug"] | null;
+  /** Firmen einer Sammelmeldung (siehe Alert.firmen). */
+  firmen?: string[] | null;
 }
 
 export class AlertsStore {
@@ -159,6 +161,7 @@ export class AlertsStore {
       ...(input.url ? { url: input.url } : {}),
       ...(input.quellen && input.quellen.length > 0 ? { quellen: input.quellen.slice(0, 10) } : {}),
       ...(input.bezug && input.bezug.personen.length > 0 ? { bezug: input.bezug } : {}),
+      ...(input.firmen && input.firmen.length > 0 ? { firmen: input.firmen } : {}),
     };
     if (this.writable) {
       try {

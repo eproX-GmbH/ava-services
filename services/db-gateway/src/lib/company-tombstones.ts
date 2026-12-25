@@ -113,19 +113,11 @@ export async function tombstoneCompany(
   }
 }
 
-/** Teilmenge der IDs, die der Nutzer geloescht hat. */
-export async function tombstonedSubset(
-  pool: Pool,
-  userId: string,
-  companyIds: string[],
-): Promise<Set<string>> {
-  if (companyIds.length === 0) return new Set();
+/** Alle Firmen, die der Nutzer geloescht hat (B31: werden VOR dem Blaettern abgezogen). */
+export async function alleGeloeschten(pool: Pool, userId: string): Promise<Set<string>> {
+  if (!userId) return new Set();
   await ensureSchema(pool);
-  const r = await pool.query<{ companyId: string }>(
-    `SELECT "companyId" FROM "CompanyTombstone"
-     WHERE "userId" = $1 AND "companyId" = ANY($2::text[])`,
-    [userId, companyIds],
-  );
+  const r = await pool.query<{ companyId: string }>(`SELECT "companyId" FROM "CompanyTombstone" WHERE "userId" = $1`, [userId]);
   return new Set(r.rows.map((x) => x.companyId));
 }
 

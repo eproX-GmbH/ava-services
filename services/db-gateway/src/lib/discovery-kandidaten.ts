@@ -46,6 +46,60 @@ export interface KandidatenSeite {
   naechsteSeite: string | null;
 }
 
+function zeile(row: Record<string, unknown>): CandidateRow {
+  return {
+    discoveryId: String(row.discoveryId),
+    name: String(row.name),
+    country: typeof row.country === "string" ? row.country : "DE",
+    city: (row.city as string | null) ?? null,
+    plz: (row.plz as string | null) ?? null,
+    lat: (row.lat as number | null) ?? null,
+    lon: (row.lon as number | null) ?? null,
+    domain: String(row.domain),
+    category: (row.category as string | null) ?? null,
+    source: String(row.source),
+    masterCompanyId: (row.masterCompanyId as string | null) ?? null,
+    profiledAt: row.profiledAt ? new Date(row.profiledAt as string).toISOString() : null,
+    // Ein Mini-Profil loescht den Grund; ein aelterer Rest zaehlt dann nicht mehr.
+    profilFehler: row.profiledAt ? null : ((row.profilFehler as string | null) ?? null),
+    decision: (row.decision as string | null) ?? null,
+  };
+}
+
+/**
+ * Bestimmte Kandidaten nach ihrer ID, auch entschiedene (Uebernahme, Bewertung, Suche: „kennt der
+ * Bestand diese Website schon?“). Unbekannte IDs fehlen in der Antwort.
+ */
+export async function kandidatenNachschlagen(pool: Abfrage, userId: string, discoveryIds: string[], mitProfil: boolean): Promise<CandidateRow[]> {
+  if (discoveryIds.length === 0) return [];
+  try {
+    const r = await pool.query(
+      `SELECT dc."discoveryId", dc.name, dc.country, dc.city, dc.plz, dc.lat, dc.lon,
+              dc.domain, dc.category, dc.source, dc."masterCompanyId",
+              dc."profiledAt", dc."metaJson"->'profilFehler'->>'grund' AS "profilFehler", dd.decision
+              ${mitProfil ? `, dc."profileJson", dc."profileText", dc.embedding` : ""}
+         FROM "DiscoveredCompany" dc
+         LEFT JOIN "DiscoveryDecision" dd
+           ON dd."discoveryId" = dc."discoveryId" AND dd."userId" = $1
+        WHERE dc."discoveryId" = ANY($2::text[])`,
+      [userId, [...new Set(discoveryIds)]],
+    );
+    return (r.rows as Array<Record<string, unknown>>).map((row) => ({
+      ...zeile(row),
+      ...(mitProfil
+        ? {
+            profileJson: (row.profileJson as Record<string, unknown> | null) ?? null,
+            profileText: (row.profileText as string | null) ?? null,
+            embedding: (row.embedding as number[] | null) ?? null,
+          }
+        : {}),
+    }));
+  } catch (err) {
+    if ((err as { code?: string }).code === "42P01") return [];
+    throw err;
+  }
+}
+
 /** Eine Seite offener (bzw. mit includeDecided aller) Kandidaten, geordnet nach discoveryId. */
 export async function kandidatenSeite(pool: Abfrage, args: SeitenArgs): Promise<KandidatenSeite> {
   const limit = Math.max(1, Math.min(SEITE_MAX, Math.floor(args.limit)));
@@ -80,7 +134,7 @@ export async function kandidatenSeite(pool: Abfrage, args: SeitenArgs): Promise<
     const r = await pool.query(
       `SELECT dc."discoveryId", dc.name, dc.country, dc.city, dc.plz, dc.lat, dc.lon,
               dc.domain, dc.category, dc.source, dc."masterCompanyId",
-              dc."profiledAt", dd.decision
+              dc."profiledAt", dc."metaJson"->'profilFehler'->>'grund' AS "profilFehler", dd.decision
          FROM "DiscoveredCompany" dc
          LEFT JOIN "DiscoveryDecision" dd
            ON dd."discoveryId" = dc."discoveryId" AND dd."userId" = $1
@@ -96,23 +150,7 @@ export async function kandidatenSeite(pool: Abfrage, args: SeitenArgs): Promise<
     throw err;
   }
   const mehr = rows.length > limit;
-  const seite = (mehr ? rows.slice(0, limit) : rows).map(
-    (row): CandidateRow => ({
-      discoveryId: String(row.discoveryId),
-      name: String(row.name),
-      country: typeof row.country === "string" ? row.country : "DE",
-      city: (row.city as string | null) ?? null,
-      plz: (row.plz as string | null) ?? null,
-      lat: (row.lat as number | null) ?? null,
-      lon: (row.lon as number | null) ?? null,
-      domain: String(row.domain),
-      category: (row.category as string | null) ?? null,
-      source: String(row.source),
-      masterCompanyId: (row.masterCompanyId as string | null) ?? null,
-      profiledAt: row.profiledAt ? new Date(row.profiledAt as string).toISOString() : null,
-      decision: (row.decision as string | null) ?? null,
-    }),
-  );
+  const seite = (mehr ? rows.slice(0, limit) : rows).map(zeile);
   return { candidates: seite, naechsteSeite: mehr ? (seite.at(-1)?.discoveryId ?? null) : null };
 }
 

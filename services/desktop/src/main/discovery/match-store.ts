@@ -13,6 +13,10 @@ export interface MatchEntry {
   matchedAt: string;
 }
 
+/** Mehr als die Rangliste je zeigt (5.000 offene): Sonst faellt eine offene Firma aus dem Speicher
+ *  und wird bei jedem Lauf neu bewertet (B29, vorher 2.000). */
+const MAX_EINTRAEGE = 10_000;
+
 export class MatchStore {
   readonly path: string;
   private readonly dir: string;
@@ -88,12 +92,12 @@ export class MatchStore {
 
   setMany(entries: Record<string, MatchEntry>): void {
     const all = { ...this.getAll(), ...entries };
-    // Cap: nur die neuesten 2000 behalten.
+    // Nur die neuesten behalten.
     const keys = Object.keys(all);
-    if (keys.length > 2000) {
+    if (keys.length > MAX_EINTRAEGE) {
       keys
         .sort((a, b) => (all[a]!.matchedAt < all[b]!.matchedAt ? -1 : 1))
-        .slice(0, keys.length - 2000)
+        .slice(0, keys.length - MAX_EINTRAEGE)
         .forEach((k) => delete all[k]);
     }
     this.cache = all;

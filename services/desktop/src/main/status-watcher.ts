@@ -5,8 +5,15 @@
 // userData/status-watcher.json; jede Aenderung meldet genau einmal
 // (sourceRef = status:<companyId>:<schluessel>). Beim Erstlauf werden
 // bestehende Warnungen einmalig gemeldet, damit nichts unbemerkt bleibt.
+// Bringt ein Lauf mehr als SAMMELN_AB Warnungen, kommt eine Meldung mit Liste.
+//
+// B32 (2026-12-25): Bis v0.1.1021 las der Waechter `items` und blaetterte mit `page`;
+// die Route liefert `companies` und heisst `pageNumber`. Er pruefte deshalb seit dem
+// 15.09. keine einzige Firma, ohne dass es auffiel. Eine Antwort ohne `companies` ist
+// jetzt ein Fehler im Protokoll, und jeder Lauf steht dort mit der Zahl der Firmen.
 
 import { paths } from "../core/platform";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../shared/types";
@@ -15,7 +22,12 @@ import { featureEnabled } from "./org-policy";
 
 const TICK_MS = 6 * 60 * 60_000;
 const FIRST_TICK_MS = 2 * 60_000;
-const SEITEN_MAX = 10; // 10 × 200 Firmen
+const SEITE = 200;
+const SEITEN_MAX = 100; // 20.000 Firmen
+/** Mehr Warnungen in einem Lauf kommen als eine Sammelmeldung. */
+const SAMMELN_AB = 3;
+/** So viele Firmen nennt die Sammelmeldung einzeln (eine Telegram-Nachricht fasst 4.096 Zeichen). */
+const SAMMEL_ZEILEN = 25;
 
 type MatrixRow = { companyId: string; name: string; zustand?: "aktiv" | "ruhend"; registerStatus?: string; insolvencyStatus?: string; country?: string; registerType?: string; registerNumber?: string; gesellschafterStand?: string | null };
 
@@ -26,7 +38,7 @@ export interface StatusWatcherDeps {
   gatewayRequest: <T>(path: string) => Promise<T>;
   isSignedIn: () => boolean;
   tenantId: () => string | null;
-  addAlert: (input: { companyId: string; companyName: string; kind: Alert["kind"]; severity: Alert["severity"]; headline: string; rationale: string; sourceRef: string }) => Alert | null;
+  addAlert: (input: { companyId: string; companyName: string; kind: Alert["kind"]; severity: Alert["severity"]; headline: string; rationale: string; sourceRef: string; firmen?: string[] }) => Alert | null;
   notify: (alert: Alert) => void;
   audit: (entry: { summary: string; severity: "info" | "warning"; metadata: Record<string, unknown> }) => void;
 }
@@ -74,58 +86,66 @@ export class StatusWatcher {
     }
   }
 
+  /** Alle Firmen des Nutzers. Wirft, wenn eine Seite fehlt: Ein halber Stand wuerde Wechsel verschlucken. */
+  private async ladeFirmen(): Promise<MatrixRow[]> {
+    const rows: MatrixRow[] = [];
+    for (let seite = 1; seite <= SEITEN_MAX; seite++) {
+      const r = await this.deps.gatewayRequest<{ companies?: MatrixRow[] }>(`/v1/companies/matrix?pageNumber=${seite}&pageSize=${SEITE}`);
+      if (!Array.isArray(r?.companies)) throw new Error("Antwort ohne Firmenliste");
+      rows.push(...r.companies);
+      if (r.companies.length < SEITE) break;
+    }
+    return rows;
+  }
+
   private async tick(manuell = false): Promise<{ geprueft: number; gemeldet: number }> {
     if (this.running || !this.deps.isSignedIn()) return { geprueft: 0, gemeldet: 0 };
     this.running = true;
     try {
       const alt = this.load();
-      const erstlauf = !existsSync(this.path);
-      const rows: MatrixRow[] = [];
-      for (let page = 1; page <= SEITEN_MAX; page++) {
-        let r: { items?: MatrixRow[]; rows?: MatrixRow[]; total?: number };
-        try {
-          r = await this.deps.gatewayRequest(`/v1/companies/matrix?page=${page}&pageSize=200`);
-        } catch {
-          break;
-        }
-        const seite = r.items ?? r.rows ?? [];
-        rows.push(...seite);
-        if (seite.length < 200) break;
+      const erstlauf = Object.keys(alt).length === 0;
+      let rows: MatrixRow[];
+      try {
+        rows = await this.ladeFirmen();
+      } catch (err) {
+        const grund = err instanceof Error ? err.message : String(err);
+        this.deps.audit({ summary: "Firmenstatus nicht geprüft: Firmenliste nicht geladen", severity: "warning", metadata: { grund } });
+        return { geprueft: 0, gemeldet: 0 };
       }
       const neu: Snapshot = {};
       let gemeldet = 0;
+      const faellig: Array<{ row: MatrixRow; warnungen: StatusWarnung[] }> = [];
       for (const row of rows) {
         // P10: ruhende Firmen melden nichts.
         if (!row.companyId || row.zustand === "ruhend") continue;
         const warnungen = firmenStatusWarnungen({ name: row.name, registerStatus: row.registerStatus, insolvencyStatus: row.insolvencyStatus, country: row.country });
-        const key = warnungen.map((w) => w.schluessel).join(",") || "ok";
-        neu[row.companyId] = key;
-        if (alt[row.companyId] === key) continue; // unveraendert
-        if (warnungen.length === 0) continue; // Entwarnung: still (Status in der App sichtbar)
-        // Nur die neuen Schluessel melden (beim Erstlauf alle).
+        neu[row.companyId] = warnungen.map((w) => w.schluessel).join(",") || "ok";
+        // Nur neue Schluessel melden. Entwarnung: still (Status in der App sichtbar).
         const vorher = new Set((alt[row.companyId] ?? "").split(","));
-        const frisch = erstlauf || manuell ? warnungen : warnungen.filter((w) => !vorher.has(w.schluessel));
-        if (frisch.length === 0) continue;
-        if (this.melde(row, frisch)) gemeldet++;
+        const frisch = warnungen.filter((w) => !vorher.has(w.schluessel));
+        if (frisch.length > 0) faellig.push({ row, warnungen: frisch });
+      }
+      if (faellig.length > SAMMELN_AB) {
+        if (this.meldeGesammelt(faellig)) gemeldet += faellig.length;
+      } else {
+        for (const f of faellig) if (this.melde(f.row, f.warnungen)) gemeldet++;
       }
       // Firmen-Verflechtungen (docs/PLAN_VERFLECHTUNGEN.md §7 V7): Gesellschafterwechsel.
       // Der Schluessel "<listeDatum>|<Hash>" kommt aus master-data; aendert er sich,
       // holen wir die Veraenderungen (neu, weggefallen, andere Quote) und melden einmal.
       if (featureEnabled("verflechtungen")) {
         for (const row of rows) {
-          if (!row.companyId) continue;
+          if (!row.companyId || row.zustand === "ruhend") continue;
           const gk = `g:${row.companyId}`;
           const stand = row.gesellschafterStand ?? "";
           neu[gk] = stand;
           if (!stand || alt[gk] === stand) continue;
-          if (erstlauf || !alt[gk]) continue; // erste Liste ist kein Wechsel
+          if (!alt[gk]) continue; // erste Liste ist kein Wechsel
           if (await this.meldeGesellschafterwechsel(row)) gemeldet++;
         }
       }
       this.persist(neu);
-      if (gemeldet > 0 || manuell) {
-        this.deps.audit({ summary: `Firmenstatus geprüft: ${rows.length} Firmen, ${gemeldet} Meldungen`, severity: "info", metadata: { firmen: rows.length, gemeldet, erstlauf } });
-      }
+      this.deps.audit({ summary: `Firmenstatus geprüft: ${rows.length} Firmen, ${gemeldet} mit neuer Warnung oder neuen Gesellschaftern`, severity: "info", metadata: { firmen: rows.length, gemeldet, erstlauf, manuell } });
       return { geprueft: rows.length, gemeldet };
     } finally {
       this.running = false;
@@ -163,6 +183,35 @@ export class StatusWatcher {
         "Quelle: Gesellschafterliste aus dem Registerordner, gelesen mit deinem KI-Modell. Details im Reiter Verflechtungen der Firma.",
       ].join("\n"),
       sourceRef: `gesellschafter:${row.companyId}:${row.gesellschafterStand ?? ""}`,
+    });
+    if (!alert) return false;
+    this.deps.notify(alert);
+    return true;
+  }
+
+  /** Eine Meldung fuer viele Firmen: beim ersten Lauf und nach einem groesseren Import. */
+  private meldeGesammelt(faellig: Array<{ row: MatrixRow; warnungen: StatusWarnung[] }>): boolean {
+    const dringend = (f: { warnungen: StatusWarnung[] }): boolean => f.warnungen[0]?.stufe === "urgent";
+    const sortiert = [...faellig].sort((a, b) => Number(dringend(b)) - Number(dringend(a)) || a.row.name.localeCompare(b.row.name, "de"));
+    const zeilen = sortiert.slice(0, SAMMEL_ZEILEN).map((f) => `- [${f.row.name.replace(/[[\]]/g, "")}](company:${f.row.companyId}): ${f.warnungen.map((w) => w.kurz).join(", ")}`);
+    const rest = sortiert.length - zeilen.length;
+    const schluessel = sortiert.map((f) => `${f.row.companyId}:${f.warnungen.map((w) => w.schluessel).join(",")}`).sort().join("|");
+    const alert = this.deps.addAlert({
+      companyId: "",
+      companyName: "",
+      kind: "status",
+      severity: sortiert.some(dringend) ? "urgent" : "warn",
+      headline: `Firmenstatus: Warnungen bei ${sortiert.length} deiner Firmen`,
+      rationale: [
+        "Bei diesen Firmen steht im Register oder in den Insolvenzbekanntmachungen etwas, das du vor einer Ansprache wissen solltest:",
+        "",
+        ...zeilen,
+        ...(rest > 0 ? ["", `Dazu ${rest} weitere. Der Status steht auch in „Meine Firmen“ an jeder Firma.`] : []),
+        "",
+        "Das kann auch schon länger zurückliegen. Ab jetzt melde ich jede neue Änderung.",
+      ].join("\n"),
+      sourceRef: `status-sammlung:${createHash("sha1").update(schluessel).digest("hex").slice(0, 16)}`,
+      firmen: sortiert.map((f) => f.row.companyId),
     });
     if (!alert) return false;
     this.deps.notify(alert);

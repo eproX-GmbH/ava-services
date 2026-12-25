@@ -108,7 +108,7 @@ await pruefe("Entscheidungen gelten je Nutzer; includeDecided liefert auch entsc
 });
 await pruefe("Zeilen haben die Form der bisherigen Route", async () => {
   const s = await K.kandidatenSeite(pool, { userId: "u1", limit: 1, nach: "" });
-  assert.deepEqual(Object.keys(s.candidates[0]).sort(), ["category", "city", "country", "decision", "discoveryId", "domain", "lat", "lon", "masterCompanyId", "name", "plz", "profiledAt", "source"]);
+  assert.deepEqual(Object.keys(s.candidates[0]).sort(), ["category", "city", "country", "decision", "discoveryId", "domain", "lat", "lon", "masterCompanyId", "name", "plz", "profilFehler", "profiledAt", "source"]);
   assert.equal(s.candidates[0].masterCompanyId, "DE_C1");
   assert.equal(s.candidates[0].country, "DE");
 });
@@ -214,6 +214,67 @@ await pruefe("die Ableitung aus dem Namen ist dieselbe wie in der Kontaktstrecke
   assert.equal(R.rechtsformAusRegisternamen("Muster gGmbH"), "gGmbH");
   assert.equal(R.rechtsformAusRegisternamen("Muster AG"), "AG");
   assert.equal(R.rechtsformAusRegisternamen("Hans Vogel"), null);
+});
+
+console.log("\nBestimmte Kandidaten nachschlagen (B29/B30)");
+await pruefe("nach ID, auch entschiedene; unbekannte fehlen; Profil nur auf Wunsch", async () => {
+  await pool.query(`UPDATE "DiscoveredCompany" SET "profiledAt" = NOW(), "profileText" = 'Text', embedding = $2 WHERE "discoveryId" = $1`, ["k03.de", [0.5, 1]]);
+  const ohne = await K.kandidatenNachschlagen(pool, "u1", ["k03.de", "k04.de", "gibtsnicht.de", "k03.de"], false);
+  assert.deepEqual(ohne.map((c) => c.discoveryId).sort(), ["k03.de", "k04.de"]);
+  assert.equal(ohne.find((c) => c.discoveryId === "k03.de").decision, "dismissed");
+  assert.ok(!("embedding" in ohne[0]), "ohne mitProfil kein Embedding");
+  const mit = await K.kandidatenNachschlagen(pool, "u1", ["k03.de"], true);
+  assert.equal(mit[0].profileText, "Text");
+  assert.deepEqual(mit[0].embedding, [0.5, 1]);
+});
+await pruefe("Grund fuer ein fehlendes Mini-Profil steht am Kandidaten, auch beim Seitenabruf; mit Profil nicht mehr", async () => {
+  await D.profilFehlerMerken(pool, { discoveryId: "k04.de", grund: "Website antwortet nicht", dauerhaft: false });
+  const [k] = await K.kandidatenNachschlagen(pool, "u1", ["k04.de"], false);
+  assert.equal(k.profilFehler, "Website antwortet nicht");
+  const s = await K.kandidatenSeite(pool, { userId: "u1", limit: 50, nach: "" });
+  assert.equal(s.candidates.find((c) => c.discoveryId === "k04.de").profilFehler, "Website antwortet nicht");
+  assert.equal(s.candidates.find((c) => c.discoveryId === "k01.de").profilFehler, null);
+  await pool.query(`UPDATE "DiscoveredCompany" SET "profiledAt" = NOW() WHERE "discoveryId" = $1`, ["k04.de"]);
+  assert.equal((await K.kandidatenNachschlagen(pool, "u1", ["k04.de"], false))[0].profilFehler, null);
+});
+
+console.log("\nRegister im Umkreis weiterlesen (B28)");
+await db.exec(`
+  CREATE TABLE "GermanCompany" ("companyId" TEXT PRIMARY KEY, name TEXT, location TEXT, country TEXT DEFAULT 'DE', "districtCourt" TEXT, "registerStatus" TEXT DEFAULT 'ACTIVE');
+  CREATE TABLE IF NOT EXISTS "CompanyNameCache" ("companyId" TEXT PRIMARY KEY);
+  INSERT INTO "GermanCompany" SELECT 'BIELEFELD_HRB_' || lpad(g::text, 5, '0'), 'Firma ' || g, 'Bielefeld', 'DE', 'Bielefeld', CASE WHEN g = 3 THEN 'DELETED' ELSE 'ACTIVE' END FROM generate_series(1, 1200) g;
+  INSERT INTO "GermanCompany" VALUES ('HERFORD_HRB_1', 'Randfirma', 'Bielefeld-Sennestadt', 'DE', 'Bielefeld', 'ACTIVE'), ('KOELN_HRB_1', 'Weit weg', 'Köln', 'DE', 'Köln', 'ACTIVE');
+  INSERT INTO "CompanyNameCache" SELECT 'BIELEFELD_HRB_' || lpad(g::text, 5, '0') FROM generate_series(5, 700) g;
+`);
+const register = (nach, limit = 4) => D.findRegisterCandidates(pool, ["Bielefeld"], limit, { nach }, pool);
+await pruefe("jeder Aufruf liest hinter dem vorigen weiter, auch wenn niemand die Firmen uebernommen hat", async () => {
+  const a = await register(undefined);
+  // 3 ist geloescht, 5 bis 700 sind schon verarbeitet: der vierte Treffer liegt erst auf der zweiten Seite.
+  assert.deepEqual(a.candidates.map((c) => c.companyId), ["BIELEFELD_HRB_00001", "BIELEFELD_HRB_00002", "BIELEFELD_HRB_00004", "BIELEFELD_HRB_00701"]);
+  const b = await register(a.naechster);
+  assert.deepEqual(b.candidates.map((c) => c.companyId), ["BIELEFELD_HRB_00702", "BIELEFELD_HRB_00703", "BIELEFELD_HRB_00704", "BIELEFELD_HRB_00705"]);
+});
+await pruefe("nach den Orten kommt der Gerichtsbezirk, danach ist der Umkreis durch", async () => {
+  const c = await register("o:BIELEFELD_HRB_01198");
+  assert.deepEqual(c.candidates.map((x) => x.companyId), ["BIELEFELD_HRB_01199", "BIELEFELD_HRB_01200", "HERFORD_HRB_1"]);
+  assert.equal(c.naechster, null);
+});
+await pruefe("alles durchlaufen: jede Firma genau einmal", async () => {
+  const ids = [];
+  let nach;
+  for (let i = 0; i < 200; i++) {
+    const s = await register(nach, 50);
+    ids.push(...s.candidates.map((x) => x.companyId));
+    if (!s.naechster) break;
+    nach = s.naechster;
+  }
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 1200 - 1 - 696 + 1);
+});
+await pruefe("Stammdaten nicht lesbar: leer, und die Leseposition bleibt stehen", async () => {
+  const kaputt = { query: async () => { throw new Error("weg"); } };
+  const r = await D.findRegisterCandidates(pool, ["Bielefeld"], 4, { nach: "o:X" }, kaputt);
+  assert.deepEqual(r, { candidates: [], naechster: "o:X" });
 });
 
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");

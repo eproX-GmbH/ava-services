@@ -530,6 +530,31 @@ export interface RegisterCandidate {
   location: string;
 }
 
+/** Registered-Office-Agenten (UK): ab so vielen Firmen je Adresse ist es ein Scheinsitz. */
+const UK_AGENTEN_SCHWELLE = envInt("DISCOVERY_UK_AGENT_THRESHOLD", 500);
+
+/** So viele Registerfirmen je Abfrage, und so viele Abfragen je Aufruf. */
+const REGISTER_SEITE = 500;
+const REGISTER_SEITEN_MAX = 4;
+
+/**
+ * Leseposition im Register (B28, 2026-12-25): "o:<companyId>" = Firmen mit Sitz in den Orten des
+ * Umkreises, "g:<companyId>" = dieselben Amtsgerichtsbezirke, fremder Ortstext. Ohne Position las
+ * jeder Aufruf dieselben ersten Zeilen: Waren sie bekannt oder ohne Website, kam nie etwas nach.
+ */
+type RegisterStand = { phase: "o" | "g"; nach: string };
+
+function registerStand(nach: string | undefined): RegisterStand {
+  const m = /^([og]):(.*)$/s.exec(nach ?? "");
+  return m ? { phase: m[1] as "o" | "g", nach: m[2]! } : { phase: "o", nach: "" };
+}
+
+export interface RegisterSeite {
+  candidates: RegisterCandidate[];
+  /** Leseposition fuer den naechsten Aufruf; null = der Umkreis ist einmal ganz durchgesehen. */
+  naechster: string | null;
+}
+
 /**
  * Firmen aus dem globalen Register-Bestand (GermanCompany), deren
  * Sitzort in der uebergebenen Ortsmenge liegt und die im Radar noch
@@ -538,134 +563,145 @@ export interface RegisterCandidate {
  * ermittelt anschliessend die Website — ohne Website kein Kandidat
  * (A8).
  */
-/** Registered-Office-Agenten (UK): ab so vielen Firmen je Adresse ist es ein Scheinsitz. */
-const UK_AGENTEN_SCHWELLE = envInt("DISCOVERY_UK_AGENT_THRESHOLD", 500);
-
 export async function findRegisterCandidates(
   gatewayPool: Pool,
   placeNames: string[],
   limit: number,
-  opts: { country?: RadarLand; outwardCodes?: string[] } = {},
-): Promise<RegisterCandidate[]> {
+  opts: { country?: RadarLand; outwardCodes?: string[]; nach?: string } = {},
+  /** Im Test ersetzbar. */
+  masterPool: Pick<Pool, "query"> = getMasterDataPool(),
+): Promise<RegisterSeite> {
   await ensureSchema(gatewayPool);
   const country = opts.country ?? "DE";
   const places = [...new Set(placeNames.map((p) => p.trim()).filter(Boolean))];
-  if (places.length === 0 && (opts.outwardCodes ?? []).length === 0) return [];
-  let rows: Array<RegisterCandidate & { districtCourt?: string }>;
+  if (places.length === 0 && (opts.outwardCodes ?? []).length === 0) return { candidates: [], naechster: null };
+  let stand = registerStand(opts.nach);
+  const treffer: RegisterCandidate[] = [];
+  let gerichte: string[] | null = null;
   try {
-    if (country === "UK") {
-      // docs/PLAN_RADAR_LAENDER.md (L3): PostTown ist zu grob (London ~1 Mio.),
-      // deshalb Outward-Code der Postleitzahl; kein neuer Index auf dem
-      // Cluster, dafuer harte Zeitgrenze. Registered-Office-Agenten
-      // (Hunderttausende Briefkaesten) werden ueber die Adresshaeufigkeit
-      // ausgeschlossen.
-      const codes = [...new Set((opts.outwardCodes ?? []).map((c) => c.trim().toUpperCase()).filter(Boolean))].slice(0, 400);
-      if (codes.length === 0) return [];
-      const client = await getMasterDataPool().connect();
-      try {
-        await client.query("SET LOCAL statement_timeout = '8s'");
-        const r = await client.query<RegisterCandidate & { districtCourt: string }>(
-          `WITH kandidaten AS (
-             SELECT "companyId", name, location, "districtCourt", "zipCode"
-               FROM "GermanCompany"
-              WHERE country = 'UK' AND "registerStatus" = 'ACTIVE'
-                AND "zipCode" LIKE ANY($1::text[])
-              LIMIT $2
-           ),
-           adressen AS (
-             SELECT location, "zipCode", COUNT(*) AS n FROM "GermanCompany"
-              WHERE country = 'UK' AND ("zipCode", location) IN (SELECT "zipCode", location FROM kandidaten)
-              GROUP BY 1, 2
-           )
-           SELECT k."companyId", k.name, k.location, k."districtCourt"
-             FROM kandidaten k JOIN adressen a ON a.location = k.location AND a."zipCode" = k."zipCode"
-            WHERE a.n < $3
-            ORDER BY k."companyId"`,
-          [codes.map((c) => `${c} %`), Math.min(2000, limit * 40), UK_AGENTEN_SCHWELLE],
-        );
-        rows = r.rows;
-      } finally {
-        client.release();
+    for (let i = 0; i < REGISTER_SEITEN_MAX; i++) {
+      let rows: RegisterCandidate[];
+      if (country === "UK") rows = await registerSeiteUk(opts.outwardCodes ?? [], limit, stand.nach);
+      else if (stand.phase === "o") rows = await registerSeiteOrte(masterPool, country, places, stand.nach);
+      else {
+        gerichte ??= await gerichteDerOrte(masterPool, places);
+        rows = gerichte.length > 0 ? await registerSeiteGerichte(masterPool, gerichte, places, stand.nach) : [];
       }
-    } else {
-      const r = await getMasterDataPool().query<
-        RegisterCandidate & { districtCourt: string }
-      >(
-        `SELECT "companyId", name, location, "districtCourt" FROM "GermanCompany"
-          WHERE country = $3 AND location = ANY($1::text[])
-          ORDER BY "companyId"
-          LIMIT $2`,
-        [places, Math.min(500, limit * 10), country],
-      );
-      rows = r.rows;
+      const bekannt = await bekannteRegisterfirmen(gatewayPool, rows.map((x) => x.companyId));
+      for (const row of rows) {
+        if (bekannt.has(row.companyId)) continue;
+        treffer.push({ companyId: row.companyId, name: row.name, location: row.location });
+        // Genug gefunden: beim naechsten Mal hinter dieser Firma weiterlesen.
+        if (treffer.length >= limit) return { candidates: treffer, naechster: `${stand.phase}:${row.companyId}` };
+      }
+      if (rows.length === REGISTER_SEITE) {
+        stand = { ...stand, nach: rows.at(-1)!.companyId };
+        continue;
+      }
+      // Diese Stufe ist zu Ende. Den Bezirks-Rueckfall gibt es nur fuer DE (AT hat 16 Gerichte,
+      // CH ein Amt je Kanton, UK drei Registerstellen).
+      if (country === "DE" && stand.phase === "o") {
+        stand = { phase: "g", nach: "" };
+        continue;
+      }
+      return { candidates: treffer, naechster: null };
     }
   } catch (err) {
     console.warn("[discovery] register query failed:", err);
-    return [];
   }
+  return { candidates: treffer, naechster: `${stand.phase}:${stand.nach}` };
+}
 
-  // A6 (PLAN_FIRMEN_DISCOVERY.md §3) — Gerichtsbezirks-Recall-Fallback.
-  // Die Orts-Treffer sind exakte Freitext-Matches gegen GeoPlace-Namen;
-  // Ortsteile und Schreibvarianten ("Porta Westfalica-Barkhausen")
-  // fallen durch. Die Court→Region-Karte wird EMPIRISCH aus den
-  // Treffern abgeleitet: die Gerichtsbezirke der exakt gematchten
-  // Firmen decken den Radius ab. Nur wenn die exakte Ausbeute unter
-  // dem Limit bleibt, fuellen Firmen derselben Bezirke mit fremdem
-  // location-Text auf — bewusst unscharf (Bezirk ~ Kreis-Skala),
-  // deshalb nachrangig und klein gedeckelt.
-  // Gerichtsbezirks-Rueckfall nur fuer DE (AT hat 16 Gerichte, CH ein Amt je Kanton, UK drei Registerstellen).
-  if (country === "DE" && rows.length > 0 && rows.length < limit * 2) {
-    const courtCount = new Map<string, number>();
-    for (const r of rows) {
-      const c = r.districtCourt?.trim();
-      if (c) courtCount.set(c, (courtCount.get(c) ?? 0) + 1);
-    }
-    const courts = [...courtCount.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([c]) => c);
-    if (courts.length > 0) {
-      try {
-        const fb = await getMasterDataPool().query<RegisterCandidate>(
-          `SELECT "companyId", name, location FROM "GermanCompany"
-            WHERE country = 'DE' AND "districtCourt" = ANY($1::text[])
-              AND NOT (location = ANY($2::text[]))
-            ORDER BY "companyId"
-            LIMIT $3`,
-          [courts, places, Math.min(100, limit * 3)],
-        );
-        if (fb.rows.length > 0) {
-          console.log(
-            `[discovery] A6 Gerichtsbezirks-Fallback: +${fb.rows.length} Kandidaten aus [${courts.join(", ")}]`,
-          );
-          rows = [...rows, ...fb.rows];
-        }
-      } catch (err) {
-        console.warn("[discovery] A6 court fallback query failed:", err);
-      }
-    }
+/** Firmen mit Sitz in den Orten des Umkreises. Geloeschte und zu loeschende bleiben draussen. */
+async function registerSeiteOrte(pool: Pick<Pool, "query">, country: RadarLand, places: string[], nach: string): Promise<RegisterCandidate[]> {
+  const r = await pool.query<RegisterCandidate>(
+    `SELECT "companyId", name, location FROM "GermanCompany"
+      WHERE country = $3 AND location = ANY($1::text[]) AND "registerStatus" = 'ACTIVE' AND "companyId" > $4
+      ORDER BY "companyId"
+      LIMIT $2`,
+    [places, REGISTER_SEITE, country, nach],
+  );
+  return r.rows;
+}
+
+/**
+ * A6 (PLAN_FIRMEN_DISCOVERY.md §3) — Gerichtsbezirks-Rueckfall. Die Orts-Treffer sind exakte
+ * Freitext-Matches gegen GeoPlace-Namen; Ortsteile und Schreibvarianten ("Porta
+ * Westfalica-Barkhausen") fallen durch. Welche Gerichte den Umkreis abdecken, zeigen die Firmen,
+ * die exakt passen. Bewusst unscharf (Bezirk ~ Kreis-Skala), deshalb erst danach an der Reihe.
+ */
+async function gerichteDerOrte(pool: Pick<Pool, "query">, places: string[]): Promise<string[]> {
+  const r = await pool.query<{ districtCourt: string | null }>(
+    `SELECT "districtCourt" FROM "GermanCompany" WHERE country = 'DE' AND location = ANY($1::text[]) LIMIT 300`,
+    [places],
+  );
+  const n = new Map<string, number>();
+  for (const x of r.rows) {
+    const c = x.districtCourt?.trim();
+    if (c) n.set(c, (n.get(c) ?? 0) + 1);
   }
-  if (rows.length === 0) return [];
-  const ids = rows.map((r) => r.companyId);
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c]) => c);
+}
+
+async function registerSeiteGerichte(pool: Pick<Pool, "query">, gerichte: string[], places: string[], nach: string): Promise<RegisterCandidate[]> {
+  const r = await pool.query<RegisterCandidate>(
+    `SELECT "companyId", name, location FROM "GermanCompany"
+      WHERE country = 'DE' AND "districtCourt" = ANY($1::text[]) AND NOT (location = ANY($2::text[]))
+        AND "registerStatus" = 'ACTIVE' AND "companyId" > $4
+      ORDER BY "companyId"
+      LIMIT $3`,
+    [gerichte, places, REGISTER_SEITE, nach],
+  );
+  return r.rows;
+}
+
+/**
+ * docs/PLAN_RADAR_LAENDER.md (L3): PostTown ist zu grob (London ~1 Mio.), deshalb Outward-Code der
+ * Postleitzahl; kein neuer Index auf dem Cluster, dafuer harte Zeitgrenze. Registered-Office-Agenten
+ * (Hunderttausende Briefkaesten) werden ueber die Adresshaeufigkeit ausgeschlossen.
+ */
+async function registerSeiteUk(outwardCodes: string[], limit: number, nach: string): Promise<RegisterCandidate[]> {
+  const codes = [...new Set(outwardCodes.map((c) => c.trim().toUpperCase()).filter(Boolean))].slice(0, 400);
+  if (codes.length === 0) return [];
+  const client = await getMasterDataPool().connect();
+  try {
+    await client.query("SET LOCAL statement_timeout = '8s'");
+    const r = await client.query<RegisterCandidate>(
+      `WITH kandidaten AS (
+         SELECT "companyId", name, location, "zipCode"
+           FROM "GermanCompany"
+          WHERE country = 'UK' AND "registerStatus" = 'ACTIVE'
+            AND "zipCode" LIKE ANY($1::text[]) AND "companyId" > $4
+          LIMIT $2
+       ),
+       adressen AS (
+         SELECT location, "zipCode", COUNT(*) AS n FROM "GermanCompany"
+          WHERE country = 'UK' AND ("zipCode", location) IN (SELECT "zipCode", location FROM kandidaten)
+          GROUP BY 1, 2
+       )
+       SELECT k."companyId", k.name, k.location
+         FROM kandidaten k JOIN adressen a ON a.location = k.location AND a."zipCode" = k."zipCode"
+        WHERE a.n < $3
+        ORDER BY k."companyId"
+        LIMIT ${REGISTER_SEITE}`,
+      [codes.map((c) => `${c} %`), Math.min(2000, limit * 40), UK_AGENTEN_SCHWELLE, nach],
+    );
+    return r.rows;
+  } finally {
+    client.release();
+  }
+}
+
+/** Schon Radar-Treffer oder schon einmal in AVA verarbeitet (CompanyNameCache). */
+async function bekannteRegisterfirmen(gatewayPool: Pool, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
   const [known, cached] = await Promise.all([
-    gatewayPool.query<{ masterCompanyId: string }>(
-      `SELECT "masterCompanyId" FROM "DiscoveredCompany"
-        WHERE "masterCompanyId" = ANY($1::text[])`,
-      [ids],
-    ),
+    gatewayPool.query<{ masterCompanyId: string }>(`SELECT "masterCompanyId" FROM "DiscoveredCompany" WHERE "masterCompanyId" = ANY($1::text[])`, [ids]),
     gatewayPool
-      .query<{ companyId: string }>(
-        `SELECT "companyId" FROM "CompanyNameCache"
-          WHERE "companyId" = ANY($1::text[])`,
-        [ids],
-      )
+      .query<{ companyId: string }>(`SELECT "companyId" FROM "CompanyNameCache" WHERE "companyId" = ANY($1::text[])`, [ids])
       .catch(() => ({ rows: [] as Array<{ companyId: string }> })),
   ]);
-  const exclude = new Set<string>([
-    ...known.rows.map((r) => r.masterCompanyId),
-    ...cached.rows.map((r) => r.companyId),
-  ]);
-  return rows.filter((r) => !exclude.has(r.companyId)).slice(0, limit);
+  return new Set([...known.rows.map((x) => x.masterCompanyId), ...cached.rows.map((x) => x.companyId)]);
 }
 
 /**
@@ -855,6 +891,8 @@ export interface CandidateRow {
   source: string;
   masterCompanyId: string | null;
   profiledAt: string | null;
+  /** Warum es kein Mini-Profil gibt; nur beim Seitenabruf und beim Nachschlagen. */
+  profilFehler?: string | null;
   decision: string | null;
   /** Nur bei withProfiles=true befuellt (Match-Lauf, Phase 3). */
   profileJson?: Record<string, unknown> | null;

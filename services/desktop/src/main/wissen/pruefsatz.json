@@ -1863,5 +1863,21 @@
   {
     "frage": "wo sehe ich umsatz und mitarbeiter auf der firmenseite",
     "erwartet": "firmenseite-reiter"
+  },
+  {
+    "frage": "Mein Workflow soll fünf Firmen aus dem Radar nehmen, es sind aber immer nur drei",
+    "erwartet": "radar-feste-anzahl"
+  },
+  {
+    "frage": "hol mir jeden morgen die 10 besten aus dem radar",
+    "erwartet": "radar-feste-anzahl"
+  },
+  {
+    "frage": "Warum steht bei manchen Radar-Firmen nur ein Strich statt Punkte?",
+    "erwartet": "radar-kandidaten-verstehen"
+  },
+  {
+    "frage": "Sucht der Radar mehrmals am Tag?",
+    "erwartet": "radar-automatik"
   }
 ]

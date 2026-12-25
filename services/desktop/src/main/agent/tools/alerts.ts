@@ -82,7 +82,7 @@ export function buildAlertsTools(deps: AlertsToolDeps): Tool[] {
           (!args.unreadOnly || a.seenAt === null) &&
           (seit === null || Date.parse(a.createdAt) >= seit) &&
           (arten === null || arten.has(a.kind)) &&
-          (!args.companyId || a.companyId === args.companyId) &&
+          (!args.companyId || a.companyId === args.companyId || a.firmen?.includes(args.companyId)) &&
           (woerter.length === 0 || ((t) => woerter.every((w) => t.includes(w)))(falte(`${a.companyName ?? ""} ${a.headline} ${a.rationale}`))),
       );
       return {

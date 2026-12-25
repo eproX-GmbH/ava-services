@@ -1664,7 +1664,7 @@ Intel bis zum nächsten Neustart des Gateways. Am 23.12. betraf das nur die Kopi
 Produktions-Gateway; Kunden (GitHub) und Testkonten (Staging-Gateway) bekamen alle vier Dateien.
 Jetzt zählt der Stand der Datei auf GitHub mit (Test in `test:staging`).
 
-## Firmenseite neu geordnet (B27, Joyce 23.12.) – Kandidat v0.1.1021
+## Firmenseite neu geordnet (B27, Joyce 23.12.) – in Produktion seit 24.12. (v0.1.1021)
 
 **Wunsch:** „Der ‚Erkenntnisse‘-Tab ist ja eigentlich mittlerweile völliger Quatsch“, dazu die ganze
 Firmenseite umfassend verbessern. Plan: docs/PLAN_FIRMENSEITE.md.
@@ -1721,6 +1721,151 @@ rot nach unten. Desktop und Web-App gleich (`entwicklung()`, `saeulen()` in `lib
 
 **Nicht geprüft:** Rollen aus dem Register und die berichtigten Zahlen direkt aus dem Gateway (in der
 lokalen App nur mit demselben Modul nachgestellt); das geht erst mit dem neuen Kandidaten in Staging.
+
+**Kandidat v0.1.1021 (23.12.), in Staging geprüft:** Commits `8bb1a88c` und `1ca1f6b9`,
+company-publication `da31305`, ava-app `dc6b38f` (Zweig staging). Staging-Gateway mit echten
+Daten: DENIOS SE 486 Mitarbeiter (Vorjahr 464), vier geschäftsführende Direktor:innen und sieben
+Prokurist:innen statt elf „Geschäftsführer:innen“; Sollich KG mit persönlich haftendem
+Gesellschafter, Prokurist und drei Kommanditist:innen. Web-App in Staging: Übersicht, Personen
+und Finanzen mit Säulen gesehen.
+
+**Freigabe 24.12. 10:39 (Joyce „Ja, freigeben“):** Lauf 51557250133 ohne Fehler, Gateway
+`1ca1f6b9`, Desktop für Apple Silicon und Windows. Die Web-App zog der Lauf nicht nach, weil das
+GitHub-Secret `WEB_FREIGABE_PAT` fehlt (der Schritt warnt nur und endet grün); von Hand
+nachgezogen, `main` = `dc6b38f`. Joyce hat den Schlüssel am selben Tag gesetzt, alle drei
+Web-Schritte liefen damit durch. Intel-Mac kam um 12:40 nach (sechs
+Neustarts, GitHub hatte keinen freien Rechner), das Release ist vollständig.
+
+**Nachtrag 24.12. (Joyce, nach der Freigabe):** Die beiden Trennlinien über und unter der
+Reiterleiste sind weg, in Desktop und Web-App. Im Desktop hat die Leiste nur noch eine eigene
+Fläche, solange sie beim Scrollen oben klebt; sonst stünde sie als heller Kasten auf dem
+Farbverlauf. Gebaut und in der Vorschau hell und dunkel angesehen, noch nicht ausgeliefert.
+
+## Befunde vom 25.12. (PM-2026-0072 bis 0076 und Sprachnachricht Patrick, App 0.1.1021) – B28 bis B32 gebaut, B33 offen
+
+Grundlage: die fünf Protokoll-ZIPs aus der Konsole, die Sprachnachricht (273 s) und der
+Code-Stand `1ca1f6b9`. Der Radar-Bestand in Produktion wurde nicht gelesen.
+
+### B28 Radar macht nach jeder Suche sechs Stunden Pause (PM-2026-0073)
+
+- Patricks Lauf am 25.12.: Start 06:48:20Z, letzte Treffer-Meldung 06:59:21Z, also rund
+  11 Minuten. Ergebnis „150 neue Firmen, 8 passende Treffer“. Danach Stillstand bis 12:48Z:
+  `RADAR_ABSTAND_ZIEL_STUNDEN = 6` (`shared/radar-ziel.ts`). „Ohne Ende“ sucht sogar nur
+  alle 24 Stunden, ist also die langsamste Stufe.
+- Der Satz unter dem Schalter sagt trotzdem „Der Radar sucht von selbst weiter“; wann es
+  weitergeht, steht nirgends.
+- Rechnung: Bei 8 Treffern je Lauf braucht Ziel 50 sechs bis sieben Läufe. Mit Pause sind
+  das rund anderthalb Tage bei offener App, am Stück gut eine Stunde.
+- Kosten je Lauf für eproX: höchstens 30 Google-Suchen, nach hinterlegtem Tarif
+  (2,50 USD je 1.000) rund 8 US-Cent. Mini-Profile und Bewertung laufen über das Modell des Nutzers.
+- Der Register-Kanal versiegt: `findRegisterCandidates` liest immer dieselben ersten
+  Zeilen (`ORDER BY "companyId" LIMIT limit*10`) und zieht erst danach die bekannten ab.
+  Sind die alle bekannt, kommt je Ort nichts mehr nach. Geschlossene Registerblätter
+  werden für Deutschland nicht ausgeschlossen.
+- **Vorschlag:** Lauf an Lauf, bis das Ziel erreicht ist; „ohne Ende“ ebenso. Schluss für den Tag
+  nach zwei Läufen ohne neue Firma oder nach zehn Läufen (fest, keine Einstellung). Der
+  Satz nennt den echten Stand: sucht gerade, Pause bis Uhrzeit mit Grund, Ziel erreicht.
+  Register-Kanal liest hinter den bekannten Firmen weiter.
+
+### B29 Firmen ohne Bewertung bleiben liegen (PM-2026-0073)
+
+Vier Wege im Code, auf denen ein offener Treffer nie einen Score bekommt:
+1. **Website nicht lesbar:** Das Mini-Profil scheitert, der Treffer wird 24 Stunden bzw.
+   30 Tage zurückgestellt und zählt nicht mehr als „offen“. In der Liste steht er weiter
+   mit der Sanduhr „Die Website wird noch gelesen“. In Patricks Protokoll stehen 34 solche
+   Fälle zwischen 06:47Z und 06:56Z. Das ist die wahrscheinlichste Erklärung für seine 19.
+2. **Nur der erste Ort:** Gesucht wird reihum in allen ICP-Orten, bewertet nur im Umkreis
+   von `orte[0]` (`matcher.ts`).
+3. **Nur die 500 zuletzt geänderten** profilierten Treffer kommen in die Bewertung; ältere
+   fallen dauerhaft heraus. In Joyces Konto: 1.505 Bewertungen, zuletzt 3.228 offene Treffer.
+4. Nach jeder Suche werden die besten 120 noch einmal bewertet, auch schon bewertete. Das
+   kostet KI-Aufrufe ohne neuen Ertrag.
+- **Vorschlag:** alle Orte, alle offenen Treffer seitenweise, nur Unbewertetes; nicht lesbare
+  Websites mit Grund ausweisen („nicht bewertbar: Website nicht erreichbar“) und aus dem
+  Zähler „wartet auf Bewertung“ nehmen.
+- Ungeklärt: warum Patricks Abfrage nur 47 offene Treffer nannte, kurz nach 150 neuen.
+  Möglich ist ein Filter auf GmbH in der Abfrage; das Protokoll belegt es nicht.
+
+### B30 Feste Anzahl aus dem Radar übernehmen (PM-2026-0074, PM-2026-0075)
+
+- Belegt im Protokoll: Vorgänge am 25.12. mit 5 (07:26Z), 3 (07:51Z), 3 (08:35Z) und 2 (08:38Z) Firmen.
+- Der Workflow wählt fünf **Treffer**, gezählt werden aber **Firmen**. Dazwischen liegt die
+  Registerzuordnung (`decide.ts`). Weniger als fünf werden es, wenn ein Treffer keine
+  eindeutige Registerfirma hat, kein Ort bekannt ist oder zwei Treffer dieselbe Firma sind.
+  Steht die Firma schon in „Meine Firmen“, zeigt sich das teils auch erst hier.
+- Nicht zuordenbare Treffer bleiben offen und behalten ihren hohen Score. Der nächste Lauf wählt
+  sie wieder unter die besten fünf; die Plätze sind auf Dauer blockiert.
+- Welcher Weg bei Patrick wie oft zutraf, steht nicht im Protokoll (keine Schrittergebnisse).
+- AVA konnte es nicht selbst lösen: Die Schleife im Workflow teilt nur eine feste Liste
+  auf, ein „so lange, bis fünf“ gibt es nicht.
+- **Vorschlag (Plattform, kein Einzelfall):** Das Übernehmen kann eine Anzahl erfüllen. Eingabe:
+  Anzahl, Mindest-Score, Rechtsformen. Erst zuordnen, dann Doppelte und vorhandene
+  Firmen abziehen, aus der Rangliste nachrücken, genau N in einem Vorgang starten. Ergebnis:
+  gewünscht, übernommen, je übersprungenem Treffer der Grund, und ehrlich „Vorrat erschöpft“.
+  Nutzbar in Chat und Workflow. Nicht zuordenbare Treffer bekommen einen Vermerk und
+  werden nicht erneut gewählt, bis der Nutzer entscheidet.
+
+### B31 „Meine Firmen“: zu viele, fast leere Seiten (PM-2026-0072)
+
+- Vom Nutzer gelöschte Firmen werden erst **nach** dem Blättern entfernt
+  (`companies-matrix.ts`, `tombstonedSubset`), Gesamtzahl und Seiten zählen sie mit.
+  Beleg: Die Protokolle fordern je 20 Firmen an und enthalten 11, 4, 4, 6 und 8.
+- **Folge, größer als die Anzeige:** Auffrischung, Meldungen, ICP-Abgleich, Personenabgleich
+  und Workflows „über alle Firmen“ blättern dieselbe Liste und hören auf, sobald eine Seite
+  kürzer ist als verlangt. Wer Firmen gelöscht hat, bekommt im Hintergrund nur die erste
+  Seite bearbeitet. Auch die 223 im Chat enthalten die gelöschten.
+- **Vorschlag:** im Gateway vor dem Blättern abziehen. Damit stimmen Seiten, Zahl, Web-App,
+  Connector und alle Hintergrunddienste zugleich.
+
+### B32 Firmenstatus-Wächter prüft seit seiner Einführung keine Firma (Zufallsfund)
+
+- `status-watcher.ts` liest `items`/`rows` und blättert mit `page`; die Route liefert
+  `companies` und kennt `pageNumber`. Seit dem ersten Stand (15.09., `e56d2c96`).
+- Belegt: echter Wächter gegen nachgestellte Antwort prüft 0 Firmen; mit dem Feldnamen
+  `items` 1. Die Merkdatei `status-watcher.json` ist auf allen sechs Konten dieses Macs `{}`.
+- Folge: Insolvenz, Löschung, Liquidation und Gesellschafterwechsel wurden über diesen Weg nie
+  gemeldet. Die Anzeige an der Firma selbst ist davon nicht betroffen.
+- **Beim Beheben beachten:** Der erste echte Lauf fände alle bestehenden Fälle auf einmal.
+  Diese gesammelt in einer Meldung, danach nur Änderungen. Dazu ein Test gegen das echte Antwortformat.
+
+### B33 Rechtsform als Feld im Idealkundenprofil, allein ausreichend (PM-2026-0076)
+
+- Heute Pflicht: Ort, Branche und Beschreibung oder Angebot (`icp-store.ts`,
+  `fehlendeFelder`). Rechtsform gibt es nur als Filter in Chat und Workflow (B21).
+- **Vorschlag:** Auswahl per Häkchen (GmbH, GmbH & Co. KG, AG …). Gültig ist ein Profil mit
+  mindestens einem Kriterium. Ohne Ort startet die Suche am eigenen Firmensitz. Wirkung: andere
+  Rechtsformen fallen vor dem Mini-Profil heraus, das spart KI-Aufrufe; der Register-Kanal
+  sucht direkt nach der Rechtsform. Ohne erkennbare Rechtsform: nicht verwerfen, sondern getrennt zählen.
+
+### Reihenfolge
+
+Erste Version: B31, B32, B28, B29, B30 und die entfernten Trennlinien. Danach B33, weil es Formular,
+Suche und Register zugleich ändert.
+
+### Umsetzungsstand 25.12. (Joyce: „Ja, so bauen“), v0.1.1022
+
+- **B31:** Das Gateway zieht gelöschte und ruhende Firmen vor dem Blättern ab
+  (`lib/meine-firmen-seite.ts`). Test `test:meine-firmen`.
+- **B32:** Der Wächter liest `companies` und blättert mit `pageNumber`; eine Antwort ohne
+  Firmenliste steht als Fehler im Protokoll. Mehr als drei Warnungen in einem Lauf kommen als eine
+  Meldung mit Liste. Test `test:status-waechter`.
+- **B28:** Suche auf Suche bis zum Ziel. Schluss für den Tag nach zwei Suchen ohne neue Firma (bei
+  mehreren Orten eine je Ort) oder nach zehn Suchen; nach einem Fehler eine Stunde warten. Der Satz auf der
+  Radar-Seite nennt den echten Stand mit Grund. Bekannte Firmen zählen nicht mehr auf den Deckel von
+  300 je Suche, die Karte wird sieben Tage gemerkt, der Register-Kanal liest dort weiter, wo er
+  aufgehört hat, und nur aktive Registerblätter. Ab vier neuen Treffern eine Sammelmeldung.
+  Tests `test:radar-ziel`, `test:radar-suche`.
+- **B29:** Bewertet werden alle offenen Treffer in allen Orten des Profils, jeder einmal. Wer keine
+  Punkte hat, zeigt den Grund (wird gelesen, wird bewertet, nicht bewertbar mit Ursache, außerhalb).
+  Die Ursachen hingen bisher an einer gemeinsamen Variablen und landeten bei gleichzeitigen Abrufen
+  teils bei der falschen Firma; auch das ist behoben.
+- **B30:** `discovery_decide` nimmt `beste: { anzahl, mindestScore, rechtsformen }` (`discovery/beste.ts`),
+  im Chat und im Workflow. Je Lauf höchstens 300 Treffer gegen das Register geprüft. Zwei Läufe
+  gleichzeitig nehmen verschiedene Firmen. Die Vorlage „Radar-Firmen importieren“ nutzt es. Bestehende
+  Workflows mit einzelnen Entscheidungen arbeiten wie bisher; sie müssen einmal umgestellt werden.
+  Test `test:radar-beste`.
+- **Nebenbei gefunden:** Die Typprüfung des Desktops mit `tsc -p .` prüft nichts (`tsconfig.json` hat nur
+  Verweise). Richtig sind `-p tsconfig.node.json` und `-p tsconfig.web.json`; so arbeitet auch der Release-Build.
 
 ## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
 

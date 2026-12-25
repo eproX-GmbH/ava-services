@@ -9,7 +9,12 @@
 // Dedup: radar-alerted.json (eine Firma alarmiert nur EINMAL, egal wie
 // oft sie neu gescored wird) + der sourceRef-Dedup des AlertsStore als
 // zweite Verteidigungslinie.
+//
+// Seit 2026-12-25 (B28/B29) sucht der Radar ohne Pause und bewertet auch, was
+// liegen geblieben war: Mehr als SAMMELN_AB neue Treffer auf einmal kommen
+// deshalb als EINE Meldung mit Liste statt als Serie von Nachrichten.
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../../core/platform";
@@ -20,6 +25,10 @@ import { arbeitAbbrechen } from "../worker-modus";
 
 const HOT_SCORE = 70;
 const MAX_ALERTS_PER_EMIT = 5;
+/** Mehr neue Treffer in einem Ergebnis kommen als eine Sammelmeldung. */
+const SAMMELN_AB = 3;
+/** So viele Firmen nennt die Sammelmeldung einzeln. */
+const SAMMEL_ZEILEN = 10;
 
 // ---- Plan-Politik (v0.1.466) -----------------------------------------------
 //
@@ -101,7 +110,7 @@ export class RadarAlertEmitter {
       mkdirSync(this.dir, { recursive: true });
       writeFileSync(
         this.path,
-        JSON.stringify([...this.getAlerted()].slice(-1000)),
+        JSON.stringify([...this.getAlerted()].slice(-10_000)),
         "utf8",
       );
     } catch (err) {
@@ -153,6 +162,47 @@ export class RadarAlertEmitter {
     return Math.max(0, policy.budget.max - st.count);
   }
 
+  private readonly erledigt = new WeakSet<MatchResultRow[]>();
+
+  // "warn", nicht "info": Radar-Treffer sind bewusst aktivierte Meldungen — der
+  // Telegram-Kanal filtert per Default alles unter "warn" weg, und genau dort
+  // sollen sie ankommen.
+  private melde(m: { companyName: string; headline: string; rationale: string; sourceRef: string }): void {
+    const alert = this.deps.alerts.add({ tenantId: null, companyId: "", kind: "radar-match", severity: "warn", ...m });
+    if (!alert) return;
+    try {
+      this.deps.notify(alert);
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  private meldeEinzeln(h: MatchResultRow): void {
+    this.melde({
+      companyName: h.name,
+      headline: `Radar: ${h.name} passt zu deinem ICP (Score ${h.score})`,
+      rationale: `${h.begruendung} — Entscheiden unter Firmen → Radar.`,
+      sourceRef: `radar:${h.discoveryId}`,
+    });
+  }
+
+  private meldeGesammelt(treffer: MatchResultRow[]): void {
+    const rest = treffer.length - SAMMEL_ZEILEN;
+    this.melde({
+      companyName: "",
+      headline: `Radar: ${treffer.length} neue passende Firmen`,
+      rationale: [
+        "Diese Firmen passen zu deinem Idealkundenprofil:",
+        "",
+        ...treffer.slice(0, SAMMEL_ZEILEN).map((h) => `- ${h.name}${h.ort ? `, ${h.ort}` : ""} (${h.score} Punkte)`),
+        ...(rest > 0 ? ["", `Dazu ${rest} weitere.`] : []),
+        "",
+        "Entscheiden unter Firmen → Radar.",
+      ].join("\n"),
+      sourceRef: `radar-sammlung:${createHash("sha1").update(treffer.map((h) => h.discoveryId).sort().join("|")).digest("hex").slice(0, 16)}`,
+    });
+  }
+
   /** Heisse Treffer aus einem Match-Lauf melden (Schwelle + Budget
    *  nach Plan-Politik; beste Scores zuerst). */
   emit(ergebnisse: MatchResultRow[]): EmitResult {
@@ -165,42 +215,24 @@ export class RadarAlertEmitter {
     if (arbeitAbbrechen()) return { neu: 0, bereitsGemeldet: 0 };
     try { this.deps.onMatch?.(ergebnisse); } catch (err) { console.warn("[radar-alerts] onMatch:", err); }
     const policy = this.deps.getPolicy?.() ?? policyForTier(null);
+    // Radar-Suche und Profil-Worker teilen sich ein Bewertungsergebnis (runMatch): nur einmal melden.
+    if (this.erledigt.has(ergebnisse)) return { neu: 0, bereitsGemeldet: 0 };
+    this.erledigt.add(ergebnisse);
     const alerted = this.getAlerted();
     const hot = ergebnisse.filter((r) => r.score >= policy.threshold);
     const bereitsGemeldet = hot.filter((r) => alerted.has(r.discoveryId)).length;
-    const room = Math.min(policy.maxPerEmit, this.budgetRoom(policy));
-    const neu = hot
-      .filter((r) => !alerted.has(r.discoveryId))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, room);
-    for (const h of neu) {
-      const alert = this.deps.alerts.add({
-        tenantId: null,
-        companyId: "",
-        companyName: h.name,
-        kind: "radar-match",
-        // "warn", nicht "info": Radar-Treffer sind bewusst aktivierte,
-        // seltene, heisse Meldungen (Score >= 70, max 5/Lauf, Dedup) —
-        // der Telegram-Kanal filtert per Default alles unter "warn"
-        // weg, und genau dort sollen sie ankommen.
-        severity: "warn",
-        headline: `Radar: ${h.name} passt zu deinem ICP (Score ${h.score})`,
-        rationale: `${h.begruendung} — Entscheiden unter Firmen → Radar.`,
-        sourceRef: `radar:${h.discoveryId}`,
-      });
-      alerted.add(h.discoveryId);
-      if (alert) {
-        try {
-          this.deps.notify(alert);
-        } catch {
-          /* best-effort */
-        }
-      }
-    }
+    const frisch = hot.filter((r) => !alerted.has(r.discoveryId)).sort((a, b) => b.score - a.score);
+    // Mit Budget (kostenloser Plan) nur die besten, der Rest gilt nicht als gemeldet.
+    const treffer = policy.budget ? frisch.slice(0, Math.min(policy.maxPerEmit, this.budgetRoom(policy))) : frisch;
+    if (treffer.length > SAMMELN_AB) this.meldeGesammelt(treffer);
+    else for (const h of treffer) this.meldeEinzeln(h);
+    for (const h of treffer) alerted.add(h.discoveryId);
+    // Ereignisse fuer Workflows bleiben je Lauf begrenzt: Jedes startet einen eigenen Lauf.
+    const neu = treffer.slice(0, policy.maxPerEmit);
     if (neu.length > 0) {
       if (policy.budget) {
         const st = this.loadBudget();
-        st.count += neu.length;
+        st.count += treffer.length;
         this.persistBudget();
       }
       this.persist();
@@ -211,6 +243,6 @@ export class RadarAlertEmitter {
         /* best-effort */
       }
     }
-    return { neu: neu.length, bereitsGemeldet };
+    return { neu: treffer.length, bereitsGemeldet };
   }
 }

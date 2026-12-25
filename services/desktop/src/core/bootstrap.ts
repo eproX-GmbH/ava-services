@@ -1870,6 +1870,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         ? {
             getConfig: () => radarSupervisor!.getConfig(),
             setConfig: (patch: { enabled?: boolean; ziel?: number }) => radarSupervisor!.setConfig(patch),
+            stand: () => radarSupervisor!.stand(),
             profileStatus: () => profileWorker?.getStatus() ?? null,
           }
         : null,
@@ -2933,15 +2934,14 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     },
   });
   // v0.1.474 — Paket a+c: kontinuierlicher Profil-Worker; nach jedem
-  // Drain mit neuen Profilen laeuft ein INKREMENTELLER Match (nur die
-  // neuen Kandidaten) und heisse Treffer gehen durch den Alert-Fanout.
-  let incrementalMatchRunning = false;
+  // Drain laeuft eine Bewertung (nur Kandidaten ohne Punkte, runMatch haelt
+  // zwei gleichzeitige Laeufe auseinander) und heisse Treffer gehen durch den
+  // Alert-Fanout.
   const runIncrementalMatch = async (): Promise<void> => {
-    if (incrementalMatchRunning || !icpStore.isSet()) return;
+    if (!icpStore.isSet()) return;
     // Das Matching bewertet mit dem Modell und kostet damit Geld; im
     // Worker-Modus faellt es aus.
     if (workerModus.aktiv()) return;
-    incrementalMatchRunning = true;
     try {
       const result = await runMatch(
         gatewayClient,
@@ -2949,16 +2949,13 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         icpStore,
         discoveryMatches,
         customerProfiles,
-        { mode: "incremental" },
       );
       if (!("error" in result) && result.bewertet > 0 && radarAlertEmitter) {
         radarAlertEmitter.emit(result.ergebnisse);
         broadcastAlertsChanged();
       }
     } catch (err) {
-      console.warn("[discovery] inkrementeller Match fehlgeschlagen:", err);
-    } finally {
-      incrementalMatchRunning = false;
+      console.warn("[discovery] Bewertung fehlgeschlagen:", err);
     }
   };
   profileWorker = new ProfileWorker({

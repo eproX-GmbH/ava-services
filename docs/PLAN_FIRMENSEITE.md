@@ -1,7 +1,7 @@
 # Plan: Firmenseite neu ordnen (Desktop, danach Web-App)
 
 Stand 2026-12-23, abgenommen (Joyce: „Ja, so bauen“). F0 bis F4 gebaut und in der lokalen App
-mit echten Firmen geprüft; Kandidat v0.1.1021, noch nicht in Produktion; Umsetzung im Katalog, Abschnitt B27. Anlass: Joyce, 23.12.: Der Reiter „Erkenntnisse“ ist
+mit echten Firmen geprüft; in Produktion seit 24.12. (v0.1.1021); Umsetzung im Katalog, Abschnitt B27. Anlass: Joyce, 23.12.: Der Reiter „Erkenntnisse“ ist
 überflüssig, und die ganze Firmenseite soll umfassend besser werden.
 
 ## 1. Befund (Code und DENIOS SE, `BADOEYNHAUSEN_HRB_18195`)

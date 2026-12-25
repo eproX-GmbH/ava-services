@@ -1463,7 +1463,6 @@ code, pre { font-family: var(--font-mono); font-size: 12px; }
 /* ---- Firmenansicht: Kopf, Balken, Fakten (Reiter siehe .fk-…) ------------ */
 .company-hero {
   padding: 1rem 0 1.25rem;
-  border-bottom: 1px solid rgba(127,127,127,0.15);
   margin-bottom: 1rem;
 }
 /* Name links, Aktion rechts. Die Aktion bricht auf schmalen Fenstern unter
@@ -7967,6 +7966,8 @@ tr.held-row td:first-child::after {
   max-width: 340px;
   color: var(--color-fg, inherit);
 }
+/* Grund statt Punkten: leiser als eine Begruendung. */
+.radar-table td.radar-why--ohne { color: var(--muted); }
 /* 2026-11-12 — Radar: Aktionen je Zeile + Warteschlange (Importieren, sofort weg). */
 /* Knoepfe direkt neben Haken und Namen (Befund Joyce 2026-11-12: rechts aussen
  * zu weit weg vom Namen, den man gerade liest). */
@@ -8947,8 +8948,12 @@ html.dark .wf-badge--err { color: #fca5a5; }
 .company-hero .firma-aktion__knoepfe .btn,
 .company-hero .firma-aktion__knoepfe .primary { display: inline-flex; align-items: center; gap: 0.4rem; text-decoration: none; }
 
-/* Reiterleiste klebt oben, damit der Wechsel auch weit unten in einer langen Liste geht. */
-.tabs--firma { position: sticky; top: -1.5rem; z-index: 5; background: var(--color-bg-0); padding-top: 0.35rem; margin: 0 0 1rem; }
+/* Reiterleiste klebt oben, damit der Wechsel auch weit unten in einer langen Liste geht.
+   Ohne Trennlinien (Joyce 24.12.). Eine eigene Flaeche hat sie nur, solange sie klebt: Auf dem
+   Farbverlauf des Hintergrunds stuende sie sonst als heller Kasten da. */
+.tabs--firma { position: sticky; top: -1.5rem; z-index: 5; border-bottom: 0; padding-top: 0.35rem; margin: 0 0 1rem; }
+.tabs--firma.tabs--klebt { background: var(--color-bg-0); }
+.tabs--firma .tab { border-radius: 0; }
 .tab__zahl {
   display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px;
   background: rgba(127, 127, 127, 0.15); color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums;

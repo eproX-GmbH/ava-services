@@ -21,6 +21,7 @@ export function markdownZuText(md: string): string {
   return kopiertexteErsetzen(mailEntwuerfeErsetzen(specZaeuneAlsText(md), (e, raw) => (e ? `E-Mail-Entwurf\n${mailEntwurfAlsText(e)}` : raw)), (k, raw) => (k ? kopiertextAlsText(k) : raw))
     .replace(/```[a-z]*\n?([\s\S]*?)```/g, (_, c: string) => c.trim()) // Codezaeune: Inhalt behalten
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1: $2")
+    .replace(/\[([^\]]+)\]\((?!https?:)[^)\s]*\)/g, "$1") // Verweise in die App (company:<id>): nur der Name
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, "$1") // Ueberschriften → Zeile
     .replace(/\*\*([^*\n]+)\*\*/g, "$1")
     .replace(/__([^_\n]+)__/g, "$1")

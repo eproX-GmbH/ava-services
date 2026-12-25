@@ -384,12 +384,16 @@ const api = {
         profiliert: boolean;
         matchScore: number | null;
         matchBegruendung: string | null;
+        ohnePunkte: import("../shared/radar-ziel").OhnePunkte | null;
+        ohnePunkteGrund: string | null;
       }>;
       /** Free-Plan: so viele weitere Treffer gibt es, ohne dass sie geliefert werden. */
       gesperrt?: { weitere: number };
       /** Passende (ab 70 Punkten) und alle offenen Firmen, ueber den ganzen Bestand gezaehlt. */
       passende?: number;
       gesamtOffen?: number;
+      /** Offene Firmen ohne Punkte, gezaehlt nach Grund. */
+      ohnePunkte?: Record<import("../shared/radar-ziel").OhnePunkte, number>;
     }> => ipcRenderer.invoke("discovery:candidates"),
     decide: (
       decisions: Array<{
@@ -414,8 +418,8 @@ const api = {
       patch: Partial<Omit<IcpDto, "gesetzt" | "vollstaendig" | "fehlend">>,
     ): Promise<IcpDto & { profilErgaenzt?: string[] }> =>
       ipcRenderer.invoke("discovery:setIcp", patch),
-    getRadarConfig: (): Promise<import("../shared/radar-ziel").RadarEinstellung | null> => ipcRenderer.invoke("discovery:getRadarConfig"),
-    setRadarConfig: (patch: { enabled?: boolean; ziel?: number }): Promise<import("../shared/radar-ziel").RadarEinstellung | null> =>
+    getRadarConfig: (): Promise<import("../shared/radar-ziel").RadarStand | null> => ipcRenderer.invoke("discovery:getRadarConfig"),
+    setRadarConfig: (patch: { enabled?: boolean; ziel?: number }): Promise<import("../shared/radar-ziel").RadarStand | null> =>
       ipcRenderer.invoke("discovery:setRadarConfig", patch),
     radarRunNow: (): Promise<{ outcome?: string; error?: string }> =>
       ipcRenderer.invoke("discovery:radarRunNow"),

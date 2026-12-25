@@ -7,20 +7,21 @@ fragen:
   - was ist ein mini profil
   - welche kandidaten sind heiß
   - warum hat die firma keinen score
-  - was heißt die sanduhr im radar
+  - was heißt der strich beim score im radar
+  - warum werden nicht alle radar firmen bewertet
   - zeig mir im radar nur gmbhs
   - radar nach rechtsform filtern
   - workflow soll nur gmbhs aufnehmen
-schlagworte: [radar, kandidaten, mini-profil, score, match, icp-match, begründung, heiß, warum passt sie, bewertung, sanduhr, rechtsform, gmbh, gmbh & co. kg, ag, se, kg, nur gmbhs, filter]
+schlagworte: [radar, kandidaten, mini-profil, score, match, icp-match, begründung, heiß, warum passt sie, bewertung, strich, ohne punkte, nicht bewertbar, außerhalb, rechtsform, gmbh, gmbh & co. kg, ag, se, kg, nur gmbhs, filter]
 aktionen:
   - { art: chat_vorschlag, ziel: "Zeig mir die heißesten Radar-Kandidaten mit Begründung.", label: "Heiße Kandidaten zeigen" }
   - { art: app_oeffnen, ziel: radar, label: "Radar öffnen" }
 gilt_fuer: [alle]
-stand: 2026-12-23
+stand: 2026-12-25
 ---
 Jeder Kandidat im Radar bekommt ein Mini-Profil: Ich lese die Startseite und bis zu vier Unterseiten wie Impressum und Leistungen und fasse zusammen, was die Firma macht. Danach bewerte ich das Profil gegen dein Idealkundenprofil mit einem Score von 0 bis 100 und einem Satz unter „Warum passt sie?“. Ab 70 gilt ein Kandidat als passend (heiß).
 
-Beides läuft von selbst im Hintergrund, einstellen musst du dafür nichts. Die Sanduhr heißt: Die Website wird noch gelesen. Ein Strich heißt: Die Bewertung kommt noch. Änderst du dein Idealkundenprofil, bewerte ich alle Kandidaten neu. Lädt eine Website nicht, versuche ich es bei einem späteren Lauf erneut; einen Bot-Schutz umgehe ich nicht. Verbietet der Betreiber das Auslesen oder ist die Adresse keine Firmen-Website (Hochschule, Behörde, Linkliste), lasse ich den Kandidaten 30 Tage ruhen. Ein Mini-Profil wird höchstens alle sechs Monate neu erstellt, und alle Nutzer profitieren davon. Kleine Formfehler der KI, etwa zu viele Stichworte oder eine leere Branche, verwerfen das Mini-Profil nicht; dann bleibt höchstens die Branche leer. Nur ein Profil ganz ohne Inhalt fehlt.
+Beides läuft von selbst im Hintergrund, einstellen musst du dafür nichts. Bis das Ziel des Radars erreicht ist, bewerte ich nach und nach alle Kandidaten in deinem Suchgebiet. Steht statt der Punkte ein Strich, nennt die Spalte „Warum passt sie?“ den Grund: Die Website wird noch gelesen, die Bewertung kommt noch, die Website ließ sich nicht auswerten, oder die Firma liegt außerhalb der Orte und des Umkreises in deinem Idealkundenprofil. Wie viele das jeweils sind, steht über der Tabelle. Änderst du dein Idealkundenprofil, bewerte ich alle Kandidaten neu. Lädt eine Website nicht, versuche ich es bei einem späteren Lauf erneut; einen Bot-Schutz umgehe ich nicht. Verbietet der Betreiber das Auslesen oder ist die Adresse keine Firmen-Website (Hochschule, Behörde, Linkliste), lasse ich den Kandidaten 30 Tage ruhen. Ein Mini-Profil wird höchstens alle sechs Monate neu erstellt, und alle Nutzer profitieren davon. Kleine Formfehler der KI, etwa zu viele Stichworte oder eine leere Branche, verwerfen das Mini-Profil nicht; dann bleibt höchstens die Branche leer. Nur ein Profil ganz ohne Inhalt fehlt.
 
 Firmen, die schon in „Meine Firmen“ stehen, auch über Kollegen aufgenommen, sind in der Liste mit „bekannt“ markiert. Die Rangliste umfasst alle offenen Kandidaten, bis 5.000.
 

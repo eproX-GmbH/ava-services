@@ -553,6 +553,17 @@ export function CompanyDetail() {
   // Fuehrt der Link auf einen Reiter, den es hier nicht gibt, steht dort die Uebersicht.
   const tab: Reiter = !tabsBereit || sichtbar[gewaehlt] ? gewaehlt : "uebersicht";
   const reiterAnfangRef = useRef<HTMLDivElement | null>(null);
+  const [leisteKlebt, setLeisteKlebt] = useState(false);
+  useEffect(() => {
+    const anfang = reiterAnfangRef.current;
+    if (!anfang) return;
+    const waechter = new IntersectionObserver(
+      ([e]) => setLeisteKlebt(Boolean(e && !e.isIntersecting && e.rootBounds && e.boundingClientRect.top < e.rootBounds.top)),
+      { root: anfang.closest("main") },
+    );
+    waechter.observe(anfang);
+    return () => waechter.disconnect();
+  }, [ruhend]);
   const oeffne = (ziel: string) => {
     const r = reiterAus(ziel);
     navigate({ hash: r === "uebersicht" ? "" : r }, { replace: true });
@@ -714,7 +725,7 @@ export function CompanyDetail() {
       {/* ---- Reiter ------------------------------------------------------- */}
       {!ruhend && <div ref={reiterAnfangRef} />}
       {!ruhend && (
-      <nav className="tabs tabs--firma" ref={reiterLeisteRef}>
+      <nav className={`tabs tabs--firma${leisteKlebt ? " tabs--klebt" : ""}`} ref={reiterLeisteRef}>
         {/* Bis die Daten da sind, bleibt die Leiste leer, behaelt aber ihre
             Hoehe — sonst springt der Inhalt darunter. */}
         {tabsBereit &&

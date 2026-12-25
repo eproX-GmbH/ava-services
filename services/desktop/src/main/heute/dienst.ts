@@ -337,7 +337,7 @@ export class HeuteDienst {
     const jeRef = new Map(alerts.map((a) => [a.sourceRef, a]));
 
     // Firmen mit frischer Statuswarnung werden nie als Anruf empfohlen.
-    this.statusGesperrt = new Set(alerts.filter((a) => a.kind === "status" && a.companyId && jetzt - Date.parse(a.createdAt) < STATUS_SPERRE_TAGE * TAG_MS).map((a) => a.companyId));
+    this.statusGesperrt = firmenMitStatuswarnung(alerts, jetzt);
 
     // 1. Neue Anlaesse aus den Meldungen uebernehmen.
     const bekannt = new Set(d.eintraege.map((e) => e.sourceRef));
@@ -567,7 +567,7 @@ export class HeuteDienst {
     const vorher = vorschau ? "" : this.fingerabdruck();
     const alerts = this.deps.alerts();
     // Statuswarnungen direkt aus den Meldungen: Vor dem ersten Abgleich ist die Sperrliste noch leer.
-    const status = new Set(alerts.filter((a) => a.kind === "status" && a.companyId && jetzt - Date.parse(a.createdAt) < STATUS_SPERRE_TAGE * TAG_MS).map((a) => a.companyId));
+    const status = firmenMitStatuswarnung(alerts, jetzt);
     const namen = bekannteFirmennamen(d.eintraege, alerts);
     const ergebnisse: HeuteVormerkErgebnis[] = [];
     /** Je Ergebnis der Eintrag, den es betrifft (in der Vorschau eine Kopie). */
@@ -893,6 +893,12 @@ function quellenFuer(quelle: HeuteVormerkQuelle, quelleUrl: unknown): Array<{ ur
 }
 
 /** Firmennamen, die AVA schon kennt (Eintraege, Meldungen), falls der Aufruf keinen mitgibt. */
+/** Firmen aus Statusmeldungen, einzeln oder in einer Sammelmeldung. */
+function firmenMitStatuswarnung(alerts: Alert[], jetzt: number): Set<string> {
+  const frisch = alerts.filter((a) => a.kind === "status" && jetzt - Date.parse(a.createdAt) < STATUS_SPERRE_TAGE * TAG_MS);
+  return new Set(frisch.flatMap((a) => [a.companyId, ...(a.firmen ?? [])]).filter(Boolean));
+}
+
 function bekannteFirmennamen(eintraege: GespeicherterEintrag[], alerts: Alert[]): Map<string, string> {
   const m = new Map<string, string>();
   for (const a of alerts) if (a.companyId && a.companyName && a.companyName !== a.companyId) m.set(a.companyId, a.companyName);

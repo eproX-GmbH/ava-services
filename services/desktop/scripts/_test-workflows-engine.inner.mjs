@@ -21,8 +21,8 @@ const tools = new Map([
     { discoveryId: "disc_bbbb", name: "Beta AG", matchScore: 70, bereitsInAva: false, inMeinerListe: false, registerZugeordnet: false },
     { discoveryId: "disc_cccc", name: "Gamma KG", matchScore: 85, bereitsInAva: true, inMeinerListe: true, registerZugeordnet: true },
   ] }))],
-  ["discovery_decide", tool("discovery_decide", (a) => ({ entschieden: a.decisions.length, importiert: a.decisions.length, ignoriert: 0, transactionId: TX, ohneOrt: [], unbekannt: [] }),
-    (raw) => { if (!Array.isArray(raw?.decisions) || raw.decisions.length < 1) throw new Error("invalid args: decisions is a required field"); })],
+  ["discovery_decide", tool("discovery_decide", (a) => (a.beste ? { gewuenscht: a.beste.anzahl, importiert: 2, transactionId: TX, uebernommeneFirmen: [{ companyId: "c1" }, { companyId: "c2" }], uebersprungen: [], hinweise: [] } : { entschieden: a.decisions.length, importiert: a.decisions.length, ignoriert: 0, transactionId: TX, ohneOrt: [], unbekannt: [] }),
+    (raw) => { if (raw?.beste) return; if (!Array.isArray(raw?.decisions) || raw.decisions.length < 1) throw new Error("invalid args: decisions is a required field"); })],
   ["transaction_entities", tool("transaction_entities", (a) => ({ items: [{ companyId: "c1", state: "completed", name: "Beta AG" }, { companyId: "c2", state: "failed" }] }),
     (raw) => { if (typeof raw?.transactionId !== "string" || !raw.transactionId) throw new Error("invalid args: transactionId is a required field"); })],
   ["telegram_send_message", tool("telegram_send_message", () => ({ ok: true }), (raw) => { if (!raw?.text) throw new Error("invalid args: text is a required field"); })],
@@ -102,9 +102,8 @@ console.log("Vorlage: Radar-Import-Bericht (Prime + Sub)");
   const ex = await runner.run(prime, { trigger: "manual" });
   check(ex.status === "success", `Lauf-Status: ${ex.status} ${ex.error ?? ""}`);
   const runs = Object.fromEntries(Object.entries(ex.nodeRuns).map(([k, v]) => [k, v.at(-1)]));
-  check(runs["Score-Filter"]?.outputItems?.[0] === 1, `Score-Filter behaelt 1 von 3 (>=80, nicht in AVA): ${JSON.stringify(runs["Score-Filter"]?.outputItems)}`);
   const decide = calls.find((c) => c.name === "discovery_decide");
-  check(decide && decide.args.decisions?.[0]?.discoveryId === "disc_aaaa", `discovery_decide mit decisions-Liste: ${JSON.stringify(decide?.args)}`);
+  check(Number(decide?.args.beste?.anzahl) === 10 && Number(decide?.args.beste?.mindestScore) === 80, `die besten 10 ab 80 Punkten in einem Schritt: ${JSON.stringify(decide?.args)}`);
   check(runs["Auf Verarbeitung warten"]?.outputItems?.[0] === 2, `Warten liefert ein Item je Firma (2): ${JSON.stringify(runs["Auf Verarbeitung warten"]?.outputItems)}`);
   check(runs["Nur fertige"]?.outputItems?.[0] === 1, `Nur fertige (Profil completed trotz Teilfehler): 1 von 2: ${JSON.stringify(runs["Nur fertige"]?.outputItems)}`);
   const tg = calls.filter((c) => c.name === "telegram_send_message");
@@ -284,6 +283,9 @@ console.log("Fehlerpfade: kein Import, Tool-Fehler, Freigabe im Trockenlauf");
   const w = { id: "n2", position: [400, 0], name: "Warten", type: "wait", parameters: { transactionId: "{{ $json.transactionId }}", maxHours: 1 } };
   const ex1 = await runner.run(mk("wf_leer", "discovery_decide_leer", [w]), { trigger: "manual" });
   check(ex1.status === "error" && /kein Vorgang vorhanden/.test(ex1.error ?? "") && /Alpha GmbH/.test(ex1.error ?? ""), `Import ohne Firmen → klare Meldung mit Ursache: ${ex1.error}`);
+  tools.set("discovery_decide_vorrat", tool("discovery_decide_vorrat", () => ({ gewuenscht: 5, importiert: 0, transactionId: null, uebernommeneFirmen: [], uebersprungen: [], vorratErschoepft: true, hinweis: "0 von 5 übernommen." })));
+  const ex1v = await runner.run(mk("wf_vorrat", "discovery_decide_vorrat", [w]), { trigger: "manual" });
+  check(ex1v.status === "success" && /0 von 5/.test((ex1v.nodeRuns["Warten"]?.at(-1)?.hinweise ?? []).join(" ")), `Radar hat keinen passenden Treffer mehr → Lauf endet ohne Fehler, mit Hinweis: ${ex1v.status}`);
   const ex1d = await runner.run(mk("wf_leer2", "discovery_decide_leer", [w]), { trigger: "test", dryRun: true });
   check(ex1d.status === "success" && /Trockenlauf endet hier/.test(ex1d.nodeRuns["Warten"]?.at(-1)?.error ?? ""), `Trockenlauf endet sauber am Warten-Node: ${ex1d.status} / ${ex1d.nodeRuns["Warten"]?.at(-1)?.error}`);
   const ex2 = await runner.run(mk("wf_err", "kaputt_tool"), { trigger: "manual" });

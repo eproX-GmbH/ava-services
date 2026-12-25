@@ -15,6 +15,7 @@ const { createNodePlatform } = await load("../src/core/platform-node.ts");
 setPlatform(createNodePlatform());
 const Z = await load("../src/shared/radar-ziel.ts");
 const { RadarSupervisor } = await load("../src/main/discovery/radar-supervisor.ts");
+const { hashText } = await load("../src/main/discovery/matcher.ts");
 const { buildDiscoveryTools } = await load("../src/main/agent/tools/discovery.ts");
 
 let fails = 0;
@@ -24,22 +25,35 @@ const vor = (stunden: number) => new Date(Date.now() - stunden * STUNDE).toISOSt
 
 console.log("Regeln");
 check(Z.radarPausiert(50, 50) && !Z.radarPausiert(50, 49) && !Z.radarPausiert(0, 9999), "Pause ab dem Ziel, ohne Ende nie");
-check(Z.radarAbstandStunden(50, 65) === 6 && Z.radarAbstandStunden(50, null) === 6, "Ziel offen: alle sechs Stunden");
-check(Z.radarAbstandStunden(50, 0) === 24, "Region gibt nichts Neues mehr her: nur noch täglich");
-check(Z.radarAbstandStunden(0, 65) === 24, "ohne Ende: täglich");
 check(Z.istPassend({ matchScore: 70 }) && !Z.istPassend({ matchScore: 69 }) && !Z.istPassend({ matchScore: null }) && !Z.istPassend({ matchScore: 90, bereitsInAva: true }), "passend: ab 70 Punkten, nicht schon in Meine Firmen");
 check(Z.radarZiel(-1) === 50 && Z.radarZiel("x") === 50 && Z.radarZiel(1e9) === Z.RADAR_ZIEL_MAX && Z.radarZiel(12.7) === 12, "unsinnige Werte werden begrenzt");
-const stand = (o: object) => Z.radarStandText({ enabled: true, ziel: 50, passende: 12, lastRunAt: null, fehlgeschlagen: false, ...o });
-check(/^Pause: 58 passende Firmen warten/.test(stand({ passende: 58 })), "Statuszeile erklärt die Pause");
-check(/jetzt 12/.test(stand({})) && /ohne Ende/.test(stand({ ziel: 0 })) && /ist aus/.test(stand({ enabled: false })) && /nicht geklappt/.test(stand({ fehlgeschlagen: true })), "Statuszeile: Suche, ohne Ende, aus, Fehler");
+const HEUTE = Z.radarTag(new Date());
+const tag = (o: object) => ({ tag: HEUTE, suchen: 1, leer: 0, profil: "x", ...o });
+const pause = (o: object) => Z.radarPause({ heute: null, orte: 1, letzteFehlgeschlagen: false, lastRunAt: vor(0.01), ...o });
+check(pause({}) === null && pause({ heute: tag({ suchen: 9 }) }) === null, "eben erst gesucht: gleich weiter, keine Wartezeit");
+check(pause({ heute: tag({ leer: 2 }) })?.grund === "nichts_neues" && pause({ heute: tag({ leer: 1 }) }) === null, "zwei Suchen ohne neue Firma: für heute Schluss");
+check(pause({ orte: 3, heute: tag({ leer: 2 }) }) === null && pause({ orte: 3, heute: tag({ leer: 3 }) })?.grund === "nichts_neues", "bei drei Orten erst, wenn jeder einmal leer war");
+check(pause({ heute: tag({ suchen: 10 }) })?.grund === "tagesgrenze", "nach zehn Suchen am Tag Schluss");
+check(pause({ heute: tag({ tag: "2026-01-01", suchen: 10, leer: 5 }) }) === null, "am nächsten Tag geht es weiter");
+check(pause({ letzteFehlgeschlagen: true })?.grund === "fehler" && pause({ letzteFehlgeschlagen: true, lastRunAt: vor(1.1) }) === null, "nach einem Fehler eine Stunde warten");
+const morgen = new Date(pause({ heute: tag({ suchen: 10 }) })!.bis);
+check(morgen.getHours() === 0 && morgen.getTime() > Date.now() && morgen.getTime() - Date.now() <= 25 * 3600_000, "Pause bis Mitternacht Ortszeit");
+const stand = (o: object) => Z.radarStandText({ enabled: true, ziel: 50, passende: 12, lastRunAt: null, lastOutcome: null, letzteFehlgeschlagen: false, laeuft: false, pause: null, hindernis: null, ...o });
+check(/sucht gerade, bis 50 .*\(jetzt 12\)/.test(stand({ laeuft: true })), `Stand: ${stand({ laeuft: true })}`);
+check(/startet gleich/.test(stand({})) && /ohne Ende/.test(stand({ ziel: 0 })) && /ist aus/.test(stand({ enabled: false })), "zwischen zwei Suchen, ohne Ende, aus");
+check(/Ziel erreicht: 50 passende Firmen warten/.test(stand({ passende: 50 })), `Stand: ${stand({ passende: 50 })}`);
+check(/morgen weiter/.test(stand({ pause: { grund: "nichts_neues", bis: "" } })) && /10 Mal gesucht/.test(stand({ pause: { grund: "tagesgrenze", bis: "" } })), "Pause nennt den Grund");
+check(/gegen \d\d:\d\d Uhr/.test(stand({ pause: { grund: "fehler", bis: new Date().toISOString() } })), "Fehler nennt die Uhrzeit des nächsten Versuchs");
+check(stand({ hindernis: "Der Radar wartet: X." }) === "Der Radar wartet: X.", "Hindernis geht vor");
 
 // ---- Supervisor ---------------------------------------------------------------------
 
 type Firma = { id: string; score: number | null; meine?: boolean };
-const aufbau = (datei: object | null, firmen: Firma[], opt: { tier?: string; entschieden?: string[]; gatewayKaputt?: boolean } = {}) => {
+const aufbau = (datei: object | null, firmen: Firma[], opt: { tier?: string; entschieden?: string[]; gatewayKaputt?: boolean; vorrat?: boolean[]; kiBereit?: boolean } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "ava-radar-ziel-cfg-"));
   if (datei) writeFileSync(join(dir, "radar-config.json"), JSON.stringify(datei));
   const anfragen: string[] = [];
+  const profil = { text: "ICP" };
   const offen = firmen.filter((f) => !(opt.entschieden ?? []).includes(f.id));
   const gateway = {
     request: async (p: string) => {
@@ -50,12 +64,14 @@ const aufbau = (datei: object | null, firmen: Firma[], opt: { tier?: string; ent
   };
   const scores = Object.fromEntries(firmen.filter((f) => f.score !== null).map((f) => [f.id, { score: f.score, begruendung: "b", matchedAt: "x" }]));
   const sup: any = new RadarSupervisor({
-    gateway, providers: { getStatus: () => ({ ready: true }) }, icp: { fehlendeFelder: () => [], get: () => ({}) },
+    gateway, providers: { getStatus: () => ({ ready: opt.kiBereit !== false }) }, icp: { fehlendeFelder: () => [], get: () => ({ orte: ["Bielefeld"], radiusKm: 30 }), renderText: () => profil.text },
     matchStore: { getAll: () => scores }, customerStore: {}, radarAlerts: {}, profileWorker: {}, isSignedIn: () => true, getTier: () => opt.tier ?? "pro", onAudit: () => {},
   }, dir);
   let laeufe = 0;
+  const vorrat = [...(opt.vorrat ?? [])];
+  sup.vorratBewerten = async () => vorrat.shift() ?? false;
   sup.runNow = async () => { laeufe++; return "ok"; };
-  return { sup, anfragen, laeufe: () => laeufe, gespeichert: () => JSON.parse(readFileSync(join(dir, "radar-config.json"), "utf8")) };
+  return { sup, profil, anfragen, laeufe: () => laeufe, gespeichert: () => JSON.parse(readFileSync(join(dir, "radar-config.json"), "utf8")) };
 };
 const passende = (n: number): Firma[] => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, score: 80 }));
 const andere = (n: number): Firma[] => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, score: i % 2 ? 30 : null }));
@@ -90,13 +106,37 @@ console.log("Wann gesucht wird");
   check(bekannt.laeufe() === 1, "Firmen aus Meine Firmen zählen nicht für das Ziel");
   const wenige = aufbau({ ...NEU, lastRunAt: vor(7) }, passende(10));
   await wenige.sup.tick();
-  check(wenige.laeufe() === 1 && wenige.anfragen.length === 0, "zu wenige bewertet: Suche nach sechs Stunden, ohne das Gateway zu fragen");
-  const frueh = aufbau({ ...NEU, lastRunAt: vor(5) }, passende(10));
+  check(wenige.laeufe() === 1 && wenige.anfragen.length === 0, "zu wenige bewertet: Suche, ohne das Gateway zu fragen");
+  const profilId = hashText("ICP");
+  const frueh = aufbau({ ...NEU, lastRunAt: vor(0.1), heute: tag({ profil: profilId }) }, passende(10));
   await frueh.sup.tick();
-  check(frueh.laeufe() === 0, "vor Ablauf der sechs Stunden nicht");
-  const leer = aufbau({ ...NEU, lastRunAt: vor(7), lastRunDetails: { ...NEU.lastRunDetails, neu: 0 } }, passende(10));
+  check(frueh.laeufe() === 1, "wenige Minuten nach der letzten Suche: gleich die nächste");
+  const leer = aufbau({ ...NEU, lastRunAt: vor(0.1), heute: tag({ leer: 2, profil: profilId }) }, passende(10));
   await leer.sup.tick();
-  check(leer.laeufe() === 0, "letzte Suche ohne neue Firma: erst nach einem Tag wieder");
+  check(leer.laeufe() === 0 && leer.sup.stand().pause?.grund === "nichts_neues", "zwei leere Suchen: Pause bis morgen, der Stand sagt warum");
+  const bewertet: number[] = [];
+  leer.sup.vorratBewerten = async () => { bewertet.push(1); leer.sup.vorratLeerSeit = Date.now(); return false; };
+  leer.sup.vorratLeerSeit = 0;
+  await leer.sup.tick();
+  await leer.sup.tick();
+  check(leer.laeufe() === 0 && bewertet.length === 1, "auch in der Pause wird Unbewertetes nachgeholt, aber nur stündlich nachgesehen");
+  leer.profil.text = "anderes ICP";
+  await leer.sup.tick();
+  check(leer.laeufe() === 1, "geändertes Idealkundenprofil: es geht sofort weiter");
+  const vorrat = aufbau({ ...NEU, lastRunAt: vor(0.1) }, passende(10), { vorrat: [true, false] });
+  await vorrat.sup.tick();
+  check(vorrat.laeufe() === 0, "liegt noch Unbewertetes: erst bewerten, nicht suchen");
+  await vorrat.sup.tick();
+  check(vorrat.laeufe() === 1, "danach wird gesucht");
+  const ohneKi = aufbau({ ...NEU, lastRunAt: vor(5) }, passende(10), { kiBereit: false });
+  await ohneKi.sup.tick();
+  check(ohneKi.laeufe() === 0 && /kein KI-Modell/.test(ohneKi.sup.stand().hindernis ?? ""), "ohne KI-Modell: keine Suche, der Stand sagt es");
+  const zaehlt = aufbau({ ...NEU, lastRunAt: null }, []);
+  zaehlt.sup.setConfigInternal({ heute: zaehlt.sup.gesucht(0) });
+  zaehlt.sup.setConfigInternal({ heute: zaehlt.sup.gesucht(0) });
+  check(zaehlt.sup.pause()?.grund === "nichts_neues" && zaehlt.gespeichert().heute.suchen === 2, "Zähler steigen und stehen in der Datei");
+  zaehlt.sup.setConfigInternal({ heute: zaehlt.sup.gesucht(4) });
+  check(zaehlt.sup.pause() === null, "eine neue Firma setzt die leeren Suchen zurück");
   const endlos = aufbau({ ...NEU, ziel: 0, lastRunAt: vor(25) }, passende(500));
   await endlos.sup.tick();
   check(endlos.laeufe() === 1 && endlos.anfragen.length === 0, "ohne Ende: sucht auch bei 500 passenden weiter");
@@ -115,18 +155,14 @@ console.log("Einschalten");
   check(a.laeufe() === 0, "aus: keine Suche");
   a.sup.setConfig({ enabled: true });
   await new Promise((r) => setTimeout(r, 20));
-  check(a.laeufe() === 1, "Einschalten sucht gleich los, auch wenn der letzte Lauf erst drei Stunden her ist");
-  const b = aufbau({ enabled: false, ziel: 50, lastRunAt: vor(0.2) }, []);
-  b.sup.setConfig({ enabled: true });
-  await new Promise((r) => setTimeout(r, 20));
-  check(b.laeufe() === 0, "kurzes Aus und An löst keine zweite Suche aus");
+  check(a.laeufe() === 1, "Einschalten sucht gleich los");
 }
 
 console.log("Chat-Werkzeug radar_config");
 {
   let config = { enabled: false, ziel: 50, lastRunAt: null as string | null, lastOutcome: null, letzteFehlgeschlagen: false, serpHistory: ["x"] };
   const fragen: string[] = [];
-  const radar = { getConfig: () => config, setConfig: (p: object) => (config = { ...config, ...p }), profileStatus: () => null };
+  const radar = { getConfig: () => config, setConfig: (p: object) => (config = { ...config, ...p }), stand: () => ({ ...config, laeuft: false, pause: null, hindernis: null }), profileStatus: () => null };
   const tool: any = buildDiscoveryTools({ getRadar: () => radar } as any).find((t: any) => t.name === "radar_config");
   const ctx: any = { signal: new AbortController().signal, ui: { confirmAction: async (a: any) => { fragen.push(a.prompt); return "ja"; } } };
   check(JSON.stringify(Object.keys(tool.parameters.properties)) === JSON.stringify(["enabled", "ziel"]), "nur noch zwei Angaben: an/aus und Ziel");

@@ -21,6 +21,7 @@
     "test:firmen-zuordnung": "node scripts/test-firmen-zuordnung.mjs",
     "test:gesellschafterliste": "node scripts/test-gesellschafterliste.mjs",
     "test:discovery-kandidaten": "node scripts/test-discovery-kandidaten.mjs",
+    "test:meine-firmen": "node scripts/test-meine-firmen.mjs",
     "test:bilanz": "node scripts/test-bilanz.mjs",
     "test:abschluss-kennzahlen": "node scripts/test-abschluss-kennzahlen.mjs",
     "test:felder-lader": "node scripts/test-felder-lader.mjs",

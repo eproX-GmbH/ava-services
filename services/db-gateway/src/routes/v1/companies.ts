@@ -979,6 +979,10 @@ const ZuordnungShape = z.object({
   stufe: z.enum(["website", "exakt", "kernname", "aehnlich", "name_im_land", "kernname_im_land"]).nullable(),
   mehrdeutig: z.array(z.object({ companyId: z.string(), name: z.string(), ort: z.string().nullable() })),
   hinweis: z.string().nullable(),
+  /** B30 (2026-12-25): aus dem Registernamen; null = nicht zugeordnet oder nicht erkennbar. */
+  rechtsform: z.string().nullable(),
+  /** Steht schon in „Meine Firmen“ des Nutzers; fehlt, wenn der Bestand nicht lesbar war. */
+  inMeinerListe: z.boolean().optional(),
   fehler: z.string().optional(),
 });
 
@@ -1018,8 +1022,17 @@ const zuordnenRoute = createRoute({
 companiesRouter.openapi(zuordnenRoute, async (c) => {
   const { firmen } = c.req.valid("json");
   const { zuordnenListe } = await import("../../lib/firmen-zuordnung-dienste");
-  const ergebnisse = await zuordnenListe(c, firmen, getGatewayPool());
-  return c.json({ ergebnisse }, 200);
+  const { meineFirmenMenge } = await import("../../lib/discovery-kandidaten");
+  const { rechtsformAusRegisternamen } = await import("../../lib/rechtsform");
+  const [ergebnisse, meine] = await Promise.all([
+    zuordnenListe(c, firmen, getGatewayPool()),
+    // Wer eine feste Zahl NEUER Firmen aufnimmt, muss wissen, welche schon da sind (B30).
+    meineFirmenMenge(getGatewayPool(), c.get("auth").actorId).catch((err: unknown) => {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "[zuordnung] Meine Firmen nicht lesbar");
+      return null;
+    }),
+  ]);
+  return c.json({ ergebnisse: ergebnisse.map((e) => ({ ...e, rechtsform: rechtsformAusRegisternamen(e.name), ...(meine ? { inMeinerListe: e.companyId !== null && meine.has(e.companyId) } : {}) })) }, 200);
 });
 
 // ---- POST /v1/companies/icp-felder -----------------------------------------

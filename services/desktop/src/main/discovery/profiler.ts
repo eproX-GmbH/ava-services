@@ -280,6 +280,9 @@ export async function fetchTextViaBrowser(url: string): Promise<string | null> {
 export async function crawlSite(
   coreDomain: string,
   startUrl?: string,
+  /** Bekommt den Grund, wenn nichts Lesbares herauskam. Je Aufruf, nicht ueber eine gemeinsame
+   *  Variable: Es laufen mehrere Websites gleichzeitig, sonst landet der Grund bei der falschen Firma. */
+  fehler: (grund: string) => void = () => {},
 ): Promise<string | null> {
   let homeHtml: string | null = null;
   let base: URL | null = null;
@@ -288,7 +291,6 @@ export async function crawlSite(
   const starts = startUrl
     ? [startUrl, `https://${coreDomain}`, `http://${coreDomain}`]
     : [`https://${coreDomain}`, `https://www.${coreDomain}`, `http://${coreDomain}`, `http://www.${coreDomain}`];
-  letzterCrawlGrund = null;
   for (const candidate of starts) {
     homeHtml = await fetchPageText(candidate);
     if (homeHtml) {
@@ -296,7 +298,6 @@ export async function crawlSite(
       break;
     }
   }
-  if (!homeHtml) letzterCrawlGrund = "Website nicht erreichbar (https und http)";
   // Duennes/leeres statisches HTML (SPA, Bot-Gate) → Browser-Fallback:
   // gerendertes innerText aus einem versteckten Electron-Fenster. Das
   // Ergebnis ist bereits Text (kein HTML) und hat keine Links fuer den
@@ -309,14 +310,14 @@ export async function crawlSite(
     }
   }
   if (!homeHtml || !base) {
-    if (homeHtml) letzterCrawlGrund = "Website liefert zu wenig Text (unter 200 Zeichen, auch gerendert)";
+    fehler(homeHtml ? "Website liefert zu wenig Text (unter 200 Zeichen, auch gerendert)" : "Website nicht erreichbar (https und http)");
     return null;
   }
 
   const disallows = await fetchDisallows(base.origin);
   if (disallows.includes("/")) {
     // Site verbietet Crawling komplett — respektieren, nur nicht crawlen.
-    letzterCrawlGrund = "Website untersagt Crawling (robots.txt)";
+    fehler("Website untersagt Crawling (robots.txt)");
     return null;
   }
   const parts: string[] = [htmlToText(homeHtml)];
@@ -342,7 +343,7 @@ export async function crawlSite(
     }
   }
   const text = parts.join("\n\n").trim();
-  if (text.length < 200) letzterCrawlGrund = "Website liefert zu wenig Text (unter 200 Zeichen)";
+  if (text.length < 200) fehler("Website liefert zu wenig Text (unter 200 Zeichen)");
   return text.length >= 200 ? text : null;
 }
 
@@ -352,7 +353,13 @@ export async function buildProfile(
   providers: LlmProviderManager,
   candidate: { name: string; city: string | null; category: string | null },
   siteText: string,
+  /** Bekommt den Grund, wenn kein Profil entstand (je Aufruf, siehe crawlSite). */
+  fehler: (grund: string) => void = () => {},
 ): Promise<MiniProfile | null> {
+  const melden = (grund: string): void => {
+    console.warn(`[discovery] Mini-Profil ${candidate.name}: ${grund}`);
+    fehler(grund);
+  };
   if (!providers.getStatus().ready) return null;
   const system =
     "Du erstellst ein KOMPAKTES deutsches Firmen-Kurzprofil ausschliesslich " +
@@ -393,40 +400,20 @@ export async function buildProfile(
     );
     const parsed = parseJsonObject(raw);
     if (!parsed) {
-      letzterProfilFehler = `KI-Antwort ohne JSON (${raw.trim().slice(0, 80) || "leer"})`;
-      console.warn(`[discovery] Mini-Profil ${candidate.name}: ${letzterProfilFehler}`);
+      melden(`KI-Antwort ohne JSON (${raw.trim().slice(0, 80) || "leer"})`);
       return null;
     }
     const profil = miniProfilPruefen(parsed);
     if (!profil.websitePasst) {
-      letzterProfilFehler = "Website gehört erkennbar nicht zu dieser Firma";
-      console.warn(`[discovery] Mini-Profil ${candidate.name}: ${letzterProfilFehler}`);
+      melden("Website gehört erkennbar nicht zu dieser Firma");
       return null;
     }
     return profil;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    letzterProfilFehler = /abort/i.test(msg) ? "KI-Zeitüberschreitung (60 s)" : `KI: ${msg.slice(0, 160)}`;
-    console.warn(`[discovery] Mini-Profil ${candidate.name}: ${letzterProfilFehler}`);
+    melden(/abort/i.test(msg) ? "KI-Zeitüberschreitung (60 s)" : `KI: ${msg.slice(0, 160)}`);
     return null;
   }
-}
-
-/** v0.1.651 — letzter Crawl-Fehlergrund (Modul-Latch, direkt nach crawlSite ausgelesen). */
-let letzterCrawlGrund: string | null = null;
-export function crawlFehlerGrund(): string {
-  const g = letzterCrawlGrund ?? "Website nicht lesbar";
-  letzterCrawlGrund = null;
-  return g;
-}
-
-/** v0.1.637 — letzter LLM-Fehlergrund fuer die Live-Aktivitaet (Modul-Latch,
- *  wird direkt nach buildProfile ausgelesen). */
-let letzterProfilFehler: string | null = null;
-export function profilFehlerGrund(): string {
-  const g = letzterProfilFehler ?? "KI-Antwort unbrauchbar";
-  letzterProfilFehler = null;
-  return g;
 }
 
 export function renderProfileText(name: string, city: string | null, p: MiniProfile): string {
@@ -594,21 +581,21 @@ export async function runProfiler(
       radarActivity.profilePausiert(false);
       radarActivity.profileFirma(cand.name, "start");
       const keineFirma = keineFirmenDomain(cand.domain);
-      const siteText = keineFirma ? null : await crawlSite(cand.domain);
+      let grund = keineFirma ?? "Website nicht lesbar";
+      const siteText = keineFirma ? null : await crawlSite(cand.domain, undefined, (g) => (grund = g));
       if (!siteText) {
         summary.crawlFehler++;
         summary.fehlgeschlagenIds.push(cand.discoveryId);
-        const grund = keineFirma ?? crawlFehlerGrund();
         console.warn(`[discovery] Mini-Profil ${cand.name}: ${cand.domain}: ${grund}`);
         radarActivity.profileFirma(cand.name, "fehler", { art: "website", text: `${cand.domain}: ${grund}` });
         await profilFehlerMelden(gateway, cand.discoveryId, grund);
         continue;
       }
-      const profile = await buildProfile(providers, cand, siteText);
+      grund = "KI-Antwort unbrauchbar";
+      const profile = await buildProfile(providers, cand, siteText, (g) => (grund = g));
       if (!profile) {
         summary.llmFehler++;
         summary.fehlgeschlagenIds.push(cand.discoveryId);
-        const grund = profilFehlerGrund();
         radarActivity.profileFirma(cand.name, "fehler", { art: "ki", text: grund });
         await profilFehlerMelden(gateway, cand.discoveryId, grund);
         continue;

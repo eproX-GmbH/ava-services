@@ -537,6 +537,8 @@ const CandidateRowShape = z
     rechtsform: z.string().nullable().optional(),
     registerart: z.string().nullable().optional(),
     registerName: z.string().optional(),
+    /** Warum es kein Mini-Profil gibt (Website nicht lesbar u. a.); nur beim Seitenabruf und beim Nachschlagen. */
+    profilFehler: z.string().nullable().optional(),
   })
   .openapi("DiscoveryCandidate");
 
@@ -555,6 +557,35 @@ discoveryRouter.openapi(countRoute, async (c) => {
   const auth = c.get("auth");
   if (!auth?.tenantId) throw new HTTPException(401, { message: "auth_context_missing" });
   return c.json(await countOpenCandidates(getGatewayPool(), auth.actorId), 200);
+});
+
+// B29/B30 (2026-12-25) — bestimmte Kandidaten lesen, auch entschiedene. Uebernahme und Bewertung
+// suchten ihre Firmen bisher unter den 500 zuletzt geaenderten; aeltere fielen dabei heraus.
+const nachschlagenRoute = createRoute({
+  method: "post",
+  path: "/discovery/candidates/nachschlagen",
+  tags: ["discovery"],
+  summary: "Bestimmte Discovery-Kandidaten lesen (auch entschiedene), auf Wunsch mit Mini-Profil und Embedding",
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({ discoveryIds: z.array(z.string().min(1).max(300)).min(1).max(500), mitProfil: z.boolean().default(false) }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { content: { "application/json": { schema: z.object({ candidates: z.array(CandidateRowShape) }) } }, description: "gefundene Kandidaten, ohne feste Reihenfolge" },
+    401: { content: { "application/json": { schema: ErrorShape } }, description: "unauthenticated" },
+  },
+});
+discoveryRouter.openapi(nachschlagenRoute, async (c) => {
+  const auth = c.get("auth");
+  if (!auth?.tenantId) throw new HTTPException(401, { message: "auth_context_missing" });
+  const { discoveryIds, mitProfil } = c.req.valid("json");
+  const K = await import("../../lib/discovery-kandidaten");
+  return c.json({ candidates: await K.kandidatenNachschlagen(getGatewayPool(), auth.actorId, discoveryIds, mitProfil) }, 200);
 });
 
 const listRoute = createRoute({
@@ -693,6 +724,8 @@ const registerCandidatesRoute = createRoute({
       radiusKm: z.coerce.number().min(1).max(200).default(30),
       limit: z.coerce.number().int().min(1).max(50).default(15),
       country: z.enum(["DE", "AT", "CH", "UK", "NO", "FI"]).default("DE"),
+      /** Leseposition (`naechster` der vorigen Antwort); fehlt = von vorn. */
+      nach: z.string().max(120).optional(),
     }),
   },
   responses: {
@@ -701,6 +734,8 @@ const registerCandidatesRoute = createRoute({
         "application/json": {
           schema: z
             .object({
+              /** null = der Umkreis ist einmal ganz durchgesehen. */
+              naechster: z.string().nullable(),
               candidates: z.array(
                 z.object({
                   companyId: z.string(),
@@ -730,19 +765,19 @@ discoveryRouter.openapi(registerCandidatesRoute, async (c) => {
   if (!auth?.tenantId) {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
-  const { near, radiusKm, limit, country } = c.req.valid("query");
+  const { near, radiusKm, limit, country, nach } = c.req.valid("query");
   const pool = getGatewayPool();
   const geo = await findPlacesNearby(pool, near, radiusKm, country);
   if (!geo) {
     throw new HTTPException(404, { message: `Ort "${near}" nicht gefunden` });
   }
-  const candidates = await findRegisterCandidates(
+  const seite = await findRegisterCandidates(
     pool,
     geo.places.map((p) => p.name),
     limit,
-    { country, outwardCodes: country === "UK" ? geo.places.flatMap((p) => p.plz) : undefined },
+    { country, nach, outwardCodes: country === "UK" ? geo.places.flatMap((p) => p.plz) : undefined },
   );
-  return c.json({ candidates }, 200);
+  return c.json(seite, 200);
 });
 
 // ---- GET /discovery/dismissals ---------------------------------------------

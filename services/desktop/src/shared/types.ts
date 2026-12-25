@@ -1395,6 +1395,8 @@ export interface Alert {
    * Jede Meldung soll nachvollziehbar sein; die Links stehen unter dem Text.
    */
   quellen?: Array<{ url: string; titel: string }>;
+  /** Sammelmeldung ueber mehrere Firmen (Status-Waechter): companyId ist dann leer. */
+  firmen?: string[];
   /**
    * Heute-Liste (docs/PLAN_DASHBOARD.md): wen das Signal meint und ob die Person
    * neu ist, die Rolle gewechselt hat oder gegangen ist. Nur gesetzt, wo der

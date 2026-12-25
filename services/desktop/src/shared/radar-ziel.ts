@@ -16,10 +16,31 @@ export const RADAR_ZIEL_STANDARD = 50;
 export const RADAR_ZIEL_MAX = 1000;
 export const RADAR_OHNE_ENDE = 0;
 
-/** Suchabstand, solange das Ziel offen ist und die letzte Suche Neues gebracht hat. */
-export const RADAR_ABSTAND_ZIEL_STUNDEN = 6;
-/** Suchabstand ohne Ziel, und wenn die Region zuletzt nichts Neues mehr hergab. */
-export const RADAR_ABSTAND_RUHIG_STUNDEN = 24;
+// Suche an Suche, bis das Ziel erreicht ist (Patrick 2026-12-25: „der Radar pausiert sofort“; vorher
+// lagen sechs Stunden dazwischen). Zwei feste Bremsen, bewusst keine Einstellung: Jede Suche kostet
+// Google-Abfragen, und eine Gegend gibt irgendwann nichts mehr her.
+export const RADAR_SUCHEN_AM_TAG = 10;
+/** So viele Suchen ohne neue Firma hintereinander, dann ist fuer heute Schluss (bei mehreren Orten eine je Ort). */
+export const RADAR_LEER_BIS_SCHLUSS = 2;
+/** Nach einem Fehler nicht sofort wieder anrennen. */
+export const RADAR_FEHLER_WARTEN_STUNDEN = 1;
+
+/** Was der Radar heute schon getan hat. */
+export interface RadarHeute {
+  /** Kalendertag auf dem Rechner des Nutzers, JJJJ-MM-TT. */
+  tag: string;
+  suchen: number;
+  /** Suchen hintereinander ohne neue Firma. */
+  leer: number;
+  /** Kennung des Idealkundenprofils: neues Profil, neue Chance. */
+  profil: string;
+}
+
+export interface RadarPause {
+  grund: "fehler" | "nichts_neues" | "tagesgrenze";
+  /** ISO-Zeitpunkt, ab dem von selbst weitergesucht wird. */
+  bis: string;
+}
 
 /** Was die Oberflaeche von der Radar-Konfiguration sieht. */
 export interface RadarEinstellung {
@@ -28,6 +49,14 @@ export interface RadarEinstellung {
   lastRunAt: string | null;
   lastOutcome: string | null;
   letzteFehlgeschlagen: boolean;
+}
+
+/** Einstellung und was der Radar gerade tut (Oberflaeche und Chat). */
+export interface RadarStand extends RadarEinstellung {
+  laeuft: boolean;
+  pause: RadarPause | null;
+  /** Warum er gar nicht suchen kann (z. B. kein KI-Modell bereit). */
+  hindernis: string | null;
 }
 
 export function radarZiel(wert: unknown): number {
@@ -50,27 +79,87 @@ export function istPassend(r: { matchScore: number | null; bereitsInAva?: boolea
   return (r.matchScore ?? 0) >= RADAR_PASSEND_AB && r.bereitsInAva !== true;
 }
 
+/**
+ * Warum eine Firma (noch) keine Punkte hat (B29, 2026-12-25). Vorher stand ueberall dieselbe
+ * Sanduhr, auch bei Firmen, deren Website sich nie lesen laesst:
+ *   wird_gelesen   = Website kommt noch dran
+ *   nicht_lesbar   = Website liess sich nicht auswerten (`ohnePunkteGrund` sagt, warum)
+ *   ausserhalb     = liegt in keinem Suchgebiet des Idealkundenprofils, wird nicht bewertet
+ *   wird_bewertet  = Website gelesen, Bewertung folgt
+ */
+export type OhnePunkte = "wird_gelesen" | "nicht_lesbar" | "ausserhalb" | "wird_bewertet";
+
+/** Eine Firma ohne Punkte: was in der Spalte „Warum passt sie?“ steht. */
+export function ohnePunkteText(art: OhnePunkte, grund: string | null): string {
+  if (art === "wird_gelesen") return "Die Website wird noch gelesen.";
+  if (art === "wird_bewertet") return "Noch nicht bewertet.";
+  if (art === "ausserhalb") return "Liegt außerhalb deines Suchgebiets und wird nicht bewertet.";
+  // Die gespeicherten Gruende sind fuers Protokoll geschrieben („Website untersagt Crawling (robots.txt)“).
+  const klar = (grund ?? "Website nicht lesbar")
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .replace(/^Website liefert zu wenig Text$/, "auf der Website steht zu wenig Text")
+    .replace(/^Website untersagt Crawling$/, "die Website erlaubt kein automatisches Lesen")
+    .replace(/^Website nicht (\S+)$/, "die Website ist nicht $1")
+    .replace(/^Website /, "die Website ");
+  return `Nicht bewertbar: ${klar}.`;
+}
+
+/** Dieselben Gruende gezaehlt, fuer die Zeile ueber der Tabelle; leer, wenn alle Punkte haben. */
+export function ohnePunkteZahlen(o: Record<OhnePunkte, number>): string[] {
+  const z = (n: number): string => n.toLocaleString("de-DE");
+  const offen = o.wird_gelesen + o.wird_bewertet;
+  return [
+    ...(offen > 0 ? [`${z(offen)} noch nicht bewertet`] : []),
+    ...(o.nicht_lesbar > 0 ? [`${z(o.nicht_lesbar)} nicht bewertbar, weil die Website nicht lesbar ist`] : []),
+    ...(o.ausserhalb > 0 ? [`${z(o.ausserhalb)} außerhalb deines Suchgebiets`] : []),
+  ];
+}
+
 export function radarPausiert(ziel: number, passende: number): boolean {
   return ziel > 0 && passende >= ziel;
 }
 
-/** Stunden bis zur naechsten Suche. `letzteNeu` = neue Firmen der letzten Suche, null = noch keine. */
-export function radarAbstandStunden(ziel: number, letzteNeu: number | null): number {
-  return ziel > 0 && letzteNeu !== 0 ? RADAR_ABSTAND_ZIEL_STUNDEN : RADAR_ABSTAND_RUHIG_STUNDEN;
+export function radarTag(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Muss der Radar vor der naechsten Suche warten? null = gleich weiter. */
+export function radarPause(
+  a: { heute: RadarHeute | null; orte: number; letzteFehlgeschlagen: boolean; lastRunAt: string | null },
+  jetzt: Date = new Date(),
+): RadarPause | null {
+  if (a.letzteFehlgeschlagen && a.lastRunAt) {
+    const bis = Date.parse(a.lastRunAt) + RADAR_FEHLER_WARTEN_STUNDEN * 3600_000;
+    if (bis > jetzt.getTime()) return { grund: "fehler", bis: new Date(bis).toISOString() };
+  }
+  if (!a.heute || a.heute.tag !== radarTag(jetzt)) return null;
+  const morgen = new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate() + 1).toISOString();
+  if (a.heute.leer >= Math.max(RADAR_LEER_BIS_SCHLUSS, a.orte)) return { grund: "nichts_neues", bis: morgen };
+  if (a.heute.suchen >= RADAR_SUCHEN_AM_TAG) return { grund: "tagesgrenze", bis: morgen };
+  return null;
 }
 
 export function radarZielText(ziel: number): string {
   return ziel > 0 ? `bis ${ziel} passende Firmen offen sind` : "ohne Ende";
 }
 
-/** Ein Satz unter dem Schalter: was das Radar gerade macht und warum. */
-export function radarStandText(a: { enabled: boolean; ziel: number; passende: number; lastRunAt: string | null; fehlgeschlagen: boolean }): string {
+/** Ein Satz unter dem Schalter: was der Radar gerade macht und warum. */
+export function radarStandText(a: RadarStand & { passende: number }): string {
   if (!a.enabled) return "Der Radar ist aus und sucht keine neuen Firmen.";
   const firmen = a.passende === 1 ? "1 passende Firma wartet" : `${a.passende} passende Firmen warten`;
+  const jetzt = a.passende === 1 ? "jetzt 1 passende Firma" : `jetzt ${a.passende} passende Firmen`;
+  if (a.laeuft) return `Der Radar sucht gerade, ${a.ziel > 0 ? `bis ${a.ziel} passende Firmen offen sind (jetzt ${a.passende})` : `ohne Ende (${jetzt})`}.`;
   if (radarPausiert(a.ziel, a.passende)) {
-    return `Pause: ${firmen} auf deine Entscheidung. Sind es weniger als ${a.ziel}, sucht der Radar von selbst weiter.`;
+    return `Ziel erreicht: ${firmen} auf deine Entscheidung. Sind es weniger als ${a.ziel}, sucht der Radar von selbst weiter.`;
   }
-  if (a.fehlgeschlagen) return "Die letzte Suche hat nicht geklappt. Der Radar versucht es von selbst erneut.";
-  const zuletzt = a.lastRunAt ? ` Zuletzt gesucht: ${new Date(a.lastRunAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}.` : " Die erste Suche startet gleich.";
-  return `Der Radar sucht von selbst weiter, ${a.ziel > 0 ? `bis ${a.ziel} passende Firmen offen sind (jetzt ${a.passende})` : "ohne Ende"}.${zuletzt}`;
+  if (a.hindernis) return a.hindernis;
+  if (a.pause?.grund === "fehler") {
+    const uhr = new Date(a.pause.bis).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    return `Die letzte Suche hat nicht geklappt. Der Radar versucht es gegen ${uhr} Uhr von selbst erneut.`;
+  }
+  if (a.pause?.grund === "nichts_neues") {
+    return `Für heute gibt es in deinem Suchgebiet nichts Neues mehr (${jetzt}). Der Radar sucht morgen weiter. Mehr Firmen bringen weitere Orte, Branchen oder ein größerer Umkreis.`;
+  }
+  if (a.pause?.grund === "tagesgrenze") return `Der Radar hat heute ${RADAR_SUCHEN_AM_TAG} Mal gesucht (${jetzt}) und macht morgen weiter.`;
+  return `Der Radar sucht, ${a.ziel > 0 ? `bis ${a.ziel} passende Firmen offen sind (jetzt ${a.passende})` : `ohne Ende (${jetzt})`}. Die nächste Suche startet gleich.`;
 }

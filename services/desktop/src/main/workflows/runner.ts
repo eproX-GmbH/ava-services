@@ -919,6 +919,12 @@ export class WorkflowRunner {
         }
         if (!txId && txGefordert) {
           const j = items[0]?.json ?? {};
+          // B30: „die besten N“ ohne passenden Treffer im Radar ist ein normaler Ausgang, kein Fehler.
+          if (typeof j.gewuenscht === "number" && j.importiert === 0) {
+            const run0 = ctx.execution.nodeRuns[node.name]?.at(-1);
+            if (run0) (run0.hinweise ??= []).push(`${typeof j.hinweis === "string" ? `${j.hinweis} ` : ""}Es gibt keinen Vorgang, auf den gewartet werden müsste.`);
+            return [[]];
+          }
           const details = [
             typeof j.importiert === "number" ? `importiert: ${j.importiert}` : null,
             Array.isArray(j.ohneOrt) && j.ohneOrt.length > 0 ? `ohne Ort (nicht importierbar): ${(j.ohneOrt as unknown[]).slice(0, 5).join(", ")}` : null,

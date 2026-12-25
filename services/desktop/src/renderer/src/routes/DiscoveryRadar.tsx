@@ -17,7 +17,7 @@ import { useUsage } from "../api/usage";
 import type { OrgShareRow } from "../../../shared/types";
 import { RadarActivityIndicator } from "../components/RadarActivityIndicator";
 import type { RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
-import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, radarPausiert, radarStandText, type RadarEinstellung } from "../../../shared/radar-ziel";
+import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, ohnePunkteZahlen, radarPausiert, radarStandText, type OhnePunkte, type RadarStand } from "../../../shared/radar-ziel";
 
 interface RadarRow {
   discoveryId: string;
@@ -33,6 +33,8 @@ interface RadarRow {
   profiliert: boolean;
   matchScore: number | null;
   matchBegruendung: string | null;
+  ohnePunkte: OhnePunkte | null;
+  ohnePunkteGrund: string | null;
 }
 
 /** 2026-11-20 — Free-Plan: der Hauptprozess liefert nur die ersten beiden Treffer.
@@ -85,12 +87,12 @@ export function DiscoveryRadar(): JSX.Element {
   // Free-Plan: so viele weitere Treffer gibt es (nur die Zahl, keine Daten).
   const [weitereGesperrt, setWeitereGesperrt] = useState(0);
   /** Passende und alle offenen Firmen, ueber den ganzen Bestand gezaehlt (nicht nur die Zeilen). */
-  const [zahlen, setZahlen] = useState<{ passende: number; gesamtOffen: number }>({ passende: 0, gesamtOffen: 0 });
+  const [zahlen, setZahlen] = useState<{ passende: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, gesamtOffen: 0, ohnePunkte: [] });
   const [icpGesetzt, setIcpGesetzt] = useState<boolean>(true);
   // v0.1.574 — Radar-Lauf nur mit vollstaendigem ICP.
   const [icpVollstaendig, setIcpVollstaendig] = useState<boolean>(true);
   const [icpFehlend, setIcpFehlend] = useState<string[]>([]);
-  const [radarConfig, setRadarConfig] = useState<RadarEinstellung | null>(null);
+  const [radarConfig, setRadarConfig] = useState<RadarStand | null>(null);
   // Eben entschiedene Firmen zaehlen sofort nicht mehr, auch wenn die Liste noch nicht neu geladen ist.
   const entschieden = useMemo(() => alleRows.filter((r) => ausblenden.has(r.discoveryId)), [alleRows, ausblenden]);
   const passendeOffen = Math.max(0, zahlen.passende - entschieden.filter(istPassend).length);
@@ -173,7 +175,7 @@ export function DiscoveryRadar(): JSX.Element {
       } else {
         setRows(r.candidates);
         setWeitereGesperrt(r.gesperrt?.weitere ?? 0);
-        setZahlen({ passende: r.passende ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length });
+        setZahlen({ passende: r.passende ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
         setWeg(new Set());
         setSelected((prev) => {
           const ids = new Set(r.candidates!.map((c) => c.discoveryId));
@@ -195,7 +197,13 @@ export function DiscoveryRadar(): JSX.Element {
   // Sobald das Radar mit einem Schritt fertig ist, zieht die Liste von selbst nach.
   useEffect(() => {
     let vorher: string | null = null;
+    let letzterLauf: string | null = null;
     return window.api.discovery.onActivity((s) => {
+      // „sucht gerade“ und die Gruende fuer eine Pause: mit jedem Schritt neu holen.
+      if (vorher !== s.phase || letzterLauf !== (s.letzterLauf?.at ?? null)) {
+        letzterLauf = s.letzterLauf?.at ?? null;
+        void window.api.discovery.getRadarConfig().then(setRadarConfig);
+      }
       // Neue Firmen gibt es nach einer Suche, neue Punkte nach einer Bewertung.
       if ((vorher === "scan" || vorher === "match") && vorher !== s.phase) void reload(true);
       vorher = s.phase;
@@ -309,7 +317,7 @@ export function DiscoveryRadar(): JSX.Element {
                 </label>
               )}
               <p className={`radar-stand${radarConfig.enabled && radarPausiert(radarConfig.ziel, passendeOffen) ? " radar-stand--pause" : ""}`} role="status">
-                {loading ? "Lade …" : radarStandText({ ...radarConfig, passende: passendeOffen, fehlgeschlagen: radarConfig.letzteFehlgeschlagen })}
+                {loading ? "Lade …" : radarStandText({ ...radarConfig, passende: passendeOffen })}
               </p>
             </>
           )}
@@ -428,6 +436,7 @@ export function DiscoveryRadar(): JSX.Element {
           <div className="radar-meta">
             {passendeOffen} passende {passendeOffen === 1 ? "Firma" : "Firmen"} (ab {RADAR_PASSEND_AB} Punkten) von {gesamtOffen.toLocaleString("de-DE")} offenen
             {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}
+            {zahlen.ohnePunkte.length > 0 ? `. Ohne Punkte: ${zahlen.ohnePunkte.join(", ")}.` : ""}
           </div>
           {weitereGesperrt > 0 && (
             <div className="radar-lockbanner">
@@ -530,21 +539,14 @@ export function DiscoveryRadar(): JSX.Element {
                         >
                           {r.matchScore}
                         </span>
-                      ) : r.profiliert ? (
-                        <span className="radar-score radar-score-none" title="Wird noch bewertet">
-                          –
-                        </span>
                       ) : (
-                        <span
-                          className="radar-score radar-score-none"
-                          title="Die Website wird noch gelesen"
-                        >
-                          ⧗
+                        <span className="radar-score radar-score-none" aria-label="keine Punkte">
+                          –
                         </span>
                       )}
                     </td>
-                    <td className="radar-why" title={r.matchBegruendung ?? undefined}>
-                      {r.matchBegruendung ?? "—"}
+                    <td className={r.matchBegruendung ? "radar-why" : "radar-why radar-why--ohne"} title={r.matchBegruendung ?? undefined}>
+                      {r.matchBegruendung ?? (r.ohnePunkte ? ohnePunkteText(r.ohnePunkte, r.ohnePunkteGrund) : "—")}
                     </td>
                   </tr>
                   );

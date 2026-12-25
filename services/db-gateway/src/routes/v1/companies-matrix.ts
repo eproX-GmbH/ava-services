@@ -21,16 +21,18 @@
 //     it wouldn't be in master-data) but the producer hasn't touched
 //     it yet OR the producer was disabled in the original transaction.
 //
-// Pagination is forwarded from master-data verbatim — the master-data
-// query already handles tenant scoping + search, we don't re-paginate
-// at the gateway.
+// Pagination comes from master-data as long as nothing has to be taken out.
+// Deleted (tombstoned) and dormant companies only exist in the gateway DB, so
+// with any of those the gateway loads the list and pages itself — see
+// lib/meine-firmen-seite.ts.
 
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { callUpstream } from "../../lib/upstream";
 import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
 import { heldSubset } from "../../lib/company-holds";
-import { tombstonedSubset } from "../../lib/company-tombstones";
+import { alleGeloeschten } from "../../lib/company-tombstones";
+import { firmenSeite } from "../../lib/meine-firmen-seite";
 import { cacheCompanyNames } from "../../lib/company-names";
 import { PROGRESS_PRODUCER_NAMES } from "../../lib/db-urls";
 import { ErrorShape } from "./schemas";
@@ -123,6 +125,9 @@ interface UpstreamPage {
   companies: UpstreamCompany[];
 }
 
+/** Bis zu so vielen Firmen-IDs gehen als Parameter an master-data. */
+const ID_PARAMETER_MAX = 300;
+
 const matrixRoute = createRoute({
   method: "get",
   path: "/companies/matrix",
@@ -159,33 +164,38 @@ companiesMatrixRouter.openapi(matrixRoute, async (c) => {
     themaIds = r.rows.map((x) => x.companyId);
     if (themaIds.length === 0) return c.json({ pageNumber, pageSize, count: 0, companies: [] }, 200);
   }
-  // ---- 0b. Vorfilter ruhend (P10): fuehrende Menge aus FirmenZustand ----
-  if (zustand === "ruhend" || zustand === "aktiv") {
+  // ---- 0b. Was die Liste nicht zeigt (B31): geloeschte Firmen immer, ruhende je nach Filter (P10) ----
+  const weg = await alleGeloeschten(getGatewayPool(), actorIdFuerZustand);
+  let nurDiese: Set<string> | null = themaIds ? new Set(themaIds) : null;
+  if (zustand) {
     const { ruhendeIds } = await import("../../lib/firmen-zustand");
     const ruhend = await ruhendeIds(getGatewayPool(), actorIdFuerZustand);
-    let menge: string[];
-    if (zustand === "ruhend") menge = [...ruhend];
-    else {
-      // Aktiv = alle Firmen des Nutzers ohne die ruhenden (master-data kennt keinen Ausschluss).
-      const { masterData } = await import("../../lib/register-jobs");
-      const alle = await masterData<{ rows: Array<{ companyId: string }> }>("POST", "/internal/transactions/companies-by-users", { userIds: [actorIdFuerZustand] }).catch(() => ({ rows: [] as Array<{ companyId: string }> }));
-      menge = [...new Set(alle.rows.map((x) => x.companyId))].filter((id) => !ruhend.has(id)).slice(0, 5000);
-    }
-    themaIds = themaIds ? themaIds.filter((id) => menge.includes(id)) : menge;
-    if (themaIds.length === 0) return c.json({ pageNumber, pageSize, count: 0, companies: [] }, 200);
+    if (zustand === "aktiv") for (const id of ruhend) weg.add(id);
+    else nurDiese = new Set(nurDiese ? [...ruhend].filter((id) => nurDiese!.has(id)) : ruhend);
   }
+  if (nurDiese) {
+    for (const id of weg) nurDiese.delete(id);
+    if (nurDiese.size === 0) return c.json({ pageNumber, pageSize, count: 0, companies: [] }, 200);
+  }
+  // Eine kurze Auswahl filtert master-data selbst; eine lange sprengte die Adresszeile (16 KB).
+  const alsParameter = nurDiese !== null && nurDiese.size <= ID_PARAMETER_MAX ? [...nurDiese] : null;
+  const behalten = alsParameter ? null : nurDiese ? (id: string) => nurDiese!.has(id) : weg.size > 0 ? (id: string) => !weg.has(id) : null;
 
   // ---- 1. master-data: page of {companyId, name, location, lastSeenAt} ----
-  const upstream = await callUpstream<UpstreamPage>(c, "masterData", "/api/v1/tenants/me/companies", {
-    query: {
-      pageNumber,
-      pageSize,
-      ...(search ? { search } : {}),
-      ...(country ? { country } : {}),
-      ...(companyId ? { companyId } : {}),
-      ...(themaIds ? { companyIds: themaIds.join(",") } : {}),
-    },
-  });
+  const upstream = await firmenSeite<UpstreamCompany>(
+    (seite, groesse) =>
+      callUpstream<UpstreamPage>(c, "masterData", "/api/v1/tenants/me/companies", {
+        query: {
+          pageNumber: seite,
+          pageSize: groesse,
+          ...(search ? { search } : {}),
+          ...(country ? { country } : {}),
+          ...(companyId ? { companyId } : {}),
+          ...(alsParameter ? { companyIds: alsParameter.join(",") } : {}),
+        },
+      }),
+    { pageNumber, pageSize, behalten },
+  );
   const companyIds = upstream.companies.map((c) => c.companyId);
 
   // ---- 2. gateway: latest per-stage state for those companies ----
@@ -268,22 +278,6 @@ companiesMatrixRouter.openapi(matrixRoute, async (c) => {
       name: (co as { name?: string }).name ?? "",
     })),
   );
-
-  // v0.1.431 — P3: Vom Nutzer geloeschte Firmen aus der Sicht filtern.
-  const actorId =
-    (c.get("auth") as { actorId?: string | null })?.actorId ?? "";
-  if (actorId) {
-    const gone = await tombstonedSubset(
-      getGatewayPool(),
-      actorId,
-      upstream.companies.map((co) => co.companyId),
-    );
-    if (gone.size > 0) {
-      upstream.companies = upstream.companies.filter(
-        (co) => !gone.has(co.companyId),
-      );
-    }
-  }
 
   // v0.1.430 — P2: Ausgesetzt-Status je Firma mitliefern (Pause-Knopf).
   const heldSet = await heldSubset(

@@ -6,6 +6,7 @@ let fehler = 0;
 const pruefe = (name, fn) => { try { fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.message}`); } };
 console.log("Telegram-Text");
 pruefe("Fettung und Ueberschrift", () => assert.equal(markdownZuText("## Firma\n**KME SE** – Osnabrück"), "Firma\nKME SE – Osnabrück"));
+pruefe("Verweis in die App: nur der Name", () => assert.equal(markdownZuText("- [Muster GmbH](company:HRB_1): insolvent"), "• Muster GmbH: insolvent"));
 pruefe("Link als Label: URL", () => assert.equal(markdownZuText("[Seite](https://kme.com/)"), "Seite: https://kme.com/"));
 pruefe("Liste mit Punkt", () => assert.equal(markdownZuText("- a\n* b\n+ c"), "• a\n• b\n• c"));
 pruefe("kursiv, aber Sterne in Wortmitte bleiben", () => {

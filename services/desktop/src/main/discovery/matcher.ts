@@ -1,10 +1,12 @@
 // Phase 3 Firmen-Discovery (docs/PLAN_FIRMEN_DISCOVERY.md) — ICP-Match.
 //
 // Laeuft komplett LOKAL (das ICP ist privat, A3/A5):
-//   1. Profilierte, offene Kandidaten vom Gateway holen — inkl. der
-//      beim Ingest berechneten Embeddings (Muster publication-blocks:
-//      das Gateway braucht keinen Embedder und keinen ANN-Index).
-//      Optional geo-gefiltert ueber den ersten ICP-Ort.
+//   1. Alle offenen Kandidaten lesen (leichte Liste), davon die profilierten
+//      ohne Punkte in EINEM der ICP-Gebiete; fuer die naechsten 500 das
+//      Mini-Profil samt Embedding nachladen (das Gateway braucht keinen
+//      Embedder und keinen ANN-Index). Seit 2026-12-25 (B29): vorher kamen nur
+//      die 500 zuletzt geaenderten im Umkreis des ERSTEN Orts, der Rest blieb
+//      ohne Punkte.
 //   2. ICP-Text lokal einbetten, Kosinus-Vorranking → Top-K.
 //   3. LLM-Urteil (guenstiges Producer-Modell) fuer die Top-K in
 //      kleinen Batches: Score 0-100 + Ein-Satz-Begruendung, WARUM die
@@ -18,6 +20,8 @@ import type { IcpStore } from "../agent/icp-store";
 import { MatchStore, type MatchEntry } from "./match-store";
 import type { CustomerProfileStore } from "./customer-profiles";
 import { crawlSite, buildProfile, renderProfileText } from "./profiler";
+import { offeneKandidaten, type GatewayKandidat } from "./list";
+import { imSuchgebiet, suchgebiete } from "./suchgebiet";
 import { radarActivity } from "./activity";
 import {
   buildMessages,
@@ -26,11 +30,14 @@ import {
 } from "../link-monitor/llm";
 
 const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://127.0.0.1:11434";
-// v0.1.636 — Vorher 20 je Lauf: bei 300 profilierten Kandidaten blieben die
-// meisten ohne Score ("nach 50-60 ist Schluss"). Jetzt bis zu 120 je Lauf,
-// bereits bewertete fallen im inkrementellen Modus ohnehin raus, der Rest
-// kommt im naechsten Worker-Tick dran.
+// Bis zu 120 je Lauf, die passendsten zuerst; der Rest kommt im naechsten Lauf dran
+// (Radar sofort, sonst alle zehn Minuten).
 const TOP_K = 120;
+/** Fuer so viele wird das Embedding zum Vorsortieren geladen (Grenze des Nachschlags im Gateway). */
+const VORRAT = 500;
+/** Laesst das Modell eine Firma immer wieder aus, blockiert sie den Vorrat nicht ewig. */
+const MAX_VERSUCHE = 3;
+const ausgelassen = new Map<string, number>();
 const JUDGE_BATCH = 8;
 
 interface ProfiledCandidate {
@@ -53,6 +60,8 @@ export interface MatchResultRow {
 export interface MatchSummary {
   kandidatenMitProfil: number;
   bewertet: number;
+  /** So viele profilierte Firmen im Suchgebiet warten nach diesem Lauf noch auf Punkte. */
+  wartend: number;
   ergebnisse: MatchResultRow[];
   hinweise: string[];
 }
@@ -104,6 +113,8 @@ export async function icpUrteil(
   icpText: string,
   items: Array<{ id: string; text: string; hinweis?: string }>,
   feedbackText = "",
+  /** Das Modell war nicht erreichbar (anders als: hat geantwortet, aber nicht brauchbar). */
+  ausfall: () => void = () => {},
 ): Promise<Map<string, { score: number; begruendung: string }>> {
   const out = new Map<string, { score: number; begruendung: string }>();
   const system =
@@ -124,8 +135,9 @@ export async function icpUrteil(
     items
       .map((c) => `- id: ${c.id}\n  ${c.text.slice(0, 1200)}` + (c.hinweis ? `\n  Hinweis: ${c.hinweis}` : ""))
       .join("\n");
+  let raw: string;
   try {
-    const raw = await streamToText(
+    raw = await streamToText(
       providers,
       buildMessages(system, user, "discmatch"),
       {
@@ -135,6 +147,12 @@ export async function icpUrteil(
           : {}),
       },
     );
+  } catch (err) {
+    console.warn("[discovery-match] KI-Modell nicht erreichbar:", err);
+    ausfall();
+    return out;
+  }
+  try {
     const parsed = parseJsonObject(raw) as { bewertungen?: unknown } | null;
     const rows = judgeSchema.validateSync(parsed?.bewertungen ?? [], {
       abortEarly: true,
@@ -143,7 +161,7 @@ export async function icpUrteil(
       out.set(r.id, { score: Math.round(r.score), begruendung: r.begruendung });
     }
   } catch (err) {
-    console.warn("[discovery-match] Urteil-Batch fehlgeschlagen:", err);
+    console.warn("[discovery-match] Antwort unbrauchbar:", err);
   }
   return out;
 }
@@ -156,12 +174,14 @@ async function judgeBatch(
   batch: ProfiledCandidate[],
   /** I5 — discoveryId → Hinweis-Zeile ("sehr aehnlich zu Bestandskunde X"). */
   hints: Map<string, string>,
+  ausfall: () => void,
 ): Promise<Map<string, { score: number; begruendung: string }>> {
   return icpUrteil(
     providers,
     icpText,
     batch.map((c) => ({ id: c.discoveryId, text: c.profileText ?? c.name, hinweis: hints.get(c.discoveryId) })),
     feedbackText,
+    ausfall,
   );
 }
 
@@ -215,7 +235,7 @@ async function ensureCustomerVecs(
 }
 
 /** v0.1.474 — stabiler Kurz-Hash (djb2) fuer den ICP-Text. */
-function hashText(text: string): string {
+export function hashText(text: string): string {
   let h = 5381;
   for (let i = 0; i < text.length; i++) {
     h = ((h << 5) + h + text.charCodeAt(i)) | 0;
@@ -223,19 +243,42 @@ function hashText(text: string): string {
   return (h >>> 0).toString(36);
 }
 
-export async function runMatch(
+let laufend: Promise<MatchSummary | { error: string }> | null = null;
+
+/**
+ * Bewertet offene Kandidaten OHNE Punkte. Aendert sich das ICP, sind alle Punkte wertlos und werden
+ * verworfen; damit sind wieder alle offen. Laeuft schon eine Bewertung (Radar-Suche und Profil-Worker
+ * stossen sie beide an), bekommt der zweite Aufrufer deren Ergebnis, statt dieselben Firmen doppelt
+ * zu bezahlen.
+ */
+export function runMatch(
   gateway: GatewayClient,
   providers: LlmProviderManager,
   icp: IcpStore,
   matchStore: MatchStore,
   /** I5 — lokale Top-Kunden-Profile fuers Aehnlichkeits-Signal. */
   customerStore?: CustomerProfileStore,
-  /** v0.1.474 — "incremental": nur Kandidaten OHNE bestehenden Score
-   *  bewerten (Paket c: der Profil-Worker stoesst das nach jedem
-   *  Drain an — frische Treffer troepfeln laufend rein, der teure
-   *  Volllauf bleibt fuer ICP-Aenderungen). Bei geaendertem ICP wird
-   *  automatisch auf einen Volllauf mit Score-Reset umgeschaltet. */
-  opts?: { mode?: "full" | "incremental" },
+): Promise<MatchSummary | { error: string }> {
+  laufend ??= bewerten(gateway, providers, icp, matchStore, customerStore).finally(() => {
+    laufend = null;
+  });
+  return laufend;
+}
+
+/** Profilierte Kandidaten ohne Punkte im Suchgebiet, zuletzt gelesene zuerst. */
+export function zuBewerten(kandidaten: readonly GatewayKandidat[], bewertet: Readonly<Record<string, unknown>>, gebiete: Parameters<typeof imSuchgebiet>[1]): GatewayKandidat[] {
+  return kandidaten
+    // Firmen aus beobachteten LinkedIn-Posts bringt der Nutzer selbst mit, egal wo sie sitzen.
+    .filter((c) => c.profiledAt && !(c.discoveryId in bewertet) && (ausgelassen.get(c.discoveryId) ?? 0) < MAX_VERSUCHE && (c.source === "personen-radar" || imSuchgebiet(c, gebiete)))
+    .sort((a, b) => (a.profiledAt! < b.profiledAt! ? 1 : -1));
+}
+
+async function bewerten(
+  gateway: GatewayClient,
+  providers: LlmProviderManager,
+  icp: IcpStore,
+  matchStore: MatchStore,
+  customerStore?: CustomerProfileStore,
 ): Promise<MatchSummary | { error: string }> {
   if (!icp.isSet()) {
     return {
@@ -250,66 +293,47 @@ export async function runMatch(
   // einem ICP-Stand. Weicht der Hash ab, sind alle alten Scores
   // wertlos → verwerfen und voll neu bewerten.
   const icpHash = hashText(icpText);
-  let mode: "full" | "incremental" = opts?.mode ?? "full";
   if (matchStore.getIcpHash() !== icpHash) {
-    if (mode === "incremental") mode = "full";
     matchStore.clear();
+    ausgelassen.clear();
     hinweise.push("ICP hat sich geaendert — alle Kandidaten werden neu bewertet.");
   }
 
-  // Geo-Eingrenzung ueber den ersten ICP-Ort (optional).
-  let geoParams = "";
-  const ort = icp.get().orte[0];
-  if (ort) {
-    try {
-      const qs = new URLSearchParams({ near: ort, radiusKm: String(icp.get().radiusKm) });
-      const geo = await gateway.request<{ origin: { lat: number; lon: number } }>(
-        `/v1/geo/places?${qs.toString()}`,
-      );
-      geoParams = `&lat=${geo.origin.lat}&lon=${geo.origin.lon}&radiusKm=${icp.get().radiusKm}`;
-    } catch {
-      hinweise.push(`ICP-Ort "${ort}" nicht aufloesbar — Match ohne Geo-Filter.`);
-    }
+  const gebiete = await suchgebiete(gateway, icp.get());
+  if (gebiete.length === 0 && icp.get().orte.length > 0) {
+    hinweise.push(`ICP-Orte (${icp.get().orte.join(", ")}) nicht aufloesbar — Bewertung ohne Eingrenzung auf das Suchgebiet.`);
   }
 
+  let gesamtMitProfil: number;
+  let offen: GatewayKandidat[];
   let candidates: ProfiledCandidate[];
   try {
-    const r = await gateway.request<{ candidates: ProfiledCandidate[] }>(
-      `/v1/discovery/candidates?limit=500&withProfiles=true${geoParams}`,
-    );
+    const { kandidaten } = await offeneKandidaten(gateway);
+    gesamtMitProfil = kandidaten.filter((c) => c.profiledAt).length;
+    offen = zuBewerten(kandidaten, matchStore.getAll(), gebiete);
+    if (offen.length === 0) {
+      return {
+        kandidatenMitProfil: gesamtMitProfil,
+        bewertet: 0,
+        wartend: 0,
+        ergebnisse: [],
+        hinweise: [
+          ...hinweise,
+          gesamtMitProfil === 0
+            ? "Keine profilierten offenen Kandidaten — erst discovery_scan und discovery_profile_run laufen lassen."
+            : "Keine neuen Kandidaten zu bewerten.",
+        ],
+      };
+    }
+    const r = await gateway.request<{ candidates: ProfiledCandidate[] }>("/v1/discovery/candidates/nachschlagen", {
+      method: "POST",
+      body: { discoveryIds: offen.slice(0, VORRAT).map((c) => c.discoveryId), mitProfil: true },
+    });
     candidates = r.candidates;
   } catch (err) {
     return {
       error: `Kandidaten-Abruf fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`,
     };
-  }
-  if (candidates.length === 0) {
-    return {
-      kandidatenMitProfil: 0,
-      bewertet: 0,
-      ergebnisse: [],
-      hinweise: [
-        ...hinweise,
-        "Keine profilierten offenen Kandidaten — erst discovery_scan und discovery_profile_run laufen lassen.",
-      ],
-    };
-  }
-
-  // Inkrementell: bereits bewertete Kandidaten (gleicher ICP-Stand)
-  // ueberspringen. Wiederholte Laeufe arbeiten so den Rest-Backlog ab,
-  // weil bewertete IDs jeweils rausfallen.
-  const gesamtMitProfil = candidates.length;
-  if (mode === "incremental") {
-    const existing = matchStore.getAll();
-    candidates = candidates.filter((c) => !(c.discoveryId in existing));
-    if (candidates.length === 0) {
-      return {
-        kandidatenMitProfil: gesamtMitProfil,
-        bewertet: 0,
-        ergebnisse: [],
-        hinweise: [...hinweise, "Keine neuen Kandidaten zu bewerten."],
-      };
-    }
   }
 
   // I5 — Top-Kunden-Vektoren (best-effort, lazy nachprofiliert).
@@ -374,25 +398,31 @@ export async function runMatch(
 
   // LLM-Urteil in Batches.
   const judged = new Map<string, { score: number; begruendung: string }>();
+  let ausfaelle = 0;
   for (let i = 0; i < topK.length; i += JUDGE_BATCH) {
     const charge = topK.slice(i, i + JUDGE_BATCH);
     radarActivity.matchBatch(charge.map((c) => c.name));
+    const vorher = ausfaelle;
     const part = await judgeBatch(
       providers,
       icpText,
       feedbackText,
       charge,
       hints,
+      () => ausfaelle++,
     );
     for (const [k, v] of part) judged.set(k, v);
+    // Modell weg: nicht 15-mal in dieselbe Zeitgrenze laufen.
+    if (ausfaelle >= 2) break;
+    if (ausfaelle === vorher) for (const c of charge) if (!part.has(c.discoveryId)) ausgelassen.set(c.discoveryId, (ausgelassen.get(c.discoveryId) ?? 0) + 1);
     radarActivity.matchBewertet(part.size);
   }
-  if (judged.size === 0 && topK.length > 0) {
+  if (judged.size === 0 && ausfaelle > 0) {
     radarActivity.fehler("ICP-Match: KI-Urteil fehlgeschlagen");
     radarActivity.matchEnde("ICP-Match abgebrochen");
     return {
       error:
-        "LLM-Urteil fehlgeschlagen (kein Provider bereit oder unparsbare Antwort) — bitte erneut versuchen.",
+        "Das KI-Modell war für die Bewertung nicht erreichbar.",
     };
   }
 
@@ -434,6 +464,7 @@ export async function runMatch(
   return {
     kandidatenMitProfil: gesamtMitProfil,
     bewertet: ergebnisse.length,
+    wartend: Math.max(0, offen.length - ergebnisse.length),
     ergebnisse,
     hinweise,
   };

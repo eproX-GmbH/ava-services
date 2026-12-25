@@ -11,6 +11,7 @@ import { windows } from "../../core/platform";
 import type { RadarWarteKandidat } from "../../shared/radar-warteschlange-types";
 import { buildCustomerInputs, icpAusText, runIcpAnalysis } from "../discovery/icp-assistant";
 import { aktuellerTier, freePlanAusschnitt, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
+import { suchgebiete } from "../discovery/suchgebiet";
 import { istPassend, radarZielText } from "../../shared/radar-ziel";
 import { domainFromUrl } from "../discovery/scan";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
       // Plan frisch lesen: im Free-Plan verlassen nur die ersten beiden Treffer den
       // Hauptprozess, der Rest erreicht die Oberflaeche nie (auch nicht geblurred).
       const [alle, tier] = await Promise.all([
-        kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX }),
+        suchgebiete(gatewayClient, icpStore.get()).then((gebiete) => kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX, gebiete })),
         aktuellerTier(gatewayClient),
       ]);
       const ausschnitt = freePlanAusschnitt(tier, alle.rows.slice(0, RADAR_TABELLE_ZEILEN));
@@ -63,6 +64,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         // nach der die Automatik pausiert.
         passende: alle.rows.filter(istPassend).length,
         gesamtOffen: alle.gesamtOffen,
+        ohnePunkte: alle.ohnePunkte,
         ...(ausschnitt.weitere > 0 ? { gesperrt: { weitere: ausschnitt.weitere } } : {}),
       };
     } catch (err) {
@@ -258,7 +260,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
 
   // Phase 4 — Radar an/aus und Ziel (Opt-in).
   ipcMain.handle("discovery:getRadarConfig", () =>
-    radarSupervisor.current ? radarSupervisor.current.getConfig() : null,
+    radarSupervisor.current ? radarSupervisor.current.stand() : null,
   );
 
   ipcMain.handle(
@@ -277,7 +279,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         summary: next.enabled ? `Firmen-Radar an, sucht ${radarZielText(next.ziel)}` : "Firmen-Radar aus",
         metadata: { enabled: next.enabled, ziel: next.ziel },
       });
-      return next;
+      return radarSupervisor.current.stand();
     },
   );
 

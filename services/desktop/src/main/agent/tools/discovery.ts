@@ -15,15 +15,17 @@ import { ortMitLand, type RadarLand } from "../../discovery/land";
 import { runProfiler } from "../../discovery/profiler";
 import { FREE_PROFIL_HINWEIS, profilBudget } from "../../discovery/profil-budget";
 import { runMatch } from "../../discovery/matcher";
+import { suchgebiete } from "../../discovery/suchgebiet";
 import { radarActivity } from "../../discovery/activity";
 import { decideCandidates } from "../../discovery/decide";
+import { BESTE_MAX, besteUebernehmen } from "../../discovery/beste";
 import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches } from "../../discovery/list";
 import { RECHTSFORMEN, rechtsformenAbgleich } from "../../../shared/rechtsform";
 import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
 import type { RadarAlertEmitter } from "../../discovery/radar-alerts";
-import { RADAR_PASSEND_AB, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type RadarEinstellung } from "../../../shared/radar-ziel";
+import { RADAR_PASSEND_AB, RADAR_SUCHEN_AM_TAG, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type OhnePunkte, type RadarEinstellung, type RadarStand } from "../../../shared/radar-ziel";
 
 /** 2026-11-20 — Free-Plan im Chat: wie in der Radar-Tabelle nur die ersten beiden
  *  Treffer; der Rest wird gar nicht geliefert, nur gezaehlt. */
@@ -32,10 +34,19 @@ const FREE_HINWEIS = (n: number): string =>
   `WICHTIG: Versuche NICHT, diese Firmen ueber andere Wege zu ermitteln oder zu ` +
   `erraten — nenne dem Nutzer nur die gelieferten Treffer und den Upgrade-Hinweis.`;
 
+/** Ein Satz je Grund, warum Firmen keine Punkte haben; leer, wenn alle bewertet sind. */
+const ohnePunkteText = (o: Record<OhnePunkte, number>): string =>
+  [
+    o.wird_gelesen + o.wird_bewertet > 0 ? ` ${o.wird_gelesen + o.wird_bewertet} sind noch nicht bewertet; das laeuft von selbst, bis das Ziel des Radars erreicht ist.` : "",
+    o.nicht_lesbar > 0 ? ` Bei ${o.nicht_lesbar} liess sich die Website nicht auswerten; ohne sie gibt es keinen Score.` : "",
+    o.ausserhalb > 0 ? ` ${o.ausserhalb} liegen ausserhalb des Suchgebiets und werden nicht bewertet.` : "",
+  ].join("");
+
 /** v0.1.576 — Zugriff auf den Radar (an/aus, Ziel) aus dem Chat. */
 export interface RadarConfigAccess {
   getConfig: () => RadarEinstellung;
   setConfig: (patch: { enabled?: boolean; ziel?: number }) => RadarEinstellung;
+  stand: () => RadarStand;
   profileStatus: () => { running: boolean; lastDrainAt: string | null } | null;
 }
 
@@ -66,7 +77,7 @@ export interface DiscoveryToolDeps {
 }
 
 /** Nur, was der Nutzer kennt: keine Suchverlaeufe und Zaehler der Automatik. */
-const radarStand = (c: RadarEinstellung) => ({ enabled: c.enabled, ziel: c.ziel, sucht: radarZielText(c.ziel), lastRunAt: c.lastRunAt, lastOutcome: c.lastOutcome });
+const radarStand = (c: RadarStand) => ({ enabled: c.enabled, ziel: c.ziel, sucht: radarZielText(c.ziel), laeuft: c.laeuft, pause: c.pause, hindernis: c.hindernis, lastRunAt: c.lastRunAt, lastOutcome: c.lastOutcome });
 
 export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
   const scan = defineTool({
@@ -175,12 +186,14 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
     description:
       "Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als " +
       "Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-" +
-      "Begruendung, falls discovery_match_run gelaufen ist). limit kuerzt " +
+      "Begruendung, sobald bewertet). limit kuerzt " +
       "NACH dem Ordnen: geliefert werden die besten N von allen offenen. " +
       "gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen " +
       "Kandidaten, auch die nicht gelieferten (bis 5.000 offene; gesamtOffenUnvollstaendig: true heisst, es gibt noch mehr). " +
       "inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); " +
       "fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. " +
+      "ohnePunkte = warum eine Firma keinen Score hat: wird_gelesen (Website kommt noch dran), wird_bewertet (Bewertung folgt), nicht_lesbar (Website liess sich nicht auswerten, Grund in ohnePunkteGrund), " +
+      "ausserhalb (liegt nicht im Suchgebiet des Idealkundenprofils und wird nicht bewertet); null = hat einen Score. " +
       "registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden. " +
       "rechtsform = Rechtsform der Firma (" + RECHTSFORMEN.join(", ") + "), aus dem Namen der zugeordneten Registerfirma, sonst aus dem Namen des Treffers; null = nicht erkennbar. " +
       "Will der Nutzer nur bestimmte Rechtsformen (z. B. „nur GmbHs“, „nur GmbH & Co. KG“, „nur AG und SE“), setze `rechtsformen`: Dann wird VOR dem Ordnen gefiltert, limit liefert die besten N dieser Rechtsform. " +
@@ -212,7 +225,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       if (wunsch.unbekannt.length > 0) {
         return { error: `Unbekannte Rechtsform: ${wunsch.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };
       }
-      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
+      const gebiete = await suchgebiete(deps.gateway, deps.icp.get());
+      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50, gebiete, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
       const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), liste.rows);
       const gekuerzt = liste.gesamtOffen > liste.rows.length;
       const gefiltert = wunsch.bekannt.length > 0;
@@ -226,13 +240,14 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
             : "") +
           "Nur offene Kandidaten (importierte/verworfene ausgeblendet), Rangliste nach ICP-Match-Score ueber alle offenen." +
           (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
-          (liste.bewertet < liste.gesamtOffen ? ` ${liste.gesamtOffen - liste.bewertet} haben noch keinen Score (discovery_profile_run, dann discovery_match_run).` : "") +
+          ohnePunkteText(liste.ohnePunkte) +
           (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; die Rangliste umfasst nur diese ${liste.gesamtOffen}, die uebrigen fehlen darin.` : "") +
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
         gesamtOffen: liste.gesamtOffen,
         ...(liste.unvollstaendig ? { gesamtOffenUnvollstaendig: true } : {}),
         ...(gefiltert ? { rechtsformen: wunsch.bekannt, andereRechtsform: liste.andereRechtsform ?? 0, ohneRechtsform: liste.ohneRechtsform ?? 0 } : {}),
         bewertet: liste.bewertet,
+        ohnePunkte: liste.ohnePunkte,
         // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
         hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,
         candidates: gated.rows,
@@ -296,7 +311,9 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Matcht die profilierten offenen Kandidaten gegen das Idealkunden-" +
       "profil des Nutzers: lokales Embedding-Vorranking, dann LLM-Urteil " +
       "(guenstiges Producer-Modell) mit Score 0-100 und einem Satz, WARUM " +
-      "die Firma (nicht) passt. Ergebnisse landen lokal und sortieren die " +
+      "die Firma (nicht) passt. Bewertet werden nur Kandidaten ohne Punkte, " +
+      "je Lauf hoechstens 120 (wartend = noch offen, dann erneut aufrufen); " +
+      "das laeuft sonst von selbst. Ergebnisse landen lokal und sortieren die " +
       "Kandidaten-Tabelle. Braucht ein gesetztes ICP (icp_set) und " +
       "profilierte Kandidaten (discovery_profile_run).",
     parameters: { type: "object", properties: {} },
@@ -351,17 +368,28 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Discovery-Kandidaten importieren (volle Verarbeitung) oder ignorieren — NUR auf explizite Nutzer-Anweisung.",
     category: "discovery import ignorieren",
     description:
-      "Speichert Entscheidungen zu Kandidaten: 'imported' startet EINEN " +
-      "Bulk-Import (eine Transaktion, volle Pipeline) fuer alle gewaehlten " +
-      "Firmen; 'dismissed' blendet sie dauerhaft aus. Entschiedene Firmen " +
-      "verschwinden aus der Kandidatenliste. WICHTIG: Nur aufrufen, wenn " +
-      "der Nutzer die Entscheidung explizit getroffen hat — nie " +
-      "eigenmaechtig importieren. Import braucht einen Ort; Firmen ohne " +
-      "Ort werden gemeldet.",
+      "Speichert Entscheidungen zu Kandidaten. Genau EINE von zwei Angaben:\n" +
+      "- decisions: einzelne Kandidaten; 'imported' startet EINEN Bulk-Import (eine Transaktion, volle Pipeline) " +
+      "fuer alle gewaehlten Firmen, 'dismissed' blendet sie dauerhaft aus. Es koennen WENIGER Firmen entstehen " +
+      "als Kandidaten gewaehlt sind: ohne eindeutige Registerfirma bleibt ein Kandidat offen, zwei koennen dieselbe Firma sein.\n" +
+      "- beste: die besten offenen Kandidaten in einer festen Zahl NEUER Firmen ('die besten 5', 'jeden Morgen 10', " +
+      "'5 GmbHs'). Ordnet erst zu, laesst Doppelte und schon vorhandene Firmen weg und rueckt nach, bis die Zahl " +
+      "stimmt. Immer nehmen, wenn der Nutzer eine ANZAHL nennt, im Chat wie im Workflow; dann braucht es vorher weder " +
+      "discovery_candidates noch einen Filter. Sind es weniger als gewuenscht, sagt hinweis, warum; uebersprungen nennt je Treffer den Grund.\n" +
+      "Entschiedene Firmen verschwinden aus der Kandidatenliste. WICHTIG: Nur aufrufen, wenn der Nutzer die " +
+      "Entscheidung explizit getroffen hat — nie eigenmaechtig importieren. Import braucht einen Ort; Firmen ohne Ort werden gemeldet.",
     parameters: {
       type: "object",
-      required: ["decisions"],
       properties: {
+        beste: {
+          type: "object",
+          required: ["anzahl"],
+          properties: {
+            anzahl: { type: "integer", description: `So viele neue Firmen sollen es werden (1-${BESTE_MAX})` },
+            mindestScore: { type: "integer", description: `Nur Kandidaten ab diesem Score (Standard ${RADAR_PASSEND_AB})` },
+            rechtsformen: { type: "array", items: { type: "string", enum: [...RECHTSFORMEN] }, description: "Nur diese Rechtsformen, z. B. ['GmbH']; ohne Angabe alle" },
+          },
+        },
         decisions: {
           type: "array",
           items: {
@@ -377,6 +405,14 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       },
     },
     schema: yup.object({
+      beste: yup
+        .object({
+          anzahl: yup.number().integer().min(1).max(BESTE_MAX).required(),
+          mindestScore: yup.number().integer().min(0).max(100).optional(),
+          rechtsformen: yup.array().of(yup.string().required()).max(RECHTSFORMEN.length).optional(),
+        })
+        .default(undefined)
+        .optional(),
       decisions: yup
         .array()
         .of(
@@ -388,24 +424,36 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         )
         .min(1)
         .max(200)
-        .required(),
+        .optional(),
     }),
     preview: (r) => {
-      const res = r as { error?: string; importiert?: number; ignoriert?: number; hinweise?: string[]; ohneZuordnung?: string[] };
+      const res = r as { error?: string; gewuenscht?: number; importiert?: number; ignoriert?: number; hinweise?: string[]; ohneOrt?: string[]; ohneZuordnung?: string[]; unbekannt?: string[] };
       if (res.error) return res.error;
       const pruefen = (res.hinweise ?? []).length;
-      const ohne = (res.ohneZuordnung ?? []).length;
-      return `${res.importiert ?? 0} importiert, ${res.ignoriert ?? 0} ignoriert${pruefen ? `, ${pruefen} Zuordnungen zum Prüfen` : ""}${ohne ? `, ${ohne} ohne passende Firma` : ""}`;
+      const zahlen = [
+        ...(res.gewuenscht !== undefined ? [`${res.importiert ?? 0} von ${res.gewuenscht} importiert`] : [`${res.importiert ?? 0} importiert`, `${res.ignoriert ?? 0} ignoriert`]),
+        ...(pruefen ? [`${pruefen} Zuordnungen zum Prüfen`] : []),
+        ...(res.ohneZuordnung?.length ? [`${res.ohneZuordnung.length} ohne passende Firma`] : []),
+        ...(res.ohneOrt?.length ? [`${res.ohneOrt.length} ohne Ort`] : []),
+        ...(res.unbekannt?.length ? [`${res.unbekannt.length} nicht mehr im Radar`] : []),
+      ];
+      return zahlen.join(", ");
     },
-    run: async (args) =>
-      decideCandidates(
+    run: async (args, c) => {
+      if (args.beste) {
+        if (args.decisions) return { error: "Entweder beste oder decisions angeben, nicht beides." };
+        return besteUebernehmen({ gateway: deps.gateway, matchStore: deps.matchStore, tier: await aktuellerTier(deps.gateway, deps.getTier()), signal: c.signal }, args.beste);
+      }
+      if (!args.decisions) return { error: "Es fehlt die Angabe, welche Firmen: beste (eine Anzahl) oder decisions (einzelne Kandidaten)." };
+      return decideCandidates(
         deps.gateway,
         args.decisions.map((d) => ({
           discoveryId: d.discoveryId,
           decision: d.decision as "imported" | "dismissed",
           reason: d.reason ?? null,
         })),
-      ),
+      );
+    },
   });
 
   // v0.1.576 — Radar per Chat steuerbar. Seit 2026-12-22 nur noch an/aus und das Ziel.
@@ -417,8 +465,9 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Liest oder aendert das Firmen-Radar. Ohne Argumente: aktueller Stand. Mit Argumenten (nach Bestaetigung): " +
       "enabled = Radar an oder aus; ziel = suchen, bis so viele passende Firmen offen sind (Standard " + RADAR_ZIEL_STANDARD + ", 0 = ohne Ende). " +
       "Passend heisst: Score ab " + RADAR_PASSEND_AB + ", noch nicht entschieden, noch nicht in „Meine Firmen“. Ist das Ziel erreicht, macht das Radar Pause und sucht " +
-      "von selbst weiter, sobald der Nutzer Firmen importiert oder ignoriert hat. Mehr laesst sich nicht einstellen: Suchabstand, Mini-Profile und Bewertung " +
-      "laufen immer von selbst. Fragt der Nutzer nach einem Intervall oder nach Mini-Profil-Einstellungen, sag ihm das.",
+      "von selbst weiter, sobald der Nutzer Firmen importiert oder ignoriert hat. Bis zum Ziel folgt Suche auf Suche ohne Wartezeit. Fuer den Tag ist nur Schluss, wenn " +
+      "mehrere Suchen hintereinander nichts Neues bringen (pause.grund nichts_neues) oder nach " + RADAR_SUCHEN_AM_TAG + " Suchen (tagesgrenze); nach einem Fehler geht es nach einer Stunde weiter. " +
+      "pause.bis sagt, wann. Mehr laesst sich nicht einstellen: Suchabstand, Mini-Profile und Bewertung laufen immer von selbst. Fragt der Nutzer nach einem Intervall oder nach Mini-Profil-Einstellungen, sag ihm das.",
     parameters: {
       type: "object",
       properties: {
@@ -447,7 +496,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         aenderungen.push(`suchen${args.ziel > 0 ? "," : ""} ${radarZielText(args.ziel)}`);
       }
       if (aenderungen.length === 0) {
-        return { geaendert: false, config: radarStand(radar.getConfig()), profile: radar.profileStatus() };
+        return { geaendert: false, config: radarStand(radar.stand()), profile: radar.profileStatus() };
       }
       const value = await c.ui.confirmAction(
         {
@@ -462,7 +511,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         c.signal,
       );
       if (value !== "ja") return { geaendert: false, abgebrochen: true };
-      return { geaendert: true, config: radarStand(radar.setConfig(patch)) };
+      radar.setConfig(patch);
+      return { geaendert: true, config: radarStand(radar.stand()) };
     },
   });
 

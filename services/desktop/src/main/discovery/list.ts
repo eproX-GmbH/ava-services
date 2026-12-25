@@ -8,6 +8,8 @@ import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { sanitizeCategory } from "./category";
 import { rechtsformenAbgleich } from "../../shared/rechtsform";
+import type { OhnePunkte } from "../../shared/radar-ziel";
+import { imSuchgebiet, type Suchgebiet } from "./suchgebiet";
 
 export interface CandidateListRow {
   discoveryId: string;
@@ -34,6 +36,9 @@ export interface CandidateListRow {
   profiliert: boolean;
   matchScore: number | null;
   matchBegruendung: string | null;
+  /** null = hat Punkte. */
+  ohnePunkte: OhnePunkte | null;
+  ohnePunkteGrund: string | null;
   /**
    * Rechtsform (shared/rechtsform.ts: "GmbH", "GmbH & Co. KG", "SE" …), aus dem Namen der
    * zugeordneten Registerfirma, sonst aus dem Namen des Treffers. null = nicht erkennbar
@@ -68,6 +73,8 @@ export interface KandidatenRangliste {
   gesamtOffen: number;
   /** Davon mit ICP-Match-Score. */
   bewertet: number;
+  /** Die uebrigen nach Grund; zusammen mit `bewertet` ergibt das `gesamtOffen`. */
+  ohnePunkte: Record<OhnePunkte, number>;
   /** Hoechster Score ueber ALLE offenen Kandidaten (nicht nur die gelieferten). */
   hoechsterScore: number | null;
   /** true: die Obergrenze des Abrufs ist erreicht, es gibt weitere offene Kandidaten. */
@@ -78,10 +85,13 @@ export interface KandidatenRangliste {
 export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RANGLISTE_ABRUF_MAX, weitereOffen?: boolean): KandidatenRangliste {
   const sortiert = [...rows].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
   const bewertet = sortiert.filter((r) => r.matchScore !== null).length;
+  const ohnePunkte: Record<OhnePunkte, number> = { wird_gelesen: 0, nicht_lesbar: 0, ausserhalb: 0, wird_bewertet: 0 };
+  for (const r of sortiert) if (r.ohnePunkte) ohnePunkte[r.ohnePunkte]++;
   return {
     rows: sortiert.slice(0, Math.max(1, limit)),
     gesamtOffen: sortiert.length,
     bewertet,
+    ohnePunkte,
     hoechsterScore: bewertet > 0 ? sortiert[0]!.matchScore : null,
     unvollstaendig: weitereOffen ?? sortiert.length >= abrufMax,
   };
@@ -94,11 +104,15 @@ export interface GatewayKandidat {
   country?: string;
   city: string | null;
   plz: string | null;
+  lat?: number | null;
+  lon?: number | null;
   domain: string;
   category: string | null;
   source: string;
   masterCompanyId: string | null;
   profiledAt: string | null;
+  /** Warum es kein Mini-Profil gibt; fehlt bei aelteren Gateways. */
+  profilFehler?: string | null;
   /** Nur mit meineListe=1; fehlt bei aelteren Gateways oder wenn der Bestand nicht lesbar war. */
   inMeinerListe?: boolean;
   /** Nur mit rechtsform=1; fehlen bei aelteren Gateways oder wenn die Stammdaten nicht lesbar waren. */
@@ -130,8 +144,16 @@ export function nachRechtsform(rows: CandidateListRow[], rechtsformen: readonly 
   return { rows: behalten, ohneRechtsform, andereRechtsform };
 }
 
+function grundOhnePunkte(c: GatewayKandidat, bewertet: boolean, gebiete: readonly Suchgebiet[]): Pick<CandidateListRow, "ohnePunkte" | "ohnePunkteGrund"> {
+  if (bewertet) return { ohnePunkte: null, ohnePunkteGrund: null };
+  if (!imSuchgebiet(c, gebiete)) return { ohnePunkte: "ausserhalb", ohnePunkteGrund: null };
+  if (c.profiledAt) return { ohnePunkte: "wird_bewertet", ohnePunkteGrund: null };
+  // Ein Aussetzer des KI-Modells sagt nichts ueber die Website: Sie kommt von selbst wieder dran.
+  return c.profilFehler && !/^KI\b/.test(c.profilFehler) ? { ohnePunkte: "nicht_lesbar", ohnePunkteGrund: c.profilFehler } : { ohnePunkte: "wird_gelesen", ohnePunkteGrund: null };
+}
+
 /** Gateway-Zeile und lokaler Score zu einer Zeile der Rangliste. Reine Funktion (Test). */
-export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruendung?: string | null } | undefined): CandidateListRow {
+export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruendung?: string | null } | undefined, gebiete: readonly Suchgebiet[] = []): CandidateListRow {
   const registerZugeordnet = c.masterCompanyId !== null && c.masterCompanyId !== undefined;
   // Liefert der Gateway die Angabe nicht (aeltere Version, Bestand gerade nicht lesbar), bleibt
   // es bei der bisherigen Bedeutung: lieber wie bisher als jede zugeordnete Firma fuer neu halten.
@@ -154,6 +176,7 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
     profiliert: c.profiledAt !== null,
     matchScore: m?.score ?? null,
     matchBegruendung: m?.begruendung ?? null,
+    ...grundOhnePunkte(c, m !== undefined, gebiete),
     rechtsform: c.rechtsform ?? null,
     registerart: c.registerart ?? null,
     ...(c.registerName ? { registerName: c.registerName } : {}),
@@ -175,16 +198,30 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
 export async function kandidatenRangliste(
   gateway: GatewayClient,
   matchStore: MatchStore,
-  opts: { limit?: number; rechtsformen?: readonly string[] } = {},
+  /** `gebiete`: Suchgebiete des Idealkundenprofils, damit fremde Gegenden als solche erkennbar sind. */
+  opts: { limit?: number; rechtsformen?: readonly string[]; gebiete?: readonly Suchgebiet[] } = {},
 ): Promise<KandidatenRangliste> {
+  // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
+  // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
+  const { kandidaten, weitereOffen } = await offeneKandidaten(gateway, { ohneQuelle: "personen-radar", meineListe: "1", rechtsform: "1" });
+  const matches = matchStore.getAll();
+  const rows = kandidaten.map((c) => zeileAusKandidat(c, matches[c.discoveryId], opts.gebiete));
+  // Erst filtern, dann ordnen und kuerzen: "die besten 10 GmbHs", nicht "die GmbHs unter den besten 10".
+  if (opts.rechtsformen && opts.rechtsformen.length > 0) {
+    const f = nachRechtsform(rows, opts.rechtsformen);
+    return { ...rangliste(f.rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen), ohneRechtsform: f.ohneRechtsform, andereRechtsform: f.andereRechtsform };
+  }
+  return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
+}
+
+/** Alle offenen Kandidaten seitenweise, ohne Punkte (Rangliste und Bewertung). `zusatz` geht als Parameter mit. */
+export async function offeneKandidaten(gateway: GatewayClient, zusatz: Record<string, string> = {}): Promise<{ kandidaten: GatewayKandidat[]; weitereOffen: boolean }> {
   const roh: GatewayKandidat[] = [];
   const gesehen = new Set<string>();
   let nach = "";
   let weitereOffen = false;
   for (;;) {
-    // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
-    // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
-    const qs = new URLSearchParams({ limit: String(RANGLISTE_SEITE), ohneQuelle: "personen-radar", nach, meineListe: "1", rechtsform: "1" });
+    const qs = new URLSearchParams({ limit: String(RANGLISTE_SEITE), nach, ...zusatz });
     const r = await gateway.request<{ candidates: GatewayKandidat[]; naechsteSeite?: string | null }>(`/v1/discovery/candidates?${qs.toString()}`);
     for (const c of r.candidates) {
       if (gesehen.has(c.discoveryId)) continue;
@@ -203,15 +240,7 @@ export async function kandidatenRangliste(
     }
     nach = r.naechsteSeite;
   }
-
-  const matches = matchStore.getAll();
-  const rows = roh.map((c) => zeileAusKandidat(c, matches[c.discoveryId]));
-  // Erst filtern, dann ordnen und kuerzen: "die besten 10 GmbHs", nicht "die GmbHs unter den besten 10".
-  if (opts.rechtsformen && opts.rechtsformen.length > 0) {
-    const f = nachRechtsform(rows, opts.rechtsformen);
-    return { ...rangliste(f.rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen), ohneRechtsform: f.ohneRechtsform, andereRechtsform: f.andereRechtsform };
-  }
-  return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
+  return { kandidaten: roh, weitereOffen };
 }
 
 /** Die besten offenen Kandidaten nach Score (Kandidaten-Tabelle, Zaehler, Workflows). */
