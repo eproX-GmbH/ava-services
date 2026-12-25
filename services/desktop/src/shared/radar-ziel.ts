@@ -148,6 +148,8 @@ export function radarStandText(a: RadarStand & { passende: number }): string {
   if (!a.enabled) return "Der Radar ist aus und sucht keine neuen Firmen.";
   const firmen = a.passende === 1 ? "1 passende Firma wartet" : `${a.passende} passende Firmen warten`;
   const jetzt = a.passende === 1 ? "jetzt 1 passende Firma" : `jetzt ${a.passende} passende Firmen`;
+  // Im Chat angestossen, obwohl das Ziel schon erreicht ist: „bis 50 (jetzt 173)“ waere Unsinn.
+  if (a.laeuft && radarPausiert(a.ziel, a.passende)) return `Der Radar sucht gerade neue Firmen (${jetzt}).`;
   if (a.laeuft) return `Der Radar sucht gerade, ${a.ziel > 0 ? `bis ${a.ziel} passende Firmen offen sind (jetzt ${a.passende})` : `ohne Ende (${jetzt})`}.`;
   if (radarPausiert(a.ziel, a.passende)) {
     return `Ziel erreicht: ${firmen} auf deine Entscheidung. Sind es weniger als ${a.ziel}, sucht der Radar von selbst weiter.`;

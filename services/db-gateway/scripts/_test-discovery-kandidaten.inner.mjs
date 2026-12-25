@@ -238,6 +238,30 @@ await pruefe("Grund fuer ein fehlendes Mini-Profil steht am Kandidaten, auch bei
   assert.equal((await K.kandidatenNachschlagen(pool, "u1", ["k04.de"], false))[0].profilFehler, null);
 });
 
+await pruefe("Lesedienst: frische Firmen zuerst, gescheiterte pausieren 1, 7, dann 30 Tage, KI-Aussetzer gar nicht", async () => {
+  const neu = async (id) => pool.query(`INSERT INTO "DiscoveredCompany" ("discoveryId", name, "nameNormalized", domain, source, country) VALUES ($1, $1, $1, $1, 'osm', 'DE')`, [id]);
+  for (const id of ["tot.de", "ki.de", "robots.de", "frisch.de"]) await neu(id);
+  const liste = async () => (await D.listCandidates(pool, { userId: "u9", limit: 500, withoutProfiles: true })).map((c) => c.discoveryId);
+  const zurueck = async (id, tage) => pool.query(`UPDATE "DiscoveredCompany" SET "metaJson" = jsonb_set("metaJson", '{profilFehler,am}', to_jsonb((NOW() - $2::int * INTERVAL '1 day')::text)) WHERE "discoveryId" = $1`, [id, tage]);
+  const scheitert = async (id, grund = "Website nicht erreichbar (https und http)", dauerhaft = false) => D.profilFehlerMerken(pool, { discoveryId: id, grund, dauerhaft });
+  await scheitert("ki.de", "KI-Zeitüberschreitung (60 s)");
+  await scheitert("robots.de", "Website untersagt Crawling (robots.txt)", true);
+  for (const [versuch, pause] of [[1, 1], [2, 7], [3, 30], [4, 30]]) {
+    await scheitert("tot.de");
+    if (pause > 1) await zurueck("tot.de", pause - 1);
+    assert.ok(!(await liste()).includes("tot.de"), `Versuch ${versuch}: vor ${pause} Tagen Pause`);
+    await zurueck("tot.de", pause);
+    assert.ok((await liste()).includes("tot.de"), `Versuch ${versuch}: nach ${pause} Tagen wieder dran`);
+  }
+  await pool.query(`UPDATE "DiscoveredCompany" SET "updatedAt" = NOW() + INTERVAL '1 hour' WHERE "discoveryId" = 'tot.de'`);
+  const l = await liste();
+  assert.ok(l.includes("ki.de") && !l.includes("robots.de"));
+  assert.ok(l.indexOf("frisch.de") < l.indexOf("tot.de") && l.indexOf("frisch.de") < l.indexOf("ki.de"), "nie versuchte zuerst, auch wenn andere juenger geaendert sind");
+  await pool.query(`UPDATE "DiscoveredCompany" SET "metaJson" = '{"profilFehler":{"grund":"Website nicht erreichbar","dauerhaft":false,"am":"2026-12-01T00:00:00Z"}}'::jsonb WHERE "discoveryId" = 'tot.de'`);
+  assert.ok((await liste()).includes("tot.de"), "Altbestand ohne Zaehler gilt als ein Versuch");
+  await pool.query(`DELETE FROM "DiscoveredCompany" WHERE "discoveryId" = ANY($1)`, [["tot.de", "ki.de", "robots.de", "frisch.de"]]);
+});
+
 console.log("\nRegister im Umkreis weiterlesen (B28)");
 await db.exec(`
   CREATE TABLE "GermanCompany" ("companyId" TEXT PRIMARY KEY, name TEXT, location TEXT, country TEXT DEFAULT 'DE', "districtCourt" TEXT, "registerStatus" TEXT DEFAULT 'ACTIVE');

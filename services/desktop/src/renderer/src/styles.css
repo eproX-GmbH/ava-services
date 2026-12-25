@@ -7962,8 +7962,10 @@ tr.held-row td:first-child::after {
 .radar-score-none {
   color: var(--color-fg-muted, #94a3b8);
 }
-.radar-why {
-  max-width: 340px;
+/* Die Begruendung ist der laengste Text der Zeile: Ohne eigene Breite bekam sie weniger Platz als der
+ * Firmenname, und jede Zeile wurde sieben bis acht Zeilen hoch (2026-12-25). */
+.radar-table td.radar-why {
+  width: 40%;
   color: var(--color-fg, inherit);
 }
 /* Grund statt Punkten: leiser als eine Begruendung. */

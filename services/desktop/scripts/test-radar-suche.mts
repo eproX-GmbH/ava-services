@@ -114,6 +114,40 @@ console.log("Suche an Suche (B28)");
   check(s.lesen("DE|y|30", Date.now() + 31 * 24 * 3600_000) === "", "nach 30 Tagen wieder von vorn");
 }
 
+console.log("Karte: nur passende Arten von Betrieben");
+{
+  const { KartenKategorien } = await load("../src/main/discovery/karten-kategorien.ts");
+  const fragen: string[] = [];
+  let antwortKarte = '{"unpassend": ["Versicherung", "Handwerk: Maler", "Erfunden"]}';
+  const modell: any = { getStatus: () => ({ ready: true }), getProducerModelOverride: () => null, streamChat: async function* (o: any) { fragen.push(o.messages[1].content); yield { contentDelta: antwortKarte }; yield { done: true }; } };
+  const d = dir();
+  const p = { kennung: "p1", text: "Maschinenbau" };
+  const h: string[] = [];
+  const a = await new KartenKategorien(d).unpassende(modell, p, ["Versicherung", "Handwerk: Maler", "IT-Dienstleister", "Versicherung"], h);
+  check([...a].sort().join() === "Handwerk: Maler,Versicherung" && fragen.length === 1, "unpassende Arten erkannt, Erfundenes ignoriert");
+  await new KartenKategorien(d).unpassende(modell, p, ["Versicherung", "IT-Dienstleister"], h);
+  check(fragen.length === 1, "gleiches Profil, gleiche Arten: keine zweite Frage, auch nach Neustart");
+  antwortKarte = '{"unpassend": []}';
+  const c = await new KartenKategorien(d).unpassende(modell, p, ["Versicherung", "Logistik"], h);
+  check(fragen.length === 2 && !/Versicherung/.test(fragen[1]!) && /Logistik/.test(fragen[1]!) && c.has("Versicherung"), "nur die neue Art wird gefragt, das alte Urteil gilt weiter");
+  await new KartenKategorien(d).unpassende(modell, { kennung: "p2", text: "Versicherungen" }, ["Versicherung"], h);
+  check(fragen.length === 3, "neues Idealkundenprofil: neu fragen");
+  antwortKarte = "keine Ahnung";
+  const leer = await new KartenKategorien(dir()).unpassende(modell, p, ["Versicherung"], h);
+  check(leer.size === 0 && h.length === 1 && (await new KartenKategorien(dir()).unpassende(null, p, ["Versicherung"], h)).size === 0, "ohne brauchbares Urteil oder Modell wird nichts aussortiert");
+
+  // Die ganze Suche: Versicherungen von der Karte bleiben weg, gleichnamige Google- und Registertreffer nicht.
+  const alt = KARTE.map((k) => k.tags.office);
+  KARTE.forEach((k, i) => { if (i % 2) k.tags.office = "insurance"; });
+  const suchend: any = { ...modell, streamChat: async function* (o: any) { yield { contentDelta: /Arten:/.test(o.messages[1].content) ? '{"unpassend": ["Versicherung"]}' : '{"queries": ["Maschinenbau Herford", "Anlagenbau Herford", "Fertigung Herford"]}' }; yield { done: true }; } };
+  const gw = gateway({ register: ["R_9"] });
+  const r: any = await runDiscoveryScan(gw as any, suchend, { ort: "Bielefeld", radiusKm: 31, branchen: [], icpText: "Maschinenbau" });
+  const osm = [...gw.bestand.keys()].filter((id) => /^f\d+\.de$/.test(id)).map((id) => Number(id.slice(1, 4)));
+  check(osm.length === 200 && osm.every((n) => n % 2 === 0) && gw.bestand.has("r-9.de") && r.added === 201, `nur passende Arten gespeichert (${osm.length} von 400), das Register bleibt (${r.added} neu)`);
+  check(r.hinweise.some((x: string) => /^200 Betriebe von der Karte ausgelassen/.test(x)), "die Zahl der ausgelassenen steht im Lauf");
+  KARTE.forEach((k, i) => { k.tags.office = alt[i]!; });
+}
+
 console.log("Bewerten (B29)");
 const icp = { isSet: () => true, renderText: () => "ICP", get: () => ({ orte: ["Bielefeld", "Kassel"], radiusKm: 30, kundenBeispiele: [] }) };
 let kiAufrufe = 0;

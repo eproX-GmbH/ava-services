@@ -1864,8 +1864,33 @@ Suche und Register zugleich ändert.
   gleichzeitig nehmen verschiedene Firmen. Die Vorlage „Radar-Firmen importieren“ nutzt es. Bestehende
   Workflows mit einzelnen Entscheidungen arbeiten wie bisher; sie müssen einmal umgestellt werden.
   Test `test:radar-beste`.
+- **Freigabe 25.12.:** v0.1.1022 seit 12:47 Uhr in Produktion, Intel-Mac seit 13:43 Uhr.
 - **Nebenbei gefunden:** Die Typprüfung des Desktops mit `tsc -p .` prüft nichts (`tsconfig.json` hat nur
   Verweise). Richtig sind `-p tsconfig.node.json` und `-p tsconfig.web.json`; so arbeitet auch der Release-Build.
+
+### Echte Suche in Joyces AVA am 25.12. (Joyce: „Ja, Radar prüfen“, „und dann bitte prod veröffentlichung“), v0.1.1023
+
+Eine Suche um Herford mit dem Stand v0.1.1022: 300 neue Firmen (vorher 65), 864 bekannte vorab
+abgezogen, 120 aus dem Rückstand bewertet, 28 passend, eine Sammelmeldung. Der Firmenstatus-Wächter
+(B32) meldete zum ersten Mal etwas: Warnungen bei 6 Firmen. Keine der 300 neuen war danach gelesen.
+Vier Ursachen, alle behoben:
+
+- **Plan kurz nach dem Start unbekannt** (seit 20.11.): Der Lesedienst fragte den Zwischenspeicher, der da
+  noch leer ist. Unbekannt galt als kostenlos, also Schluss nach 30 Firmen, auch in bezahlten Plänen.
+  Jetzt fragt er das Gateway.
+- **Tote Websites zuerst:** Der Bestand ist geteilt, jeder Rechner versuchte nach jedem Start dieselben
+  287 Fehlschläge, je rund zehn Sekunden in einzeln geöffneten Fenstern. Jetzt gibt das Gateway nie
+  versuchte Firmen zuerst heraus und lässt gescheiterte 1, 7, dann 30 Tage ruhen; Adressen, die es im
+  DNS nicht gibt, erkennt die App sofort.
+- **Eine Runde nur mit Fehlschlägen beendete den Durchgang.** Jetzt hört er nur auf, wenn vom KI-Modell oder
+  vom Gateway nichts zurückkommt.
+- **Fachfremdes von der Karte:** Rund 60 % der Karteneinträge um Herford sind Versicherungen, Kanzleien,
+  Maler. Das Modell urteilt jetzt einmal je Idealkundenprofil über die Arten (`karten-kategorien.ts`);
+  ohne brauchbares Urteil wird nichts aussortiert.
+
+Dazu zwei Kleinigkeiten auf der Radar-Seite: breitere Spalte „Warum passt sie?“, und der Satz „sucht gerade,
+bis 50 … (jetzt 173)“ bei erreichtem Ziel. Tests `test:radar-lesen` (neu), `test:radar-suche`,
+`test:radar-ziel`, Gateway `test-discovery-kandidaten`.
 
 ## Befunde vom 16.12. (Joyce beim Testen, Patrick per Sprachnachricht)
 

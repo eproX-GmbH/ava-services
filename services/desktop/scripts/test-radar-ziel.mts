@@ -40,6 +40,7 @@ const morgen = new Date(pause({ heute: tag({ suchen: 10 }) })!.bis);
 check(morgen.getHours() === 0 && morgen.getTime() > Date.now() && morgen.getTime() - Date.now() <= 25 * 3600_000, "Pause bis Mitternacht Ortszeit");
 const stand = (o: object) => Z.radarStandText({ enabled: true, ziel: 50, passende: 12, lastRunAt: null, lastOutcome: null, letzteFehlgeschlagen: false, laeuft: false, pause: null, hindernis: null, ...o });
 check(/sucht gerade, bis 50 .*\(jetzt 12\)/.test(stand({ laeuft: true })), `Stand: ${stand({ laeuft: true })}`);
+check(stand({ laeuft: true, passende: 173 }) === "Der Radar sucht gerade neue Firmen (jetzt 173 passende Firmen).", `Stand, Ziel schon erreicht: ${stand({ laeuft: true, passende: 173 })}`);
 check(/startet gleich/.test(stand({})) && /ohne Ende/.test(stand({ ziel: 0 })) && /ist aus/.test(stand({ enabled: false })), "zwischen zwei Suchen, ohne Ende, aus");
 check(/Ziel erreicht: 50 passende Firmen warten/.test(stand({ passende: 50 })), `Stand: ${stand({ passende: 50 })}`);
 check(/morgen weiter/.test(stand({ pause: { grund: "nichts_neues", bis: "" } })) && /10 Mal gesucht/.test(stand({ pause: { grund: "tagesgrenze", bis: "" } })), "Pause nennt den Grund");

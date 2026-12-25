@@ -22,6 +22,7 @@ import type { LlmProviderManager } from "../agent/providers";
 import { runProfiler, type ProfilerSummary } from "./profiler";
 import { radarActivity } from "./activity";
 import { arbeitAbbrechen } from "../worker-modus";
+import { aktuellerTier } from "./list";
 import { FREE_PROFIL_HINWEIS, profilBudget } from "./profil-budget";
 
 const TICK_MS = 10 * 60_000;
@@ -119,7 +120,9 @@ export class ProfileWorker {
       radarActivity.fehler("Mini-Profile: kein KI-Modell bereit");
       return { error: "Kein KI-Modell bereit." };
     }
-    const tier = this.deps.getTier ? this.deps.getTier() : "pro";
+    // Frisch vom Gateway: Kurz nach dem Start ist der Plan im Zwischenspeicher noch unbekannt. Er galt
+    // dann als kostenlos, und auch bezahlte Plaene lasen nur 30 Firmen (echte Suche 2026-12-25).
+    const tier = this.deps.getTier ? await aktuellerTier(this.deps.gateway, this.deps.getTier()) : "pro";
     const budget = profilBudget();
     if (budget.rest(tier) === 0) {
       radarActivity.profileEnde(FREE_PROFIL_HINWEIS);
@@ -179,7 +182,9 @@ export class ProfileWorker {
       }
       // Nichts mehr faellig (oder nur noch Fehl-Kandidaten): fertig.
       if (r.betrachtet === 0) break;
-      if (r.profiliert === 0 && r.uebersprungenFrisch === 0) break;
+      // Lauter unerreichbare Websites sind kein Grund aufzuhoeren: dahinter warten frische Funde.
+      // Kommt vom KI-Modell oder vom Gateway nichts zurueck, hilft Weitermachen dagegen nicht.
+      if (r.profiliert === 0 && r.uebersprungenFrisch === 0 && (r.llmFehler > 0 || r.crawlFehler === 0)) break;
     }
     total.dauerSek = Math.round((Date.now() - t0) / 1000);
     this.lastSummary = total;

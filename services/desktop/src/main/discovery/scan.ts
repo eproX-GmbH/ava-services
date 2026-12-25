@@ -21,6 +21,8 @@ import type { GatewayClient } from "../agent/gateway-client";
 import { radarActivity } from "./activity";
 import type { LlmProviderManager } from "../agent/providers";
 import { sanitizeCategory } from "./category";
+import { KartenKategorien } from "./karten-kategorien";
+import { hashText } from "./matcher";
 import { RegisterStand } from "./register-stand";
 import { LAND_PROFILE, SPRACHE_NAME, parseAdresse, type RadarLand } from "./land";
 import {
@@ -889,7 +891,18 @@ export async function runDiscoveryScan(
   // Bekannte VOR dem Deckel abziehen (B28): In dichten Gegenden fuellten dieselben naechstgelegenen
   // 300 jede Suche, neue Firmen weiter draussen kamen nie an die Reihe.
   const bekannt = await schonImBestand(gateway, merged.map((c) => c.domain), hinweise);
-  const neue = merged.filter((c) => !bekannt.has(c.domain));
+  const unbekannt = merged.filter((c) => !bekannt.has(c.domain));
+  // Die Karte kennt nur die Art des Betriebs, nicht das Profil: Arten, die nicht passen koennen, vorab
+  // aussortieren. Google- und Registertreffer nicht, die sind schon passend gesucht.
+  const arten = unbekannt.flatMap((c) => (c.source === "osm" && c.category ? [c.category] : []));
+  const unpassend =
+    arten.length > 0 && args.icpText
+      ? await new KartenKategorien().unpassende(providers, { kennung: hashText(args.icpText), text: args.icpText }, arten, hinweise)
+      : new Set<string>();
+  const neue = unbekannt.filter((c) => !(c.source === "osm" && c.category && unpassend.has(c.category)));
+  if (neue.length < unbekannt.length) {
+    hinweise.push(`${unbekannt.length - neue.length} Betriebe von der Karte ausgelassen, deren Art nicht zum Idealkundenprofil passt.`);
+  }
   const capped = neue.slice(0, scan.maxCandidatesPerScan);
   if (neue.length > capped.length) {
     hinweise.push(

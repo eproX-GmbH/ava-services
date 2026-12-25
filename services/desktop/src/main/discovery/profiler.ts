@@ -15,6 +15,7 @@
 // Co.), wird die Firma in diesem Lauf einfach uebersprungen —
 // profiledAt bleibt leer, ein spaeterer Lauf versucht es erneut.
 
+import { lookup } from "node:dns/promises";
 import { appWirdBeendet } from "../file-logger";
 import { miniProfilPruefen, type MiniProfile } from "./mini-profil";
 import { BrowserWindow } from "electron";
@@ -270,6 +271,20 @@ export async function fetchTextViaBrowser(url: string): Promise<string | null> {
   return result as Promise<string | null>;
 }
 
+/** Von mehreren Schreibweisen je Rechnername die erste, und nur, wenn es den Namen im DNS gibt. Nur eine
+ *  klare Absage zaehlt: Ist der Namensdienst selbst gestoert, bleibt die Adresse drin. */
+async function nurVorhandene(adressen: string[]): Promise<string[]> {
+  const jeName = new Map<string, string>();
+  for (const a of adressen) {
+    const name = new URL(a).hostname;
+    if (!jeName.has(name)) jeName.set(name, a);
+  }
+  const da = await Promise.all(
+    [...jeName.keys()].map((name) => lookup(name).then(() => true, (err: NodeJS.ErrnoException) => err.code !== "ENOTFOUND")),
+  );
+  return [...jeName.values()].filter((_, i) => da[i]);
+}
+
 /** Website eines Kandidaten kurz crawlen. null = nicht erreichbar.
  *
  *  `startUrl` (optional): exakte Einstiegs-URL inkl. Pfad — wichtig fuer
@@ -304,7 +319,15 @@ export async function crawlSite(
   // Unterseiten-Crawl — fuer die LLM-Analyse reicht die gerenderte
   // Startseite in der Praxis aus.
   if (!homeHtml || htmlToText(homeHtml).length < 200) {
-    for (const candidate of starts) {
+    // Die Fenster laufen einzeln nacheinander: nur oeffnen, was Aussicht hat. Antwortet eine Adresse,
+    // reicht diese; sonst jeder Name, den es ueberhaupt gibt, einmal. Tote Domains hielten vorher mit
+    // vier Versuchen je rund zehn Sekunden den ganzen Lesedienst auf (echte Suche 2026-12-25).
+    const fenster = base ? [base.href] : await nurVorhandene(starts);
+    if (fenster.length === 0) {
+      fehler("Website nicht erreichbar (Adresse gibt es nicht)");
+      return null;
+    }
+    for (const candidate of fenster) {
       const rendered = await fetchTextViaBrowser(candidate);
       if (rendered) return rendered;
     }

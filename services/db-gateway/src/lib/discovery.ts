@@ -856,6 +856,20 @@ export async function saveProfile(
 export const PROFIL_FEHLER_SPERRE_TAGE = 30;
 
 /**
+ * Pause nach einem Profil-Fehler in Tagen: dauerhafte Gruende 30, sonst wachsend mit der Zahl der
+ * Fehlversuche (1, 7, 30). Der Bestand ist geteilt: Ohne Pause versuchte jeder Rechner nach jedem
+ * Start dieselben toten Websites, und die frischen Funde warteten dahinter (echte Suche 2026-12-25:
+ * 287 Firmen, fast nur alte Fehlschlaege). Aussetzer des KI-Modells zaehlen nicht als Versuch.
+ */
+const PROFIL_FEHLER_PAUSE = `(CASE
+    WHEN COALESCE((dc."metaJson"->'profilFehler'->>'dauerhaft')::boolean, FALSE) THEN ${PROFIL_FEHLER_SPERRE_TAGE}
+    WHEN (dc."metaJson"->'profilFehler'->>'grund') ~ '^KI' THEN 0
+    WHEN COALESCE((dc."metaJson"->'profilFehler'->>'versuche')::int, 1) <= 1 THEN 1
+    WHEN (dc."metaJson"->'profilFehler'->>'versuche')::int = 2 THEN 7
+    ELSE ${PROFIL_FEHLER_SPERRE_TAGE}
+  END)`;
+
+/**
  * PM-2026-0046 (Patrick): Kandidaten, deren Website sich nicht lesen laesst,
  * standen in den Leads ewig auf "noch nicht gelesen", und jeder Rechner
  * versuchte es nach jedem Neustart erneut. Der Grund liegt jetzt am Kandidaten
@@ -870,7 +884,8 @@ export async function profilFehlerMerken(
   const r = await pool.query(
     `UPDATE "DiscoveredCompany"
         SET "metaJson" = COALESCE("metaJson", '{}'::jsonb)
-              || jsonb_build_object('profilFehler', jsonb_build_object('grund', $2::text, 'dauerhaft', $3::boolean, 'am', NOW()))
+              || jsonb_build_object('profilFehler', jsonb_build_object('grund', $2::text, 'dauerhaft', $3::boolean, 'am', NOW(),
+                   'versuche', COALESCE(("metaJson"->'profilFehler'->>'versuche')::int, 0) + CASE WHEN $2::text ~ '^KI' THEN 0 ELSE 1 END))
       WHERE "discoveryId" = $1 AND "profiledAt" IS NULL`,
     [args.discoveryId, args.grund.slice(0, 200), args.dauerhaft],
   );
@@ -986,8 +1001,8 @@ export async function listCandidates(
   if (args.withoutProfiles && !args.withProfiles) {
     conditions.push(`dc."profiledAt" IS NULL`);
     conditions.push(
-      `NOT (COALESCE((dc."metaJson"->'profilFehler'->>'dauerhaft')::boolean, FALSE)
-            AND (dc."metaJson"->'profilFehler'->>'am')::timestamptz > NOW() - INTERVAL '${PROFIL_FEHLER_SPERRE_TAGE} days')`,
+      `(dc."metaJson"->'profilFehler' IS NULL
+            OR (dc."metaJson"->'profilFehler'->>'am')::timestamptz <= NOW() - ${PROFIL_FEHLER_PAUSE} * INTERVAL '1 day')`,
     );
   }
   if (
@@ -1026,7 +1041,7 @@ export async function listCandidates(
        LEFT JOIN "DiscoveryDecision" dd
          ON dd."discoveryId" = dc."discoveryId" AND dd."userId" = $1
       ${where}
-      ORDER BY dc."updatedAt" DESC
+      ORDER BY ${args.withoutProfiles && !args.withProfiles ? `(dc."metaJson"->'profilFehler') IS NOT NULL, ` : ""}dc."updatedAt" DESC
       LIMIT $${params.length}`,
     params,
   );

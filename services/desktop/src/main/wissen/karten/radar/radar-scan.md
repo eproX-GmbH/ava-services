@@ -15,7 +15,7 @@ aktionen:
 gilt_fuer: [alle]
 stand: 2026-12-25
 ---
-Sag mir Ort und Umkreis, zum Beispiel „neue Firmen im Umkreis von 30 km um Hannover“. Ich suche dort Firmen, die noch nicht in AVA sind, aus OpenStreetMap und der Google-Suche je Branche. Ohne Angabe nehme ich die Branchen aus deinem Idealkundenprofil. Ein Scan dauert etwa 30 bis 90 Sekunden, der Umkreis geht bis 100 km.
+Sag mir Ort und Umkreis, zum Beispiel „neue Firmen im Umkreis von 30 km um Hannover“. Ich suche dort Firmen, die noch nicht in AVA sind, aus OpenStreetMap und der Google-Suche je Branche. Ohne Angabe nehme ich die Branchen aus deinem Idealkundenprofil. Betriebe auf der Karte, deren Art nicht zu deinem Profil passt (etwa Versicherungen oder Maler), lasse ich weg. Ein Scan dauert etwa 30 bis 90 Sekunden, der Umkreis geht bis 100 km.
 
 Danach erstelle ich Mini-Profile von den Websites und bewerte die Firmen gegen dein Profil. Die Ergebnisse stehen unter Firmen → Radar, die heißesten oben.
 
