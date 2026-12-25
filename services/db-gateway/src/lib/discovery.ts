@@ -236,6 +236,8 @@ export function normalizeDomain(input: string | null | undefined): string | null
   if (labels.length < 2) return null;
   const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "ac", "edu"]);
   const tld = labels[labels.length - 1];
+  // Zahl oder IP-Adresse: "47" als Website wird zu 0.0.0.47 und waere die Domain "0.47".
+  if (!/^[a-z]/.test(tld)) return null;
   const sld = labels[labels.length - 2];
   const take =
     labels.length > 2 && tld.length === 2 && SECOND_LEVEL.has(sld) ? 3 : 2;

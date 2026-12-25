@@ -351,6 +351,8 @@ export class RadarSupervisor {
           hinweise: scan.hinweise,
         },
       });
+      // Bewertet wird schon waehrend des Lesens: Der Ergebnissatz zaehlt alles aus dieser Suche.
+      const vorherBewertet = new Set(Object.keys(this.deps.matchStore.getAll()));
       const prof = await this.deps.profileWorker.drain();
       const profNote =
         "error" in prof
@@ -376,12 +378,13 @@ export class RadarSupervisor {
       // Alerts fuer NEUE heisse Kandidaten (zentraler Emitter — Dedup
       // ueber alle Match-Pfade hinweg).
       this.deps.radarAlerts.emit(match.ergebnisse);
-      const passend = match.ergebnisse.filter((e) => e.score >= RADAR_PASSEND_AB).length;
+      const neuBewertet = Object.entries(this.deps.matchStore.getAll()).filter(([id]) => !vorherBewertet.has(id));
+      const passend = neuBewertet.filter(([, e]) => e.score >= RADAR_PASSEND_AB).length;
 
       const outcome =
         scan.added === 0
           ? "Keine neuen Firmen gefunden. Mehr Zulauf bringen weitere Orte oder Branchen im Idealkundenprofil oder ein größerer Umkreis."
-          : `${scan.added} neue ${scan.added === 1 ? "Firma" : "Firmen"} gefunden, ${match.bewertet} bewertet, davon ${passend} passend.`;
+          : `${scan.added} neue ${scan.added === 1 ? "Firma" : "Firmen"} gefunden, ${neuBewertet.length} bewertet, davon ${passend} passend.`;
       // Auditierbarkeit: die geplanten SERP-Recherchen gesammelt in die
       // Metadaten des Lauf-Eintrags.
       this.finishRun(startedAt, outcome, trigger, "info", {
@@ -392,7 +395,7 @@ export class RadarSupervisor {
         hinweise: scan.hinweise,
         bereitsBekannt: scan.bereitsBekannt,
         profile: profNote,
-        bewertet: match.bewertet,
+        bewertet: neuBewertet.length,
         wartend: match.wartend,
         passend,
       });

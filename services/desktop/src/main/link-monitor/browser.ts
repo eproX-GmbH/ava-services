@@ -16,6 +16,7 @@
 //
 // Rein LOKAL: alles läuft im Desktop-Main-Process des Nutzers.
 
+import { fensterSkript } from "../fenster-skript";
 import { appWirdBeendet } from "../file-logger";
 import { hardenBackgroundWindow } from "../download-guard";
 import { BrowserWindow } from "electron";
@@ -173,7 +174,7 @@ async function extractVisibleText(win: BrowserWindow): Promise<{
     };
   })()`;
   try {
-    const res = (await win.webContents.executeJavaScript(js, false)) as {
+    const res = (await fensterSkript(win, js)) as {
       title: string;
       text: string;
       finalUrl: string;
@@ -196,13 +197,11 @@ async function humanScroll(
   let lastHeight = 0;
   for (let i = 0; i < maxScrolls; i++) {
     if (nowPastDeadline(deadlineAt) || signal?.aborted) return;
-    const height = (await win.webContents
-      .executeJavaScript(
+    const height = (await fensterSkript(
+        win,
         `(() => { try { window.scrollBy(0, Math.round(window.innerHeight*0.9)); } catch(e){}
                   return Math.round(document.body ? document.body.scrollHeight : 0); })()`,
-        false,
-      )
-      .catch(() => 0)) as number;
+      ).catch(() => 0)) as number;
     await sleep(jitter(600, 1400), signal).catch(() => undefined);
     // Seite wächst nicht mehr → wahrscheinlich am Ende.
     if (height && height === lastHeight) return;
@@ -233,7 +232,7 @@ async function clickNextPage(win: BrowserWindow): Promise<boolean> {
     try { target.click(); return true; } catch(e) { return false; }
   })()`;
   try {
-    return (await win.webContents.executeJavaScript(js, false)) as boolean;
+    return (await fensterSkript(win, js)) as boolean;
   } catch {
     return false;
   }

@@ -46,6 +46,9 @@ export interface ProfileWorkerDeps {
   isLlmBusy: () => boolean;
   /** Neue Profile sind da → inkrementelles Matching anstossen. */
   onDrained: (profiliert: number) => void;
+  /** Eine Runde ist gelesen, weitere folgen: schon bewerten, damit die Liste nicht bis zum Schluss ohne
+   *  Punkte bleibt. Ein Durchgang mit mehreren hundert Websites dauert eine halbe Stunde und mehr. */
+  zwischenBewerten?: () => Promise<void>;
   /** Plan (Cache); im kostenlosen Plan gilt das Wochenkontingent aus profil-budget.ts,
    *  unbekannt zaehlt wie kostenlos. Fehlt der Hook: unbegrenzt. */
   getTier?: () => string | null;
@@ -98,9 +101,18 @@ export class ProfileWorker {
    *  wird DER zurueckgegeben statt ein zweiter gestartet. */
   drain(): Promise<ProfilerSummary | { error: string }> {
     if (this.current) return this.current;
-    this.current = this.drainInner().finally(() => {
-      this.current = null;
-    });
+    this.current = this.drainInner()
+      .catch((err) => {
+        // Sonst bliebe die Anzeige fuer immer auf "liest gerade".
+        const error = `Mini-Profile abgebrochen: ${err instanceof Error ? err.message : String(err)}`;
+        console.warn("[profile-worker]", err);
+        radarActivity.fehler(error);
+        radarActivity.profileEnde(error);
+        return { error };
+      })
+      .finally(() => {
+        this.current = null;
+      });
     return this.current;
   }
 
@@ -141,6 +153,7 @@ export class ProfileWorker {
       fehlgeschlagenIds: [],
     };
     const t0 = Date.now();
+    let zwischen: Promise<void> | null = null;
     for (let round = 0; round < MAX_ROUNDS_PER_DRAIN; round++) {
       // Worker-Modus: keine weitere Runde anfangen.
       if (arbeitAbbrechen()) break;
@@ -185,7 +198,12 @@ export class ProfileWorker {
       // Lauter unerreichbare Websites sind kein Grund aufzuhoeren: dahinter warten frische Funde.
       // Kommt vom KI-Modell oder vom Gateway nichts zurueck, hilft Weitermachen dagegen nicht.
       if (r.profiliert === 0 && r.uebersprungenFrisch === 0 && (r.llmFehler > 0 || r.crawlFehler === 0)) break;
+      if (r.profiliert > 0 && !arbeitAbbrechen()) {
+        zwischen ??= (this.deps.zwischenBewerten?.() ?? Promise.resolve()).catch(() => {}).finally(() => (zwischen = null));
+      }
     }
+    // Eine laufende Bewertung kennt die zuletzt gelesenen Firmen nicht; erst danach folgt die abschliessende.
+    if (zwischen) await zwischen;
     total.dauerSek = Math.round((Date.now() - t0) / 1000);
     this.lastSummary = total;
     this.lastDrainAt = new Date().toISOString();

@@ -2937,7 +2937,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // Drain laeuft eine Bewertung (nur Kandidaten ohne Punkte, runMatch haelt
   // zwei gleichzeitige Laeufe auseinander) und heisse Treffer gehen durch den
   // Alert-Fanout.
-  const runIncrementalMatch = async (): Promise<void> => {
+  const runIncrementalMatch = async (nochAmLesen = false): Promise<void> => {
     if (!icpStore.isSet()) return;
     // Das Matching bewertet mit dem Modell und kostet damit Geld; im
     // Worker-Modus faellt es aus.
@@ -2950,7 +2950,9 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         discoveryMatches,
         customerProfiles,
       );
-      if (!("error" in result) && result.bewertet > 0 && radarAlertEmitter) {
+      if ("error" in result || !radarAlertEmitter) return;
+      if (nochAmLesen) radarAlertEmitter.vormerken(result.ergebnisse);
+      else {
         radarAlertEmitter.emit(result.ergebnisse);
         broadcastAlertsChanged();
       }
@@ -2965,6 +2967,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     isSignedIn: () => auth.getStatus().signedIn,
     isLlmBusy: () => agent.getStatus().inFlightRequestId !== null,
     onDrained: () => void runIncrementalMatch(),
+    zwischenBewerten: () => runIncrementalMatch(true),
     getTier: () => getTenantTierCached(),
     onAudit: (entry) =>
       audit({

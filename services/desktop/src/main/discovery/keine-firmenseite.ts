@@ -16,6 +16,8 @@ const PLATTFORM = /\.(github\.io|wixsite\.com|jimdosite\.com|jimdofree\.com|word
 export function keineFirmenDomain(domain: string | null | undefined): string | null {
   const d = (domain ?? "").trim().toLowerCase().replace(/^www\./, "");
   if (!d) return null;
+  // Unbrauchbare Angabe im Bestand, etwa "47" (als "0.47" gespeichert).
+  if (!/\.[a-z][a-z0-9-]+$/.test(d)) return "Unvollständige Adresse statt Firmen-Website";
   if (LINKLISTEN.test(d)) return "Linkliste statt Firmen-Website";
   if (FREEMAIL.test(d)) return "E-Mail-Anbieter statt Firmen-Website";
   if (BEHOERDE.test(d)) return "Behörde statt Firmen-Website";

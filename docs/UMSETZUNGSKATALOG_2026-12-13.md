@@ -1888,6 +1888,20 @@ Vier Ursachen, alle behoben:
   Maler. Das Modell urteilt jetzt einmal je Idealkundenprofil über die Arten (`karten-kategorien.ts`);
   ohne brauchbares Urteil wird nichts aussortiert.
 
+Nachprüfung mit v0.1.1023 (lokal, deshalb nicht freigegeben): 251 Firmen gelesen, dann brach der Durchgang
+ab, ohne eine Firma zu bewerten. Behoben in v0.1.1024:
+
+- **Eine Firma mit der Website „47“** (gespeichert als „0.47“): Die neue DNS-Prüfung aus v0.1.1023 warf bei
+  `www.47` einen Fehler, und der brach den ganzen Durchgang ab, bei jedem Lauf wieder. Jetzt werden Zahlen und
+  IP-Adressen gar nicht erst als Website übernommen (Gateway und Desktop), und ein Fehler bei einer einzelnen
+  Firma beendet nie den Durchgang.
+- **Seite antwortet nie** (auf der Suche danach gefunden und nachgestellt, nicht die Ursache oben): Electron
+  wartet mit `executeJavaScript` ohne Grenze, wenn eine Seite endlos weiterlädt oder rechnet. Jetzt mit
+  Zeitgrenze (`main/fenster-skript.ts`), auch in der Link-Beobachtung.
+- **Bewertung erst ganz am Schluss:** Der Durchgang liest jetzt mehrere hundert Websites und dauert eine
+  halbe Stunde und mehr. Bewertet wird deshalb nach jeder Runde (100 Firmen), gemeldet weiter einmal am Ende.
+  Die Treffer stehen bis dahin in `radar-vorgemerkt.json`, falls AVA vorher geschlossen wird.
+
 Dazu zwei Kleinigkeiten auf der Radar-Seite: breitere Spalte „Warum passt sie?“, und der Satz „sucht gerade,
 bis 50 … (jetzt 173)“ bei erreichtem Ziel. Tests `test:radar-lesen` (neu), `test:radar-suche`,
 `test:radar-ziel`, Gateway `test-discovery-kandidaten`.

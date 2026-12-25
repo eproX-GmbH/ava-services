@@ -17,6 +17,7 @@
 // bringen, eine ohnehin vorhandene Schaltfläche zu klicken — nicht,
 // beliebigen Code auszuführen oder auf eine fremde Adresse zu navigieren.
 
+import { fensterSkript } from "../fenster-skript";
 import type { BrowserWindow } from "electron";
 import type { LlmProviderManager } from "../agent/providers";
 import { buildMessages, parseJsonObject, streamToText } from "./llm";
@@ -138,7 +139,7 @@ export async function detectBotChallenge(
     return hit ? ("text:" + hit) : null;
   })()`;
   try {
-    return (await win.webContents.executeJavaScript(js, false)) as string | null;
+    return (await fensterSkript(win, js)) as string | null;
   } catch {
     return null;
   }
@@ -193,7 +194,7 @@ export async function looksBlocked(win: BrowserWindow): Promise<boolean> {
     return { short, hits, locked };
   })()`;
   try {
-    const r = (await win.webContents.executeJavaScript(js, false)) as {
+    const r = (await fensterSkript(win, js)) as {
       short: boolean;
       hits: number;
       locked: boolean;
@@ -255,7 +256,7 @@ export async function dismissKnownConsent(
     return null;
   })()`;
   try {
-    return (await win.webContents.executeJavaScript(js, false)) as string | null;
+    return (await fensterSkript(win, js)) as string | null;
   } catch {
     return null;
   }
@@ -290,7 +291,7 @@ export async function collectCandidates(
     return out;
   })()`;
   try {
-    return (await win.webContents.executeJavaScript(js, false)) as CandidateButton[];
+    return (await fensterSkript(win, js)) as CandidateButton[];
   } catch {
     return [];
   }
@@ -308,7 +309,7 @@ async function clickCandidate(
     return true;
   })()`;
   try {
-    return (await win.webContents.executeJavaScript(js, false)) as boolean;
+    return (await fensterSkript(win, js)) as boolean;
   } catch {
     return false;
   }

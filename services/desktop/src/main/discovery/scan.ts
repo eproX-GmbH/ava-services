@@ -149,6 +149,7 @@ export function domainFromUrl(url: string | undefined | null): string | null {
   if (labels.length < 2) return null;
   const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "ac", "edu"]);
   const tld = labels[labels.length - 1] ?? "";
+  if (!/^[a-z]/.test(tld)) return null; // Zahl oder IP-Adresse
   const sld = labels[labels.length - 2] ?? "";
   const take =
     labels.length > 2 && tld.length === 2 && SECOND_LEVEL.has(sld) ? 3 : 2;

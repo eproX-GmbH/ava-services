@@ -301,5 +301,11 @@ await pruefe("Stammdaten nicht lesbar: leer, und die Leseposition bleibt stehen"
   assert.deepEqual(r, { candidates: [], naechster: "o:X" });
 });
 
+await pruefe("Zahl oder IP-Adresse ist keine Firmen-Domain", async () => {
+  for (const x of ["47", "0.47", "http://192.168.1.10/", "https://10.0.0.1:8080"]) assert.equal(D.normalizeDomain(x), null, x);
+  assert.equal(D.normalizeDomain("https://www.shop.muster.co.uk/x"), "muster.co.uk");
+  assert.equal(D.normalizeDomain("www.3m.de"), "3m.de");
+});
+
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");
 process.exit(fehler ? 1 : 0);

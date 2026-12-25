@@ -15,7 +15,7 @@
 // deshalb als EINE Meldung mit Liste statt als Serie von Nachrichten.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../../core/platform";
 import type { Alert } from "../../shared/types";
@@ -164,6 +164,31 @@ export class RadarAlertEmitter {
 
   private readonly erledigt = new WeakSet<MatchResultRow[]>();
 
+  private vormerkPath(): string {
+    return join(this.dir, "radar-vorgemerkt.json");
+  }
+
+  private vorgemerkt(): MatchResultRow[] {
+    try {
+      const x: unknown = JSON.parse(readFileSync(this.vormerkPath(), "utf8"));
+      return Array.isArray(x) ? (x as MatchResultRow[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Bewertet, waehrend noch Websites gelesen werden: kommt mit der naechsten Meldung, damit ein langer
+   *  Durchgang eine Nachricht ergibt statt einer je Runde. Auf Platte, falls AVA vorher geschlossen wird. */
+  vormerken(ergebnisse: MatchResultRow[]): void {
+    if (ergebnisse.length === 0) return;
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      writeFileSync(this.vormerkPath(), JSON.stringify([...this.vorgemerkt(), ...ergebnisse]), "utf8");
+    } catch (err) {
+      console.warn("[radar-alerts] vormerken:", err);
+    }
+  }
+
   // "warn", nicht "info": Radar-Treffer sind bewusst aktivierte Meldungen — der
   // Telegram-Kanal filtert per Default alles unter "warn" weg, und genau dort
   // sollen sie ankommen.
@@ -213,13 +238,16 @@ export class RadarAlertEmitter {
     // Matching anstiess. Der Treffer geht nicht verloren: er ist weiterhin
     // faellig und wird nach dem Ausschalten gemeldet.
     if (arbeitAbbrechen()) return { neu: 0, bereitsGemeldet: 0 };
-    try { this.deps.onMatch?.(ergebnisse); } catch (err) { console.warn("[radar-alerts] onMatch:", err); }
+    const vorher = this.vorgemerkt();
+    const alle = vorher.length > 0 ? [...vorher, ...ergebnisse] : ergebnisse;
+    if (vorher.length > 0) rmSync(this.vormerkPath(), { force: true });
+    try { this.deps.onMatch?.(alle); } catch (err) { console.warn("[radar-alerts] onMatch:", err); }
     const policy = this.deps.getPolicy?.() ?? policyForTier(null);
     // Radar-Suche und Profil-Worker teilen sich ein Bewertungsergebnis (runMatch): nur einmal melden.
-    if (this.erledigt.has(ergebnisse)) return { neu: 0, bereitsGemeldet: 0 };
+    if (vorher.length === 0 && this.erledigt.has(ergebnisse)) return { neu: 0, bereitsGemeldet: 0 };
     this.erledigt.add(ergebnisse);
     const alerted = this.getAlerted();
-    const hot = ergebnisse.filter((r) => r.score >= policy.threshold);
+    const hot = alle.filter((r) => r.score >= policy.threshold);
     const bereitsGemeldet = hot.filter((r) => alerted.has(r.discoveryId)).length;
     const frisch = hot.filter((r) => !alerted.has(r.discoveryId)).sort((a, b) => b.score - a.score);
     // Mit Budget (kostenloser Plan) nur die besten, der Rest gilt nicht als gemeldet.

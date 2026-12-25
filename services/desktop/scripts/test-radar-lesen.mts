@@ -28,12 +28,14 @@ globalThis.fetch = (async (url: any) => {
 }) as typeof fetch;
 
 /** Gateway wie im Betrieb: Liste ohne Profile, hoechstens 500; gescheiterte bleiben (aelteres Gateway) vorn stehen. */
-function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: string | null; kiAus?: boolean }) {
+function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: string | null; kiAus?: boolean; ablauf?: string[]; vorn?: object[] }) {
   const firmen = [
     ...Array.from({ length: o.tot }, (_, i) => `tot-${i}.invalid`),
     ...Array.from({ length: o.frisch }, (_, i) => `frisch-${i}.example`),
   ].map((d) => ({ discoveryId: d, name: d, city: "Bielefeld", category: null, domain: d, profiledAt: null as string | null }));
+  firmen.unshift(...((o.vorn ?? []) as typeof firmen));
   let ki = 0;
+  const gelesen = () => firmen.filter((f) => f.profiledAt).length;
   const gateway = {
     request: async (pfad: string, opts: any = {}) => {
       if (pfad === "/v1/usage") { if (o.plan === null) throw new Error("gateway 401"); return { tier: o.plan }; }
@@ -53,8 +55,10 @@ function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: s
       yield { done: true };
     },
   };
-  const worker = new ProfileWorker({ gateway, providers, getPrioritizeTerms: () => [], isSignedIn: () => true, isLlmBusy: () => false, onDrained: () => {}, getTier: () => o.cache ?? null });
-  return { worker, gelesen: () => firmen.filter((f) => f.profiledAt).length, ki: () => ki };
+  const worker = new ProfileWorker({ gateway, providers, getPrioritizeTerms: () => [], isSignedIn: () => true, isLlmBusy: () => false, getTier: () => o.cache ?? null,
+    onDrained: () => { o.ablauf?.push(`Schluss bei ${gelesen()}`); },
+    zwischenBewerten: async () => { const n = gelesen(); await new Promise((r) => setTimeout(r, 30)); o.ablauf?.push(`bewertet ab ${n}`); } });
+  return { worker, gelesen, ki: () => ki };
 }
 
 {
@@ -78,6 +82,34 @@ function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: s
   const a = aufbau({ tot: 0, frisch: 250, plan: "pro", kiAus: true });
   await a.worker.drain();
   check(a.ki() === 100, `KI-Modell weg: nach einer Runde Schluss, der Rest bleibt fuer spaeter (${a.ki()} Versuche)`);
+}
+{
+  const ablauf: string[] = [];
+  const a = aufbau({ tot: 0, frisch: 250, plan: "pro", ablauf });
+  await a.worker.drain();
+  check(ablauf[0] === "bewertet ab 100" && ablauf.at(-1) === "Schluss bei 250", `bewertet wird schon waehrend des Lesens, abschliessend zuletzt (${ablauf.join(", ")})`);
+}
+{
+  // Eine Firma im Bestand hatte "47" als Website (gespeichert als "0.47"): Der Fehler dabei brach jeden Durchgang ab.
+  const ablauf: string[] = [];
+  const f = (d: string) => ({ discoveryId: d, name: d, city: "Herford" as string | null, category: null, domain: d, profiledAt: null });
+  const kaputt = f("kaputt.example");
+  Object.defineProperty(kaputt, "city", { get() { throw new Error("unerwartet"); } });
+  const a = aufbau({ tot: 0, frisch: 20, plan: "pro", ablauf, vorn: [f("0.47"), f("47"), kaputt] });
+  const r: any = await a.worker.drain();
+  check(a.gelesen() === 20 && r.crawlFehler === 3 && ablauf.at(-1) === "Schluss bei 20", `eine kaputte Firma bricht den Durchgang nicht ab (${a.gelesen()} von 20 gelesen, ${r.crawlFehler} Fehler, ${ablauf.at(-1)})`);
+  const { domainFromUrl } = await load("../src/main/discovery/scan.ts");
+  check(["47", "http://192.168.1.10/", "https://0.47"].every((x) => domainFromUrl(x) === null) && domainFromUrl("https://www.müller.de/") === "xn--mller-kva.de", "Zahl und IP-Adresse werden nicht als Website uebernommen");
+  const gruende: string[] = [];
+  check((await crawlSite("47", undefined, (g: string) => gruende.push(g))) !== undefined, "unbrauchbare Adresse wirft keinen Fehler");
+}
+{
+  const { fensterSkript } = await load("../src/main/fenster-skript.ts");
+  const fenster = (f: () => Promise<unknown>) => ({ webContents: { executeJavaScript: f } });
+  const start = Date.now();
+  const stumm = await fensterSkript(fenster(() => new Promise(() => {})), "x", { ms: 200 }).then(() => "Antwort", (e: Error) => e.message);
+  check(stumm === "Seite antwortet nicht" && Date.now() - start < 2_000, `Seite, die nie antwortet, haelt nichts auf (${Date.now() - start} ms)`);
+  check((await fensterSkript(fenster(async () => "Text"), "x")) === "Text", "normale Seite: Ergebnis kommt durch");
 }
 console.log(fails ? `\n${fails} Fehler.` : "\nAlles grün.");
 process.exit(fails ? 1 : 0);

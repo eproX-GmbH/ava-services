@@ -241,6 +241,18 @@ console.log("Melden");
   e.emit(treffer(40, 100));
   check(meldungen.length === 0, "schon gemeldete Firmen kommen nicht wieder");
   const frei = neu({ threshold: 75, maxPerEmit: 3, budget: { max: 3, windowDays: 7 } });
+  // Waehrend des Lesens bewertet: erst am Ende eine Meldung, auch nach einem Neustart dazwischen.
+  meldungen.length = 0;
+  const ordner = dir();
+  const mit = () => new RadarAlertEmitter({ alerts: { add: (a: any) => a }, notify: (a: any) => meldungen.push(a), onAlertsChanged: () => {}, getPolicy: () => ({ threshold: 65, maxPerEmit: 10, budget: null }) } as any, ordner);
+  mit().vormerken(treffer(5, 700));
+  mit().vormerken(treffer(6, 800));
+  check(meldungen.length === 0, "vorgemerkt: noch keine Meldung");
+  const ende = mit();
+  ende.emit([]);
+  ende.emit([]);
+  check(meldungen.length === 1 && /11 neue passende Firmen/.test(meldungen[0].headline), `am Ende eine Meldung für alle (${meldungen.map((m) => m.headline).join(" | ")})`);
+  meldungen.length = 0;
   frei.emit(treffer(30, 500));
   frei.emit(treffer(30, 600));
   check(meldungen.length === 3, "kostenloser Plan: drei Treffer je Woche, wie bisher");

@@ -25,6 +25,7 @@ import { radarActivity } from "./activity";
 import { ortAusImpressum } from "./ort-impressum";
 import { keineFirmenDomain } from "./keine-firmenseite";
 import { hardenBackgroundWindow } from "../download-guard";
+import { fensterSkript } from "../fenster-skript";
 import type { LlmProviderManager } from "../agent/providers";
 import {
   buildMessages,
@@ -250,10 +251,7 @@ export async function fetchTextViaBrowser(url: string): Promise<string | null> {
       ]);
       // Kurz rendern lassen (Hydration/Nachlade-Inhalte).
       await new Promise((r) => setTimeout(r, 2_500));
-      const text = (await win.webContents.executeJavaScript(
-        "document.body ? document.body.innerText : ''",
-        true,
-      )) as string;
+      const text = await fensterSkript<string>(win, "document.body ? document.body.innerText : ''", { geste: true });
       const cleaned = (text ?? "").replace(/\s+/g, " ").trim();
       return cleaned.length >= 200 ? cleaned.slice(0, 30_000) : null;
     } catch {
@@ -276,6 +274,7 @@ export async function fetchTextViaBrowser(url: string): Promise<string | null> {
 async function nurVorhandene(adressen: string[]): Promise<string[]> {
   const jeName = new Map<string, string>();
   for (const a of adressen) {
+    if (!URL.canParse(a)) continue;
     const name = new URL(a).hostname;
     if (!jeName.has(name)) jeName.set(name, a);
   }
@@ -603,67 +602,17 @@ export async function runProfiler(
       }
       radarActivity.profilePausiert(false);
       radarActivity.profileFirma(cand.name, "start");
-      const keineFirma = keineFirmenDomain(cand.domain);
-      let grund = keineFirma ?? "Website nicht lesbar";
-      const siteText = keineFirma ? null : await crawlSite(cand.domain, undefined, (g) => (grund = g));
-      if (!siteText) {
+      // Ein Fehler bei EINER Firma darf nie den Durchgang abbrechen: Sie kaeme bei jedem Lauf wieder dran,
+      // und hinter ihr wuerde nichts mehr gelesen oder bewertet (eine Website "47", 2026-12-25).
+      try {
+        await firmaLesen(cand);
+      } catch (err) {
+        const grund = `Lesen fehlgeschlagen: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`;
+        console.warn(`[discovery] Mini-Profil ${cand.name}: ${cand.domain}:`, err);
         summary.crawlFehler++;
         summary.fehlgeschlagenIds.push(cand.discoveryId);
-        console.warn(`[discovery] Mini-Profil ${cand.name}: ${cand.domain}: ${grund}`);
         radarActivity.profileFirma(cand.name, "fehler", { art: "website", text: `${cand.domain}: ${grund}` });
         await profilFehlerMelden(gateway, cand.discoveryId, grund);
-        continue;
-      }
-      grund = "KI-Antwort unbrauchbar";
-      const profile = await buildProfile(providers, cand, siteText, (g) => (grund = g));
-      if (!profile) {
-        summary.llmFehler++;
-        summary.fehlgeschlagenIds.push(cand.discoveryId);
-        radarActivity.profileFirma(cand.name, "fehler", { art: "ki", text: grund });
-        await profilFehlerMelden(gateway, cand.discoveryId, grund);
-        continue;
-      }
-      // Kein Ort von der KI (z. B. Impressum nur mit Schraegstrich erreichbar): Impressum direkt lesen.
-      if (!cand.city && !profile.ort && cand.domain) {
-        const imp = await ortAusImpressum(cand.domain);
-        if (imp) {
-          profile.ort = imp.ort;
-          profile.plz = imp.plz;
-        }
-      }
-      const profileText = renderProfileText(cand.name, cand.city || profile.ort || null, profile);
-      const embedding = await embedText(profileText);
-      if (!embedding) summary.ohneEmbedding++;
-      try {
-        const res = await gateway.request<{ saved: boolean; skipped?: string }>(
-          `/v1/discovery/candidates/${encodeURIComponent(cand.discoveryId)}/profile`,
-          {
-            method: "PUT",
-            body: {
-              profileJson: profile,
-              profileText,
-              embedding,
-              // Ort nur nachtragen, wenn der Kandidat keinen hat (Personen-Radar).
-              ...(!cand.city && profile.ort ? { ort: profile.ort, plz: profile.plz || undefined } : {}),
-            },
-          },
-        );
-        if (res.saved) {
-          summary.profiliert++;
-          if (summary.beispiele.length < 5) {
-            summary.beispiele.push({ name: cand.name, branche: profile.branche ?? "Branche unbekannt" });
-          }
-        } else {
-          summary.uebersprungenFrisch++;
-        }
-        radarActivity.profileFirma(cand.name, "ok");
-      } catch (err) {
-        console.warn(
-          `[discovery] Profil-Upload fuer ${cand.discoveryId} fehlgeschlagen:`,
-          err,
-        );
-        summary.llmFehler++;
-        radarActivity.profileFirma(cand.name, "fehler", { art: "speichern", text: `Speichern fehlgeschlagen: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}` });
       }
     }
   });
@@ -671,4 +620,69 @@ export async function runProfiler(
 
   summary.dauerSek = Math.round((Date.now() - t0) / 1000);
   return summary;
+
+  async function firmaLesen(cand: CandidateForProfiling): Promise<void> {
+    const keineFirma = keineFirmenDomain(cand.domain);
+    let grund = keineFirma ?? "Website nicht lesbar";
+    const siteText = keineFirma ? null : await crawlSite(cand.domain, undefined, (g) => (grund = g));
+    if (!siteText) {
+      summary.crawlFehler++;
+      summary.fehlgeschlagenIds.push(cand.discoveryId);
+      console.warn(`[discovery] Mini-Profil ${cand.name}: ${cand.domain}: ${grund}`);
+      radarActivity.profileFirma(cand.name, "fehler", { art: "website", text: `${cand.domain}: ${grund}` });
+      await profilFehlerMelden(gateway, cand.discoveryId, grund);
+      return;
+    }
+    grund = "KI-Antwort unbrauchbar";
+    const profile = await buildProfile(providers, cand, siteText, (g) => (grund = g));
+    if (!profile) {
+      summary.llmFehler++;
+      summary.fehlgeschlagenIds.push(cand.discoveryId);
+      radarActivity.profileFirma(cand.name, "fehler", { art: "ki", text: grund });
+      await profilFehlerMelden(gateway, cand.discoveryId, grund);
+      return;
+    }
+    // Kein Ort von der KI (z. B. Impressum nur mit Schraegstrich erreichbar): Impressum direkt lesen.
+    if (!cand.city && !profile.ort && cand.domain) {
+      const imp = await ortAusImpressum(cand.domain);
+      if (imp) {
+        profile.ort = imp.ort;
+        profile.plz = imp.plz;
+      }
+    }
+    const profileText = renderProfileText(cand.name, cand.city || profile.ort || null, profile);
+    const embedding = await embedText(profileText);
+    if (!embedding) summary.ohneEmbedding++;
+    try {
+      const res = await gateway.request<{ saved: boolean; skipped?: string }>(
+        `/v1/discovery/candidates/${encodeURIComponent(cand.discoveryId)}/profile`,
+        {
+          method: "PUT",
+          body: {
+            profileJson: profile,
+            profileText,
+            embedding,
+            // Ort nur nachtragen, wenn der Kandidat keinen hat (Personen-Radar).
+            ...(!cand.city && profile.ort ? { ort: profile.ort, plz: profile.plz || undefined } : {}),
+          },
+        },
+      );
+      if (res.saved) {
+        summary.profiliert++;
+        if (summary.beispiele.length < 5) {
+          summary.beispiele.push({ name: cand.name, branche: profile.branche ?? "Branche unbekannt" });
+        }
+      } else {
+        summary.uebersprungenFrisch++;
+      }
+      radarActivity.profileFirma(cand.name, "ok");
+    } catch (err) {
+      console.warn(
+        `[discovery] Profil-Upload fuer ${cand.discoveryId} fehlgeschlagen:`,
+        err,
+      );
+      summary.llmFehler++;
+      radarActivity.profileFirma(cand.name, "fehler", { art: "speichern", text: `Speichern fehlgeschlagen: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}` });
+    }
+  }
 }
