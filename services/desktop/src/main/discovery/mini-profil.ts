@@ -27,6 +27,7 @@ export const MINI_PROFIL_GRENZEN = {
   region: 160,
   groessenIndiz: 200,
   ort: 120,
+  firmenname: 160,
   plz: 10,
   leistungen: { eintraege: 10, min: 2, max: 120 },
   keywords: { eintraege: 12, min: 2, max: 60 },
@@ -111,6 +112,7 @@ export function miniProfilVorbereiten(roh: unknown): unknown {
     systeme: listeBereinigen(r.systeme, G.systeme),
     ort: kuerzen(alsText(r.ort), G.ort),
     plz: plzAus(r.plz),
+    firmenname: kuerzen(alsText(r.firmenname), G.firmenname),
     mitarbeiterLeistungen: listeBereinigen(r.mitarbeiterLeistungen, G.mitarbeiterLeistungen),
     websitePasst: r.websitePasst === undefined || r.websitePasst === null ? true : wahrheitswert(r.websitePasst),
   };
@@ -137,6 +139,9 @@ export const miniProfilSchema = yup
      *  ohne Ort an und waren dadurch nicht importierbar (Befund Patrick). */
     ort: yup.string().max(G.ort).default(""),
     plz: yup.string().max(G.plz).default(""),
+    /** B33 (2026-12-26): voller Name laut Impressum. Treffer aus Google und Karten heissen „DENIOS“;
+     *  die Rechtsform („DENIOS SE“) steht nur dort, und das Gateway leitet sie daraus ab. */
+    firmenname: yup.string().max(G.firmenname).default(""),
     /** docs/PLAN_STELLEN_SIGNALE.md — Leistungen fuer Beschaeftigte laut Karriereseite, woertlich
      *  (nicht zu verwechseln mit `leistungen` = Angebot der Firma). */
     mitarbeiterLeistungen: liste(G.mitarbeiterLeistungen),

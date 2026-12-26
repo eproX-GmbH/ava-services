@@ -149,7 +149,9 @@ console.log("Karte: nur passende Arten von Betrieben");
 }
 
 console.log("Bewerten (B29)");
-const icp = { isSet: () => true, renderText: () => "ICP", get: () => ({ orte: ["Bielefeld", "Kassel"], radiusKm: 30, kundenBeispiele: [] }) };
+const { IcpStore } = await load("../src/main/agent/icp-store.ts");
+const icp = new IcpStore(dir());
+icp.set({ beschreibung: "Maschinenbauer der Region", orte: ["Bielefeld", "Kassel"], radiusKm: 30 });
 let kiAufrufe = 0;
 const verschweigt = new Set<string>();
 const providers = {
@@ -194,12 +196,12 @@ providers.streamChat = async function* (o: any) {
   check("register-porta.de" in punkte && "lead.de" in punkte, "ohne Koordinaten zählt der Ort; Firmen aus LinkedIn-Posts immer");
   check(!("hamburg.de" in punkte) && !("register-hamburg.de" in punkte), "außerhalb wird nicht bewertet");
   const { suchgebiete } = await load("../src/main/discovery/suchgebiet.ts");
-  const liste: any = await kandidatenRangliste(gw, store, { limit: 5000, gebiete: await suchgebiete(gw, icp.get()) });
+  const liste: any = await kandidatenRangliste(gw, store, { limit: 5000, vorgabe: null, gebiete: await suchgebiete(gw, icp.suchgebiet()) });
   const z = (id: string) => liste.rows.find((r: any) => r.discoveryId === id);
   check(z("b000.de").ohnePunkte === null && z("hamburg.de").ohnePunkte === "ausserhalb", "Liste: bewertet und außerhalb unterschieden");
   check(z("kaputt.de").ohnePunkte === "nicht_lesbar" && /kein automatisches Lesen/.test(Z.ohnePunkteText("nicht_lesbar", z("kaputt.de").ohnePunkteGrund)), `Liste: ${Z.ohnePunkteText("nicht_lesbar", z("kaputt.de").ohnePunkteGrund)}`);
   check(z("ki-aus.de").ohnePunkte === "wird_gelesen", "Aussetzer der KI gilt nicht als unlesbare Website");
-  check(JSON.stringify(liste.ohnePunkte) === JSON.stringify({ wird_gelesen: 1, nicht_lesbar: 1, ausserhalb: 2, wird_bewertet: 0 }), `Zahlen: ${Z.ohnePunkteZahlen(liste.ohnePunkte).join(", ")}`);
+  check(JSON.stringify(liste.ohnePunkte) === JSON.stringify({ wird_gelesen: 1, nicht_lesbar: 1, ausserhalb: 2, wird_bewertet: 0, andere_rechtsform: 0, rechtsform_offen: 0 }), `Zahlen: ${Z.ohnePunkteZahlen(liste.ohnePunkte).join(", ")}`);
 }
 {
   const nah = { lat: BIELEFELD.lat, lon: BIELEFELD.lon };

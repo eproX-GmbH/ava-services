@@ -63,6 +63,7 @@ function zeile(row: Record<string, unknown>): CandidateRow {
     // Ein Mini-Profil loescht den Grund; ein aelterer Rest zaehlt dann nicht mehr.
     profilFehler: row.profiledAt ? null : ((row.profilFehler as string | null) ?? null),
     decision: (row.decision as string | null) ?? null,
+    ...(row.impressumName ? { impressumName: String(row.impressumName) } : {}),
   };
 }
 
@@ -134,7 +135,8 @@ export async function kandidatenSeite(pool: Abfrage, args: SeitenArgs): Promise<
     const r = await pool.query(
       `SELECT dc."discoveryId", dc.name, dc.country, dc.city, dc.plz, dc.lat, dc.lon,
               dc.domain, dc.category, dc.source, dc."masterCompanyId",
-              dc."profiledAt", dc."metaJson"->'profilFehler'->>'grund' AS "profilFehler", dd.decision
+              dc."profiledAt", dc."metaJson"->'profilFehler'->>'grund' AS "profilFehler", dd.decision,
+              dc."profileJson"->>'firmenname' AS "impressumName"
          FROM "DiscoveredCompany" dc
          LEFT JOIN "DiscoveryDecision" dd
            ON dd."discoveryId" = dc."discoveryId" AND dd."userId" = $1
@@ -240,10 +242,11 @@ export function registerartAusCompanyId(companyId: string | null | undefined): s
 
 /**
  * `rechtsform` (Wert der Liste RECHTSFORMEN oder null), `registerart` und, wenn zugeordnet,
- * `registerName` an jeden Kandidaten haengen. Sind die Stammdaten nicht lesbar, wirft die
+ * `registerName` an jeden Kandidaten haengen. Ohne Registerzuordnung zaehlt der Firmenname aus dem
+ * Impressum (Mini-Profil, seit B33), dann der Name des Treffers. Sind die Stammdaten nicht lesbar, wirft die
  * Funktion; die Route liefert die Liste dann ohne diese Felder.
  */
-export async function mitRechtsform<T extends { name: string; masterCompanyId: string | null }>(
+export async function mitRechtsform<T extends { name: string; masterCompanyId: string | null; impressumName?: string }>(
   kandidaten: T[],
   namen: RegisterNamen = registerNamenAusStammdaten,
 ): Promise<Array<T & { rechtsform: string | null; registerart: string | null; registerName?: string }>> {
@@ -253,9 +256,20 @@ export async function mitRechtsform<T extends { name: string; masterCompanyId: s
     const registerName = k.masterCompanyId ? registerNamen.get(k.masterCompanyId) : undefined;
     return {
       ...k,
-      rechtsform: rechtsformAusRegisternamen(registerName) ?? rechtsformAusRegisternamen(k.name),
+      rechtsform: rechtsformAusRegisternamen(registerName) ?? rechtsformAusRegisternamen(k.impressumName) ?? rechtsformAusRegisternamen(k.name),
       registerart: registerartAusCompanyId(k.masterCompanyId),
       ...(registerName ? { registerName } : {}),
     };
   });
+}
+
+/** So viele ungelesene Firmen werden angesehen, wenn nur bestimmte Rechtsformen gelesen werden sollen. */
+export const FENSTER_MIT_RECHTSFORM = 5000;
+
+/**
+ * B33 (2026-12-26): Firmen einer erkennbar anderen Rechtsform gar nicht erst zum Lesen ausgeben, das
+ * spart je Firma einen Website-Abruf und einen KI-Aufruf. Nicht erkennbare Formen bleiben.
+ */
+export async function ohneAndereRechtsform<T extends { name: string; masterCompanyId: string | null }>(kandidaten: T[], formen: string[], namen: RegisterNamen = registerNamenAusStammdaten): Promise<T[]> {
+  return (await mitRechtsform(kandidaten, namen)).filter((k) => k.rechtsform === null || formen.includes(k.rechtsform));
 }

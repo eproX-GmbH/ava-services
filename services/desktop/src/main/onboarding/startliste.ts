@@ -9,6 +9,7 @@
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "../discovery/match-store";
 import { listCandidatesWithMatches } from "../discovery/list";
+import type { Rechtsformvorgabe } from "../../shared/rechtsform";
 import { decideCandidates } from "../discovery/decide";
 import { markeLesen, markeSetzen, onboardingDatei } from "./marke";
 import { bewertePipeline, fetchPipeline } from "../transaction-pipeline";
@@ -27,16 +28,16 @@ export interface StartlisteErgebnis {
 
 /** Die besten noch nicht uebernommenen Treffer mit Ort importieren; die Mail wartet auf die Verarbeitung. */
 export async function startlisteUebernehmen(
-  deps: { gateway: GatewayClient; matchStore: MatchStore; datei?: string },
+  deps: { gateway: GatewayClient; matchStore: MatchStore; vorgabe: Rechtsformvorgabe; datei?: string },
   opts: { anzahl?: number; mindestScore?: number } = {},
 ): Promise<StartlisteErgebnis | { error: string }> {
   const anzahl = Math.min(10, Math.max(1, opts.anzahl ?? 10));
   const mindest = opts.mindestScore ?? MINDEST_SCORE;
-  const rows = await listCandidatesWithMatches(deps.gateway, deps.matchStore, { limit: 200 });
+  const rows = await listCandidatesWithMatches(deps.gateway, deps.matchStore, { limit: 200, vorgabe: deps.vorgabe });
   // Umsetzungskatalog 2026-12-13 (B6): „noch nicht uebernommen“ = nicht in Meine Firmen. Frueher
   // stand hier die Registerzuordnung, und die Startliste nahm gerade die schwaechsten Treffer.
   const auswahl = rows
-    .filter((r) => !r.inMeinerListe && r.matchScore !== null && r.matchScore >= mindest && !!r.ort)
+    .filter((r) => !r.inMeinerListe && !r.rechtsformOffen && r.matchScore !== null && r.matchScore >= mindest && !!r.ort)
     .slice(0, anzahl);
   if (auswahl.length === 0) return { importiert: 0, firmen: [], transactionId: null, hinweis: `Noch kein Treffer ab Score ${mindest} mit Ort.` };
   // Bewusst auch Treffer, die im Free-Plan in der Radar-Tabelle verdeckt sind (Joyce

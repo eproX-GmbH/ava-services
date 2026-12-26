@@ -8150,6 +8150,12 @@ tr.held-row td:first-child::after {
   max-width: 130px;
   flex: 0 0 auto;
 }
+/* Rechtsformen (B33): Haekchen in einer umbrechenden Zeile. */
+.icp-formen { margin: 0; padding: 0; border: 0; min-width: 0; }
+.icp-formen legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--color-fg-muted, #94a3b8); }
+.icp-formen__liste { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
+.icp-formen__liste label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.icp-formen__liste input { width: auto; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .icp-actions {
   display: flex;
   gap: 10px;

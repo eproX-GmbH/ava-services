@@ -13,6 +13,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../../core/platform";
+import { rechtsformenOrdnen, type Rechtsform, type Rechtsformvorgabe } from "../../shared/rechtsform";
+
 export interface IcpKundenBeispiel {
   /** Normierte Kern-Domain des Bestandskunden. */
   domain: string;
@@ -34,6 +36,8 @@ export interface IcpProfile {
   radiusKm: number;
   /** K5 — Groessen-Praeferenz als Freitext ("10-200 Mitarbeiter", "KMU"). */
   groesse: string;
+  /** Nur diese Rechtsformen (B33); leer = alle. Feste Regel, geht nicht ins KI-Urteil. */
+  rechtsformen: Rechtsform[];
   /** K7 — weitere Merkmale eines perfekten Kunden. */
   merkmale: string[];
   /** K8 — harte Ausschluesse ("keine Agenturen", "kein Einzelhandel"). */
@@ -54,6 +58,7 @@ const DEFAULT_ICP: IcpProfile = {
   orte: [],
   radiusKm: 50,
   groesse: "",
+  rechtsformen: [],
   merkmale: [],
   ausschluesse: "",
   kundenBeispiele: [],
@@ -99,6 +104,7 @@ function normalise(p: Partial<IcpProfile>): IcpProfile {
         ? Math.min(200, Math.max(1, Math.round(p.radiusKm)))
         : 50,
     groesse: clampStr(p.groesse, 200),
+    rechtsformen: rechtsformenOrdnen(Array.isArray(p.rechtsformen) ? p.rechtsformen : []),
     merkmale: clampList(p.merkmale, 10, 120),
     ausschluesse: clampStr(p.ausschluesse, 500),
     kundenBeispiele: kunden,
@@ -110,12 +116,24 @@ function normalise(p: Partial<IcpProfile>): IcpProfile {
   };
 }
 
+/** Sitz der eigenen Firma, Ausgangspunkt der Suche ohne Ort im Profil (discovery/firmensitz.ts). */
+export interface EigenerSitz {
+  ort(): string | null;
+  ermitteln(): Promise<string | null>;
+}
+
+/** Laenger wartet niemand auf den Firmensitz; gemerkt wird er trotzdem, sobald er da ist. */
+const SITZ_WARTEN_MS = 8_000;
+
 export class IcpStore {
   readonly path: string;
   private readonly dir: string;
   private cache: IcpProfile | null = null;
 
-  constructor(dir?: string) {
+  constructor(
+    dir?: string,
+    private readonly sitz: EigenerSitz | null = null,
+  ) {
     this.dir = dir ?? join(paths().get("userData"), "agent");
     this.path = join(this.dir, "icp.json");
   }
@@ -135,26 +153,48 @@ export class IcpStore {
     return this.cache;
   }
 
-  /** true, wenn ueberhaupt ein nutzbares ICP vorliegt. */
+  /** Es gibt mindestens ein Kriterium, nach dem sich Firmen unterscheiden lassen (B33). Ort und
+   *  Umkreis zaehlen nicht (sie sagen nur, wo gesucht wird), Ausschluesse allein auch nicht. */
   isSet(): boolean {
     const p = this.get();
-    return p.beschreibung.length >= 10 || p.branchen.length > 0;
+    return p.beschreibung.length >= 10 || p.angebot.length > 0 || p.branchen.length > 0 || p.groesse.length > 0 || p.merkmale.length > 0 || p.rechtsformen.length > 0;
   }
 
-  /** v0.1.574 — Pflichtfelder fuer den Firmen-Radar. Vorher startete ein
-   *  Scan schon mit einem Satz Beschreibung (isSet) und spuelte bis zu 300
-   *  Firmen aus OSM/Register in die Liste, ohne dass Region oder Branchen
-   *  feststanden. Vollstaendig heisst: mindestens ein Ort, mindestens eine
-   *  Branche und eine Beschreibung oder ein eigenes Angebot. */
+  /** Orte, an denen gesucht wird: die aus dem Profil, sonst der Sitz der eigenen Firma. */
+  suchOrte(): string[] {
+    const { orte } = this.get();
+    if (orte.length > 0) return orte;
+    const sitz = this.sitz?.ort() ?? null;
+    return sitz ? [sitz] : [];
+  }
+
+  suchgebiet(): { orte: string[]; radiusKm: number } {
+    return { orte: this.suchOrte(), radiusKm: this.get().radiusKm };
+  }
+
+  /** Ohne Ort im Profil den Firmensitz ermitteln, bevor jemand danach sucht. Sonst sofort fertig. */
+  async sitzKlaeren(hoechstensMs = SITZ_WARTEN_MS): Promise<void> {
+    if (!this.sitz || this.suchOrte().length > 0) return;
+    let zeiger: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.sitz.ermitteln(), new Promise((r) => (zeiger = setTimeout(r, hoechstensMs)))]);
+    clearTimeout(zeiger);
+  }
+
+  rechtsformvorgabe(): Rechtsformvorgabe {
+    const { rechtsformen } = this.get();
+    return { formen: rechtsformen, allein: rechtsformen.length > 0 && this.bewertungsText() === "" };
+  }
+
+  /**
+   * Was dem Firmen-Radar noch fehlt, als Satzteile fuer den Nutzer. Seit B33 (2026-12-26) genuegt ein
+   * Kriterium; vorher waren Ort, Branchen und Beschreibung Pflicht (v0.1.574). Ganz ohne Kriterium
+   * wuerde eine Suche bis zu 300 beliebige Firmen in die Liste spuelen.
+   */
   fehlendeFelder(): string[] {
-    const p = this.get();
-    const fehlt: string[] = [];
-    if (p.orte.length === 0) fehlt.push("Ort/Region (orte)");
-    if (p.branchen.length === 0) fehlt.push("Zielbranchen (branchen)");
-    if (p.beschreibung.trim().length < 20 && p.angebot.trim().length === 0) {
-      fehlt.push("Beschreibung der idealen Kunden oder eigenes Angebot (beschreibung/angebot)");
-    }
-    return fehlt;
+    return [
+      ...(this.isSet() ? [] : ["mindestens ein Kriterium (z. B. Branche, Größe, Rechtsform oder eine Beschreibung)"]),
+      ...(this.suchOrte().length > 0 ? [] : ["ein Ort für die Suche, weil dein Firmensitz nicht bekannt ist"]),
+    ];
   }
 
   isComplete(): boolean {
@@ -171,6 +211,7 @@ export class IcpStore {
       orte: patch.orte ?? current.orte,
       radiusKm: patch.radiusKm ?? current.radiusKm,
       groesse: patch.groesse ?? current.groesse,
+      rechtsformen: patch.rechtsformen ?? current.rechtsformen,
       merkmale: patch.merkmale ?? current.merkmale,
       ausschluesse: patch.ausschluesse ?? current.ausschluesse,
       kundenBeispiele: patch.kundenBeispiele ?? current.kundenBeispiele,
@@ -187,9 +228,15 @@ export class IcpStore {
     return merged;
   }
 
-  /** ICP als Text fuer Embedding + LLM-Urteil rendern. */
-  renderText(): string {
+  /**
+   * Worueber das KI-Modell urteilt (Embedding, Bewertung, Suchanfragen); "" = dafuer gibt es nichts.
+   * Die Rechtsform steht bewusst nicht darin: Sie ist eine feste Regel, und Bewertungen haengen an
+   * genau diesem Text. Sonst verwuerfe jedes Haekchen alle Punkte und bezahlte sie neu.
+   */
+  bewertungsText(): string {
     const p = this.get();
+    const inhalt = [p.beschreibung, p.angebot, p.nutzen, p.groesse, p.ausschluesse, ...p.branchen, ...p.merkmale];
+    if (!inhalt.some(Boolean)) return "";
     const lines: string[] = [];
     if (p.beschreibung) lines.push(p.beschreibung);
     if (p.angebot) lines.push(`Eigenes Angebot: ${p.angebot}.`);
@@ -202,5 +249,11 @@ export class IcpStore {
     }
     if (p.ausschluesse) lines.push(`Ausschluesse: ${p.ausschluesse}.`);
     return lines.join("\n");
+  }
+
+  /** Das ganze Profil als Text, mit Rechtsform (Chat, Abgleich mit Meine Firmen). */
+  renderText(): string {
+    const { rechtsformen } = this.get();
+    return [this.bewertungsText(), rechtsformen.length > 0 ? `Nur diese Rechtsformen: ${rechtsformen.join(", ")}.` : ""].filter(Boolean).join("\n");
   }
 }

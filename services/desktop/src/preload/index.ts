@@ -213,15 +213,19 @@ export interface IcpDto {
   orte: string[];
   radiusKm: number;
   groesse: string;
+  /** Nur diese Rechtsformen; leer = alle. */
+  rechtsformen: import("../shared/rechtsform").Rechtsform[];
   merkmale: string[];
   ausschluesse: string;
   kundenBeispiele: Array<{ domain: string; name?: string; ort?: string }>;
   quelle: "assistent" | "manuell" | "chat" | "dokument" | null;
   updatedAt: string | null;
   gesetzt: boolean;
-  /** v0.1.574 — Pflichtfelder fuer den Radar erfuellt (Ort, Branchen, Beschreibung/Angebot). */
+  /** Der Radar kann suchen: mindestens ein Kriterium, und es ist bekannt, wo. */
   vollstaendig: boolean;
   fehlend: string[];
+  /** Orte der Suche: die aus dem Profil, sonst der eigene Firmensitz. */
+  suchOrte: string[];
 }
 
 const api = {
@@ -386,11 +390,15 @@ const api = {
         matchBegruendung: string | null;
         ohnePunkte: import("../shared/radar-ziel").OhnePunkte | null;
         ohnePunkteGrund: string | null;
+        /** Das Idealkundenprofil verlangt eine Rechtsform, die hier nicht erkennbar ist. */
+        rechtsformOffen: boolean;
       }>;
       /** Free-Plan: so viele weitere Treffer gibt es, ohne dass sie geliefert werden. */
       gesperrt?: { weitere: number };
       /** Passende (ab 70 Punkten) und alle offenen Firmen, ueber den ganzen Bestand gezaehlt. */
       passende?: number;
+      /** Dazu so viele, die sonst passen, deren verlangte Rechtsform aber nicht feststeht. */
+      passendeOhneRechtsform?: number;
       gesamtOffen?: number;
       /** Offene Firmen ohne Punkte, gezaehlt nach Grund. */
       ohnePunkte?: Record<import("../shared/radar-ziel").OhnePunkte, number>;

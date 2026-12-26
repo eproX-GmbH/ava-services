@@ -21,6 +21,7 @@ import { MatchStore, type MatchEntry } from "./match-store";
 import type { CustomerProfileStore } from "./customer-profiles";
 import { crawlSite, buildProfile, renderProfileText } from "./profiler";
 import { offeneKandidaten, type GatewayKandidat } from "./list";
+import { rechtsformUrteil, type Rechtsformvorgabe } from "../../shared/rechtsform";
 import { imSuchgebiet, suchgebiete } from "./suchgebiet";
 import { radarActivity } from "./activity";
 import {
@@ -265,12 +266,32 @@ export function runMatch(
   return laufend;
 }
 
-/** Profilierte Kandidaten ohne Punkte im Suchgebiet, zuletzt gelesene zuerst. */
-export function zuBewerten(kandidaten: readonly GatewayKandidat[], bewertet: Readonly<Record<string, unknown>>, gebiete: Parameters<typeof imSuchgebiet>[1]): GatewayKandidat[] {
+/**
+ * Profilierte Kandidaten ohne Punkte im Suchgebiet, zuletzt gelesene zuerst. Mit einer Vorgabe zur
+ * Rechtsform ohne Firmen erkennbar anderer Form. Ist sie das einzige Kriterium, braucht es kein
+ * Mini-Profil, aber eine erkennbare Form.
+ */
+export function zuBewerten(kandidaten: readonly GatewayKandidat[], bewertet: Readonly<Record<string, unknown>>, gebiete: Parameters<typeof imSuchgebiet>[1], vorgabe?: Rechtsformvorgabe): GatewayKandidat[] {
   return kandidaten
+    .filter((c) => {
+      const form = rechtsformUrteil(c.rechtsform, vorgabe);
+      return vorgabe?.allein ? form === "passt" : form !== "andere" && c.profiledAt;
+    })
     // Firmen aus beobachteten LinkedIn-Posts bringt der Nutzer selbst mit, egal wo sie sitzen.
-    .filter((c) => c.profiledAt && !(c.discoveryId in bewertet) && (ausgelassen.get(c.discoveryId) ?? 0) < MAX_VERSUCHE && (c.source === "personen-radar" || imSuchgebiet(c, gebiete)))
-    .sort((a, b) => (a.profiledAt! < b.profiledAt! ? 1 : -1));
+    .filter((c) => !(c.discoveryId in bewertet) && (ausgelassen.get(c.discoveryId) ?? 0) < MAX_VERSUCHE && (c.source === "personen-radar" || imSuchgebiet(c, gebiete)))
+    .sort((a, b) => ((a.profiledAt ?? "") < (b.profiledAt ?? "") ? 1 : -1));
+}
+
+/** Die Rechtsform ist das einzige Kriterium: Sie steht fest, ein KI-Urteil waere geraten und kostete. */
+function nachRechtsformBewerten(offen: readonly GatewayKandidat[], kandidatenMitProfil: number, matchStore: MatchStore, icpHash: string, hinweise: string[]): MatchSummary {
+  const matchedAt = new Date().toISOString();
+  const ergebnisse = offen.map((c) => ({ discoveryId: c.discoveryId, name: c.name, ort: c.city, score: 100, begruendung: `Rechtsform ${c.rechtsform}, wie gewünscht. Weitere Kriterien nennt dein Idealkundenprofil nicht.` }));
+  radarActivity.matchStart(offen.length);
+  matchStore.setMany(Object.fromEntries(ergebnisse.map((e) => [e.discoveryId, { score: e.score, begruendung: e.begruendung, matchedAt }])));
+  matchStore.setIcpHash(icpHash);
+  radarActivity.matchBewertet(offen.length);
+  radarActivity.matchEnde(`ICP-Match: ${offen.length} Firmen nach Rechtsform bewertet`);
+  return { kandidatenMitProfil, bewertet: offen.length, wartend: 0, ergebnisse, hinweise };
 }
 
 async function bewerten(
@@ -286,31 +307,40 @@ async function bewerten(
         "Kein ICP hinterlegt. Bitte zuerst das Idealkundenprofil festlegen (icp_set / Frage aus der Begruessung beantworten).",
     };
   }
+  await icp.sitzKlaeren();
+  const vorgabe = icp.rechtsformvorgabe();
+  const suchgebiet = icp.suchgebiet();
+  if (vorgabe.allein && suchgebiet.orte.length === 0) {
+    return { error: "Im Idealkundenprofil fehlt ein Ort: Sonst passte jede Firma dieser Rechtsform, egal wo sie sitzt." };
+  }
   const hinweise: string[] = [];
-  const icpText = icp.renderText();
+  const icpText = icp.bewertungsText();
 
   // v0.1.474 — ICP-Drift erkennen: Scores gehoeren immer zu GENAU
   // einem ICP-Stand. Weicht der Hash ab, sind alle alten Scores
-  // wertlos → verwerfen und voll neu bewerten.
-  const icpHash = hashText(icpText);
+  // wertlos → verwerfen und voll neu bewerten. Entscheidet allein die
+  // Rechtsform, haengen sie nur am Suchgebiet.
+  const icpHash = hashText(vorgabe.allein ? JSON.stringify(suchgebiet) : icpText);
   if (matchStore.getIcpHash() !== icpHash) {
     matchStore.clear();
     ausgelassen.clear();
     hinweise.push("ICP hat sich geaendert — alle Kandidaten werden neu bewertet.");
   }
 
-  const gebiete = await suchgebiete(gateway, icp.get());
-  if (gebiete.length === 0 && icp.get().orte.length > 0) {
-    hinweise.push(`ICP-Orte (${icp.get().orte.join(", ")}) nicht aufloesbar — Bewertung ohne Eingrenzung auf das Suchgebiet.`);
+  const gebiete = await suchgebiete(gateway, suchgebiet);
+  if (gebiete.length === 0 && suchgebiet.orte.length > 0) {
+    if (vorgabe.allein) return { error: `Ort nicht auflösbar (${suchgebiet.orte.join(", ")}), deshalb keine Bewertung nach Rechtsform.` };
+    hinweise.push(`ICP-Orte (${suchgebiet.orte.join(", ")}) nicht aufloesbar — Bewertung ohne Eingrenzung auf das Suchgebiet.`);
   }
 
   let gesamtMitProfil: number;
   let offen: GatewayKandidat[];
   let candidates: ProfiledCandidate[];
   try {
-    const { kandidaten } = await offeneKandidaten(gateway);
+    const { kandidaten } = await offeneKandidaten(gateway, vorgabe.formen.length > 0 ? { rechtsform: "1" } : {});
     gesamtMitProfil = kandidaten.filter((c) => c.profiledAt).length;
-    offen = zuBewerten(kandidaten, matchStore.getAll(), gebiete);
+    offen = zuBewerten(kandidaten, matchStore.getAll(), gebiete, vorgabe);
+    if (vorgabe.allein && offen.length > 0) return nachRechtsformBewerten(offen, gesamtMitProfil, matchStore, icpHash, hinweise);
     if (offen.length === 0) {
       return {
         kandidatenMitProfil: gesamtMitProfil,
@@ -335,6 +365,8 @@ async function bewerten(
       error: `Kandidaten-Abruf fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+
+  const formOffen = new Set(offen.filter((c) => rechtsformUrteil(c.rechtsform, vorgabe) === "offen").map((c) => c.discoveryId));
 
   // I5 — Top-Kunden-Vektoren (best-effort, lazy nachprofiliert).
   const kundenVecs = customerStore
@@ -448,6 +480,8 @@ async function bewerten(
       begruendung,
       matchedAt: now,
     };
+    // Steht die verlangte Rechtsform nicht fest, ist es noch kein Treffer: bewertet, aber nicht gemeldet.
+    if (formOffen.has(c.discoveryId)) continue;
     ergebnisse.push({
       discoveryId: c.discoveryId,
       name: c.name,
@@ -460,11 +494,12 @@ async function bewerten(
   matchStore.setIcpHash(icpHash);
   ergebnisse.sort((a, b) => b.score - a.score);
 
-  radarActivity.matchEnde(`ICP-Match: ${ergebnisse.length} Firmen bewertet`);
+  const bewertet = Object.keys(entries).length;
+  radarActivity.matchEnde(`ICP-Match: ${bewertet} Firmen bewertet`);
   return {
     kandidatenMitProfil: gesamtMitProfil,
-    bewertet: ergebnisse.length,
-    wartend: Math.max(0, offen.length - ergebnisse.length),
+    bewertet,
+    wartend: Math.max(0, offen.length - bewertet),
     ergebnisse,
     hinweise,
   };

@@ -53,6 +53,7 @@ function icpText(p: IcpProfile | null): string | null {
   if (p.nutzen) z.push(`- Nutzenversprechen: ${kurz(p.nutzen, 600)}`);
   if (p.branchen.length) z.push(`- Zielbranchen: ${p.branchen.join(", ")}`);
   if (p.groesse) z.push(`- Größe: ${p.groesse}`);
+  if (p.rechtsformen.length) z.push(`- Nur diese Rechtsformen: ${p.rechtsformen.join(", ")}`);
   if (p.merkmale.length) z.push(`- Merkmale: ${p.merkmale.join("; ")}`);
   if (p.orte.length) z.push(`- Region: ${p.orte.join(", ")} (Umkreis ${p.radiusKm} km)`);
   if (p.ausschluesse) z.push(`- Ausschlüsse: ${kurz(p.ausschluesse, 600)}`);

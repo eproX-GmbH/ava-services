@@ -33,6 +33,7 @@ import { findPlacesNearby } from "../../lib/geo-places";
 import { buildXlsx } from "../../lib/xlsx-mini";
 import { callUpstreamBinaryExpectJson } from "../../lib/upstream";
 import { logger } from "../../lib/logger";
+import { rechtsformenAusAngabe } from "../../lib/rechtsform";
 import { ErrorShape } from "./schemas";
 
 export const discoveryRouter = new OpenAPIHono();
@@ -624,6 +625,9 @@ const listRoute = createRoute({
       /** Umsetzungskatalog 2026-12-13 (B21): je Kandidat `rechtsform`, `registerart` und den
        *  Namen der zugeordneten Registerfirma mitliefern (eine Abfrage der Stammdaten je Seite). */
       rechtsform: z.enum(["0", "1", "true", "false"]).optional(),
+      /** B33 (2026-12-26), nur mit withoutProfiles: Firmen einer erkennbar anderen Rechtsform
+       *  auslassen, z. B. "GmbH,AG". Ohne erkennbare Rechtsform bleiben sie dabei. */
+      rechtsformen: z.string().max(200).optional(),
     }),
   },
   responses: {
@@ -655,7 +659,7 @@ discoveryRouter.openapi(listRoute, async (c) => {
   if (!auth?.tenantId) {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
-  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle, nach, meineListe, rechtsform } =
+  const { lat, lon, radiusKm, limit, includeDecided, withProfiles, withoutProfiles, country, ohneQuelle, nach, meineListe, rechtsform, rechtsformen } =
     c.req.valid("query");
   const pool = getGatewayPool();
   // Eigenes Modul fuer Seitenabruf und „Meine Firmen“ (Umsetzungskatalog 2026-12-13, B6/B7).
@@ -671,18 +675,27 @@ discoveryRouter.openapi(listRoute, async (c) => {
     candidates = s.candidates;
     naechsteSeite = s.naechsteSeite;
   } else {
+    const formen = withoutProfiles ? rechtsformenAusAngabe(rechtsformen) : [];
     candidates = await listCandidates(pool, {
       userId: auth.actorId,
       lat,
       lon,
       radiusKm,
-      limit,
+      limit: formen.length > 0 ? K.FENSTER_MIT_RECHTSFORM : limit,
       includeDecided,
       withProfiles,
       withoutProfiles,
       country,
       excludeSource: ohneQuelle,
     });
+    if (formen.length > 0) {
+      try {
+        candidates = await K.ohneAndereRechtsform(candidates, formen);
+      } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : String(err) }, "discovery: Rechtsform-Vorauswahl nicht moeglich, liefere ungefiltert");
+      }
+      candidates = candidates.slice(0, limit);
+    }
   }
   if (meineListe === "1" || meineListe === "true") {
     // Ein Abruf des Bestands je Anfrage, nicht je Zeile. Ist er nicht moeglich, fehlt das Feld
@@ -726,6 +739,8 @@ const registerCandidatesRoute = createRoute({
       country: z.enum(["DE", "AT", "CH", "UK", "NO", "FI"]).default("DE"),
       /** Leseposition (`naechster` der vorigen Antwort); fehlt = von vorn. */
       nach: z.string().max(120).optional(),
+      /** B33 (2026-12-26): nur Firmen dieser Rechtsformen, z. B. "GmbH,AG". */
+      rechtsformen: z.string().max(200).optional(),
     }),
   },
   responses: {
@@ -765,7 +780,7 @@ discoveryRouter.openapi(registerCandidatesRoute, async (c) => {
   if (!auth?.tenantId) {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
-  const { near, radiusKm, limit, country, nach } = c.req.valid("query");
+  const { near, radiusKm, limit, country, nach, rechtsformen } = c.req.valid("query");
   const pool = getGatewayPool();
   const geo = await findPlacesNearby(pool, near, radiusKm, country);
   if (!geo) {
@@ -775,7 +790,7 @@ discoveryRouter.openapi(registerCandidatesRoute, async (c) => {
     pool,
     geo.places.map((p) => p.name),
     limit,
-    { country, nach, outwardCodes: country === "UK" ? geo.places.flatMap((p) => p.plz) : undefined },
+    { country, nach, rechtsformen: rechtsformenAusAngabe(rechtsformen), outwardCodes: country === "UK" ? geo.places.flatMap((p) => p.plz) : undefined },
   );
   return c.json(seite, 200);
 });

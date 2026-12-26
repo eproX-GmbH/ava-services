@@ -64,10 +64,13 @@ export interface ScanArgs {
    *  LLM-Query-Planner nicht verfuegbar ist. Leer + kein icpText →
    *  SERP-Kanal wird uebersprungen (nur OSM/Register). */
   branchen: string[];
-  /** Voller ICP-Text (icp.renderText()) — aktiviert den LLM-Query-
-   *  Planner: gezielte Places-Suchen wie ein menschlicher Rechercheur
-   *  statt stumpfem "Branche Ort". */
+  /** ICP-Text ohne Rechtsform (icp.bewertungsText()) — aktiviert den
+   *  LLM-Query-Planner: gezielte Places-Suchen wie ein menschlicher
+   *  Rechercheur statt stumpfem "Branche Ort". */
   icpText?: string;
+  /** Rechtsformen aus dem ICP (B33): Das Register liefert nur diese. Gibt es
+   *  sonst kein Kriterium, wird auch bei Google danach gesucht ("GmbH Bielefeld"). */
+  rechtsformen?: readonly string[];
   /** v0.1.582 — zuletzt verwendete SERP-Suchanfragen (Rotation): der
    *  Planner soll andere Synonyme/Orte waehlen, sonst liefert jeder Lauf
    *  dieselben Treffer und der Zulauf versiegt. */
@@ -604,10 +607,12 @@ async function fetchRegisterCandidates(
   hinweise: string[],
   maxLookups: number = MAX_REGISTER_LOOKUPS,
   land: RadarLand = "DE",
+  rechtsformen: readonly string[] = [],
   stand: RegisterStand = new RegisterStand(),
 ): Promise<{ candidates: Candidate[]; lookups: number }> {
   let regs: Array<{ companyId: string; name: string; location: string }>;
-  const gebiet = `${land}|${ort.trim().toLowerCase()}|${radiusKm}`;
+  // Je Auswahl eine eigene Leseposition: Wer von AG auf GmbH wechselt, hat noch keine GmbH gesehen.
+  const gebiet = [land, ort.trim().toLowerCase(), radiusKm, ...rechtsformen].join("|");
   const nach = stand.lesen(gebiet);
   if (nach === null) return { candidates: [], lookups: 0 };
   // Fehlt in der Antwort eines aelteren Gateways: dann gibt es keine Position zu merken.
@@ -619,6 +624,7 @@ async function fetchRegisterCandidates(
       radiusKm: String(radiusKm),
       limit: String(Math.min(maxLookups, MAX_REGISTER_LOOKUPS)),
       country: land,
+      ...(rechtsformen.length > 0 ? { rechtsformen: rechtsformen.join(",") } : {}),
     });
     const r = await gateway.request<{
       candidates: Array<{ companyId: string; name: string; location: string }>;
@@ -777,10 +783,12 @@ export async function runDiscoveryScan(
   // 2b. SERP-Recherche-Plan: LLM-Planner aus dem ICP-Kontext (wie ein
   //     menschlicher Rechercheur), Fallback "Branche Ort". Das Budget
   //     kommt aus der Plan-Staffelung; unter ~12 Calls lohnt der
-  //     Planner nicht (Fallback-Queries sind dann guenstiger).
+  //     Planner nicht (Fallback-Queries sind dann guenstiger), ausser es
+  //     gibt keine Branchen, aus denen der Fallback etwas bauen koennte.
+  const branchen = args.branchen.map((b) => b.trim()).filter((b) => b.length >= 2);
   let queries: string[] = [];
   let queryPlanung: "llm" | "fallback" | "keine" = "keine";
-  if (args.icpText && providers && split.usePlanner) {
+  if (args.icpText && providers && (split.usePlanner || branchen.length === 0)) {
     radarActivity.schritt("Suchanfragen planen (KI)");
     const planned = await planSerpQueries(
       providers,
@@ -797,16 +805,18 @@ export async function runDiscoveryScan(
       queryPlanung = "llm";
     }
   }
-  if (queries.length === 0 && args.branchen.length > 0) {
+  if (queries.length === 0) {
     // v0.1.582 — auch der Fallback rotiert ueber die Orte im Radius.
     const orte = geo.places.map((p) => p.name);
     const idx = args.runIndex ?? 0;
-    queries = args.branchen
-      .map((b) => b.trim())
-      .filter((b) => b.length >= 2)
-      .slice(0, Math.min(MAX_SERP_QUERIES, split.planner))
-      .map((b, i) => `${b} ${orte.length > 1 ? orte[(idx + i) % orte.length] : args.ort}`);
-    queryPlanung = "fallback";
+    const anzahl = Math.min(MAX_SERP_QUERIES, split.planner);
+    if (branchen.length > 0) {
+      queries = branchen.slice(0, anzahl).map((b, i) => `${b} ${orte.length > 1 ? orte[(idx + i) % orte.length] : args.ort}`);
+    } else if (!args.icpText && (args.rechtsformen ?? []).length > 0) {
+      // Nur die Rechtsform ist bekannt: je Suche die naechsten Orte des Umkreises.
+      queries = Array.from({ length: Math.min(anzahl, Math.max(1, orte.length)) }, (_, i) => `${args.rechtsformen![i % args.rechtsformen!.length]} ${orte[(idx * anzahl + i) % orte.length] ?? args.ort}`);
+    }
+    if (queries.length > 0) queryPlanung = "fallback";
   }
   if (queries.length === 0) {
     hinweise.push(
@@ -828,7 +838,7 @@ export async function runDiscoveryScan(
           queries: [] as string[],
           ohneWebsite: [] as PlacesHitOhneWebsite[],
         }),
-    fetchRegisterCandidates(gateway, args.ort, args.radiusKm, hinweise, split.register, land).then((r) => {
+    fetchRegisterCandidates(gateway, args.ort, args.radiusKm, hinweise, split.register, land, args.rechtsformen).then((r) => {
       radarActivity.scanQuelle("register", r.candidates.length);
       return r;
     }),

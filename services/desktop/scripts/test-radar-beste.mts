@@ -23,7 +23,8 @@ const dir = () => mkdtempSync(join(tmpdir(), "ava-radar-beste-"));
 type Z = { companyId?: string; name?: string; mehrdeutig?: string[]; fehler?: string; rechtsform?: string | null; inMeinerListe?: boolean; web?: "ok" | "abgelehnt" | "aus" };
 type F = { id: string; score: number; z: Z; rechtsform?: string | null; ort?: string | null; inMeinerListe?: boolean };
 /** Nachgestelltes Gateway: offene Treffer, Zuordnung je Treffer, Import, Entscheidungen. */
-function aufbau(firmen: F[], o: { ruhend?: number; importFehler?: boolean } = {}) {
+function aufbau(firmen: F[], o: { ruhend?: number; importFehler?: boolean; formen?: string[] } = {}) {
+  const vorgabe = { formen: (o.formen ?? []) as any[], allein: false };
   const offen = new Map(firmen.map((f) => [f.id, f]));
   const importe: any[] = [];
   const web: string[] = [];
@@ -64,7 +65,7 @@ function aufbau(firmen: F[], o: { ruhend?: number; importFehler?: boolean } = {}
   const ordner = dir();
   const matchStore = new MatchStore(ordner);
   matchStore.setMany(Object.fromEntries(firmen.map((f) => [f.id, { score: f.score, begruendung: "x", matchedAt: "2026-12-25T10:00:00.000Z" }])));
-  const nimm = (wunsch: object, tier = "pro") => besteUebernehmen({ gateway, matchStore, tier, dir: ordner }, wunsch);
+  const nimm = (wunsch: object, tier = "pro") => besteUebernehmen({ gateway, matchStore, tier, dir: ordner, vorgabe }, wunsch);
   return { gateway, matchStore, offen, importe, web, nimm, zugeordnet: () => zugeordnet };
 }
 const gut = (id: string, score: number, o: Partial<F> = {}): F => ({ id, score, z: { companyId: `R_${id}`, name: `${id} GmbH`, rechtsform: "GmbH" }, ...o });
@@ -152,7 +153,7 @@ console.log("Grenzfälle");
 console.log("Chat-Werkzeug discovery_decide");
 {
   const g = aufbau([gut("a.de", 90), gut("a-shop.de", 89, { z: { companyId: "R_a.de", name: "a" } }), gut("b.de", 88)]);
-  const tool = buildDiscoveryTools({ gateway: g.gateway, matchStore: g.matchStore, getTier: () => "pro", getRadar: () => null, icp: { get: () => ({}) }, providers: {}, customerStore: {}, getRadarAlerts: () => null }).find((t: any) => t.name === "discovery_decide");
+  const tool = buildDiscoveryTools({ gateway: g.gateway, matchStore: g.matchStore, getTier: () => "pro", getRadar: () => null, icp: { rechtsformvorgabe: () => ({ formen: [], allein: false }) }, providers: {}, customerStore: {}, getRadarAlerts: () => null }).find((t: any) => t.name === "discovery_decide");
   const c: any = { signal: new AbortController().signal, ui: {} };
   const r: any = await tool.run(tool.parseArgs({ beste: { anzahl: "2" } }), c);
   check(r.importiert === 2, "beste mit Anzahl");

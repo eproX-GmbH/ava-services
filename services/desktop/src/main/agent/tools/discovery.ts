@@ -19,13 +19,13 @@ import { suchgebiete } from "../../discovery/suchgebiet";
 import { radarActivity } from "../../discovery/activity";
 import { decideCandidates } from "../../discovery/decide";
 import { BESTE_MAX, besteUebernehmen } from "../../discovery/beste";
-import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches } from "../../discovery/list";
+import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches, RANGLISTE_ABRUF_MAX } from "../../discovery/list";
 import { RECHTSFORMEN, rechtsformenAbgleich } from "../../../shared/rechtsform";
 import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
 import type { RadarAlertEmitter } from "../../discovery/radar-alerts";
-import { RADAR_PASSEND_AB, RADAR_SUCHEN_AM_TAG, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type OhnePunkte, type RadarEinstellung, type RadarStand } from "../../../shared/radar-ziel";
+import { istPassend, passtBisAufRechtsform, RADAR_PASSEND_AB, RADAR_SUCHEN_AM_TAG, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type OhnePunkte, type RadarEinstellung, type RadarStand } from "../../../shared/radar-ziel";
 
 /** 2026-11-20 — Free-Plan im Chat: wie in der Radar-Tabelle nur die ersten beiden
  *  Treffer; der Rest wird gar nicht geliefert, nur gezaehlt. */
@@ -40,6 +40,8 @@ const ohnePunkteText = (o: Record<OhnePunkte, number>): string =>
     o.wird_gelesen + o.wird_bewertet > 0 ? ` ${o.wird_gelesen + o.wird_bewertet} sind noch nicht bewertet; das laeuft von selbst, bis das Ziel des Radars erreicht ist.` : "",
     o.nicht_lesbar > 0 ? ` Bei ${o.nicht_lesbar} liess sich die Website nicht auswerten; ohne sie gibt es keinen Score.` : "",
     o.ausserhalb > 0 ? ` ${o.ausserhalb} liegen ausserhalb des Suchgebiets und werden nicht bewertet.` : "",
+    o.andere_rechtsform > 0 ? ` ${o.andere_rechtsform} haben eine andere Rechtsform als im Idealkundenprofil und werden nicht bewertet.` : "",
+    o.rechtsform_offen > 0 ? ` Bei ${o.rechtsform_offen} ist die Rechtsform nicht erkennbar; sie ist das einzige Kriterium, deshalb gibt es keinen Score.` : "",
   ].join("");
 
 /** v0.1.576 — Zugriff auf den Radar (an/aus, Ziel) aus dem Chat. */
@@ -131,16 +133,14 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       return `${res.kandidatenGesamt ?? 0} Kandidaten (${res.added ?? 0} neu)`;
     },
     run: async (args) => {
-      // v0.1.574 — Kein Scan ohne vollstaendiges ICP: Google-/Register-
-      // Suchen kosten Kontingent und liefern ohne Region/Branchen/Profil
-      // nur eine unsortierte Masse. Erst ICP vervollstaendigen (icp_set).
-      const fehlt = deps.icp.fehlendeFelder();
-      if (fehlt.length > 0) {
+      // v0.1.574 — Kein Scan ohne Kriterium im ICP: Google-/Register-Suchen kosten
+      // Kontingent und liefern sonst nur eine unsortierte Masse. Den Ort nennt der Aufruf.
+      if (!deps.icp.isSet()) {
         return {
           error:
-            `Kein Radar-Scan: Das Idealkundenprofil ist unvollstaendig — es fehlt: ${fehlt.join("; ")}. ` +
-            "Frag den Nutzer nach den fehlenden Angaben und speichere sie mit icp_set; danach den Scan starten.",
-          icpUnvollstaendig: fehlt,
+            "Kein Radar-Scan: Im Idealkundenprofil steht noch kein Kriterium. Eines genuegt (Branche, Groesse, Rechtsform, Merkmal oder eine Beschreibung). " +
+            "Frag den Nutzer danach und speichere es mit icp_set; danach den Scan starten.",
+          icpUnvollstaendig: true,
         };
       }
       const branchen =
@@ -148,14 +148,18 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           ? args.branchen
           : deps.icp.get().branchen.length > 0
             ? deps.icp.get().branchen
-            : deps.getDefaultIndustries();
+            : // Ist die Rechtsform das einzige Kriterium, soll keine Branche die Suche verengen.
+              deps.icp.rechtsformvorgabe().allein
+              ? []
+              : deps.getDefaultIndustries();
       const gebiet = ortMitLand(args.ort);
       const result = await runDiscoveryScan(deps.gateway, deps.providers, {
         ort: gebiet.ort,
         land: (args.land as RadarLand | undefined) ?? gebiet.land,
         radiusKm: args.radiusKm ?? 30,
         branchen,
-        icpText: deps.icp.renderText(),
+        icpText: deps.icp.bewertungsText(),
+        rechtsformen: deps.icp.get().rechtsformen,
       });
       if (!("error" in result)) {
         deps.onAudit({
@@ -193,10 +197,12 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); " +
       "fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. " +
       "ohnePunkte = warum eine Firma keinen Score hat: wird_gelesen (Website kommt noch dran), wird_bewertet (Bewertung folgt), nicht_lesbar (Website liess sich nicht auswerten, Grund in ohnePunkteGrund), " +
-      "ausserhalb (liegt nicht im Suchgebiet des Idealkundenprofils und wird nicht bewertet); null = hat einen Score. " +
+      "ausserhalb (liegt nicht im Suchgebiet des Idealkundenprofils und wird nicht bewertet), andere_rechtsform (das Idealkundenprofil verlangt eine andere, wird nicht bewertet), " +
+      "rechtsform_offen (die Rechtsform ist das einzige Kriterium und hier nicht erkennbar); null = hat einen Score. " +
+      "rechtsformOffen: true = das Idealkundenprofil verlangt eine Rechtsform, bei dieser Firma ist sie aber nicht erkennbar: Sie kann trotz Score die falsche haben und zaehlt nicht als passend. passende = Zahl passender Firmen (ab " + RADAR_PASSEND_AB + " Punkten), dieselbe wie auf der Radar-Seite. " +
       "registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden. " +
       "rechtsform = Rechtsform der Firma (" + RECHTSFORMEN.join(", ") + "), aus dem Namen der zugeordneten Registerfirma, sonst aus dem Namen des Treffers; null = nicht erkennbar. " +
-      "Will der Nutzer nur bestimmte Rechtsformen (z. B. „nur GmbHs“, „nur GmbH & Co. KG“, „nur AG und SE“), setze `rechtsformen`: Dann wird VOR dem Ordnen gefiltert, limit liefert die besten N dieser Rechtsform. " +
+      "Rechtsformen aus dem Idealkundenprofil gelten hier von selbst. Will der Nutzer in DIESER Abfrage nur bestimmte Rechtsformen (z. B. „nur GmbHs“, „nur GmbH & Co. KG“, „nur AG und SE“), setze `rechtsformen`: Dann wird VOR dem Ordnen gefiltert, limit liefert die besten N dieser Rechtsform. " +
       "„GmbH“ meint die reine GmbH; GmbH & Co. KG, gGmbH und UG sind eigene Werte und kommen nur mit, wenn sie genannt sind. Kandidaten ohne erkennbare Rechtsform fallen bei gesetztem Filter heraus (Zahl in ohneRechtsform).",
     parameters: {
       type: "object",
@@ -225,8 +231,11 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       if (wunsch.unbekannt.length > 0) {
         return { error: `Unbekannte Rechtsform: ${wunsch.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };
       }
-      const gebiete = await suchgebiete(deps.gateway, deps.icp.get());
-      const liste = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: args.limit ?? 50, gebiete, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
+      const gebiete = await suchgebiete(deps.gateway, deps.icp.suchgebiet());
+      const vorgabe = deps.icp.rechtsformvorgabe();
+      const alle = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, gebiete, vorgabe, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
+      const liste = { ...alle, rows: alle.rows.slice(0, args.limit ?? 50) };
+      const passtOhneForm = alle.rows.filter(passtBisAufRechtsform).length;
       const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), liste.rows);
       const gekuerzt = liste.gesamtOffen > liste.rows.length;
       const gefiltert = wunsch.bekannt.length > 0;
@@ -240,6 +249,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
             : "") +
           "Nur offene Kandidaten (importierte/verworfene ausgeblendet), Rangliste nach ICP-Match-Score ueber alle offenen." +
           (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
+          (vorgabe.formen.length > 0 && !gefiltert ? ` Das Idealkundenprofil verlangt ${vorgabe.formen.join(", ")}.` : "") +
+          (passtOhneForm > 0 ? ` Bei ${passtOhneForm} sonst passenden Firmen steht die Rechtsform noch nicht fest (rechtsformOffen); sie zaehlen nicht zu passende.` : "") +
           ohnePunkteText(liste.ohnePunkte) +
           (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; die Rangliste umfasst nur diese ${liste.gesamtOffen}, die uebrigen fehlen darin.` : "") +
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
@@ -247,6 +258,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         ...(liste.unvollstaendig ? { gesamtOffenUnvollstaendig: true } : {}),
         ...(gefiltert ? { rechtsformen: wunsch.bekannt, andereRechtsform: liste.andereRechtsform ?? 0, ohneRechtsform: liste.ohneRechtsform ?? 0 } : {}),
         bewertet: liste.bewertet,
+        passende: alle.rows.filter(istPassend).length,
         ohnePunkte: liste.ohnePunkte,
         // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
         hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,
@@ -296,6 +308,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         limit: rest === null ? wunsch : Math.min(wunsch, rest),
         // ICP-Branchen zuerst profilieren — echte Treffer vor Absagen.
         prioritizeTerms: deps.icp.get().branchen,
+        rechtsformen: deps.icp.get().rechtsformen,
       });
       if (!("error" in r)) budget.verbuchen(tier, r.profiliert + r.crawlFehler + r.llmFehler);
       return r;
@@ -350,7 +363,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         const tier = await aktuellerTier(deps.gateway, deps.getTier());
         if (!istVollzugriff(tier)) {
           const frei = new Set(
-            freePlanAusschnitt(tier, await listCandidatesWithMatches(deps.gateway, deps.matchStore, { limit: 300 })).rows.map((r) => r.discoveryId),
+            freePlanAusschnitt(tier, await listCandidatesWithMatches(deps.gateway, deps.matchStore, { limit: 300, vorgabe: deps.icp.rechtsformvorgabe() })).rows.map((r) => r.discoveryId),
           );
           const sichtbar = result.ergebnisse.filter((r) => frei.has(r.discoveryId));
           const weitere = result.ergebnisse.length - sichtbar.length;
@@ -387,7 +400,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           properties: {
             anzahl: { type: "integer", description: `So viele neue Firmen sollen es werden (1-${BESTE_MAX})` },
             mindestScore: { type: "integer", description: `Nur Kandidaten ab diesem Score (Standard ${RADAR_PASSEND_AB})` },
-            rechtsformen: { type: "array", items: { type: "string", enum: [...RECHTSFORMEN] }, description: "Nur diese Rechtsformen, z. B. ['GmbH']; ohne Angabe alle" },
+            rechtsformen: { type: "array", items: { type: "string", enum: [...RECHTSFORMEN] }, description: "Nur diese Rechtsformen, z. B. ['GmbH']; ohne Angabe die aus dem Idealkundenprofil, sonst alle" },
           },
         },
         decisions: {
@@ -442,7 +455,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
     run: async (args, c) => {
       if (args.beste) {
         if (args.decisions) return { error: "Entweder beste oder decisions angeben, nicht beides." };
-        return besteUebernehmen({ gateway: deps.gateway, matchStore: deps.matchStore, tier: await aktuellerTier(deps.gateway, deps.getTier()), signal: c.signal }, args.beste);
+        return besteUebernehmen({ gateway: deps.gateway, matchStore: deps.matchStore, vorgabe: deps.icp.rechtsformvorgabe(), tier: await aktuellerTier(deps.gateway, deps.getTier()), signal: c.signal }, args.beste);
       }
       if (!args.decisions) return { error: "Es fehlt die Angabe, welche Firmen: beste (eine Anzahl) oder decisions (einzelne Kandidaten)." };
       return decideCandidates(

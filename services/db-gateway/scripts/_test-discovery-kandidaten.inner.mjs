@@ -301,6 +301,61 @@ await pruefe("Stammdaten nicht lesbar: leer, und die Leseposition bleibt stehen"
   assert.deepEqual(r, { candidates: [], naechster: "o:X" });
 });
 
+console.log("\nRechtsform aus dem Idealkundenprofil (B33)");
+await pruefe("Angabe aus der Abfrage: bekannte Werte, auch mit Leer- und Sonderzeichen; Unbekanntes faellt weg", async () => {
+  assert.deepEqual(R.rechtsformenAusAngabe("GmbH,GmbH & Co. KG, AG ,Quatsch,"), ["GmbH", "GmbH & Co. KG", "AG"]);
+  assert.deepEqual(R.rechtsformenAusAngabe(undefined), []);
+});
+await pruefe("Register: nur die gewuenschte Form, auch wenn sie selten ist, und jede genau einmal", async () => {
+  await db.exec(`INSERT INTO "GermanCompany" SELECT 'LEMGO_HRB_' || lpad(g::text, 5, '0'), 'Betrieb ' || g || CASE WHEN g % 700 = 0 THEN ' AG' WHEN g % 2 = 0 THEN ' GmbH' ELSE ' GmbH & Co. KG' END, 'Lemgo', 'DE', 'Lemgo', 'ACTIVE' FROM generate_series(1, 9000) g`);
+  const ids = [];
+  let nach, aufrufe = 0;
+  for (; aufrufe < 50; aufrufe++) {
+    const s = await D.findRegisterCandidates(pool, ["Lemgo"], 5, { nach, rechtsformen: ["AG"] }, pool);
+    ids.push(...s.candidates.map((x) => x.name));
+    if (!s.naechster) break;
+    nach = s.naechster;
+  }
+  assert.deepEqual(ids, [700, 1400, 2100, 2800, 3500, 4200, 4900, 5600, 6300, 7000, 7700, 8400].map((n) => `Betrieb ${n} AG`));
+  assert.ok(aufrufe <= 4, `${aufrufe} Aufrufe`);
+  const zwei = await D.findRegisterCandidates(pool, ["Lemgo"], 4, { rechtsformen: ["GmbH & Co. KG"] }, pool);
+  assert.ok(zwei.candidates.length === 4 && zwei.candidates.every((x) => x.name.endsWith("GmbH & Co. KG")));
+});
+await pruefe("Lesedienst: andere erkennbare Formen fallen weg, nicht erkennbare bleiben", async () => {
+  const r = await K.ohneAndereRechtsform(
+    [{ name: "A GmbH", masterCompanyId: null }, { name: "B AG", masterCompanyId: null }, { name: "C", masterCompanyId: null }, { name: "D", masterCompanyId: "X_HRB_9" }],
+    ["GmbH"], namen({ X_HRB_9: "D Holding SE" }),
+  );
+  assert.deepEqual(r.map((x) => x.name), ["A GmbH", "C"]);
+});
+await pruefe("Name laut Impressum: Register geht vor, dann Impressum, dann der Name des Treffers", async () => {
+  await pool.query(`INSERT INTO "DiscoveredCompany" ("discoveryId", name, "nameNormalized", domain, source, country, "profileJson", "profiledAt") VALUES
+    ('z01.de', 'Muster', 'muster', 'z01.de', 'places', 'DE', '{"firmenname":"Muster Anlagenbau GmbH & Co. KG"}', now()),
+    ('z02.de', 'Beispiel UG', 'beispiel ug', 'z02.de', 'places', 'DE', '{"branche":"Handel"}', now())`);
+  const s = await K.kandidatenSeite(pool, { userId: "u9", limit: 50, nach: "z", excludeSource: "personen-radar" });
+  assert.deepEqual(s.candidates.map((x) => x.impressumName), ["Muster Anlagenbau GmbH & Co. KG", undefined]);
+  const r = await K.mitRechtsform([...s.candidates, { name: "X", masterCompanyId: "X_HRB_7", impressumName: "X AG" }], namen({ X_HRB_7: "X GmbH" }));
+  assert.deepEqual(r.map((x) => x.rechtsform), ["GmbH & Co. KG", "UG", "GmbH"]);
+});
+await pruefe("Ortsverzeichnis kennt Postleitzahlen (Firmensitz aus dem Impressum)", async () => {
+  const G0 = await import("../src/lib/geo-places.ts");
+  const G = G0.default ?? G0;
+  const { rows } = JSON.parse(readFileSync(new URL("../src/data/geo-places.json", import.meta.url), "utf8"));
+  // Das volle Verzeichnis ist fuer den Test zu gross: Bestand als vollstaendig melden, nur einen Ausschnitt ablegen.
+  const query = async (text, params) => (/COUNT\(\*\)::int AS n FROM "GeoPlace"/.test(text) ? { rows: [{ n: rows.length }] } : pool.query(text, params));
+  const geo = { query, connect: async () => ({ query, release() {} }) };
+  assert.equal(await G.findPlacesNearby(geo, "32545", 5), null);
+  for (const r of rows.filter((x) => x[0] === "DE" && x[5] === "05770")) {
+    await pool.query(`INSERT INTO "GeoPlace" (country, name, "nameLower", plz, bundesland, kreis, "agsKreis", lat, lon) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [r[0], r[1], r[1].toLowerCase(), ...r.slice(2)]);
+  }
+  const o = (await G.findPlacesNearby(geo, "32545", 5)).origin;
+  assert.equal(o.name, "Bad Oeynhausen");
+  assert.ok(o.plz.includes("32549"), "alle Postleitzahlen des Ortes");
+  assert.equal((await G.findPlacesNearby(geo, "minden", 5)).origin.name, "Minden");
+  assert.equal(await G.findPlacesNearby(geo, "99999", 5), null);
+  assert.equal(await G.findPlacesNearby(geo, "32545", 5, "AT"), null);
+});
+
 await pruefe("Zahl oder IP-Adresse ist keine Firmen-Domain", async () => {
   for (const x of ["47", "0.47", "http://192.168.1.10/", "https://10.0.0.1:8080"]) assert.equal(D.normalizeDomain(x), null, x);
   assert.equal(D.normalizeDomain("https://www.shop.muster.co.uk/x"), "muster.co.uk");

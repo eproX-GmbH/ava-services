@@ -41,6 +41,8 @@ import { streckenEntscheidungen } from "../main/kontaktstrecke/heute";
 import { starteStreckenBeobachtung } from "../main/kontaktstrecke/beobachtung-start";
 import { ereignisName, kanalName, klasseName } from "../main/kontaktstrecke/erklaeren";
 import { listCandidatesWithMatches } from "../main/discovery/list";
+import { Firmensitz } from "../main/discovery/firmensitz";
+import { istPassend } from "../shared/radar-ziel";
 import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
 import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
@@ -1780,7 +1782,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // Phase 3 Firmen-Discovery (PLAN_FIRMEN_DISCOVERY.md) — ICP (privat,
   // lokal) + Match-Store (nutzerbezogene Scores). Von Tools UND den
   // Radar-IPC-Handlern unten geteilt.
-  const icpStore = new IcpStore();
+  const icpStore = new IcpStore(undefined, new Firmensitz({ gateway: gatewayClient, email: () => auth.getStatus().email ?? null }));
   // Website-Themen (docs/PLAN_THEMEN.md): lokal, Datei geht an den Website-Producer.
   const themenStore = new ThemenStore(paths().get("userData"));
   const discoveryMatches = new MatchStore();
@@ -2141,11 +2143,10 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     const tg = telegramStore.getConfig();
     const token = await telegramStore.getToken().catch(() => null);
     const rc = radarSupervisor?.getConfig() as { enabled?: boolean; ziel?: number; lastRunAt?: string | number | null; lastOutcome?: string | null } | undefined;
-    const icp = icpStore.get() as { beschreibung?: string; branchen?: string[] };
     return {
       telegram: { eingerichtet: Boolean(token), botId: token ? token.split(":")[0] : null, bot: tg.botUsername ?? null, chat: Boolean(tg.chatId), aktiv: tg.enabled === true, eingang: tg.inboundEnabled === true, konflikt: telegramInbound?.konflikt() != null },
       radar: rc ? { an: rc.enabled === true, ziel: rc.ziel ?? null, letzterLauf: rc.lastRunAt ?? null, ergebnis: rc.lastOutcome ?? null } : null,
-      icp: Boolean(icp?.beschreibung?.trim() || (icp?.branchen ?? []).length),
+      icp: icpStore.isSet(),
       modell: providers.getConfig().kind,
       // Öffentliche Adresse einer bereitgestellten Server-Instanz (ohne Setup-Token).
       adresse: process.env.AVA_PUBLIC_URL?.trim() || null,
@@ -2925,7 +2926,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     onMatch: (rows) => {
       erstlaufPruefen(onboardingDatei, rows, (payload) => {
         if (workflowService && featureEnabled("workflows")) void workflowService.emitEvent("radar.erstlauf", payload);
-        else void startlisteUebernehmen({ gateway: gatewayClient, matchStore: discoveryMatches, datei: onboardingDatei }).catch((err) => console.warn("[onboarding] Startliste:", err));
+        else void startlisteUebernehmen({ gateway: gatewayClient, matchStore: discoveryMatches, vorgabe: icpStore.rechtsformvorgabe(), datei: onboardingDatei }).catch((err) => console.warn("[onboarding] Startliste:", err));
       });
     },
     // W4 — Workflow-Trigger radar.newHot (je Treffer ein Ereignis).
@@ -2964,6 +2965,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     gateway: gatewayClient,
     providers,
     getPrioritizeTerms: () => icpStore.get().branchen,
+    getRechtsformen: () => icpStore.get().rechtsformen,
     isSignedIn: () => auth.getStatus().signedIn,
     isLlmBusy: () => agent.getStatus().inFlightRequestId !== null,
     onDrained: () => void runIncrementalMatch(),
@@ -3451,8 +3453,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       // (offene Kandidaten mit lokalem Treffer-Wert), damit die Zahl dort wiederzufinden ist.
       // Ein eigener Abruf mit kleinerer Obergrenze fand die bewerteten Kandidaten nicht.
       try {
-        const zeilen = await listCandidatesWithMatches(gatewayClient, discoveryMatches, { limit: 300 });
-        const heiss = zeilen.filter((k) => (k.matchScore ?? 0) >= 70);
+        const zeilen = await listCandidatesWithMatches(gatewayClient, discoveryMatches, { limit: 300, vorgabe: icpStore.rechtsformvorgabe() });
+        const heiss = zeilen.filter(istPassend);
         if (heiss.length > 0) {
           const treffer = discoveryMatches.getAll();
           liste.push({

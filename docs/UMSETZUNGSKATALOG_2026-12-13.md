@@ -1741,7 +1741,7 @@ Reiterleiste sind weg, in Desktop und Web-App. Im Desktop hat die Leiste nur noc
 Fläche, solange sie beim Scrollen oben klebt; sonst stünde sie als heller Kasten auf dem
 Farbverlauf. Gebaut und in der Vorschau hell und dunkel angesehen, noch nicht ausgeliefert.
 
-## Befunde vom 25.12. (PM-2026-0072 bis 0076 und Sprachnachricht Patrick, App 0.1.1021) – B28 bis B32 gebaut, B33 offen
+## Befunde vom 25.12. (PM-2026-0072 bis 0076 und Sprachnachricht Patrick, App 0.1.1021) – B28 bis B33 gebaut
 
 Grundlage: die fünf Protokoll-ZIPs aus der Konsole, die Sprachnachricht (273 s) und der
 Code-Stand `1ca1f6b9`. Der Radar-Bestand in Produktion wurde nicht gelesen.
@@ -2528,3 +2528,22 @@ PM-2026-0068/0069 (je ein Zip in der Konsole) für Patricks Firmen.
 - „Kein Teilimport“ wieder einschalten und beide Nachsuch-Pfade testen (hängt an B5).
 - Patricks gespeicherter Workflow nutzt `bereitsInAva === false`. Nach B6 wird er
   ohne Änderung richtig; vorher würde er weiter nur ungematchte Treffer importieren.
+
+### Umsetzungsstand 26.12. (Joyce: „Ja, bauen“), B33 – gebaut und getestet, nicht ausgeliefert
+
+- **Feld im Profil:** Häkchen im Formular (acht häufige, Rest unter „Weitere“), `rechtsformen` in `icp_set`,
+  Übernahme aus einem Dokument, Kontext für verbundene KIs. Nichts angehakt heißt alle.
+- **Ein Kriterium genügt.** Ort und Umkreis sagen nur, wo gesucht wird, Ausschlüsse allein reichen nicht.
+  Ohne Ort gilt der eigene Firmensitz (`discovery/firmensitz.ts`): Website aus der Start-Analyse, sonst
+  Domain der Anmelde-Adresse, daraus PLZ und Ort im Impressum. Ist er nicht zu ermitteln, fragt AVA nach
+  dem Ort. `/v1/geo/places` löst dafür jetzt auch Postleitzahlen auf.
+- **Feste Regel, kein KI-Urteil.** Die Rechtsform steht nicht im Text für die Bewertung. Häkchen setzen oder
+  entfernen verwirft deshalb keine Punkte und kostet nichts; bestehende Profile behalten ihre Punkte.
+- **Andere Rechtsform:** weder lesen noch bewerten, in der Liste mit Grund. Das Register liefert nur die
+  gewählten Formen, mit eigener Leseposition je Auswahl.
+- **Nicht erkennbar:** bleibt in der Liste, zählt getrennt („Rechtsform unklar“), nicht für das Ziel, keine Meldung.
+  Neue Mini-Profile merken sich den vollen Namen aus dem Impressum; schon gelesene Firmen haben ihn erst
+  nach dem nächsten Lesen (spätestens nach sechs Monaten) oder nach der Registerzuordnung.
+- **Nur die Rechtsform:** 100 Punkte im Suchgebiet ohne KI, Google-Suche „GmbH Bielefeld“ reihum über die Orte.
+- **Vorrang:** Eine ausdrückliche Rechtsform im Chat oder Workflow geht dem Profil vor.
+- Tests: `test:radar-rechtsform` (neu), Gateway `test-discovery-kandidaten.mjs`. Hilfekarte `radar-rechtsform`.

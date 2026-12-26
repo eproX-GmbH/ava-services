@@ -7,6 +7,8 @@
 //
 // Die Werte sind die der Liste RECHTSFORMEN (lib/kontaktstrecke/felder.ts).
 
+import { RECHTSFORMEN } from "./kontaktstrecke/felder";
+
 /** Rechtsform aus dem Namen, soweit sie im Namen steht (e. K., GbR, Einzelunternehmen …). */
 export function rechtsformAusName(name: string): string | null {
   const n = name.toLowerCase();
@@ -71,4 +73,9 @@ export function rechtsformAusRegisternamen(name: string | null | undefined): str
   if (/\bltd\b|\blimited\b/.test(k)) return "Ltd.";
   if (/\bvvag\b|versicherungsverein|\bewiv\b|\ba\.?ö\.?r\b|anstalt des öffentlichen rechts|körperschaft des öffentlichen rechts/.test(k)) return "sonstige";
   return null;
+}
+
+/** Angabe „GmbH,AG“ aus einer Abfrage; Unbekanntes faellt weg. */
+export function rechtsformenAusAngabe(angabe: string | undefined): string[] {
+  return (angabe ?? "").split(",").map((x) => x.trim()).filter((x) => RECHTSFORMEN.includes(x));
 }

@@ -216,7 +216,7 @@ export class RadarSupervisor {
     if (arbeitAbbrechen()) return "Der Radar wartet: Die Hintergrundarbeit ist gerade angehalten.";
     if (!this.deps.isSignedIn()) return "Der Radar wartet: Du bist nicht angemeldet.";
     if (!this.deps.providers.getStatus().ready) return "Der Radar wartet: Es ist kein KI-Modell bereit.";
-    // v0.1.574 — Automatik nur mit vollstaendigem ICP (Ort, Branchen, Beschreibung/Angebot).
+    // Ohne Kriterium oder ohne Ort kaemen beliebige Firmen (icp-store.ts, fehlendeFelder).
     const fehlt = this.deps.icp.fehlendeFelder();
     if (fehlt.length > 0) return `Der Radar wartet: Im Idealkundenprofil fehlt noch ${fehlt.join("; ")}.`;
     // v0.1.466 — Plan-Staffelung: Free hat keine Automatik (nur den manuellen Wochen-Scan). Das
@@ -226,7 +226,7 @@ export class RadarSupervisor {
 
   private pause(): ReturnType<typeof radarPause> {
     const cfg = this.getConfig();
-    return radarPause({ heute: this.heute(), orte: this.deps.icp.get().orte.length, letzteFehlgeschlagen: cfg.letzteFehlgeschlagen, lastRunAt: cfg.lastRunAt });
+    return radarPause({ heute: this.heute(), orte: this.deps.icp.suchOrte().length, letzteFehlgeschlagen: cfg.letzteFehlgeschlagen, lastRunAt: cfg.lastRunAt });
   }
 
   /** Zaehler des heutigen Tages; ein geaendertes Idealkundenprofil hebt „nichts Neues“ auf. */
@@ -241,6 +241,7 @@ export class RadarSupervisor {
   private async tick(): Promise<void> {
     const cfg = this.getConfig();
     if (!cfg.enabled || this.running) return;
+    if (this.deps.isSignedIn()) await this.deps.icp.sitzKlaeren();
     // Der Grund steht in stand(); hier nur nicht loslaufen.
     if (this.hindernis()) return;
     // Fuer heute genug gesucht heisst nicht, dass Gefundenes unbewertet bleibt: stuendlich nachsehen.
@@ -294,7 +295,7 @@ export class RadarSupervisor {
     const bewertet = Object.values(this.deps.matchStore.getAll()).filter((m) => m.score >= RADAR_PASSEND_AB).length;
     if (bewertet < ziel) return false;
     try {
-      const { rows } = await kandidatenRangliste(this.deps.gateway, this.deps.matchStore, { limit: RANGLISTE_ABRUF_MAX });
+      const { rows } = await kandidatenRangliste(this.deps.gateway, this.deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, vorgabe: this.deps.icp.rechtsformvorgabe() });
       return radarPausiert(ziel, rows.filter(istPassend).length);
     } catch {
       return false;
@@ -307,6 +308,7 @@ export class RadarSupervisor {
     this.running = true;
     const startedAt = new Date().toISOString();
     try {
+      await this.deps.icp.sitzKlaeren();
       const icp = this.deps.icp.get();
       const fehlt = this.deps.icp.fehlendeFelder();
       if (fehlt.length > 0) {
@@ -316,7 +318,7 @@ export class RadarSupervisor {
       }
       // docs/PLAN_RADAR_LAENDER.md: Land haengt am Ort ("Wien (AT)"); Gebiete
       // rotieren ueber die Laeufe, damit mehrere Standorte drankommen.
-      const gebiete = icp.orte.map(ortMitLand);
+      const gebiete = this.deps.icp.suchOrte().map(ortMitLand);
       const { ort, land } = gebiete[this.getConfig().runCount % gebiete.length]!;
 
       const cfgVorLauf = this.getConfig();
@@ -327,7 +329,8 @@ export class RadarSupervisor {
         land,
         radiusKm: icp.radiusKm,
         branchen: icp.branchen,
-        icpText: this.deps.icp.renderText(),
+        icpText: this.deps.icp.bewertungsText(),
+        rechtsformen: icp.rechtsformen,
         recentQueries: cfgVorLauf.serpHistory,
         runIndex: cfgVorLauf.runCount,
       });
@@ -379,7 +382,8 @@ export class RadarSupervisor {
       // ueber alle Match-Pfade hinweg).
       this.deps.radarAlerts.emit(match.ergebnisse);
       const neuBewertet = Object.entries(this.deps.matchStore.getAll()).filter(([id]) => !vorherBewertet.has(id));
-      const passend = neuBewertet.filter(([, e]) => e.score >= RADAR_PASSEND_AB).length;
+      const hoch = neuBewertet.filter(([, e]) => e.score >= RADAR_PASSEND_AB).map(([id]) => id);
+      const passend = hoch.length > 0 && icp.rechtsformen.length > 0 ? await this.davonPassend(new Set(hoch)) : hoch.length;
 
       const outcome =
         scan.added === 0
@@ -409,6 +413,16 @@ export class RadarSupervisor {
     } finally {
       this.running = false;
       this.weiter();
+    }
+  }
+
+  /** Mit einer Vorgabe zur Rechtsform sagen die Punkte allein noch nicht, ob eine Firma passt. */
+  private async davonPassend(ids: ReadonlySet<string>): Promise<number> {
+    try {
+      const { rows } = await kandidatenRangliste(this.deps.gateway, this.deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, vorgabe: this.deps.icp.rechtsformvorgabe() });
+      return rows.filter((r) => ids.has(r.discoveryId) && istPassend(r)).length;
+    } catch {
+      return ids.size;
     }
   }
 

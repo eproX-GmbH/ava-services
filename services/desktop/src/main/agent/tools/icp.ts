@@ -16,6 +16,7 @@ import { domainFromUrl } from "../../discovery/scan";
 import { fillProfileFromIcp } from "../icp-profile-sync";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
 import type { UserProfileStore } from "../profile-store";
+import { RECHTSFORMEN, rechtsformenAbgleich } from "../../../shared/rechtsform";
 
 export interface IcpToolDeps {
   icp: IcpStore;
@@ -43,14 +44,15 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
     category: "icp idealkunden discovery",
     description:
       "Liest das gespeicherte Idealkundenprofil (ICP): Freitext-Beschreibung, " +
-      "Branchen, Heimat-Orte + Radius, Groessen-Praeferenz, Ausschluesse. " +
+      "Branchen, Heimat-Orte + Radius, Groessen-Praeferenz, Rechtsformen (leer = alle), Ausschluesse. " +
+      "suchOrte = wo der Radar sucht: die Orte aus dem ICP, sonst der Firmensitz des Nutzers. " +
       "Das ICP bleibt lokal auf der Nutzer-Maschine.",
     parameters: { type: "object", properties: {} },
     schema: yup.object({}),
     preview: () => "ICP gelesen",
     run: async () => {
-      const p = deps.icp.get();
-      return { ...p, gesetzt: deps.icp.isSet() };
+      await deps.icp.sitzKlaeren();
+      return { ...deps.icp.get(), gesetzt: deps.icp.isSet(), suchOrte: deps.icp.suchOrte() };
     },
   });
 
@@ -63,7 +65,9 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
       "Speichert das Idealkundenprofil (Patch — nur uebergebene Felder " +
       "aendern sich). Rufe dieses Tool auf, wenn der Nutzer sein ICP " +
       "beschreibt oder die ICP-Frage aus der Begruessung beantwortet " +
-      "(Branche, Groesse, Region). beschreibung = Freitext in den Worten " +
+      "(Branche, Groesse, Region, Rechtsform). Kein Feld ist Pflicht: Fuer den " +
+      "Radar genuegt EIN Kriterium, ohne Ort sucht er am Firmensitz des Nutzers. " +
+      "beschreibung = Freitext in den Worten " +
       "des Nutzers; branchen/orte strukturiert dazu. KEINE Vermutungen " +
       "speichern — nur, was der Nutzer gesagt hat.",
     parameters: {
@@ -76,6 +80,13 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
         orte: { type: "array", items: { type: "string" }, description: "Heimat-Orte fuer den Radar, max 5. Orte ausserhalb Deutschlands mit Landkuerzel: \"Wien (AT)\", \"Zürich (CH)\", \"Manchester (UK)\", \"Oslo (NO)\", \"Helsinki (FI)\"." },
         radiusKm: { type: "integer", description: "Radar-Umkreis (Default 50, max 200)." },
         groesse: { type: "string", description: "Groessen-Praeferenz, z. B. '10-200 Mitarbeiter'." },
+        rechtsformen: {
+          type: "array",
+          items: { type: "string", enum: [...RECHTSFORMEN] },
+          description:
+            "Nur diese Rechtsformen, z. B. [\"GmbH\"] bei „nur GmbHs“ oder [\"AG\", \"SE\"]; [] hebt die Einschraenkung auf. Feste Regel: Firmen anderer Rechtsform liest und bewertet der Radar nicht. " +
+            "„GmbH“ meint die reine GmbH; GmbH & Co. KG und UG nur dazunehmen, wenn der Nutzer sie nennt. Rechtsformen gehoeren hierher, nicht in beschreibung, merkmale oder ausschluesse („keine e.K.“ = alle anderen gewuenschten nennen lassen).",
+        },
         merkmale: { type: "array", items: { type: "string" }, description: "Weitere Merkmale idealer Kunden, max 10." },
         ausschluesse: { type: "string", description: "Harte Ausschluesse, z. B. 'keine Agenturen'." },
       },
@@ -88,12 +99,19 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
       orte: yup.array().of(yup.string().trim().min(2).max(80).required()).max(5).optional(),
       radiusKm: yup.number().integer().min(1).max(200).optional(),
       groesse: yup.string().trim().max(200).optional(),
+      rechtsformen: yup.array().of(yup.string().trim().max(40).required()).max(RECHTSFORMEN.length).optional(),
       merkmale: yup.array().of(yup.string().trim().min(2).max(120).required()).max(10).optional(),
       ausschluesse: yup.string().trim().max(500).optional(),
     }),
     preview: () => "ICP aktualisiert",
     run: async (args) => {
-      const merged = deps.icp.set({ ...args, quelle: "chat" });
+      const formen = rechtsformenAbgleich(args.rechtsformen ?? []);
+      if (formen.unbekannt.length > 0) {
+        return { error: `Nichts gespeichert. Unbekannte Rechtsform: ${formen.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };
+      }
+      const { rechtsformen, ...rest } = args;
+      const merged = deps.icp.set({ ...rest, ...(rechtsformen ? { rechtsformen: formen.bekannt } : {}), quelle: "chat" });
+      await deps.icp.sitzKlaeren();
       // v0.1.521 — Profil-Felder (Bio/Branchen/Regionen) mitziehen:
       // leere und unveraendert ICP-abgeleitete werden ersetzt, vom
       // Nutzer bearbeitete bleiben unangetastet (werden gemeldet).
@@ -108,6 +126,9 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
         );
       }
       const fehlt = deps.icp.fehlendeFelder();
+      if (merged.orte.length === 0 && deps.icp.suchOrte().length > 0) {
+        hinweise.push(`Kein Ort im ICP: Der Radar sucht am Firmensitz ${deps.icp.suchOrte()[0]} (Umkreis ${merged.radiusKm} km). Sag das dem Nutzer.`);
+      }
       if (fehlt.length > 0) {
         hinweise.push(
           `Fuer den Firmen-Radar fehlt noch: ${fehlt.join("; ")}. Frag den Nutzer danach, bevor du einen Scan startest.`,
@@ -139,7 +160,7 @@ export function buildIcpTools(deps: IcpToolDeps): Tool[] {
     description:
       "Wenn der Nutzer sein ICP schon beschrieben hat (Confluence-Export, Word, PDF, langer Text): " +
       "liest das Dokument EINMAL und verdichtet es in die Formularfelder (Angebot, Nutzen, Branchen, " +
-      "Orte, Groesse, Merkmale, Ausschluesse, Beispielkunden, Beschreibung). Entweder `datei` " +
+      "Orte, Groesse, Rechtsformen, Merkmale, Ausschluesse, Beispielkunden, Beschreibung). Entweder `datei` " +
       "(Name oder Handle einer hochgeladenen Datei) oder `text` angeben. Dauert bei langen Dokumenten " +
       "1-2 Minuten. WICHTIG: Ergebnis ist NUR ein Entwurf — zeige ihn dem Nutzer kompakt, nenne die " +
       "nicht belegten Felder und speichere erst nach Bestaetigung via icp_set. Das Dokument bleibt lokal.",

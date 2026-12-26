@@ -28,7 +28,7 @@ globalThis.fetch = (async (url: any) => {
 }) as typeof fetch;
 
 /** Gateway wie im Betrieb: Liste ohne Profile, hoechstens 500; gescheiterte bleiben (aelteres Gateway) vorn stehen. */
-function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: string | null; kiAus?: boolean; ablauf?: string[]; vorn?: object[] }) {
+function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: string | null; kiAus?: boolean; ablauf?: string[]; vorn?: object[]; formen?: string[]; abfragen?: string[] }) {
   const firmen = [
     ...Array.from({ length: o.tot }, (_, i) => `tot-${i}.invalid`),
     ...Array.from({ length: o.frisch }, (_, i) => `frisch-${i}.example`),
@@ -39,6 +39,7 @@ function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: s
   const gateway = {
     request: async (pfad: string, opts: any = {}) => {
       if (pfad === "/v1/usage") { if (o.plan === null) throw new Error("gateway 401"); return { tier: o.plan }; }
+      if (pfad.startsWith("/v1/discovery/candidates?")) o.abfragen?.push(pfad);
       if (pfad.startsWith("/v1/discovery/candidates?")) return { candidates: firmen.filter((f) => !f.profiledAt).slice(0, 500) };
       if (pfad.endsWith("/profil-fehler")) return {};
       if (pfad.endsWith("/profile") && opts.method === "PUT") { firmen.find((f) => pfad.includes(encodeURIComponent(f.discoveryId)))!.profiledAt = new Date().toISOString(); return { saved: true }; }
@@ -55,7 +56,7 @@ function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: s
       yield { done: true };
     },
   };
-  const worker = new ProfileWorker({ gateway, providers, getPrioritizeTerms: () => [], isSignedIn: () => true, isLlmBusy: () => false, getTier: () => o.cache ?? null,
+  const worker = new ProfileWorker({ gateway, providers, getPrioritizeTerms: () => [], getRechtsformen: () => o.formen ?? [], isSignedIn: () => true, isLlmBusy: () => false, getTier: () => o.cache ?? null,
     onDrained: () => { o.ablauf?.push(`Schluss bei ${gelesen()}`); },
     zwischenBewerten: async () => { const n = gelesen(); await new Promise((r) => setTimeout(r, 30)); o.ablauf?.push(`bewertet ab ${n}`); } });
   return { worker, gelesen, ki: () => ki };

@@ -98,6 +98,7 @@
     "test:radar-beste": "../../node_modules/.bin/tsx scripts/test-radar-beste.mts",
     "test:radar-suche": "../../node_modules/.bin/tsx scripts/test-radar-suche.mts",
     "test:radar-lesen": "../../node_modules/.bin/tsx scripts/test-radar-lesen.mts",
+    "test:radar-rechtsform": "../../node_modules/.bin/tsx scripts/test-radar-rechtsform.mts",
     "test:status-waechter": "../../node_modules/.bin/tsx scripts/test-status-waechter.mts",
     "test:einstellungen": "../../node_modules/.bin/tsx scripts/test-einstellungen-einfach.mts",
     "test:workflow-zeitplan": "../../node_modules/.bin/tsx scripts/test-workflow-zeitplan.mts",

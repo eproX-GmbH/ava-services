@@ -393,6 +393,7 @@ export async function buildProfile(
     'falls erkennbar, sonst leer", "keywords": ["..."], "systeme": ["..."], ' +
     '"ort": "Sitz der Firma laut Impressum oder Kontaktseite, nur der Ortsname (z. B. Bielefeld), sonst leer", ' +
     '"plz": "Postleitzahl des Sitzes, falls im Text, sonst leer", ' +
+    '"firmenname": "voller Name der Firma mit Rechtsform, woertlich laut Impressum (z. B. Muster Metallbau GmbH & Co. KG), sonst leer; nie der Name einer Agentur oder eines Hosters", ' +
     '"mitarbeiterLeistungen": ["was die Firma Beschaeftigten bietet, NUR woertlich aus Karriere-/Jobs-Seiten (z. B. betriebliche Altersvorsorge, Jobrad, Homeoffice), sonst leer"], ' +
     '"websitePasst": true oder false}' +
     "\n\nZu \"websitePasst\": false, wenn der Website-Text erkennbar NICHT die genannte Firma beschreibt " +
@@ -526,6 +527,8 @@ export async function runProfiler(
     limit: number;
     /** ICP-Branchen fuer die Prioritaets-Sortierung (optional). */
     prioritizeTerms?: string[];
+    /** Nur diese Rechtsformen lesen, dazu Firmen ohne erkennbare (B33); leer = alle. */
+    rechtsformen?: readonly string[];
     /** v0.1.474 — Kandidaten mit Fehl-Backoff ueberspringen. */
     exclude?: Set<string>;
     /** v0.1.474 — true = LLM gerade anderweitig gebraucht (Chat-Turn)
@@ -546,9 +549,9 @@ export async function runProfiler(
     // verdraengten profilierte Firmen die offenen aus dem Fenster — bei
     // >500 Kandidaten blieb der Rest fuer immer ohne Profil ("nach 50-60
     // Mini-Profilen ist Schluss"). Aeltere Gateways ignorieren den Parameter.
-    const r = await gateway.request<{ candidates: CandidateForProfiling[] }>(
-      "/v1/discovery/candidates?limit=500&withoutProfiles=true",
-    );
+    const formen = opts.rechtsformen ?? [];
+    const qs = new URLSearchParams({ limit: "500", withoutProfiles: "true", ...(formen.length > 0 ? { rechtsformen: formen.join(",") } : {}) });
+    const r = await gateway.request<{ candidates: CandidateForProfiling[] }>(`/v1/discovery/candidates?${qs.toString()}`);
     all = r.candidates;
   } catch (err) {
     return {

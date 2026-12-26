@@ -65,7 +65,7 @@ const aufbau = (datei: object | null, firmen: Firma[], opt: { tier?: string; ent
   };
   const scores = Object.fromEntries(firmen.filter((f) => f.score !== null).map((f) => [f.id, { score: f.score, begruendung: "b", matchedAt: "x" }]));
   const sup: any = new RadarSupervisor({
-    gateway, providers: { getStatus: () => ({ ready: opt.kiBereit !== false }) }, icp: { fehlendeFelder: () => [], get: () => ({ orte: ["Bielefeld"], radiusKm: 30 }), renderText: () => profil.text },
+    gateway, providers: { getStatus: () => ({ ready: opt.kiBereit !== false }) }, icp: { fehlendeFelder: () => [], sitzKlaeren: async () => {}, suchOrte: () => ["Bielefeld"], rechtsformvorgabe: () => ({ formen: [], allein: false }), renderText: () => profil.text },
     matchStore: { getAll: () => scores }, customerStore: {}, radarAlerts: {}, profileWorker: {}, isSignedIn: () => true, getTier: () => opt.tier ?? "pro", onAudit: () => {},
   }, dir);
   let laeufe = 0;

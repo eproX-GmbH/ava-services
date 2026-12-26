@@ -17,7 +17,7 @@ import { useUsage } from "../api/usage";
 import type { OrgShareRow } from "../../../shared/types";
 import { RadarActivityIndicator } from "../components/RadarActivityIndicator";
 import type { RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
-import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, ohnePunkteZahlen, radarPausiert, radarStandText, type OhnePunkte, type RadarStand } from "../../../shared/radar-ziel";
+import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, passtBisAufRechtsform, ohnePunkteZahlen, radarPausiert, radarStandText, type OhnePunkte, type RadarStand } from "../../../shared/radar-ziel";
 
 interface RadarRow {
   discoveryId: string;
@@ -35,6 +35,7 @@ interface RadarRow {
   matchBegruendung: string | null;
   ohnePunkte: OhnePunkte | null;
   ohnePunkteGrund: string | null;
+  rechtsformOffen: boolean;
 }
 
 /** 2026-11-20 — Free-Plan: der Hauptprozess liefert nur die ersten beiden Treffer.
@@ -87,7 +88,7 @@ export function DiscoveryRadar(): JSX.Element {
   // Free-Plan: so viele weitere Treffer gibt es (nur die Zahl, keine Daten).
   const [weitereGesperrt, setWeitereGesperrt] = useState(0);
   /** Passende und alle offenen Firmen, ueber den ganzen Bestand gezaehlt (nicht nur die Zeilen). */
-  const [zahlen, setZahlen] = useState<{ passende: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, gesamtOffen: 0, ohnePunkte: [] });
+  const [zahlen, setZahlen] = useState<{ passende: number; formUnklar: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, formUnklar: 0, gesamtOffen: 0, ohnePunkte: [] });
   const [icpGesetzt, setIcpGesetzt] = useState<boolean>(true);
   // v0.1.574 — Radar-Lauf nur mit vollstaendigem ICP.
   const [icpVollstaendig, setIcpVollstaendig] = useState<boolean>(true);
@@ -96,6 +97,7 @@ export function DiscoveryRadar(): JSX.Element {
   // Eben entschiedene Firmen zaehlen sofort nicht mehr, auch wenn die Liste noch nicht neu geladen ist.
   const entschieden = useMemo(() => alleRows.filter((r) => ausblenden.has(r.discoveryId)), [alleRows, ausblenden]);
   const passendeOffen = Math.max(0, zahlen.passende - entschieden.filter(istPassend).length);
+  const formUnklar = Math.max(0, zahlen.formUnklar - entschieden.filter(passtBisAufRechtsform).length);
   const gesamtOffen = Math.max(0, zahlen.gesamtOffen - entschieden.length);
   const [radarRunning, setRadarRunning] = useState(false);
   // O9 — Freigaben aus der Organisation (unabhaengig vom eigenen ICP).
@@ -175,7 +177,7 @@ export function DiscoveryRadar(): JSX.Element {
       } else {
         setRows(r.candidates);
         setWeitereGesperrt(r.gesperrt?.weitere ?? 0);
-        setZahlen({ passende: r.passende ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
+        setZahlen({ passende: r.passende ?? 0, formUnklar: r.passendeOhneRechtsform ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
         setWeg(new Set());
         setSelected((prev) => {
           const ids = new Set(r.candidates!.map((c) => c.discoveryId));
@@ -326,15 +328,14 @@ export function DiscoveryRadar(): JSX.Element {
 
       {!icpGesetzt ? (
         <div className="radar-hint">
-          Der Radar startet erst mit deinem <strong>Idealkundenprofil</strong> (Ort, Zielbranchen, Beschreibung) —{" "}
+          Der Radar startet, sobald in deinem <strong>Idealkundenprofil</strong> ein Kriterium steht, zum Beispiel Branche, Größe oder Rechtsform:{" "}
           <Link to="/icp-assistent">jetzt einrichten</Link> (Formular) oder
           einfach im <Link to="/chat">Chat</Link> beschreiben, welche Firmen
           deine perfekten Kunden sind.
         </div>
       ) : !icpVollstaendig ? (
         <div className="radar-hint">
-          Der Radar startet erst mit vollständigem <strong>Idealkundenprofil</strong>. Es fehlt noch: {icpFehlend.join("; ")} —{" "}
-          <Link to="/icp-assistent">jetzt ergänzen</Link>.
+          Im <strong>Idealkundenprofil</strong> fehlt noch {icpFehlend.join("; ")}: <Link to="/icp-assistent">jetzt ergänzen</Link>.
         </div>
       ) : null}
       {notice && (
@@ -436,6 +437,7 @@ export function DiscoveryRadar(): JSX.Element {
           <div className="radar-meta">
             {passendeOffen} passende {passendeOffen === 1 ? "Firma" : "Firmen"} (ab {RADAR_PASSEND_AB} Punkten) von {gesamtOffen.toLocaleString("de-DE")} offenen
             {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}
+            {formUnklar > 0 ? `. Bei ${formUnklar} weiteren, die sonst passen, ist die Rechtsform nicht erkennbar` : ""}
             {zahlen.ohnePunkte.length > 0 ? `. Ohne Punkte: ${zahlen.ohnePunkte.join(", ")}.` : ""}
           </div>
           {weitereGesperrt > 0 && (
@@ -470,7 +472,7 @@ export function DiscoveryRadar(): JSX.Element {
                   return (
                   <tr
                     key={r.discoveryId}
-                    className={(r.matchScore ?? 0) >= RADAR_PASSEND_AB ? "radar-row radar-hot" : "radar-row"}
+                    className={(r.matchScore ?? 0) >= RADAR_PASSEND_AB && !r.rechtsformOffen ? "radar-row radar-hot" : "radar-row"}
                   >
                     <td className="radar-check">
                       <input
@@ -510,6 +512,14 @@ export function DiscoveryRadar(): JSX.Element {
                             title="Diese Firma steht schon in Meine Firmen"
                           >
                             bekannt
+                          </span>
+                        )}
+                        {r.rechtsformOffen && r.matchScore !== null && (
+                          <span
+                            className="radar-badge radar-known"
+                            title="Dein Idealkundenprofil verlangt eine bestimmte Rechtsform. Bei dieser Firma steht sie weder im Namen noch im Impressum oder Register."
+                          >
+                            Rechtsform unklar
                           </span>
                         )}
                       </div>

@@ -9,6 +9,7 @@ import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 import type { MatchStore } from "../../discovery/match-store";
 import { startlisteUebernehmen } from "../../onboarding/startliste";
+import type { Rechtsformvorgabe } from "../../../shared/rechtsform";
 
 /** Weckt die Abholung (bootstrap setzt das, sobald sie existiert). */
 let neuStarten: () => void = () => undefined;
@@ -16,7 +17,7 @@ export function setzeStartIcpWecker(fn: () => void): void {
   neuStarten = fn;
 }
 
-export function buildStartAnalyseTools(deps: { gateway: GatewayClient; icpGesetzt: () => boolean; matchStore: MatchStore }): Tool[] {
+export function buildStartAnalyseTools(deps: { gateway: GatewayClient; icpGesetzt: () => boolean; vorgabe: () => Rechtsformvorgabe; matchStore: MatchStore }): Tool[] {
   const website = defineTool({
     name: "start_analyse_website",
     summary: "Analysiert beim Start die Website der eigenen Firma (mit Referenzkunden) und legt daraus das erste Idealkundenprofil an",
@@ -64,7 +65,7 @@ export function buildStartAnalyseTools(deps: { gateway: GatewayClient; icpGesetz
       anzahl: yup.number().integer().min(1).max(10).optional(),
       mindestScore: yup.number().integer().min(0).max(100).optional(),
     }),
-    run: async (args) => (await startlisteUebernehmen({ gateway: deps.gateway, matchStore: deps.matchStore }, args)) as unknown as Record<string, unknown>,
+    run: async (args) => (await startlisteUebernehmen({ gateway: deps.gateway, matchStore: deps.matchStore, vorgabe: deps.vorgabe() }, args)) as unknown as Record<string, unknown>,
     preview: (r: Record<string, unknown>) => (typeof r.importiert === "number" ? `${r.importiert} Firmen übernommen` : String(r.hinweis ?? r.error ?? "")),
   });
   // O5 — Self-Service: Neuigkeiten-Mails an/aus (an = Bestaetigungsmail, Double-Opt-in).

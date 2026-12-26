@@ -12,6 +12,7 @@
 import * as yup from "yup";
 import type { GatewayClient } from "../agent/gateway-client";
 import type { LlmProviderManager } from "../agent/providers";
+import { RECHTSFORMEN, rechtsformenOrdnen } from "../../shared/rechtsform";
 import type { IcpProfile, IcpKundenBeispiel } from "../agent/icp-store";
 import { crawlSite, embedText } from "./profiler";
 import { domainFromUrl } from "./scan";
@@ -536,6 +537,7 @@ const importSchema = yup.object({
   orte: clampList(60, 10),
   radiusKm: yup.number().transform((v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(200, Math.round(Number(v))) : undefined)).optional(),
   groesse: clampString(200).default(""),
+  rechtsformen: clampList(40, 18),
   merkmale: clampList(120, 10),
   ausschluesse: clampString(500).default(""),
   kundenBeispiele: clampList(120, 5),
@@ -591,7 +593,7 @@ export async function icpAusText(
       const system =
         "Du liest einen Abschnitt eines Dokuments, in dem ein B2B-Anbieter sein Idealkundenprofil (ICP) " +
         "beschreibt. Notiere NUR Fakten, die fuer ein ICP zaehlen: Angebot und Nutzen des Anbieters, " +
-        "Zielbranchen, Firmengroesse, Regionen/Standorte, Merkmale idealer Kunden, Ausschluesse, " +
+        "Zielbranchen, Firmengroesse, Rechtsformen, Regionen/Standorte, Merkmale idealer Kunden, Ausschluesse, " +
         "Beispielkunden (Firmennamen oder Domains, KEINE Personennamen), Kauf-/Entscheidungssignale. " +
         "Keine Vermutungen, nichts erfinden, Zahlen woertlich uebernehmen. " +
         'Antworte NUR als JSON: {"notizen": ["ein Fakt je Eintrag, max. 30"]}';
@@ -617,13 +619,14 @@ export async function icpAusText(
     "- orte: Heimat- oder Zielregionen als Ortsnamen (z. B. \"Hannover\", \"Wien (AT)\"); leer, wenn nur Laender oder nichts genannt.\n" +
     "- radiusKm: Umkreis in km, nur wenn der Text einen nennt.\n" +
     "- groesse: Groessenband idealer Kunden (Mitarbeiter, Umsatz, Standorte) als Freitext.\n" +
+    `- rechtsformen: nur, wenn der Text idealen Kunden ausdruecklich bestimmte Rechtsformen vorschreibt (\"nur GmbHs\"), aus dieser Liste: ${RECHTSFORMEN.join(", ")}; sonst leer. Leer ist der Normalfall und gehoert NICHT in \"fehlend\". Beispielkunden sind kein Beleg.\n` +
     "- merkmale: bis zu 10 verallgemeinerte Eigenschaften idealer Kunden (Situation, Signale, Technik, Struktur).\n" +
     "- ausschluesse: wer explizit NICHT passt, als Freitext.\n" +
     "- kundenBeispiele: bis zu 5 genannte Beispiel- oder Referenzkunden als Website-Domain, wenn eine im Text steht, sonst Firmenname.\n" +
     "- beschreibung: 3-6 Saetze in Du-Form aus Sicht des Anbieters (\"Deine idealen Kunden sind ...\"), konkret, " +
     "als Verdichtung des ganzen Dokuments, ohne Marketing-Floskeln.\n" +
     'Antworte NUR als JSON: {"beschreibung": "...", "angebot": "...", "nutzen": "...", "branchen": [], "orte": [], ' +
-    '"radiusKm": 50, "groesse": "...", "merkmale": [], "ausschluesse": "...", "kundenBeispiele": [], "fehlend": []}';
+    '"radiusKm": 50, "groesse": "...", "rechtsformen": [], "merkmale": [], "ausschluesse": "...", "kundenBeispiele": [], "fehlend": []}';
   const r = await llmJson(providers, system, grundlage.slice(0, 60_000), "icpimp2", importSchema);
   if (!r.ok) return { error: `Das Modell konnte das Formular nicht ableiten (${r.detail}).` };
   const v = r.value;
@@ -640,6 +643,7 @@ export async function icpAusText(
     orte: cleanList(v.orte),
     ...(v.radiusKm ? { radiusKm: v.radiusKm } : {}),
     groesse: v.groesse,
+    rechtsformen: rechtsformenOrdnen(cleanList(v.rechtsformen)),
     merkmale: cleanList(v.merkmale),
     ausschluesse: v.ausschluesse,
     kundenBeispiele: kunden,

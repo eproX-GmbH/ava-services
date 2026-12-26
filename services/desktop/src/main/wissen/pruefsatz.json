@@ -1792,12 +1792,12 @@
   },
   {
     "frage": "zeig mir im radar nur die gmbhs",
-    "erwartet": "radar-kandidaten-verstehen"
+    "erwartet": "radar-rechtsform"
   },
   {
     "frage": "kann der workflow nur gmbhs und keine kg aufnehmen",
     "erwartet": [
-      "radar-kandidaten-verstehen",
+      "radar-rechtsform",
       "workflow-mehrere-firmen"
     ]
   },
@@ -1879,5 +1879,23 @@
   {
     "frage": "Sucht der Radar mehrmals am Tag?",
     "erwartet": "radar-automatik"
+  },
+  {
+    "frage": "Der Radar soll grundsätzlich nur Aktiengesellschaften suchen",
+    "erwartet": "radar-rechtsform"
+  },
+  {
+    "frage": "Was heißt Rechtsform unklar bei einer Radar-Firma?",
+    "erwartet": "radar-rechtsform"
+  },
+  {
+    "frage": "Muss ich für den Radar einen Ort eintragen?",
+    "erwartet": [
+      "icp-festlegen",
+      "icp-anpassen",
+      "radar-startet-nicht",
+      "radar-scan",
+      "radar-automatik"
+    ]
   }
 ]

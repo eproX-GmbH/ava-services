@@ -4,7 +4,7 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-25
+Stand: 2026-12-26
 Anzahl Tools: 359
 
 ## Firmen (34)
@@ -1523,7 +1523,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/discovery.ts`
 
-Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, sobald bewertet). limit kuerzt NACH dem Ordnen: geliefert werden die besten N von allen offenen. gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen Kandidaten, auch die nicht gelieferten (bis 5.000 offene; gesamtOffenUnvollstaendig: true heisst, es gibt noch mehr). inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. ohnePunkte = warum eine Firma keinen Score hat: wird_gelesen (Website kommt noch dran), wird_bewertet (Bewertung folgt), nicht_lesbar (Website liess sich nicht auswerten, Grund in ohnePunkteGrund), ausserhalb (liegt nicht im Suchgebiet des Idealkundenprofils und wird nicht bewertet); null = hat einen Score. registerZugeordnet = das Radar hat den Treffer einer Firma im Handelsregister zugeordnet; das sagt NICHTS darueber, ob sie in Meine Firmen steht. profiliert = Mini-Profil vorhanden. rechtsform = Rechtsform der Firma (
+Liest die OFFENEN Firmen-Kandidaten aus dem Discovery-Bestand als Rangliste nach ICP-Match-Score (heisseste zuerst, inkl. Warum-Begruendung, sobald bewertet). limit kuerzt NACH dem Ordnen: geliefert werden die besten N von allen offenen. gesamtOffen, bewertet und hoechsterScore gelten fuer ALLE offenen Kandidaten, auch die nicht gelieferten (bis 5.000 offene; gesamtOffenUnvollstaendig: true heisst, es gibt noch mehr). inMeinerListe (gleichbedeutend: bereitsInAva) = die Firma steht schon in der Firmenliste des Nutzers oder seiner Organisation (Meine Firmen); fuer „nur neue Firmen“ also !$json.inMeinerListe bzw. !$json.bereitsInAva. ohnePunkte = warum eine Firma keinen Score hat: wird_gelesen (Website kommt noch dran), wird_bewertet (Bewertung folgt), nicht_lesbar (Website liess sich nicht auswerten, Grund in ohnePunkteGrund), ausserhalb (liegt nicht im Suchgebiet des Idealkundenprofils und wird nicht bewertet), andere_rechtsform (das Idealkundenprofil verlangt eine andere, wird nicht bewertet), rechtsform_offen (die Rechtsform ist das einzige Kriterium und hier nicht erkennbar); null = hat einen Score. rechtsformOffen: true = das Idealkundenprofil verlangt eine Rechtsform, bei dieser Firma ist sie aber nicht erkennbar: Sie kann trotz Score die falsche haben und zaehlt nicht als passend. passende = Zahl passender Firmen (ab
 
 _Parameter:_ keine.
 
@@ -1751,7 +1751,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/icp.ts`
 
-Wenn der Nutzer sein ICP schon beschrieben hat (Confluence-Export, Word, PDF, langer Text): liest das Dokument EINMAL und verdichtet es in die Formularfelder (Angebot, Nutzen, Branchen, Orte, Groesse, Merkmale, Ausschluesse, Beispielkunden, Beschreibung). Entweder `datei` (Name oder Handle einer hochgeladenen Datei) oder `text` angeben. Dauert bei langen Dokumenten 1-2 Minuten. WICHTIG: Ergebnis ist NUR ein Entwurf — zeige ihn dem Nutzer kompakt, nenne die nicht belegten Felder und speichere erst nach Bestaetigung via icp_set. Das Dokument bleibt lokal.
+Wenn der Nutzer sein ICP schon beschrieben hat (Confluence-Export, Word, PDF, langer Text): liest das Dokument EINMAL und verdichtet es in die Formularfelder (Angebot, Nutzen, Branchen, Orte, Groesse, Rechtsformen, Merkmale, Ausschluesse, Beispielkunden, Beschreibung). Entweder `datei` (Name oder Handle einer hochgeladenen Datei) oder `text` angeben. Dauert bei langen Dokumenten 1-2 Minuten. WICHTIG: Ergebnis ist NUR ein Entwurf — zeige ihn dem Nutzer kompakt, nenne die nicht belegten Felder und speichere erst nach Bestaetigung via icp_set. Das Dokument bleibt lokal.
 
 _Parameter:_
 - `datei: string` — Dateiname oder Handle einer hochgeladenen Datei (PDF, DOCX, TXT).
@@ -1761,7 +1761,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/icp.ts`
 
-Liest das gespeicherte Idealkundenprofil (ICP): Freitext-Beschreibung, Branchen, Heimat-Orte + Radius, Groessen-Praeferenz, Ausschluesse. Das ICP bleibt lokal auf der Nutzer-Maschine.
+Liest das gespeicherte Idealkundenprofil (ICP): Freitext-Beschreibung, Branchen, Heimat-Orte + Radius, Groessen-Praeferenz, Rechtsformen (leer = alle), Ausschluesse. suchOrte = wo der Radar sucht: die Orte aus dem ICP, sonst der Firmensitz des Nutzers. Das ICP bleibt lokal auf der Nutzer-Maschine.
 
 _Parameter:_ keine.
 
@@ -1769,7 +1769,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/icp.ts`
 
-Speichert das Idealkundenprofil (Patch — nur uebergebene Felder aendern sich). Rufe dieses Tool auf, wenn der Nutzer sein ICP beschreibt oder die ICP-Frage aus der Begruessung beantwortet (Branche, Groesse, Region). beschreibung = Freitext in den Worten des Nutzers; branchen/orte strukturiert dazu. KEINE Vermutungen speichern — nur, was der Nutzer gesagt hat.
+Speichert das Idealkundenprofil (Patch — nur uebergebene Felder aendern sich). Rufe dieses Tool auf, wenn der Nutzer sein ICP beschreibt oder die ICP-Frage aus der Begruessung beantwortet (Branche, Groesse, Region, Rechtsform). Kein Feld ist Pflicht: Fuer den Radar genuegt EIN Kriterium, ohne Ort sucht er am Firmensitz des Nutzers. beschreibung = Freitext in den Worten des Nutzers; branchen/orte strukturiert dazu. KEINE Vermutungen speichern — nur, was der Nutzer gesagt hat.
 
 _Parameter:_ keine.
 

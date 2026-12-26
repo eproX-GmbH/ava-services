@@ -12,9 +12,9 @@ import { paths } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { RADAR_PASSEND_AB } from "../../shared/radar-ziel";
-import { rechtsformenAbgleich } from "../../shared/rechtsform";
+import { rechtsformenAbgleich, type Rechtsformvorgabe } from "../../shared/rechtsform";
 import { entscheidungenSpeichern, firmaBestimmen, firmenImportieren, imRegisterSuchen, ZUORDNEN_BATCH, type CandidateLookupRow, type Zugeordnet } from "./decide";
-import { freePlanAusschnitt, kandidatenRangliste, RANGLISTE_ABRUF_MAX, type CandidateListRow } from "./list";
+import { freePlanAusschnitt, istVollzugriff, kandidatenRangliste, RANGLISTE_ABRUF_MAX, type CandidateListRow } from "./list";
 
 /** So viele Firmen hoechstens auf einmal (wie bei einer Liste einzelner Entscheidungen). */
 export const BESTE_MAX = 200;
@@ -69,6 +69,7 @@ export interface BesteWunsch {
   anzahl: number;
   /** Standard: ab wann der Radar einen Treffer passend nennt. */
   mindestScore?: number;
+  /** Ohne Angabe gelten die Rechtsformen aus dem Idealkundenprofil. */
   rechtsformen?: readonly string[];
 }
 
@@ -94,6 +95,8 @@ export interface BesteErgebnis {
 export interface BesteDeps {
   gateway: GatewayClient;
   matchStore: MatchStore;
+  /** Rechtsformen aus dem Idealkundenprofil (icp.rechtsformvorgabe()). */
+  vorgabe: Rechtsformvorgabe;
   /** Plan des Nutzers: Im kostenlosen Plan stehen nur die sichtbaren Treffer zur Wahl. */
   tier: string | null;
   /** Ordner der Merkliste (Test). */
@@ -115,11 +118,12 @@ export function besteUebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<
 async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteErgebnis | { error: string }> {
   const { gateway } = deps;
   const ab = wunsch.mindestScore ?? RADAR_PASSEND_AB;
-  const formen = rechtsformenAbgleich(wunsch.rechtsformen ?? []);
+  const ausdruecklich = (wunsch.rechtsformen ?? []).length > 0;
+  const formen = rechtsformenAbgleich(ausdruecklich ? wunsch.rechtsformen! : deps.vorgabe.formen);
   if (formen.unbekannt.length > 0) return { error: `Unbekannte Rechtsform: ${formen.unbekannt.join(", ")}.` };
   const erlaubt = new Set<string>(formen.bekannt);
 
-  const liste = await kandidatenRangliste(gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX });
+  const liste = await kandidatenRangliste(gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, vorgabe: ausdruecklich && istVollzugriff(deps.tier) ? null : deps.vorgabe });
   const { rows, weitere: verdeckt } = freePlanAusschnitt(deps.tier, liste.rows);
   const merkliste = new OffeneZuordnungen(deps.dir);
   const vermerkt = merkliste.lesen();

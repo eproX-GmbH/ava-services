@@ -41,6 +41,8 @@ export interface ProfileWorkerDeps {
   gateway: GatewayClient;
   providers: LlmProviderManager;
   getPrioritizeTerms: () => string[];
+  /** Rechtsformen aus dem Idealkundenprofil: andere werden nicht gelesen. */
+  getRechtsformen: () => readonly string[];
   isSignedIn: () => boolean;
   /** true = LLM gerade fuer einen interaktiven Turn gebraucht. */
   isLlmBusy: () => boolean;
@@ -162,6 +164,7 @@ export class ProfileWorker {
       const r = await runProfiler(this.deps.gateway, this.deps.providers, {
         limit: rest === null ? ROUND_LIMIT : Math.min(ROUND_LIMIT, rest),
         prioritizeTerms: this.deps.getPrioritizeTerms(),
+        rechtsformen: this.deps.getRechtsformen(),
         exclude: this.exclude(),
         // Chat-Turns haben immer Vorrang.
         shouldPause: this.deps.isLlmBusy,

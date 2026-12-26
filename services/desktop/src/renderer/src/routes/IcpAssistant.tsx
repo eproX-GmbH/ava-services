@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { RECHTSFORMEN, RECHTSFORMEN_HAEUFIG, type Rechtsform } from "../../../shared/rechtsform";
 
 /** Dritter Weg (2026-10-14): bestehendes ICP aus Datei (PDF, Word, Text, Markdown)
  *  oder Freitext. AVA verdichtet es EINMAL in das Formular, damit das grosse
@@ -32,6 +33,7 @@ interface FormState {
   orte: string;
   radiusKm: number;
   groesse: string;
+  rechtsformen: Rechtsform[];
   merkmale: string;
   ausschluesse: string;
   kundenUrls: string;
@@ -45,6 +47,7 @@ const EMPTY: FormState = {
   orte: "",
   radiusKm: 50,
   groesse: "",
+  rechtsformen: [],
   merkmale: "",
   ausschluesse: "",
   kundenUrls: "",
@@ -76,8 +79,11 @@ export function IcpAssistant(): JSX.Element {
   const [form, setForm] = useState<FormState>(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [alleFormen, setAlleFormen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [quelle, setQuelle] = useState<string | null>(null);
+  /** Der eigene Firmensitz: Dort sucht der Radar, solange kein Ort eingetragen ist. */
+  const [sitz, setSitz] = useState<string | null>(null);
   // I2 — URL-Analyse.
   const [ownUrl, setOwnUrl] = useState("");
   const [customerUrls, setCustomerUrls] = useState("");
@@ -138,6 +144,7 @@ export function IcpAssistant(): JSX.Element {
       orte: (d.orte ?? []).length ? (d.orte ?? []).join(", ") : f.orte,
       radiusKm: d.radiusKm ?? f.radiusKm,
       groesse: d.groesse || f.groesse,
+      rechtsformen: d.rechtsformen?.length ? d.rechtsformen : f.rechtsformen,
       merkmale: (d.merkmale ?? []).length ? (d.merkmale ?? []).join(", ") : f.merkmale,
       ausschluesse: d.ausschluesse || f.ausschluesse,
       kundenUrls: (d.kundenBeispiele ?? []).length ? (d.kundenBeispiele ?? []).map((k) => k.domain).join("\n") : f.kundenUrls,
@@ -164,10 +171,12 @@ export function IcpAssistant(): JSX.Element {
         orte: icp.orte.join(", "),
         radiusKm: icp.radiusKm,
         groesse: icp.groesse,
+        rechtsformen: icp.rechtsformen,
         merkmale: icp.merkmale.join(", "),
         ausschluesse: icp.ausschluesse,
         kundenUrls: icp.kundenBeispiele.map((k) => k.domain).join("\n"),
       });
+      setSitz(icp.orte.length === 0 ? (icp.suchOrte[0] ?? null) : null);
       setQuelle(icp.quelle);
       // Existiert schon ein ICP, direkt ins Formular; sonst Intro.
       if (icp.gesetzt) setMode("form");
@@ -197,7 +206,7 @@ export function IcpAssistant(): JSX.Element {
       return;
     }
     const d = result.icp;
-    setForm({
+    setForm((f) => ({
       beschreibung: d.beschreibung ?? "",
       angebot: d.angebot ?? "",
       nutzen: d.nutzen ?? "",
@@ -205,10 +214,12 @@ export function IcpAssistant(): JSX.Element {
       orte: (d.orte ?? []).join(", "),
       radiusKm: d.radiusKm ?? 50,
       groesse: d.groesse ?? "",
+      // Aus Websites laesst sich das nicht ableiten; eine schon getroffene Auswahl bleibt.
+      rechtsformen: f.rechtsformen,
       merkmale: (d.merkmale ?? []).join(", "),
       ausschluesse: "",
       kundenUrls: (d.kundenBeispiele ?? []).map((k) => k.domain).join("\n"),
-    });
+    }));
     setAnalysisNotes(result.hinweise);
     setRadiusHint(result.radiusBegruendung);
     const parts: string[] = [];
@@ -231,12 +242,16 @@ export function IcpAssistant(): JSX.Element {
   };
 
   const upd =
-    (key: keyof FormState) =>
+    (key: Exclude<keyof FormState, "rechtsformen">) =>
     (
       e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
     ): void => {
       setForm((f) => ({ ...f, [key]: e.target.value }));
     };
+
+  const formUmschalten = (r: Rechtsform): void => {
+    setForm((f) => ({ ...f, rechtsformen: f.rechtsformen.includes(r) ? f.rechtsformen.filter((x) => x !== r) : [...f.rechtsformen, r] }));
+  };
 
   const save = async (): Promise<void> => {
     setSaving(true);
@@ -256,6 +271,7 @@ export function IcpAssistant(): JSX.Element {
         orte: splitList(form.orte),
         radiusKm: Number(form.radiusKm) || 50,
         groesse: form.groesse,
+        rechtsformen: form.rechtsformen,
         merkmale: splitList(form.merkmale),
         ausschluesse: form.ausschluesse,
         kundenBeispiele: kunden,
@@ -283,9 +299,10 @@ export function IcpAssistant(): JSX.Element {
         setShowAutoCta(cfg !== null && !cfg.enabled);
       } else {
         setNotice(
-          "Gespeichert, aber noch zu dünn für den Radar: Bitte mindestens die Beschreibung oder Branchen füllen.",
+          "Gespeichert, aber der Radar braucht noch ein Kriterium: zum Beispiel Branche, Größe, Rechtsform oder eine Beschreibung.",
         );
       }
+      setSitz(saved.orte.length === 0 ? (saved.suchOrte[0] ?? null) : null);
       setQuelle(saved.quelle);
     } catch (err) {
       setNotice(
@@ -500,8 +517,8 @@ export function IcpAssistant(): JSX.Element {
     <div className="radar-page icp-page">
       <h1>Idealkundenprofil (ICP)</h1>
       <p className="radar-sub">
-        Beschreibe, welche Firmen deine perfekten Kunden sind — der{" "}
-        <Link to="/radar">Radar</Link> priorisiert danach.
+        Beschreibe, welche Firmen deine perfekten Kunden sind. Der{" "}
+        <Link to="/radar">Radar</Link> sucht und bewertet danach. Eine Angabe genügt, mehr macht die Treffer genauer.
         {quelle && (
           <>
             {" "}
@@ -551,8 +568,8 @@ export function IcpAssistant(): JSX.Element {
         </label>
         <div className="icp-row">
           <label className="icp-field">
-            <span>K3/K6 · Standort(e) für den Radar</span>
-            <input value={form.orte} onChange={upd("orte")} placeholder="z. B. Hannover, Wien (AT), Zürich (CH), Manchester (UK), Oslo (NO), Helsinki (FI)" />
+            <span>K3 · Wo soll der Radar suchen?</span>
+            <input value={form.orte} onChange={upd("orte")} placeholder={sitz ? `Leer: rund um deinen Firmensitz ${sitz}` : "z. B. Hannover, Wien (AT), Zürich (CH), Manchester (UK), Oslo (NO), Helsinki (FI)"} />
           </label>
           <label className="icp-field icp-field-narrow">
             <span>Umkreis (km)</span>
@@ -575,6 +592,22 @@ export function IcpAssistant(): JSX.Element {
           <span>K5 · Größe idealer Kunden</span>
           <input value={form.groesse} onChange={upd("groesse")} maxLength={200} placeholder="z. B. 20–500 Mitarbeiter, Mittelstand" />
         </label>
+        <fieldset className="icp-field icp-formen">
+          <legend>K6 · Nur bestimmte Rechtsformen (nichts angehakt: alle)</legend>
+          <div className="icp-formen__liste">
+            {RECHTSFORMEN.filter((r) => alleFormen || RECHTSFORMEN_HAEUFIG.includes(r) || form.rechtsformen.includes(r)).map((r) => (
+              <label key={r}>
+                <input type="checkbox" checked={form.rechtsformen.includes(r)} onChange={() => formUmschalten(r)} />
+                {r}
+              </label>
+            ))}
+            {!alleFormen && (
+              <button type="button" className="icp-linkbtn" onClick={() => setAlleFormen(true)}>
+                Weitere
+              </button>
+            )}
+          </div>
+        </fieldset>
         <label className="icp-field">
           <span>K7 · Weitere Merkmale perfekter Kunden (Komma-getrennt)</span>
           <input value={form.merkmale} onChange={upd("merkmale")} placeholder="z. B. eigene Produktion, Digitalisierungsdruck, inhabergeführt" />

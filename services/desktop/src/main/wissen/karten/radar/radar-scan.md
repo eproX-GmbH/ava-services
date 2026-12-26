@@ -13,7 +13,7 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Finde neue passende Firmen im Umkreis von 30 km um meinen Standort.", label: "Scan starten" }
   - { art: app_oeffnen, ziel: radar, label: "Radar öffnen" }
 gilt_fuer: [alle]
-stand: 2026-12-25
+stand: 2026-12-26
 ---
 Sag mir Ort und Umkreis, zum Beispiel „neue Firmen im Umkreis von 30 km um Hannover“. Ich suche dort Firmen, die noch nicht in AVA sind, aus OpenStreetMap und der Google-Suche je Branche. Ohne Angabe nehme ich die Branchen aus deinem Idealkundenprofil. Betriebe auf der Karte, deren Art nicht zu deinem Profil passt (etwa Versicherungen oder Maler), lasse ich weg. Ein Scan dauert etwa 30 bis 90 Sekunden, der Umkreis geht bis 100 km.
 
@@ -21,4 +21,4 @@ Danach erstelle ich Mini-Profile von den Websites und bewerte die Firmen gegen d
 
 Außer Deutschland gehen Österreich, Schweiz, Vereinigtes Königreich, Norwegen und Finnland; nenn den Ort dann mit Kürzel, etwa „Wien (AT)“.
 
-Ohne vollständiges Idealkundenprofil starte ich keinen Scan, sondern frage erst nach Ort, Branchen und Beschreibung. Ein Scan bringt bis zu 300 neue Firmen; was schon im geteilten Bestand ist, zählt nicht mit. Der nächste Scan macht dort weiter, wo dieser aufgehört hat.
+Steht im Idealkundenprofil noch kein Kriterium, frage ich zuerst danach; eines genügt, etwa Branche, Größe oder Rechtsform. Ein Scan bringt bis zu 300 neue Firmen; was schon im geteilten Bestand ist, zählt nicht mit. Der nächste Scan macht dort weiter, wo dieser aufgehört hat.

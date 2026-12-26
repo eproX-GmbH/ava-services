@@ -7,8 +7,8 @@
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { sanitizeCategory } from "./category";
-import { rechtsformenAbgleich } from "../../shared/rechtsform";
-import type { OhnePunkte } from "../../shared/radar-ziel";
+import { rechtsformenAbgleich, rechtsformUrteil, type Rechtsformvorgabe } from "../../shared/rechtsform";
+import { keineOhnePunkte, type OhnePunkte } from "../../shared/radar-ziel";
 import { imSuchgebiet, type Suchgebiet } from "./suchgebiet";
 
 export interface CandidateListRow {
@@ -45,6 +45,8 @@ export interface CandidateListRow {
    * (kein Registereintrag zugeordnet und keine Rechtsform im Namen) oder aelterer Gateway.
    */
   rechtsform: string | null;
+  /** Das Idealkundenprofil verlangt eine Rechtsform, die dieser Firma ist nicht erkennbar (B33). */
+  rechtsformOffen: boolean;
   /** HRB, HRA … der zugeordneten Registerfirma; null ohne Zuordnung. */
   registerart: string | null;
   /** Name der zugeordneten Registerfirma, wenn der Gateway ihn mitliefert. */
@@ -85,7 +87,7 @@ export interface KandidatenRangliste {
 export function rangliste(rows: CandidateListRow[], limit: number, abrufMax = RANGLISTE_ABRUF_MAX, weitereOffen?: boolean): KandidatenRangliste {
   const sortiert = [...rows].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
   const bewertet = sortiert.filter((r) => r.matchScore !== null).length;
-  const ohnePunkte: Record<OhnePunkte, number> = { wird_gelesen: 0, nicht_lesbar: 0, ausserhalb: 0, wird_bewertet: 0 };
+  const ohnePunkte = keineOhnePunkte();
   for (const r of sortiert) if (r.ohnePunkte) ohnePunkte[r.ohnePunkte]++;
   return {
     rows: sortiert.slice(0, Math.max(1, limit)),
@@ -144,16 +146,27 @@ export function nachRechtsform(rows: CandidateListRow[], rechtsformen: readonly 
   return { rows: behalten, ohneRechtsform, andereRechtsform };
 }
 
-function grundOhnePunkte(c: GatewayKandidat, bewertet: boolean, gebiete: readonly Suchgebiet[]): Pick<CandidateListRow, "ohnePunkte" | "ohnePunkteGrund"> {
+type FormUrteil = ReturnType<typeof rechtsformUrteil>;
+
+function grundOhnePunkte(c: GatewayKandidat, bewertet: boolean, gebiete: readonly Suchgebiet[], form: FormUrteil, vorgabe: Rechtsformvorgabe | null): Pick<CandidateListRow, "ohnePunkte" | "ohnePunkteGrund"> {
+  if (form === "andere") return { ohnePunkte: "andere_rechtsform", ohnePunkteGrund: c.rechtsform ?? null };
   if (bewertet) return { ohnePunkte: null, ohnePunkteGrund: null };
   if (!imSuchgebiet(c, gebiete)) return { ohnePunkte: "ausserhalb", ohnePunkteGrund: null };
-  if (c.profiledAt) return { ohnePunkte: "wird_bewertet", ohnePunkteGrund: null };
+  if (c.profiledAt) return { ohnePunkte: vorgabe?.allein && form === "offen" ? "rechtsform_offen" : "wird_bewertet", ohnePunkteGrund: null };
   // Ein Aussetzer des KI-Modells sagt nichts ueber die Website: Sie kommt von selbst wieder dran.
   return c.profilFehler && !/^KI\b/.test(c.profilFehler) ? { ohnePunkte: "nicht_lesbar", ohnePunkteGrund: c.profilFehler } : { ohnePunkte: "wird_gelesen", ohnePunkteGrund: null };
 }
 
 /** Gateway-Zeile und lokaler Score zu einer Zeile der Rangliste. Reine Funktion (Test). */
-export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruendung?: string | null } | undefined, gebiete: readonly Suchgebiet[] = []): CandidateListRow {
+export function zeileAusKandidat(
+  c: GatewayKandidat,
+  m: { score: number; begruendung?: string | null } | undefined,
+  gebiete: readonly Suchgebiet[] = [],
+  vorgabe: Rechtsformvorgabe | null = null,
+): CandidateListRow {
+  const form = rechtsformUrteil(c.rechtsform, vorgabe ?? undefined);
+  // Punkte aus der Zeit vor dieser Vorgabe bleiben gespeichert und gelten wieder, wenn sie wegfaellt.
+  const punkte = form === "andere" ? undefined : m;
   const registerZugeordnet = c.masterCompanyId !== null && c.masterCompanyId !== undefined;
   // Liefert der Gateway die Angabe nicht (aeltere Version, Bestand gerade nicht lesbar), bleibt
   // es bei der bisherigen Bedeutung: lieber wie bisher als jede zugeordnete Firma fuer neu halten.
@@ -174,10 +187,11 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
     inMeinerListe,
     registerZugeordnet,
     profiliert: c.profiledAt !== null,
-    matchScore: m?.score ?? null,
-    matchBegruendung: m?.begruendung ?? null,
-    ...grundOhnePunkte(c, m !== undefined, gebiete),
+    matchScore: punkte?.score ?? null,
+    matchBegruendung: punkte?.begruendung ?? null,
+    ...grundOhnePunkte(c, punkte !== undefined, gebiete, form, vorgabe),
     rechtsform: c.rechtsform ?? null,
+    rechtsformOffen: form === "offen",
     registerart: c.registerart ?? null,
     ...(c.registerName ? { registerName: c.registerName } : {}),
   };
@@ -198,17 +212,25 @@ export function zeileAusKandidat(c: GatewayKandidat, m: { score: number; begruen
 export async function kandidatenRangliste(
   gateway: GatewayClient,
   matchStore: MatchStore,
-  /** `gebiete`: Suchgebiete des Idealkundenprofils, damit fremde Gegenden als solche erkennbar sind. */
-  opts: { limit?: number; rechtsformen?: readonly string[]; gebiete?: readonly Suchgebiet[] } = {},
+  /**
+   * `vorgabe`: Rechtsformen aus dem Idealkundenprofil (icp.rechtsformvorgabe()); null = ohne sie.
+   * `rechtsformen`: ausdruecklicher Wunsch im Chat oder Workflow; er geht der Vorgabe vor, soweit es
+   * schon Punkte gibt. `gebiete`: Suchgebiete, damit fremde Gegenden als solche erkennbar sind.
+   */
+  opts: { vorgabe: Rechtsformvorgabe | null; limit?: number; rechtsformen?: readonly string[]; gebiete?: readonly Suchgebiet[] },
 ): Promise<KandidatenRangliste> {
   // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
   // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
   const { kandidaten, weitereOffen } = await offeneKandidaten(gateway, { ohneQuelle: "personen-radar", meineListe: "1", rechtsform: "1" });
   const matches = matchStore.getAll();
-  const rows = kandidaten.map((c) => zeileAusKandidat(c, matches[c.discoveryId], opts.gebiete));
+  const wunsch = (opts.rechtsformen ?? []).length > 0;
+  const rows = kandidaten.map((c) => {
+    const m = matches[c.discoveryId];
+    return zeileAusKandidat(c, m, opts.gebiete, wunsch && m ? null : opts.vorgabe);
+  });
   // Erst filtern, dann ordnen und kuerzen: "die besten 10 GmbHs", nicht "die GmbHs unter den besten 10".
-  if (opts.rechtsformen && opts.rechtsformen.length > 0) {
-    const f = nachRechtsform(rows, opts.rechtsformen);
+  if (wunsch) {
+    const f = nachRechtsform(rows, opts.rechtsformen!);
     return { ...rangliste(f.rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen), ohneRechtsform: f.ohneRechtsform, andereRechtsform: f.andereRechtsform };
   }
   return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
@@ -247,7 +269,7 @@ export async function offeneKandidaten(gateway: GatewayClient, zusatz: Record<st
 export async function listCandidatesWithMatches(
   gateway: GatewayClient,
   matchStore: MatchStore,
-  opts: { limit?: number } = {},
+  opts: { vorgabe: Rechtsformvorgabe | null; limit?: number },
 ): Promise<CandidateListRow[]> {
   return (await kandidatenRangliste(gateway, matchStore, opts)).rows;
 }

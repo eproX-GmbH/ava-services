@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import pg, { type Pool } from "pg";
 import { loadEnv } from "./env";
+import { rechtsformAusRegisternamen } from "./rechtsform";
 
 let schemaReady = false;
 
@@ -538,6 +539,9 @@ const UK_AGENTEN_SCHWELLE = envInt("DISCOVERY_UK_AGENT_THRESHOLD", 500);
 /** So viele Registerfirmen je Abfrage, und so viele Abfragen je Aufruf. */
 const REGISTER_SEITE = 500;
 const REGISTER_SEITEN_MAX = 4;
+/** Mit Rechtsform groesser lesen: Nur jede hundertste Firma ist eine AG. Bewusst kein Namensfilter in
+ *  der Abfrage, der liesse die Datenbank bei seltenen Formen beliebig weit suchen. */
+const REGISTER_SEITE_RECHTSFORM = 2000;
 
 /**
  * Leseposition im Register (B28, 2026-12-25): "o:<companyId>" = Firmen mit Sitz in den Orten des
@@ -569,7 +573,7 @@ export async function findRegisterCandidates(
   gatewayPool: Pool,
   placeNames: string[],
   limit: number,
-  opts: { country?: RadarLand; outwardCodes?: string[]; nach?: string } = {},
+  opts: { country?: RadarLand; outwardCodes?: string[]; nach?: string; rechtsformen?: string[] } = {},
   /** Im Test ersetzbar. */
   masterPool: Pick<Pool, "query"> = getMasterDataPool(),
 ): Promise<RegisterSeite> {
@@ -578,25 +582,28 @@ export async function findRegisterCandidates(
   const places = [...new Set(placeNames.map((p) => p.trim()).filter(Boolean))];
   if (places.length === 0 && (opts.outwardCodes ?? []).length === 0) return { candidates: [], naechster: null };
   let stand = registerStand(opts.nach);
+  const formen = opts.rechtsformen ?? [];
+  const seite = formen.length > 0 ? REGISTER_SEITE_RECHTSFORM : REGISTER_SEITE;
   const treffer: RegisterCandidate[] = [];
   let gerichte: string[] | null = null;
   try {
     for (let i = 0; i < REGISTER_SEITEN_MAX; i++) {
       let rows: RegisterCandidate[];
-      if (country === "UK") rows = await registerSeiteUk(opts.outwardCodes ?? [], limit, stand.nach);
-      else if (stand.phase === "o") rows = await registerSeiteOrte(masterPool, country, places, stand.nach);
+      if (country === "UK") rows = await registerSeiteUk(opts.outwardCodes ?? [], limit, stand.nach, seite);
+      else if (stand.phase === "o") rows = await registerSeiteOrte(masterPool, country, places, stand.nach, seite);
       else {
         gerichte ??= await gerichteDerOrte(masterPool, places);
-        rows = gerichte.length > 0 ? await registerSeiteGerichte(masterPool, gerichte, places, stand.nach) : [];
+        rows = gerichte.length > 0 ? await registerSeiteGerichte(masterPool, gerichte, places, stand.nach, seite) : [];
       }
-      const bekannt = await bekannteRegisterfirmen(gatewayPool, rows.map((x) => x.companyId));
-      for (const row of rows) {
+      const passende = formen.length > 0 ? rows.filter((x) => formen.includes(rechtsformAusRegisternamen(x.name) ?? "")) : rows;
+      const bekannt = await bekannteRegisterfirmen(gatewayPool, passende.map((x) => x.companyId));
+      for (const row of passende) {
         if (bekannt.has(row.companyId)) continue;
         treffer.push({ companyId: row.companyId, name: row.name, location: row.location });
         // Genug gefunden: beim naechsten Mal hinter dieser Firma weiterlesen.
         if (treffer.length >= limit) return { candidates: treffer, naechster: `${stand.phase}:${row.companyId}` };
       }
-      if (rows.length === REGISTER_SEITE) {
+      if (rows.length === seite) {
         stand = { ...stand, nach: rows.at(-1)!.companyId };
         continue;
       }
@@ -615,13 +622,13 @@ export async function findRegisterCandidates(
 }
 
 /** Firmen mit Sitz in den Orten des Umkreises. Geloeschte und zu loeschende bleiben draussen. */
-async function registerSeiteOrte(pool: Pick<Pool, "query">, country: RadarLand, places: string[], nach: string): Promise<RegisterCandidate[]> {
+async function registerSeiteOrte(pool: Pick<Pool, "query">, country: RadarLand, places: string[], nach: string, seite: number): Promise<RegisterCandidate[]> {
   const r = await pool.query<RegisterCandidate>(
     `SELECT "companyId", name, location FROM "GermanCompany"
       WHERE country = $3 AND location = ANY($1::text[]) AND "registerStatus" = 'ACTIVE' AND "companyId" > $4
       ORDER BY "companyId"
       LIMIT $2`,
-    [places, REGISTER_SEITE, country, nach],
+    [places, seite, country, nach],
   );
   return r.rows;
 }
@@ -645,14 +652,14 @@ async function gerichteDerOrte(pool: Pick<Pool, "query">, places: string[]): Pro
   return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c]) => c);
 }
 
-async function registerSeiteGerichte(pool: Pick<Pool, "query">, gerichte: string[], places: string[], nach: string): Promise<RegisterCandidate[]> {
+async function registerSeiteGerichte(pool: Pick<Pool, "query">, gerichte: string[], places: string[], nach: string, seite: number): Promise<RegisterCandidate[]> {
   const r = await pool.query<RegisterCandidate>(
     `SELECT "companyId", name, location FROM "GermanCompany"
       WHERE country = 'DE' AND "districtCourt" = ANY($1::text[]) AND NOT (location = ANY($2::text[]))
         AND "registerStatus" = 'ACTIVE' AND "companyId" > $4
       ORDER BY "companyId"
       LIMIT $3`,
-    [gerichte, places, REGISTER_SEITE, nach],
+    [gerichte, places, seite, nach],
   );
   return r.rows;
 }
@@ -662,7 +669,7 @@ async function registerSeiteGerichte(pool: Pick<Pool, "query">, gerichte: string
  * Postleitzahl; kein neuer Index auf dem Cluster, dafuer harte Zeitgrenze. Registered-Office-Agenten
  * (Hunderttausende Briefkaesten) werden ueber die Adresshaeufigkeit ausgeschlossen.
  */
-async function registerSeiteUk(outwardCodes: string[], limit: number, nach: string): Promise<RegisterCandidate[]> {
+async function registerSeiteUk(outwardCodes: string[], limit: number, nach: string, seite: number): Promise<RegisterCandidate[]> {
   const codes = [...new Set(outwardCodes.map((c) => c.trim().toUpperCase()).filter(Boolean))].slice(0, 400);
   if (codes.length === 0) return [];
   const client = await getMasterDataPool().connect();
@@ -685,8 +692,8 @@ async function registerSeiteUk(outwardCodes: string[], limit: number, nach: stri
          FROM kandidaten k JOIN adressen a ON a.location = k.location AND a."zipCode" = k."zipCode"
         WHERE a.n < $3
         ORDER BY k."companyId"
-        LIMIT ${REGISTER_SEITE}`,
-      [codes.map((c) => `${c} %`), Math.min(2000, limit * 40), UK_AGENTEN_SCHWELLE, nach],
+        LIMIT $5`,
+      [codes.map((c) => `${c} %`), Math.min(2000, limit * 40), UK_AGENTEN_SCHWELLE, nach, seite],
     );
     return r.rows;
   } finally {
@@ -913,6 +920,8 @@ export interface CandidateRow {
   decision: string | null;
   /** Nur bei withProfiles=true befuellt (Match-Lauf, Phase 3). */
   profileJson?: Record<string, unknown> | null;
+  /** Firmenname laut Impressum (Mini-Profil); nur beim Seitenabruf. */
+  impressumName?: string;
   profileText?: string | null;
   embedding?: number[] | null;
 }

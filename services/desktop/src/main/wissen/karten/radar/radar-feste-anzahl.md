@@ -12,9 +12,9 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Übernimm die besten 5 Firmen aus dem Radar.", label: "Die besten 5 übernehmen" }
   - { art: app_oeffnen, ziel: radar, label: "Radar öffnen" }
 gilt_fuer: [alle]
-stand: 2026-12-25
+stand: 2026-12-26
 ---
-Nenn mir eine Anzahl, etwa „Übernimm die besten 5 aus dem Radar“ oder „jeden Morgen 10 GmbHs ab 80 Punkten“. Dann kommen genau so viele neue Firmen dazu, im Chat wie im Workflow. Ohne Angabe nehme ich Treffer ab 70 Punkten; auf einmal gehen bis zu 200 Firmen.
+Nenn mir eine Anzahl, etwa „Übernimm die besten 5 aus dem Radar“ oder „jeden Morgen 10 GmbHs ab 80 Punkten“. Dann kommen genau so viele neue Firmen dazu, im Chat wie im Workflow. Ohne Angabe nehme ich Treffer ab 70 Punkten und die Rechtsformen aus deinem Idealkundenprofil; auf einmal gehen bis zu 200 Firmen.
 
 Ich gleiche die Treffer zuerst mit dem Handelsregister ab, die besten zuerst. Ergibt ein Treffer keine eindeutige Firma, ist er doppelt oder steht die Firma schon in „Meine Firmen“, rückt der nächstbeste nach. Danach nenne ich dir je ausgelassenem Treffer den Grund. Hat der Radar nicht genug passende, sage ich das und nehme die, die es gibt.
 

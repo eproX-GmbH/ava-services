@@ -74,9 +74,21 @@ export function zielAusDatei(alt: { ziel?: unknown; maxOffeneKandidaten?: unknow
   return alt.maxOffeneKandidaten === 0 ? RADAR_OHNE_ENDE : RADAR_ZIEL_STANDARD;
 }
 
+interface Passung {
+  matchScore: number | null;
+  bereitsInAva?: boolean;
+  /** Das Idealkundenprofil verlangt eine Rechtsform, die der Firma ist aber nicht erkennbar. */
+  rechtsformOffen?: boolean;
+}
+
 /** Eine Firma zaehlt fuer das Ziel, wenn sie passt und nicht schon in „Meine Firmen“ steht. */
-export function istPassend(r: { matchScore: number | null; bereitsInAva?: boolean }): boolean {
-  return (r.matchScore ?? 0) >= RADAR_PASSEND_AB && r.bereitsInAva !== true;
+export function istPassend(r: Passung): boolean {
+  return (r.matchScore ?? 0) >= RADAR_PASSEND_AB && r.bereitsInAva !== true && r.rechtsformOffen !== true;
+}
+
+/** Passt sonst, nur die verlangte Rechtsform steht noch nicht fest (B33): zaehlt getrennt. */
+export function passtBisAufRechtsform(r: Passung): boolean {
+  return r.rechtsformOffen === true && istPassend({ ...r, rechtsformOffen: false });
 }
 
 /**
@@ -86,14 +98,20 @@ export function istPassend(r: { matchScore: number | null; bereitsInAva?: boolea
  *   nicht_lesbar   = Website liess sich nicht auswerten (`ohnePunkteGrund` sagt, warum)
  *   ausserhalb     = liegt in keinem Suchgebiet des Idealkundenprofils, wird nicht bewertet
  *   wird_bewertet  = Website gelesen, Bewertung folgt
+ *   andere_rechtsform = das Idealkundenprofil verlangt eine andere (`ohnePunkteGrund` nennt ihre), wird nicht bewertet
+ *   rechtsform_offen  = nur die Rechtsform zaehlt, und die ist nicht erkennbar
  */
-export type OhnePunkte = "wird_gelesen" | "nicht_lesbar" | "ausserhalb" | "wird_bewertet";
+export type OhnePunkte = "wird_gelesen" | "nicht_lesbar" | "ausserhalb" | "wird_bewertet" | "andere_rechtsform" | "rechtsform_offen";
+
+export const keineOhnePunkte = (): Record<OhnePunkte, number> => ({ wird_gelesen: 0, nicht_lesbar: 0, ausserhalb: 0, wird_bewertet: 0, andere_rechtsform: 0, rechtsform_offen: 0 });
 
 /** Eine Firma ohne Punkte: was in der Spalte „Warum passt sie?“ steht. */
 export function ohnePunkteText(art: OhnePunkte, grund: string | null): string {
   if (art === "wird_gelesen") return "Die Website wird noch gelesen.";
   if (art === "wird_bewertet") return "Noch nicht bewertet.";
   if (art === "ausserhalb") return "Liegt außerhalb deines Suchgebiets und wird nicht bewertet.";
+  if (art === "andere_rechtsform") return `Andere Rechtsform${grund ? ` (${grund})` : ""} als in deinem Idealkundenprofil, wird nicht bewertet.`;
+  if (art === "rechtsform_offen") return "Die Rechtsform ist nicht erkennbar, deshalb gibt es keine Punkte.";
   // Die gespeicherten Gruende sind fuers Protokoll geschrieben („Website untersagt Crawling (robots.txt)“).
   const klar = (grund ?? "Website nicht lesbar")
     .replace(/\s*\([^)]*\)\s*$/, "")
@@ -112,6 +130,8 @@ export function ohnePunkteZahlen(o: Record<OhnePunkte, number>): string[] {
     ...(offen > 0 ? [`${z(offen)} noch nicht bewertet`] : []),
     ...(o.nicht_lesbar > 0 ? [`${z(o.nicht_lesbar)} nicht bewertbar, weil die Website nicht lesbar ist`] : []),
     ...(o.ausserhalb > 0 ? [`${z(o.ausserhalb)} außerhalb deines Suchgebiets`] : []),
+    ...(o.andere_rechtsform > 0 ? [`${z(o.andere_rechtsform)} mit anderer Rechtsform`] : []),
+    ...(o.rechtsform_offen > 0 ? [`${z(o.rechtsform_offen)} mit nicht erkennbarer Rechtsform`] : []),
   ];
 }
 

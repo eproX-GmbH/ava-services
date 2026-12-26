@@ -12,7 +12,7 @@ import type { RadarWarteKandidat } from "../../shared/radar-warteschlange-types"
 import { buildCustomerInputs, icpAusText, runIcpAnalysis } from "../discovery/icp-assistant";
 import { aktuellerTier, freePlanAusschnitt, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
 import { suchgebiete } from "../discovery/suchgebiet";
-import { istPassend, radarZielText } from "../../shared/radar-ziel";
+import { istPassend, passtBisAufRechtsform, radarZielText } from "../../shared/radar-ziel";
 import { domainFromUrl } from "../discovery/scan";
 import { join } from "node:path";
 import type { AgentOrchestrator, GatewayClient, LlmProviderManager, UserProfileStore } from "../agent";
@@ -53,7 +53,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
       // Plan frisch lesen: im Free-Plan verlassen nur die ersten beiden Treffer den
       // Hauptprozess, der Rest erreicht die Oberflaeche nie (auch nicht geblurred).
       const [alle, tier] = await Promise.all([
-        suchgebiete(gatewayClient, icpStore.get()).then((gebiete) => kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX, gebiete })),
+        suchgebiete(gatewayClient, icpStore.suchgebiet()).then((gebiete) => kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX, gebiete, vorgabe: icpStore.rechtsformvorgabe() })),
         aktuellerTier(gatewayClient),
       ]);
       const ausschnitt = freePlanAusschnitt(tier, alle.rows.slice(0, RADAR_TABELLE_ZEILEN));
@@ -63,6 +63,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         // Ueber ALLE offenen Firmen gezaehlt, nicht nur ueber die gezeigten Zeilen: dieselbe Zahl,
         // nach der die Automatik pausiert.
         passende: alle.rows.filter(istPassend).length,
+        passendeOhneRechtsform: alle.rows.filter(passtBisAufRechtsform).length,
         gesamtOffen: alle.gesamtOffen,
         ohnePunkte: alle.ohnePunkte,
         ...(ausschnitt.weitere > 0 ? { gesperrt: { weitere: ausschnitt.weitere } } : {}),
@@ -128,12 +129,18 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
   );
   ipcMain.handle("discovery:warteschlange:verwerfen", (_e, id: string) => warteschlange.verwerfen(String(id)));
 
-  ipcMain.handle("discovery:getIcp", () => ({
+  const icpStand = () => ({
     ...icpStore.get(),
     gesetzt: icpStore.isSet(),
     vollstaendig: icpStore.isComplete(),
     fehlend: icpStore.fehlendeFelder(),
-  }));
+    suchOrte: icpStore.suchOrte(),
+  });
+  ipcMain.handle("discovery:getIcp", async () => {
+    // Nur beim ersten Mal ohne Ort: kurz warten, sonst stuende dort „Ort fehlt“, obwohl der Sitz gleich da ist.
+    await icpStore.sitzKlaeren(2_000);
+    return icpStand();
+  });
 
   // Dritter Weg: bestehendes ICP aus Dokument/Freitext in das Formular verdichten.
   ipcMain.handle(
@@ -226,7 +233,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
   // I1 ICP-Assistent — Handeingabe ueber das Fragenkatalog-Formular.
   ipcMain.handle(
     "discovery:setIcp",
-    (_e, patch: Partial<import("../agent/icp-store").IcpProfile>) => {
+    async (_e, patch: Partial<import("../agent/icp-store").IcpProfile>) => {
       const next = icpStore.set({ ...patch, quelle: patch.quelle ?? "manuell" });
       // ICP → Profil-Bruecke (v0.1.521): leere UND unveraendert
       // ICP-abgeleitete Felder werden aktualisiert; vom Nutzer
@@ -247,14 +254,8 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         summary: `ICP aktualisiert (${next.quelle ?? "manuell"})`,
         metadata: { quelle: next.quelle },
       });
-      return {
-        ...next,
-        gesetzt: icpStore.isSet(),
-        vollstaendig: icpStore.isComplete(),
-        fehlend: icpStore.fehlendeFelder(),
-        profilErgaenzt,
-        profilBeibehalten,
-      };
+      await icpStore.sitzKlaeren();
+      return { ...icpStand(), profilErgaenzt, profilBeibehalten };
     },
   );
 
