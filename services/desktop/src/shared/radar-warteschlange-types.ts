@@ -28,6 +28,8 @@ export interface RadarWarteErgebnis {
   ignoriert: number;
   transactionId: string | null;
   hinweise: string[];
+  /** Die ignorierten lassen sich gesammelt zurueckholen (bis zum naechsten Lauf oder Neustart). */
+  ruecknehmbar: boolean;
 }
 
 export interface RadarWarteStand {

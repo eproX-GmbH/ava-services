@@ -6,6 +6,7 @@ import type { UserProfile } from "../../../shared/types";
 import type { GeneralMemoryEntry } from "../general-memory";
 import type { GatewayClient } from "../gateway-client";
 import type { KontaktAktivitaet, KontaktLead } from "../../../shared/kontaktstrecke-types";
+import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
 import { kopiertextBlock, kopiertextLink } from "../../../shared/kopiertext";
 import {
   aufhaengerBilden,
@@ -127,7 +128,7 @@ const ROLLE_WICHTIG = /(geschäftsf|geschaeftsf|vorstand|ceo|inhaber|leiter|leit
 
 // ---- Verlauf der Kontaktstrecke ------------------------------------------------
 
-type VerlaufAntwort = { lead: KontaktLead | null; aktivitaeten: KontaktAktivitaet[] };
+type VerlaufAntwort = { lead: KontaktLead | null; aktivitaeten: KontaktAktivitaet[]; weitere?: Array<{ lead: KontaktLead; aktivitaeten: KontaktAktivitaet[] }> };
 
 const freitext = () => yup.string().trim().nullable();
 const aktivitaetSchema = yup.object({
@@ -169,21 +170,32 @@ type Protokoll = { eintraege: VerlaufEintrag[]; stand: (VerlaufStand & { personI
  * nicht ausgerollt, kein Netz: still „kein Verlauf“; die Vorbereitung darf daran nicht scheitern.
  * Eintraege, die nicht zur erwarteten Form passen, fallen einzeln weg.
  */
-export async function verlaufLaden(gateway: AnspracheDeps["gateway"], companyId: string, signal?: AbortSignal): Promise<Protokoll> {
-  const leer: Protokoll = { eintraege: [], stand: null };
-  if (!gateway) return leer;
+export async function verlaufLaden(gateway: AnspracheDeps["gateway"], companyId: string, signal?: AbortSignal): Promise<Protokoll[]> {
+  if (!gateway) return [];
   try {
-    const r = obj(await gateway.request<VerlaufAntwort>(`/v1/kontaktstrecke/leads/firma/${encodeURIComponent(companyId)}`, { signal }));
-    const eintraege: VerlaufEintrag[] = [];
-    for (const a of Array.isArray(r["aktivitaeten"]) ? (r["aktivitaeten"] as unknown[]) : []) {
-      const e = gueltig(aktivitaetSchema, a);
-      if (e) eintraege.push(e);
-    }
-    return { eintraege, stand: r["lead"] ? gueltig(leadSchema, r["lead"]) : null };
+    const antwort = obj(await gateway.request<VerlaufAntwort>(`/v1/kontaktstrecke/leads/firma/${encodeURIComponent(companyId)}`, { signal }));
+    return [antwort, ...arr(antwort["weitere"])].map((r) => {
+      const eintraege: VerlaufEintrag[] = [];
+      for (const a of Array.isArray(r["aktivitaeten"]) ? (r["aktivitaeten"] as unknown[]) : []) {
+        const e = gueltig(aktivitaetSchema, a);
+        if (e) eintraege.push(e);
+      }
+      return { eintraege, stand: r["lead"] ? gueltig(leadSchema, r["lead"]) : null };
+    });
   } catch (err) {
     if (signal?.aborted) throw err;
-    return leer;
+    return [];
   }
+}
+
+/**
+ * Verlauf und Stand der Person, an die geschrieben wird. Haben mehrere Personen der Firma je einen
+ * eigenen Lead und ist sie nicht dabei, gehoert der Verlauf der anderen nicht in ihren Text.
+ */
+export function protokollFuer(alle: Protokoll[], person: { personId?: string | null; name?: string | null }): Protokoll {
+  const leer: Protokoll = { eintraege: [], stand: null };
+  if (alle.length <= 1) return alle[0] ?? leer;
+  return eintragDerPerson(alle, person, (p) => ({ personId: p.stand?.personId ?? null, personName: p.stand?.personName ?? null })) ?? leer;
 }
 
 const KANAL_GLEICH: Record<string, string> = { email: "mail", "e-mail": "mail", anruf: "telefon", telefonat: "telefon", phone: "telefon", post: "brief" };
@@ -320,7 +332,7 @@ export async function anspracheVorbereiten(deps: AnspracheDeps, args: Vorbereite
     }
   };
   const art = entwurfsartVon(args.art, args.kanal);
-  const [firmaRoh, ereignisseRoh, meldungenRoh, bcRoh, protokoll] = await Promise.all([
+  const [firmaRoh, ereignisseRoh, meldungenRoh, bcRoh, protokolle] = await Promise.all([
     versuch("company_get", { companyId: args.companyId, bereiche: ["profil", "publikationen", "kontakte", "kunden", "stellen", "expansion", "fokus", "crm", "fluktuation", "linkedin"] }),
     versuch("firmen_ereignisse", { companyIds: [args.companyId], seitTage: 365, limit: 40 }),
     versuch("alerts_list", { companyId: args.companyId, sinceMinutes: 90 * 1440, limit: 20 }),
@@ -339,8 +351,8 @@ export async function anspracheVorbereiten(deps: AnspracheDeps, args: Vorbereite
 
   // Empfaenger: per personId oder Name (alle Namensteile muessen passen). Nennt der Aufrufer
   // niemanden, gilt der Ansprechpartner der laufenden Kontaktstrecke.
-  const personId = args.personId ?? (!args.empfaenger ? (protokoll.stand?.personId ?? undefined) : undefined);
-  const gesucht = args.empfaenger ? falten(args.empfaenger).split(/\s+/).filter((w) => w.length > 1 && !["herr", "frau", "dr", "dr."].includes(w)) : [];
+  const personId = args.personId ?? (!args.empfaenger ? (protokolle[0]?.stand?.personId ?? undefined) : undefined);
+  const gesucht = args.empfaenger ? falten(args.empfaenger).split(/[\s,]+/).filter((w) => w.length > 1 && !["herr", "frau", "dr", "dr."].includes(w)) : [];
   const perName =
     personen.find((p) => personId && String(p["personId"]) === personId) ??
     (gesucht.length ? personen.find((p) => { const n = falten(String(p["name"] ?? "")); return gesucht.every((w) => n.includes(w)); }) : undefined) ??
@@ -349,6 +361,7 @@ export async function anspracheVorbereiten(deps: AnspracheDeps, args: Vorbereite
   const perRolle = !perName && args.empfaenger ? nachRolle(personen, args.empfaenger) : [];
   const empf = perName ?? perRolle[0] ?? null;
   const empfaengerName = str(empf?.["name"]) ?? (args.empfaenger ?? null);
+  const protokoll = protokollFuer(protokolle, { personId: str(empf?.["personId"]) ?? args.personId ?? null, name: empfaengerName ?? protokolle[0]?.stand?.personName ?? null });
 
   const ereignisse = arr(obj(ereignisseRoh)["ereignisse"]).map((e) => ({
     art: String(e["art"] ?? ""), person: str(e["person"]), rolleVorher: str(e["rolleVorher"]), rolle: str(e["rolle"]),

@@ -1,6 +1,7 @@
 // W1/W2 — Chat-Tools fuer Workflows (docs/PLAN_WORKFLOWS.md).
 //
 // workflow_list / workflow_get / workflow_catalog — lesen
+// workflow_laeufe — Laeufe eines Zeitraums ueber alle oder einen Workflow (PM-2026-0097)
 // workflow_save   — Definition anlegen/ueberschreiben (Agent baut sie; Bestaetigung)
 // workflow_update — Teile aendern (Trigger, enabled, Variablen, Node-Parameter; Bestaetigung)
 // workflow_run    — starten (auch Trockenlauf)
@@ -20,6 +21,10 @@ import { compileConversation } from "../../workflows/compiler";
 import { toolActionKind } from "../../workflows/catalog";
 import { freiesObjekt, normalizeNodeInput, normalizeTrigger, normalizeVariables, triggerAenderung } from "../../workflows/store";
 import { pruefeModellstufe } from "../../workflows/modellstufe";
+import { uebergabenAusLaeufen } from "../../heute/verlauf";
+import { ZEITRAUM_FELDER, ZEITRAUM_PARAMETER, zeitraumAus } from "../../workflows/zeitraum";
+import { aufraeumSatz } from "../../workflows/aufraeumen";
+import { AUFRAEUMEN_WERKZEUG, workflowLauf } from "../../workflows/lauf-kontext";
 import { STAGE_LABELS, nodeRequirements } from "../../../shared/workflow-dependencies";
 
 export interface WorkflowToolDeps {
@@ -79,6 +84,30 @@ function kompakt(def: WorkflowDefinition): Record<string, unknown> {
   };
 }
 
+/** Ein Lauf in einer Zeile der Rueckschau; Personen und Schritte im Einzelnen gibt es an anderer Stelle. */
+function laufZeile(ex: WorkflowExecution): Record<string, unknown> {
+  const heute = { angelegt: 0, aufgefrischt: 0, wieder_offen: 0, uebersprungen: 0 };
+  const uebergaben = uebergabenAusLaeufen([ex]);
+  for (const u of uebergaben) heute[u.status]++;
+  const fehlerSchritt = Object.entries(ex.nodeRuns).find(([, runs]) => runs.at(-1)?.status === "error");
+  return {
+    executionId: ex.id,
+    workflowId: ex.workflowId,
+    workflowName: ex.workflowName,
+    startedAt: ex.startedAt,
+    finishedAt: ex.finishedAt,
+    trigger: ex.trigger,
+    ...(ex.dryRun ? { trockenlauf: true } : {}),
+    ...(ex.scope?.companyName ? { firma: ex.scope.companyName } : {}),
+    status: ex.status,
+    summary: ex.summary,
+    ...(ex.error ? { error: ex.error } : {}),
+    ...(fehlerSchritt ? { fehlerSchritt: fehlerSchritt[0] } : {}),
+    ...(ex.waiting ? { wartet: { schritt: ex.waiting.node, fertig: ex.waiting.fertig ?? null, offen: ex.waiting.offen ?? null, bis: ex.waiting.bis } } : {}),
+    ...(uebergaben.length > 0 ? { heuteListe: heute } : {}),
+  };
+}
+
 export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
   /** S-Stufen-Gate: null = erlaubt, sonst Fehlermeldung fuer den Agenten. */
   const modellGate = (): { error: string; blockiert: "modellstufe"; hinweis: string } | null => {
@@ -108,14 +137,60 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     name: "workflow_get",
     summary: "Einen Workflow vollstaendig lesen (Nodes, Kanten, Trigger, letzte Laeufe).",
     category: "workflow workflows automatisierung ablauf",
-    description: "Liefert die Definition eines Workflows (per id oder Name) plus die letzten 5 Laeufe mit Status und Zusammenfassung.",
-    parameters: { type: "object", required: ["workflow"], properties: { workflow: { type: "string", description: "id oder Name" } } },
-    schema: yup.object({ workflow: yup.string().trim().min(1).required() }).noUnknown(true),
+    description: "Liefert die Definition eines Workflows (per id oder Name) plus die letzten Laeufe mit Status und Zusammenfassung (Standard 5, mit laeufe bis 50). Laeufe eines Zeitraums oder ueber alle Workflows liefert workflow_laeufe.",
+    parameters: { type: "object", required: ["workflow"], properties: { workflow: { type: "string", description: "id oder Name" }, laeufe: { type: "integer", minimum: 1, maximum: 50, description: "So viele der letzten Laeufe (Standard 5)" } } },
+    schema: yup.object({ workflow: yup.string().trim().min(1).required(), laeufe: yup.number().integer().min(1).max(50).optional() }).noUnknown(true),
     preview: (r: Record<string, any>) => (r.error as string | undefined) ?? `Workflow „${(r.workflow as { name?: string } | undefined)?.name}“`,
     run: async (args) => {
       const def = svc().resolve(args.workflow);
       if (!def) return { error: `Workflow nicht gefunden: ${args.workflow}` };
-      return { workflow: kompakt(def), problems: svc().validate(def), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error })) };
+      return { workflow: kompakt(def), problems: svc().validate(def), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, args.laeufe ?? 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error })) };
+    },
+  });
+
+  const laeufe = defineTool({
+    name: "workflow_laeufe",
+    summary: "Workflow-Laeufe eines Zeitraums auflisten (alle Workflows oder einer): Start, Ende, Status, Ergebnis und was auf die Heute-Liste ging.",
+    category: "workflow workflows laeufe historie verlauf protokoll zeitraum letzte tage woche gelaufen fehlgeschlagen heute-liste",
+    description:
+      "Liefert die Laeufe aller Workflows (oder eines) in einem Zeitraum, neueste zuerst; Standard sind die letzten 7 Tage nach Startzeit. Je Lauf: executionId, Workflow, Start, Ende, Ausloeser, Trockenlauf, Firma, Status, Zusammenfassung, " +
+      "bei Fehlern Schritt und Ursache, und heuteListe = wie viele Personen er neu gesetzt, aufgefrischt oder uebersprungen hat. `jeStatus` und `gesamt` zaehlen alles im Zeitraum, auch wenn laeufe gekuerzt ist. " +
+      "Nutze es bei 'welche Workflows liefen letzte Woche', 'alle Laeufe seit Montag', 'welche Laeufe sind gescheitert'. Welche PERSONEN ein Lauf auf die Heute-Liste gesetzt hat und was daraus wurde, sagt heute_verlauf (mit executionId). " +
+      "Gespeichert sind je Workflow die letzten 200 Laeufe; Laeufe geloeschter Workflows gibt es nicht mehr.",
+    parameters: {
+      type: "object",
+      properties: {
+        ...ZEITRAUM_PARAMETER,
+        workflow: { type: "string", description: "id oder Name; leer = alle Workflows" },
+        status: { type: "string", enum: ["success", "error", "running", "waiting", "paused", "cancelled"] },
+        limit: { type: "integer", minimum: 1, maximum: 300, description: "Hoechstens so viele Laeufe (Standard 100)" },
+      },
+    },
+    schema: yup
+      .object({
+        ...ZEITRAUM_FELDER,
+        workflow: yup.string().trim().optional(),
+        status: yup.string().oneOf(["success", "error", "running", "waiting", "paused", "cancelled"]).optional(),
+        limit: yup.number().integer().min(1).max(300).optional(),
+      })
+      .noUnknown(true),
+    preview: (r: Record<string, any>) => (r.error as string | undefined) ?? `${r.gesamt} Laeufe`,
+    run: async (args) => {
+      const z = zeitraumAus(args);
+      if ("error" in z) return z;
+      const def = args.workflow ? svc().resolve(args.workflow) : null;
+      if (args.workflow && !def) return { error: `Workflow nicht gefunden: ${args.workflow}` };
+      const alle = svc().executionsZwischen(z.vonMs, z.bisMs, def?.id).filter((e) => !args.status || e.status === args.status);
+      const jeStatus: Record<string, number> = {};
+      for (const e of alle) jeStatus[e.status] = (jeStatus[e.status] ?? 0) + 1;
+      const limit = args.limit ?? 100;
+      return {
+        zeitraum: { von: new Date(z.vonMs).toISOString(), bis: new Date(z.bisMs).toISOString() },
+        gesamt: alle.length,
+        jeStatus,
+        ...(alle.length > limit ? { hinweis: `Gekuerzt auf die neuesten ${limit} von ${alle.length} Laeufen; fuer alle den Zeitraum teilen oder limit erhoehen.` } : {}),
+        laeufe: alle.slice(0, limit).map(laufZeile),
+      };
     },
   });
 
@@ -145,6 +220,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "Liefert der Schritt fuer eine Firma KEIN Item, steht der Grund im Protokoll des Schritts: entweder ist dort niemand geschaeftsfuehrender Gesellschafter, oder das Urteil steht noch aus (Abruf laeuft, Daten fehlen). Das ist kein 'nein'. " +
       "Sollen solche Firmen nicht verloren gehen, daneben einen zweiten Zweig bauen: company_entscheider mit nur: 'alle' und filter $json.geschaeftsfuehrenderGesellschafter === null, das Ergebnis als 'noch zu pruefen' ausgeben (z. B. heute_vormerken mit passendem anlass oder eine eigene Liste). LinkedIn als Bedingung: erst alle Personen holen, dann filter $json.linkedin; wer kein Profil hat, laesst sich ueber tool person_recherche (fullName '{{ $json.name }}', companyId '{{ $json.companyId }}') nachziehen; das Werkzeug legt die Person als Kontakt an und fragt je nach Modus nach. Danach z. B. heute_vormerken mit personName '{{ $json.name }}', rolle '{{ $json.rolle }}', linkedin '{{ $json.linkedin }}'. " +
       "AUF DIE HEUTE-LISTE: Wuenscht der Nutzer, dass Ergebnisse (Personen, Firmen) „auf die Heute-Liste“ kommen, ist das IMMER der Schritt tool heute_vormerken im Modus perItem: je Item ein eigener, einzeln abhakbarer Anruf-Eintrag (companyId Pflicht; personId oder personName + rolle; linkedin, telefon oder email, sonst nimmt AVA die Zentrale aus den Firmendaten; anlass als ein Satz; optional faelligAb, ablaufTage). Mehrere Personen je Firma = mehrere Items. " +
+      "NEUE FIRMEN AM ENDE AUFRAEUMEN: Sollen Firmen, die der Workflow selbst importiert hat, danach nicht weiter Platz oder Verarbeitung kosten ('nur Kandidaten auf die Heute-Liste, die Firmen will ich nicht behalten'), ist das der Schritt tool neue_firmen_aufraeumen mit args { aktion: 'ruhen' | 'entfernen' | 'aussetzen' }, einmal je Workflow, irgendwo im Hauptablauf (am einfachsten als letzter Schritt). " +
+      "Er wirkt erst, wenn ALLE Schritte durch und ALLE Firmen des Laufs fertig verarbeitet sind (der Lauf wartet so lange), und nur auf Firmen, die vorher nicht in Meine Firmen standen. Eintraege auf der Heute-Liste bleiben mit Person, Wegen und Anlass stehen. NICHT selbst mit firma_ruhen_lassen und Filtern nachbauen. " +
       "Das laeuft ohne Freigabe dazwischen, ein erneuter Lauf legt keine Doppel an. NICHT mit einem human-Schritt (Sammelfreigabe) loesen; human nur, wenn der Nutzer ausdruecklich vorher freigeben will. " +
       "MEHRERE FIRMEN: entweder workflow_run mit firmen[] (je Firma ein Lauf) ODER Prime/Sub-Muster: ein Prime-Workflow (settings.scope 'none') erzeugt Items mit companyId/discoveryId " +
       "(z. B. discovery_candidates, company_search) und ruft einen subworkflow-Node im Modus perItem auf — jeder Sub-Lauf holt sich den vollen Kontext seiner Firma. " +
@@ -765,5 +842,45 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     },
   });
 
-  return [list, get, catalog, save, update, run, del, cancel, approvals, approve, fromConversation, share, orgList, adopt, templates];
+  const aufraeumen = defineTool({
+    name: AUFRAEUMEN_WERKZEUG,
+    summary: "Workflow-Schritt: Firmen, die dieser Lauf neu importiert hat, am Ende ruhen lassen, aus „Meine Firmen“ nehmen oder ihre Verarbeitung aussetzen.",
+    category: "workflow workflows firmen aufraeumen abschluss ruhen lassen entfernen aussetzen neu importiert kontingent meine firmen",
+    description:
+      "Schritt fuer Workflows, die Firmen importieren und danach nicht behalten sollen. Bestellt eine Abschlussaktion fuer die Firmen, die DIESER Lauf neu in Meine Firmen gebracht hat; Firmen, die vorher schon dort standen, bleiben immer unberuehrt. " +
+      "aktion: 'ruhen' = Firma bleibt mit Grunddaten in der Liste, AVA bereitet sie nicht mehr auf und meldet nichts (Kontingent bis Monatsende, danach frei; jederzeit wieder aktivierbar); 'entfernen' = aus Meine Firmen nehmen; 'aussetzen' = nur die weitere Verarbeitung anhalten. Nennt der Nutzer keine, nimm 'ruhen'. " +
+      "Der Schritt reicht seine Eingabe unveraendert weiter und wirkt erst am Ende: wenn alle Schritte durch sind und alle importierten Firmen in jeder Stufe fertig verarbeitet sind. Bis dahin wartet der Lauf (hoechstens 7 Tage, danach nur die fertigen Firmen). " +
+      "Vorher sichert AVA die Eintraege dieser Firmen auf der Heute-Liste mit Person, Nummer, E-Mail, LinkedIn und Anlass; sie bleiben stehen und lassen sich weiter abhaken. " +
+      "umfang: 'alle_neuen' (Standard, gilt auch, wenn beim Schritt keine Eintraege ankommen) oder 'eingabe' = nur die neuen Firmen, deren companyId bei diesem Schritt ankommt (z. B. hinter einem Filter: nur die unpassenden entfernen). " +
+      "Nur im Hauptablauf, nicht im Sub-Workflow; Importe aus Sub-Workflows zaehlen mit. Im Trockenlauf passiert nichts. Im Chat nicht verwendbar: dort firma_ruhen_lassen oder die Seite Meine Firmen.",
+    parameters: {
+      type: "object",
+      required: ["aktion"],
+      properties: {
+        aktion: { type: "string", enum: ["ruhen", "entfernen", "aussetzen"] },
+        umfang: { type: "string", enum: ["alle_neuen", "eingabe"], description: "alle_neuen (Standard) oder nur neue Firmen, die bei diesem Schritt ankommen" },
+      },
+    },
+    schema: yup.object({ aktion: yup.string().oneOf(["ruhen", "entfernen", "aussetzen"]).required(), umfang: yup.string().oneOf(["alle_neuen", "eingabe"]).optional() }).noUnknown(true),
+    preview: (r: Record<string, any>) => (r.error as string | undefined) ?? (r.vorgemerkt ? "Aufräumen vorgemerkt" : "Kein Aufräumen vorgemerkt"),
+    run: async (args, ctx) => {
+      const lauf = workflowLauf(ctx);
+      if (!lauf) return { error: "Das geht nur als Schritt eines Workflows. Im Chat: einzelne Firmen mit firma_ruhen_lassen ruhen lassen; entfernen oder aussetzen kann der Nutzer sie auf der Seite Meine Firmen." };
+      const was = aufraeumSatz(args.aktion as "aussetzen" | "ruhen" | "entfernen", args.umfang === "eingabe");
+      if (lauf.dryRun) return { vorgemerkt: false, vorschau: true, hinweis: `Trockenlauf: Es passiert nichts. Im echten Lauf würde AVA am Ende ${was}.` };
+      const value = await ctx.ui.confirmAction(
+        {
+          kind: args.aktion === "entfernen" ? "destructive" : "mutating",
+          prompt: `Am Ende des Laufs ${was}? Firmen, die vorher schon in „Meine Firmen“ standen, bleiben unberührt. Einträge auf der Heute-Liste bleiben mit Kontaktdaten und Anlass stehen.`,
+          confirmValue: "ja",
+          options: [{ value: "ja", label: "Ja, aufräumen" }, { value: "nein", label: "Abbrechen" }],
+        },
+        ctx.signal,
+      );
+      if (value !== "ja") return { vorgemerkt: false, abgebrochen: true, hinweis: "Nicht freigegeben: Die Firmen bleiben, wie sie sind." };
+      return { vorgemerkt: true, hinweis: `Vorgemerkt: Sobald alle Schritte durch und alle importierten Firmen fertig verarbeitet sind, wird AVA ${was}.` };
+    },
+  });
+
+  return [list, get, laeufe, aufraeumen, catalog, save, update, run, del, cancel, approvals, approve, fromConversation, share, orgList, adopt, templates];
 }

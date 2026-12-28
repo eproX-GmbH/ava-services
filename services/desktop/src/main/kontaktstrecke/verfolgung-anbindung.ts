@@ -8,8 +8,12 @@
 
 import type { VerfolgungEreignis } from "../../shared/mail-verfolgung";
 import type { AktivitaetMeldung, KontaktLead } from "../../shared/kontaktstrecke-types";
+import { leadsDerFirma } from "../../shared/kontaktstrecke-ansicht";
+import { eintragDerPerson, eintragZurAdresse, namensSchluessel } from "../../shared/kontaktstrecke-person";
 import type { MeldeAntwort, StreckenClient } from "./client";
 import { klasseName } from "./erklaeren";
+
+export { namensSchluessel };
 
 export interface StreckenMeldung {
   dringend: boolean;
@@ -30,21 +34,6 @@ export interface VerfolgungAnbindungDeps {
   log?: (zeile: string) => void;
 }
 
-/** Namen vergleichbar machen: „Dr. Mustermann, Max“ und „Max Mustermann“ ergeben dasselbe. */
-export function namensSchluessel(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/ß/g, "ss")
-    .replace(/\b(dr|prof|dipl|ing|mba|msc|bsc|ll\.?m|med|h\.?c|rer|nat|pol|jur)\b\.?/g, " ")
-    .replace(/[^a-z\s-]/g, " ")
-    .split(/[\s-]+/)
-    .filter((t) => t.length > 1)
-    .sort()
-    .join(" ");
-}
-
 function istNichtGefunden(err: unknown): boolean {
   return /gateway (403|404)/.test(err instanceof Error ? err.message : String(err));
 }
@@ -58,10 +47,29 @@ function wer(lead: KontaktLead): string {
 export function verfolgungZuStrecke(deps: VerfolgungAnbindungDeps): (e: VerfolgungEreignis) => Promise<void> {
   const log = deps.log ?? (() => undefined);
 
+  /** Haben mehrere Personen der Firma einen Lead, muss klar sein, wer gemeint ist; sonst entscheidet der Mensch. */
+  function ausFirma(e: VerfolgungEreignis, leads: KontaktLead[]): KontaktLead | null {
+    if (leads.length <= 1) return leads[0] ?? null;
+    const lead = eintragDerPerson(leads, { personId: e.personId, name: e.person }, (l) => l) ?? (e.email ? eintragZurAdresse(leads, e.email, (l) => l) : null);
+    if (lead) return lead;
+    // Ein Widerspruch gilt fuer die ganze Firma: festhalten, auch ohne zu wissen, von wem er kam.
+    if (e.art === "antwort" && e.klasse === "widerspruch") return { ...leads[0]!, personId: null, personName: null };
+    log(`[strecke] ${e.art} zur Firma ${e.companyId} passt zu ${leads.length} Leads; nicht zugeordnet.`);
+    if (e.art === "antwort" && e.klasse !== "abwesenheit") {
+      const firma = leads[0]!.companyName ?? leads[0]!.companyId;
+      deps.melde({
+        companyId: leads[0]!.companyId, companyName: firma, schluessel: `strecke:zuordnung:${e.belegHash}`, dringend: true,
+        titel: `Antwort zuordnen: ${firma}`,
+        text: `Bei dieser Firma laufen mehrere Leads (${leads.map((l) => l.personName ?? "ohne Ansprechpartner").join(", ")}), und ich kann nicht sicher erkennen, von wem die Antwort ist${e.klasse ? ` (Einordnung: ${klasseName(e.klasse)})` : ""}. Festgehalten habe ich nichts. Sag mir, wer geantwortet hat.`,
+      });
+    }
+    return null;
+  }
+
   async function findeLead(e: VerfolgungEreignis): Promise<KontaktLead | null> {
     try {
       if (e.leadId) return (await deps.client.lead(e.leadId)).lead;
-      if (e.companyId) return (await deps.client.leadZuFirma(e.companyId)).lead;
+      if (e.companyId) return ausFirma(e, leadsDerFirma(await deps.client.leadZuFirma(e.companyId)).map((x) => x.lead));
     } catch (err) {
       if (istNichtGefunden(err)) return null;
       throw err;

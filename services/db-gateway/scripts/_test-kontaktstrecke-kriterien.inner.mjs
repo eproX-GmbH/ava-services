@@ -182,6 +182,23 @@ pruefeFall("Festgelegte Person wird nicht still ersetzt", () => {
   const r = pruefe(A_REGELN, voll([gf("Fremd, Fritz", { "person.rolle": w("Geschäftsführer"), "person.alter": w(50), "person.rolleSeitJahre": w(5), "person.istGesellschafter": w(false) }, "p_fritz"), jan()]), { personId: "p_fritz", heute: HEUTE });
   assert.equal(r.urteil, "ausgeschieden"); assert.equal(r.person.personId, "p_fritz");
 });
+const FRITZ = () => gf("Fremd, Fritz", { "person.rolle": w("Geschäftsführer"), "person.alter": w(50), "person.rolleSeitJahre": w(5), "person.istGesellschafter": w(false) }, "p_fritz");
+pruefeFall("Lead einer Person: gefunden ueber die Kennung oder die Schreibweise des Namens, nie jemand anderes", () => {
+  assert.equal(pruefe(A_REGELN, voll([FRITZ(), jan()]), { personName: "Fritz Fremd", nurDiesePerson: true, heute: HEUTE }).urteil, "ausgeschieden");
+  const j = pruefe(A_REGELN, voll([FRITZ(), jan()]), { personId: "p_jan", nurDiesePerson: true, heute: HEUTE });
+  assert.equal(j.urteil, "erfuellt"); assert.equal(j.person.personId, "p_jan");
+  const r = pruefe(A_REGELN, voll([FRITZ(), jan()]), { personId: "p_weg", personName: "Weg, Willi", nurDiesePerson: true, heute: HEUTE });
+  assert.equal(r.urteil, "pruefliste"); assert.equal(r.person, null);
+  assert.equal(r.ergebnisse.find((e) => e.feld === "person.alter").hinweis, "Weg, Willi steht nicht in der Geschäftsführung laut Register.");
+  const offen = pruefe(A_REGELN, firma({ "firma.rechtsform": w("GmbH") }, [], 0), { personName: "Weg, Willi", nurDiesePerson: true, heute: HEUTE });
+  assert.equal(offen.urteil, "offen"); assert.equal(offen.naechsteStufe, 1, "Quelle fehlt noch: erst abrufen");
+});
+pruefeFall("Firmen-Lead laesst Personen mit eigenem Lead aus", () => {
+  const r = pruefe(A_REGELN, voll([FRITZ(), jan()]), { ohnePersonen: [{ personId: "p_jan", personName: "Jung, Jan" }], heute: HEUTE });
+  assert.equal(r.person.personId, "p_fritz");
+  const keiner = pruefe(A_REGELN, voll([jan()]), { ohnePersonen: [{ personName: jan().name }], heute: HEUTE });
+  assert.equal(keiner.urteil, "pruefliste"); assert.match(keiner.ergebnisse.find((e) => e.feld === "person.alter").hinweis, /haben schon einen eigenen Lead/);
+});
 pruefeFall("Bevorzugtes Kriterium verfehlt (nicht beherrschend) scheidet nicht aus", () => {
   const r = pruefe(A_REGELN, voll([jan({ "person.anteilProzent": w(50), "person.beherrschend": w(false) })]), { heute: HEUTE });
   assert.equal(r.urteil, "erfuellt"); assert.equal(r.ergebnisse.find((e) => e.feld === "person.beherrschend").status, "nicht_erfuellt");

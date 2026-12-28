@@ -6,6 +6,8 @@
 
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import { ALTER_FIRMENSCHLUESSEL } from "./firmenschluessel";
+import { gleichePerson, hatPerson, personSchluesselFuer } from "./lead-person";
 import { aktivieren, aufwecken, faelligeStufen, fortschreiben, heuteBerlin, interesseAus, istArbeitstag, type Faellig, type Fortschritt } from "./logik";
 import type { Lead, LeadStatus, Meldung, Stand, Strecke, StreckeEingabeT, ZufuhrStand } from "./typen";
 
@@ -56,6 +58,7 @@ export function zeileLead(r: Zeile): Lead {
     companyName: (r.companyName as string | null) ?? null,
     personId: (r.personId as string | null) ?? null,
     personName: (r.personName as string | null) ?? null,
+    personGebunden: Boolean(r.personSchluessel),
     zustaendig: String(r.zustaendig),
     zustaendigName: (r.zustaendigName as string | null) ?? null,
     status: String(r.status) as LeadStatus,
@@ -211,9 +214,30 @@ export async function leseLead(pool: Pool, tenantId: string, leadId: string): Pr
   return r.rows[0] ? zeileLead(r.rows[0]) : null;
 }
 
+/** Pool oder Verbindung in einer Transaktion. */
+type Abfrage = { query: Pool["query"] };
+
+/**
+ * Alle Leads einer Firma (Firmen-Lead und Leads einzelner Personen). Vorn steht der Hauptlead:
+ * was laeuft vor dem, was wartet, vor dem Beendeten; bei gleichem Stand der aeltere.
+ */
+export async function leseLeadsZuFirma(db: Abfrage, tenantId: string, companyId: string): Promise<Lead[]> {
+  const r = await db.query(
+    `${LEAD_SELECT} WHERE l."tenantId" = $1 AND l."companyId" = $2
+      ORDER BY CASE l."status" WHEN 'aktiv' THEN 0 WHEN 'pausiert' THEN 1 WHEN 'bereit' THEN 2 WHEN 'pruefliste' THEN 3 WHEN 'pruefung' THEN 4 ELSE 5 END, l."createdAt", l."id"`,
+    [tenantId, companyId],
+  );
+  return r.rows.map(zeileLead);
+}
+
+/** Der Hauptlead einer Firma; hat sie nur einen Lead, ist es dieser. */
 export async function leseLeadZuFirma(pool: Pool, tenantId: string, companyId: string): Promise<Lead | null> {
-  const r = await pool.query(`${LEAD_SELECT} WHERE l."tenantId" = $1 AND l."companyId" = $2`, [tenantId, companyId]);
-  return r.rows[0] ? zeileLead(r.rows[0]) : null;
+  return (await leseLeadsZuFirma(pool, tenantId, companyId))[0] ?? null;
+}
+
+/** Der Lead dieser Person bei dieser Firma; ohne eigenen Lead der Hauptlead der Firma. */
+export function leadDerPerson(leads: Lead[], person: { personId?: string | null; personName?: string | null }): Lead | null {
+  return (hatPerson(person) ? leads.find((l) => gleichePerson(l, person)) : undefined) ?? leads[0] ?? null;
 }
 
 export interface LeadAnlage {
@@ -229,22 +253,96 @@ export interface LeadAnlage {
   stoppGrund?: string;
 }
 
-/** Legt einen Lead an. Gibt es die Firma in der Organisation schon, kommt der vorhandene zurueck (`neu: false`). */
-export async function legeLeadAn(pool: Pool, tenantId: string, actorId: string, strecke: Strecke, a: LeadAnlage, heute = heuteBerlin()): Promise<{ lead: Lead; neu: boolean }> {
+export interface LeadAnlageErgebnis {
+  lead: Lead;
+  /** true = ein neuer Lead ist entstanden. */
+  neu: boolean;
+  /** true = der noch nicht gestartete Firmen-Lead derselben Strecke gilt jetzt dieser Person. */
+  uebernommen: boolean;
+}
+
+/**
+ * Legt einen Lead an. Eindeutig je Organisation ist Firma + Person; ohne genannte Person gibt es
+ * je Firma hoechstens einen Lead. Was schon da ist, kommt unveraendert zurueck (`neu: false`):
+ *
+ *   - die Firma liegt bei einem anderen Mitglied (Zustaendigkeit gilt fuer die ganze Firma),
+ *   - dieselbe Person ist bei dieser Firma schon Lead, gleich in welcher Strecke,
+ *   - ohne genannte Person: die Firma hat schon irgendeinen Lead.
+ *
+ * Wartet in derselben Strecke ein Firmen-Lead, der noch niemanden hat und nicht gestartet ist,
+ * gilt er kuenftig der genannten Person, statt als zweiter Eintrag danebenzustehen.
+ */
+export async function legeLeadAn(pool: Pool, tenantId: string, actorId: string, strecke: Strecke, a: LeadAnlage, heute = heuteBerlin()): Promise<LeadAnlageErgebnis> {
   const status = a.status ?? "pruefung";
   const stand = status === "aktiv" ? aktivieren(strecke, {}, heute) : {};
-  const r = await pool.query(
-    `INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "companyName", "personId", "personName", "zustaendig", "status", "stand", "pruefung", "score", "kontaktgrundlage", "stoppGrund", "aktivAb")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13::jsonb, $14, $15)
-     ON CONFLICT ("tenantId", "companyId") DO NOTHING RETURNING "id"`,
-    [
-      id("kl"), tenantId, strecke.id, a.companyId, a.companyName ?? null, a.personId ?? null, a.personName ?? null, actorId, status, JSON.stringify(stand),
-      a.pruefung ? JSON.stringify(a.pruefung) : null, a.score ?? null, a.kontaktgrundlage ? JSON.stringify(a.kontaktgrundlage) : null, a.stoppGrund ?? null, status === "aktiv" ? heute : null,
-    ],
-  );
-  const lead = await leseLeadZuFirma(pool, tenantId, a.companyId);
-  if (!lead) throw new Error("lead_nicht_lesbar");
-  return { lead, neu: (r.rowCount ?? 0) > 0 };
+  const person = { personId: a.personId?.trim() || null, personName: a.personName?.trim() || null };
+  const schluessel = personSchluesselFuer(person);
+  const client = await pool.connect();
+  let da: Lead[] = [];
+  try {
+    await client.query("BEGIN");
+    // Zwei Aufnahmen derselben Firma nacheinander: Der Index erkennt nur gleiche Schluessel, nicht
+    // „Jung, Jan“ (Register, mit Kennung) und „Jan Jung“ (ohne).
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`KontaktLead:${tenantId}:${a.companyId}`]);
+    da = await leseLeadsZuFirma(client, tenantId, a.companyId);
+    const gleich = schluessel ? da.find((l) => gleichePerson(l, person)) : undefined;
+    const fremd = da.find((l) => l.zustaendig !== actorId);
+    const vorhanden = fremd ? (gleich ?? fremd) : schluessel ? gleich : da[0];
+    if (vorhanden) {
+      if (gleich && !fremd && !gleich.personGebunden && gleich.streckeId === strecke.id) {
+        // Der Firmen-Lead hat diese Person schon als Ansprechpartner; ab jetzt gilt er fest fuer sie.
+        await client.query(`UPDATE "KontaktLead" SET "personSchluessel" = $3 WHERE "tenantId" = $1 AND "id" = $2`, [tenantId, gleich.id, schluessel]);
+      }
+      await client.query("COMMIT");
+      return { lead: (await leseLead(pool, tenantId, vorhanden.id)) ?? vorhanden, neu: false, uebernommen: false };
+    }
+    const offen = schluessel ? da.find((l) => !l.personGebunden && !hatPerson(l) && l.streckeId === strecke.id && l.aktivAb === null && VOR_EINTRITT.has(l.status)) : undefined;
+    const leadId = offen?.id ?? id("kl");
+    const werte = [
+      status, JSON.stringify(stand), a.pruefung ? JSON.stringify(a.pruefung) : null, a.score ?? null, a.kontaktgrundlage ? JSON.stringify(a.kontaktgrundlage) : null,
+      a.stoppGrund ?? null, status === "aktiv" ? heute : null, person.personId, person.personName, schluessel, a.companyName ?? null,
+    ];
+    if (offen) {
+      // Welche Quelle schon angestossen wurde, bleibt stehen; das Ergebnis galt der Firma ohne Person.
+      await client.query(
+        `UPDATE "KontaktLead" SET "status" = $3, "stand" = $4::jsonb, "pruefung" = $5::jsonb, "score" = $6, "kontaktgrundlage" = COALESCE($7::jsonb, "kontaktgrundlage"), "stoppGrund" = $8, "aktivAb" = $9,
+                "personId" = $10, "personName" = $11, "personSchluessel" = $12, "companyName" = COALESCE("companyName", $13),
+                "pruefStand" = CASE WHEN "pruefStand" ? 'angestossen' THEN jsonb_build_object('angestossen', "pruefStand"->'angestossen') ELSE NULL END, "updatedAt" = NOW()
+          WHERE "tenantId" = $1 AND "id" = $2`,
+        [tenantId, leadId, ...werte],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO "KontaktLead" ("tenantId", "id", "status", "stand", "pruefung", "score", "kontaktgrundlage", "stoppGrund", "aktivAb", "personId", "personName", "personSchluessel", "companyName", "streckeId", "companyId", "zustaendig")
+         VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [tenantId, leadId, ...werte, strecke.id, a.companyId, actorId],
+      );
+    }
+    await client.query("COMMIT");
+    const lead = await leseLead(pool, tenantId, leadId);
+    if (!lead) throw new Error("lead_nicht_lesbar");
+    return { lead, neu: !offen, uebernommen: Boolean(offen) };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    // Zwischen Kandidat und Freigabe gilt noch "eine Firma, ein Lead" (firmenschluessel.ts).
+    if (da[0] && istAlterFirmenschluessel(e)) return { lead: da[0], neu: false, uebernommen: false };
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+const istAlterFirmenschluessel = (e: unknown): boolean =>
+  (e as { code?: unknown })?.code === "23505" && (e as { constraint?: unknown }).constraint === ALTER_FIRMENSCHLUESSEL;
+
+/** Status, in denen ein Lead noch nicht in der Strecke ist. */
+const VOR_EINTRITT = new Set<LeadStatus>(["pruefung", "pruefliste", "bereit"]);
+
+/** Fuer diese Person laeuft bei der Firma schon ein anderer Lead. */
+export class PersonVergebenFehler extends Error {
+  constructor(public readonly lead: Lead) {
+    super("person_vergeben");
+  }
 }
 
 export interface LeadFilter {
@@ -279,6 +377,11 @@ export interface LeadAenderung {
   kontaktgrundlage?: Lead["kontaktgrundlage"];
 }
 
+/**
+ * Lead von Hand aendern. Eine genannte Person bindet den Lead an genau sie; wechselt die Person,
+ * gilt das bisherige Pruefergebnis nicht mehr. Die Zustaendigkeit gilt fuer die ganze Firma: alle
+ * Leads der Firma gehen gemeinsam ueber.
+ */
 export async function aendereLead(pool: Pool, tenantId: string, strecke: Strecke, lead: Lead, a: LeadAenderung, heute = heuteBerlin()): Promise<Lead> {
   let stand = lead.stand;
   let aktivAb = lead.aktivAb;
@@ -294,18 +397,34 @@ export async function aendereLead(pool: Pool, tenantId: string, strecke: Strecke
     pausiertBis = null;
     stoppGrund = null;
   }
+  const personGenannt = a.personId !== undefined || a.personName !== undefined;
+  const person = { personId: a.personId !== undefined ? a.personId : lead.personId, personName: a.personName !== undefined ? a.personName : lead.personName };
+  // Nur ein anderer Name oder nur eine andere Kennung: Die alte Haelfte gehoerte der bisherigen Person.
+  if (a.personName && a.personId === undefined && lead.personName && !gleichePerson({ personName: lead.personName }, { personName: a.personName })) person.personId = null;
+  if (a.personId && a.personName === undefined && lead.personId && a.personId !== lead.personId) person.personName = null;
+  const gewechselt = personGenannt && hatPerson(lead) && !gleichePerson(lead, person);
+  if (personGenannt) {
+    const andere = (await leseLeadsZuFirma(pool, tenantId, lead.companyId)).filter((l) => l.id !== lead.id);
+    const vergeben = andere.find((l) => (hatPerson(person) ? gleichePerson(l, person) : !l.personGebunden));
+    if (vergeben) throw new PersonVergebenFehler(vergeben);
+  }
+  const pruefung = a.pruefung !== undefined ? a.pruefung : gewechselt ? null : lead.pruefung;
+  const score = a.score !== undefined ? a.score : gewechselt ? null : lead.score;
   const r = await pool.query(
     `UPDATE "KontaktLead" SET "status" = $3, "stand" = $4::jsonb, "pausiertBis" = $5, "stoppGrund" = $6, "zustaendig" = $7, "personId" = $8, "personName" = $9,
-            "pruefung" = $10::jsonb, "score" = $11, "kontaktgrundlage" = $12::jsonb, "aktivAb" = $13, "updatedAt" = NOW()
+            "pruefung" = $10::jsonb, "score" = $11, "kontaktgrundlage" = $12::jsonb, "aktivAb" = $13, "personSchluessel" = COALESCE($14, "personSchluessel"),
+            "pruefStand" = CASE WHEN NOT $15::boolean THEN "pruefStand" WHEN "pruefStand" ? 'angestossen' THEN jsonb_build_object('angestossen', "pruefStand"->'angestossen') ELSE NULL END, "updatedAt" = NOW()
       WHERE "tenantId" = $1 AND "id" = $2 RETURNING "id"`,
     [
       tenantId, lead.id, status, JSON.stringify(stand), pausiertBis, stoppGrund, a.zustaendig ?? lead.zustaendig,
-      a.personId !== undefined ? a.personId : lead.personId, a.personName !== undefined ? a.personName : lead.personName,
-      JSON.stringify(a.pruefung !== undefined ? a.pruefung : lead.pruefung), a.score !== undefined ? a.score : lead.score,
-      JSON.stringify(a.kontaktgrundlage !== undefined ? a.kontaktgrundlage : lead.kontaktgrundlage), aktivAb,
+      person.personId, person.personName, JSON.stringify(pruefung), score,
+      JSON.stringify(a.kontaktgrundlage !== undefined ? a.kontaktgrundlage : lead.kontaktgrundlage), aktivAb, personGenannt ? personSchluesselFuer(person) : null, gewechselt,
     ],
   );
   if (!r.rows[0]) throw new Error("lead_unbekannt");
+  if (a.zustaendig && a.zustaendig !== lead.zustaendig) {
+    await pool.query(`UPDATE "KontaktLead" SET "zustaendig" = $4, "updatedAt" = NOW() WHERE "tenantId" = $1 AND "companyId" = $2 AND "id" <> $3 AND "zustaendig" <> $4`, [tenantId, lead.companyId, lead.id, a.zustaendig]);
+  }
   return (await leseLead(pool, tenantId, lead.id))!;
 }
 
@@ -456,6 +575,13 @@ export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: str
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         // Firma und Person zusammen: gesperrt ist die Person ueberall und diese Firma als Ganzes.
         [id("sp"), tenantId, lead.companyId, lead.companyName, lead.personId, lead.personName, f.sperre.art, f.sperre.grund, `strecke:${m.kanal}`, actorId],
+      );
+      // Und damit stehen auch die uebrigen Leads der Firma und dieser Person still.
+      await client.query(
+        `UPDATE "KontaktLead" SET "status" = 'gestoppt', "pausiertBis" = NULL, "stoppGrund" = $5, "updatedAt" = NOW()
+          WHERE "tenantId" = $1 AND "id" <> $2 AND "status" IN ('pruefung','pruefliste','bereit','aktiv','pausiert')
+            AND ("companyId" = $3 OR ($4::text IS NOT NULL AND "personId" = $4))`,
+        [tenantId, lead.id, lead.companyId, lead.personId, `Kontaktsperre: ${f.sperre.art}`],
       );
     }
     await client.query("COMMIT");

@@ -1,7 +1,9 @@
 // Kontaktstrecke (docs/PLAN_KONTAKTSTRECKE.md KS1/KS2): mehrstufige Ansprache je Lead.
 // Strecke = Einstellung der Organisation (Stufen, Kriterien, Wartezeiten). Lead = Stand
-// einer Firma in einer Strecke, je Organisation eindeutig. Jede Aktivitaet wird
-// festgehalten und schreibt den Stand fort; Sperren gelten ueber alle Kanaele.
+// einer Firma oder einer Person dieser Firma in einer Strecke, je Organisation eindeutig je
+// Firma und Person. Zustaendig ist je Firma ein Mitglied. Jede Aktivitaet wird festgehalten
+// und schreibt den Stand ihres Leads fort; Sperren gelten ueber alle Kanaele und, wenn sie die
+// Firma nennen, fuer alle ihre Personen.
 //
 //   GET    /v1/kontaktstrecke/strecken
 //   POST   /v1/kontaktstrecke/strecken                     anlegen
@@ -9,9 +11,9 @@
 //   DELETE /v1/kontaktstrecke/strecken/{id}
 //   POST   /v1/kontaktstrecke/strecken/{id}/tagesfreigabe  Vorrat → Strecke bis zum Tagesziel
 //   POST   /v1/kontaktstrecke/strecken/{id}/zufuhr         neue Kandidaten aus der Zufuhr der Strecke aufnehmen
-//   POST   /v1/kontaktstrecke/leads                        anlegen (vorhandene Firma → vorhandener Lead)
+//   POST   /v1/kontaktstrecke/leads                        anlegen (gibt es ihn schon → vorhandener Lead)
 //   GET    /v1/kontaktstrecke/leads                        eigene; alle nur mit Einsicht
-//   GET    /v1/kontaktstrecke/leads/firma/{companyId}      Lead und Verlauf zu einer Firma
+//   GET    /v1/kontaktstrecke/leads/firma/{companyId}      Leads und Verlauf zu einer Firma
 //   GET    /v1/kontaktstrecke/leads/{id}
 //   PATCH  /v1/kontaktstrecke/leads/{id}
 //   POST   /v1/kontaktstrecke/leads/{id}/aktivitaeten      festhalten und Stand fortschreiben
@@ -249,13 +251,14 @@ kontaktstreckeRouter.openapi(
 
 const LeadKurz = LeadShape.pick({ id: true, status: true, zustaendig: true, zustaendigName: true, streckeId: true, stoppGrund: true, pausiertBis: true });
 const kurz = (l: Lead): z.infer<typeof LeadKurz> => ({ id: l.id, status: l.status, zustaendig: l.zustaendig, zustaendigName: l.zustaendigName, streckeId: l.streckeId, stoppGrund: l.stoppGrund, pausiertBis: l.pausiertBis });
+const PERSON_VERGEBEN = "Für diese Person läuft bei der Firma schon ein Lead. Den vorhandenen Lead verwenden oder ihn zuerst beenden.";
 
 kontaktstreckeRouter.openapi(
   createRoute({
     method: "post", path: "/kontaktstrecke/leads", tags: TAGS,
-    summary: "Lead anlegen. Ist die Firma in der Organisation schon Lead, kommt der vorhandene zurueck (neu=false) und nichts wird geaendert.",
+    summary: "Lead anlegen, eindeutig je Firma und Person. Mit Person: gibt es sie bei der Firma schon als Lead oder liegt die Firma bei einem anderen Mitglied, kommt der vorhandene zurueck (neu=false). Ohne Person: hat die Firma schon einen Lead, kommt dieser zurueck. uebernommen=true: der wartende Firmen-Lead ohne Ansprechpartner gilt jetzt dieser Person.",
     request: rumpf(LeadAnlegen),
-    responses: { 200: json(z.object({ neu: z.boolean(), lead: LeadShape.nullable(), vorhanden: LeadKurz.nullable(), gesperrt: z.array(SperreShape) })), ...fehler },
+    responses: { 200: json(z.object({ neu: z.boolean(), uebernommen: z.boolean(), lead: LeadShape.nullable(), vorhanden: LeadKurz.nullable(), gesperrt: z.array(SperreShape) })), ...fehler },
   }),
   async (c) => {
     const a = auth(c);
@@ -264,12 +267,12 @@ kontaktstreckeRouter.openapi(
     const s = await streckeOder404(a.tenantId, e.streckeId);
     const sperren = await store.aktiveSperren(pool, a.tenantId, { companyId: e.companyId, ...(e.personId ? { personId: e.personId } : {}) });
     const ueberAlles = sperren.filter((x) => !x.kanal);
-    if (ueberAlles.length > 0) return c.json({ neu: false, lead: null, vorhanden: null, gesperrt: ueberAlles }, 200);
+    if (ueberAlles.length > 0) return c.json({ neu: false, uebernommen: false, lead: null, vorhanden: null, gesperrt: ueberAlles }, 200);
     const r = await store.legeLeadAn(pool, a.tenantId, a.actorId, s, e);
-    if (r.neu) return c.json({ neu: true, lead: r.lead, vorhanden: null, gesperrt: [] }, 200);
+    if (r.neu || r.uebernommen) return c.json({ neu: r.neu, uebernommen: r.uebernommen, lead: r.lead, vorhanden: r.neu ? null : kurz(r.lead), gesperrt: [] }, 200);
     // Fremder Lead: nur die Kurzform (wer, welcher Stand), keine Einzelheiten.
     const eigen = r.lead.zustaendig === a.actorId;
-    return c.json({ neu: false, lead: eigen ? r.lead : null, vorhanden: kurz(r.lead), gesperrt: [] }, 200);
+    return c.json({ neu: false, uebernommen: false, lead: eigen ? r.lead : null, vorhanden: kurz(r.lead), gesperrt: [] }, 200);
   },
 );
 
@@ -302,19 +305,30 @@ kontaktstreckeRouter.openapi(
 kontaktstreckeRouter.openapi(
   createRoute({
     method: "get", path: "/kontaktstrecke/leads/firma/{companyId}", tags: TAGS,
-    summary: "Lead und Verlauf zu einer Firma. Fremde Leads nur als Kurzform ohne Verlauf.",
+    summary: "Lead und Verlauf zu einer Firma. Haben mehrere Personen einen eigenen Lead, stehen die uebrigen mit ihrem Verlauf unter weitere. Fremde Leads nur als Kurzform ohne Verlauf.",
     request: { params: z.object({ companyId: z.string().min(1) }) },
-    responses: { 200: json(z.object({ lead: LeadShape.nullable(), vorhanden: LeadKurz.nullable(), aktivitaeten: z.array(AktivitaetShape), strecke: StreckeShape.nullable() })) },
+    responses: {
+      200: json(z.object({
+        lead: LeadShape.nullable(), vorhanden: LeadKurz.nullable(), aktivitaeten: z.array(AktivitaetShape), strecke: StreckeShape.nullable(),
+        weitere: z.array(z.object({ lead: LeadShape, aktivitaeten: z.array(AktivitaetShape), strecke: StreckeShape.nullable() })),
+      })),
+    },
   }),
   async (c) => {
     const a = auth(c);
     const pool = getGatewayPool();
-    const lead = await store.leseLeadZuFirma(pool, a.tenantId, c.req.valid("param").companyId);
-    if (!lead) return c.json({ lead: null, vorhanden: null, aktivitaeten: [], strecke: null }, 200);
-    const sehen = lead.zustaendig === a.actorId || (await store.darfAlles(pool, a.tenantId, a.actorId));
-    if (!sehen) return c.json({ lead: null, vorhanden: kurz(lead), aktivitaeten: [], strecke: null }, 200);
-    const [aktivitaeten, strecke] = await Promise.all([store.listeAktivitaeten(pool, a.tenantId, lead.id), store.leseStrecke(pool, a.tenantId, lead.streckeId)]);
-    return c.json({ lead, vorhanden: kurz(lead), aktivitaeten, strecke }, 200);
+    const leads = await store.leseLeadsZuFirma(pool, a.tenantId, c.req.valid("param").companyId);
+    if (leads.length === 0) return c.json({ lead: null, vorhanden: null, aktivitaeten: [], strecke: null, weitere: [] }, 200);
+    const alle = leads.every((l) => l.zustaendig === a.actorId) || (await store.darfAlles(pool, a.tenantId, a.actorId));
+    const sichtbar = alle ? leads : leads.filter((l) => l.zustaendig === a.actorId);
+    if (sichtbar.length === 0) return c.json({ lead: null, vorhanden: kurz(leads[0]!), aktivitaeten: [], strecke: null, weitere: [] }, 200);
+    const strecken = new Map<string, Promise<Strecke | null>>();
+    const streckeZu = (id: string): Promise<Strecke | null> => {
+      if (!strecken.has(id)) strecken.set(id, store.leseStrecke(pool, a.tenantId, id));
+      return strecken.get(id)!;
+    };
+    const [erster, ...weitere] = await Promise.all(sichtbar.map(async (lead) => ({ lead, aktivitaeten: await store.listeAktivitaeten(pool, a.tenantId, lead.id), strecke: await streckeZu(lead.streckeId) })));
+    return c.json({ ...erster!, vorhanden: kurz(erster!.lead), weitere }, 200);
   },
 );
 
@@ -330,7 +344,7 @@ kontaktstreckeRouter.openapi(
 );
 
 kontaktstreckeRouter.openapi(
-  createRoute({ method: "patch", path: "/kontaktstrecke/leads/{id}", tags: TAGS, summary: "Lead aendern (Status, Pause, Zustaendigkeit, Pruefergebnis, Kontaktgrundlage).", request: { params: idParam, ...rumpf(LeadAendern) }, responses: { 200: json(LeadShape), ...fehler } }),
+  createRoute({ method: "patch", path: "/kontaktstrecke/leads/{id}", tags: TAGS, summary: "Lead aendern (Status, Pause, Zustaendigkeit, Person, Pruefergebnis, Kontaktgrundlage). Eine neue Zustaendigkeit gilt fuer alle Leads der Firma; eine genannte Person bindet den Lead an sie.", request: { params: idParam, ...rumpf(LeadAendern) }, responses: { 200: json(LeadShape), ...fehler } }),
   async (c) => {
     const a = auth(c);
     const lead = await leadOder404(a, c.req.valid("param").id, "schreiben");
@@ -345,7 +359,12 @@ kontaktstreckeRouter.openapi(
       if (sperren.length > 0) throw new HTTPException(400, { message: "Für diese Firma oder Person besteht eine Kontaktsperre. Erst die Sperre aufheben." });
     }
     if (e.status === "pausiert" && !e.pausiertBis && !lead.pausiertBis) throw new HTTPException(400, { message: "Zum Pausieren ein Datum für die Wiedervorlage angeben." });
-    return c.json(await store.aendereLead(pool, a.tenantId, s, lead, e), 200);
+    try {
+      return c.json(await store.aendereLead(pool, a.tenantId, s, lead, e), 200);
+    } catch (err) {
+      if (err instanceof store.PersonVergebenFehler) throw new HTTPException(409, { message: PERSON_VERGEBEN });
+      throw err;
+    }
   },
 );
 
@@ -410,6 +429,7 @@ kontaktstreckeRouter.openapi(
       kurzabruf: (k) => registerKurzabrufAnstossen(k),
       speichere: store.speicherePruefung,
       jetzt: () => new Date(),
+      geschwister: async (tenantId, companyId, leadId) => (await store.leseLeadsZuFirma(getGatewayPool(), tenantId, companyId)).filter((l) => l.id !== leadId),
       portalLast: (tenantId, actorId, jetzt) => store.portalLastLetzteStunde(getGatewayPool(), tenantId, actorId, jetzt),
     });
     // Wer alle Pflichtkriterien erfuellt, soll vollstaendig aufbereitet werden (Profil, Website,
@@ -517,7 +537,8 @@ kontaktstreckeRouter.openapi(
     const a = auth(c);
     const e = c.req.valid("json");
     const pool = getGatewayPool();
-    const [sperren, lead] = await Promise.all([store.aktiveSperren(pool, a.tenantId, e), e.companyId ? store.leseLeadZuFirma(pool, a.tenantId, e.companyId) : Promise.resolve(null)]);
+    const [sperren, leads] = await Promise.all([store.aktiveSperren(pool, a.tenantId, e), e.companyId ? store.leseLeadsZuFirma(pool, a.tenantId, e.companyId) : Promise.resolve([])]);
+    const lead = store.leadDerPerson(leads, { ...(e.personId ? { personId: e.personId } : {}) });
     return c.json({ gesperrt: sperren.length > 0, sperren: sperren.map((s) => ({ id: s.id, art: s.art, kanal: s.kanal, bis: s.bis, grund: s.grund })), lead: lead ? kurz(lead) : null }, 200);
   },
 );
@@ -536,8 +557,10 @@ kontaktstreckeRouter.openapi(
     const e = c.req.valid("json");
     const pool = getGatewayPool();
     if (e.leadId || e.companyId) {
-      const lead = e.leadId ? await store.leseLead(pool, a.tenantId, e.leadId) : await store.leseLeadZuFirma(pool, a.tenantId, e.companyId!);
-      const sperren = await store.aktiveSperren(pool, a.tenantId, { ...(lead ? { companyId: lead.companyId, ...(lead.personId ? { personId: lead.personId } : {}) } : { companyId: e.companyId! }), kanal: e.kanal });
+      // Nur mit der Firma ist offen, welche ihrer Personen gemeint ist, wenn sie mehrere Leads hat.
+      const leads = e.leadId ? [await store.leseLead(pool, a.tenantId, e.leadId)] : await store.leseLeadsZuFirma(pool, a.tenantId, e.companyId!);
+      const lead = leads.length === 1 ? leads[0] : null;
+      const sperren = await store.aktiveSperren(pool, a.tenantId, { ...(lead ? { companyId: lead.companyId, ...(lead.personId ? { personId: lead.personId } : {}) } : e.companyId ? { companyId: e.companyId } : {}), kanal: e.kanal });
       if (sperren.length > 0) throw new HTTPException(400, { message: "Für diese Firma oder Person besteht eine Kontaktsperre. Es wird nichts versendet." });
     }
     return c.json(await store.reserviereVorgang(pool, a.tenantId, a.actorId, e), 200);

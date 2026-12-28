@@ -27,11 +27,18 @@ import {
   type HeuteKanal,
   type HeuteListe,
   type HeuteRueckmeldung,
+  type HeuteUebergabe,
+  type HeuteVerlauf,
+  type HeuteVerlaufZustand,
   type HeuteVormerkErgebnis,
   type HeuteVormerkQuelle,
   type HeuteVormerkung,
 } from "../../shared/heute-types";
+import { inTagenAb, morgenAb, naechsterWerktagAb, tagesbeginn, terminText } from "../../shared/heute-termine";
+import type { WorkflowExecution } from "../../shared/workflow-types";
+import { angabenFuer, type PersonMitAngaben } from "./angaben";
 import { uhrzeitMinuten } from "./eingabe";
+import { UebergabenSpeicher, uebergabenAusLaeufen } from "./verlauf";
 import { morgentext } from "./text";
 import {
   ANRUF_ARTEN,
@@ -64,6 +71,8 @@ const ANREICHERUNG_ALT_MS = TAG_MS;
  */
 const ANREICHERUNG_OHNE_PROFIL_MS = 60 * 60_000;
 const hatProfil = (e: GespeicherterEintrag): boolean => e.kanal.art === "linkedin" || e.weitereKanaele.some((k) => k.art === "linkedin" && !!k.wert);
+/** Alter, Anteile und Rollendauer aendern sich selten: je Firma hoechstens zweimal am Tag abrufen. */
+const ANGABEN_ALT_MS = TAG_MS / 2;
 /** Je Abgleich hoechstens so viele Firmen beim Gateway nachfragen. */
 const FIRMEN_JE_LAUF = 12;
 const AUFBEWAHREN_TAGE = 120;
@@ -167,6 +176,10 @@ export interface HeuteDeps {
   alerts: () => Alert[];
   /** Kontakte einer Firma; "nicht_im_bestand" = Firma gehoert nicht (mehr) zu den eigenen; null = gerade nicht abrufbar. */
   kontakte: (companyId: string) => Promise<KontakteFuerHeute | "nicht_im_bestand" | null>;
+  /** Personen der Firma mit Alter, Beteiligung und Rollendauer (nur lesen, nichts anstossen); null = gerade nicht abrufbar. */
+  angaben?: (companyId: string) => Promise<PersonMitAngaben[] | null>;
+  /** Gespeicherte Workflow-Laeufe seit einem Zeitpunkt: Quelle des Verlaufs fuer die Zeit vor dem eigenen Protokoll. */
+  laeufe?: (seitMs: number) => WorkflowExecution[];
   /** RelevanzWert.rang je Firma (1 bis 10); fehlende Firmen bleiben unbewertet. */
   relevanz: (companyIds: string[]) => Promise<Map<string, number>>;
   angemeldet: () => boolean;
@@ -202,9 +215,15 @@ export class HeuteDienst {
   private entscheidungenFrisch = true;
   /** Hat dieser Prozess schon einmal abgeglichen? Die Entscheidungen leben nur im Speicher. */
   private abgeglichen = false;
+  private readonly uebergaben: UebergabenSpeicher;
+  private readonly angabenMerker = new Map<string, { am: number; personen: PersonMitAngaben[] }>();
+  /** Bis hierhin ist geprueft, ob ein zurueckgestellter Eintrag wieder dran ist. */
+  private faelligGeprueft: number;
 
   constructor(private readonly deps: HeuteDeps) {
     this.path = join(deps.dir, "eintraege.json");
+    this.uebergaben = new UebergabenSpeicher(deps.dir, () => this.jetzt(), deps.log);
+    this.faelligGeprueft = this.jetzt();
   }
 
   private jetzt(): number {
@@ -325,7 +344,18 @@ export class HeuteDienst {
 
   private fingerabdruck(): string {
     const { eintraege, wartend } = this.zusammen(this.jetzt());
-    return JSON.stringify([wartend, eintraege.map((e) => [e.id, e.person?.name ?? null, e.kanal.art, e.kanal.wert, e.anzahl ?? null, e.grund])]);
+    return JSON.stringify([wartend, eintraege.map((e) => [e.id, e.person?.name ?? null, e.kanal.art, e.kanal.wert, e.anzahl ?? null, e.grund, e.angaben ?? null])]);
+  }
+
+  /** Personen der Firma mit ihren Angaben; null = nicht abrufbar (dann bleibt, was am Eintrag steht). */
+  private async angabenLesen(companyId: string, frisch = false): Promise<PersonMitAngaben[] | null> {
+    if (!this.deps.angaben) return null;
+    const jetzt = this.jetzt();
+    const da = this.angabenMerker.get(companyId);
+    if (da && !frisch && jetzt - da.am < ANGABEN_ALT_MS) return da.personen;
+    const personen = await this.deps.angaben(companyId).catch(() => null);
+    if (personen) this.angabenMerker.set(companyId, { am: jetzt, personen });
+    return personen ?? da?.personen ?? null;
   }
 
   async abgleichen(): Promise<void> {
@@ -385,6 +415,8 @@ export class HeuteDienst {
           !e.angereichertAt ||
           jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS ||
           (istVorgemerkt(e) && !!e.person && !hatProfil(e) && jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_OHNE_PROFIL_MS) ||
+          // Eintraege aus der Zeit vor den Personenangaben einmal nachziehen.
+          (!!this.deps.angaben && !!e.person && e.angaben === undefined) ||
           (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
     );
     // Neueste Signale zuerst, damit ein frischer Anlass nicht hinter alten wartet.
@@ -395,10 +427,16 @@ export class HeuteDienst {
     if (firmen.length > 0) {
       const relevanz = await this.deps.relevanz(firmen).catch(() => new Map<string, number>());
       for (const companyId of firmen) {
-        const k = await this.deps.kontakte(companyId).catch(() => null);
+        const [k, personen] = await Promise.all([this.deps.kontakte(companyId).catch(() => null), this.angabenLesen(companyId)]);
         const eintraege = offen.filter((e) => e.companyId === companyId);
         if (k === "nicht_im_bestand") {
           for (const e of eintraege) {
+            if (bleibtOhneFirma(e)) {
+              // Wege, Anlass und Angaben stehen am Eintrag; mehr ist hier nicht zu holen.
+              e.angereichertAt = new Date(jetzt).toISOString();
+              e.angaben ??= null;
+              continue;
+            }
             e.zustand = "entfallen";
             e.geaendertAt = new Date(jetzt).toISOString();
           }
@@ -410,13 +448,16 @@ export class HeuteDienst {
         for (const e of eintraege) {
           if (istVorgemerkt(e)) {
             anreichernVorgemerkt(e, k, ausschluss, relevanz.get(companyId) ?? e.relevanz, jetzt);
+            angabenSetzen(e, personen);
             fortschritt = true;
             continue;
           }
           const a = jeRef.get(e.sourceRef);
           const bezug = a?.bezug ?? bezugAusText(`${e.grund} ${e.einordnung}`, k);
           const w = personUndWeg(bezug, k, ausschluss);
+          if (e.person?.name !== w.person?.name) e.angaben = null;
           e.person = w.person;
+          angabenSetzen(e, personen);
           e.kanal = w.kanal;
           e.weitereKanaele = w.weitereKanaele;
           // Ist nur jemand gegangen und bleibt niemand, den man anrufen koennte, ist das kein Anruf.
@@ -465,10 +506,14 @@ export class HeuteDienst {
     const d = this.lade();
     const jetzt = this.jetzt();
     const iso = new Date(jetzt).toISOString();
-    // Unlesbares oder vergangenes Datum heisst „morgen“; mehr als 60 Tage gibt es nicht.
+    // Zurueckgestellt wird auf einen Tag, ab 00:00 Uhr Ortszeit (PM-2026-0094); aeltere Fassungen der
+    // Web-App schicken 9 Uhr dieses Tages. Unlesbares oder vergangenes Datum heisst „morgen“, mehr
+    // als 60 Tage gibt es nicht. Eine spaetere Uhrzeit am selben Tag bleibt, wie sie ist.
     const spaeterBis = (bis: string): string => {
       const t = Date.parse(bis);
-      return new Date(Number.isFinite(t) && t > jetzt ? Math.min(t, jetzt + 60 * TAG_MS) : jetzt + TAG_MS).toISOString();
+      if (!Number.isFinite(t) || t <= jetzt) return morgenAb(new Date(jetzt)).toISOString();
+      const tag = tagesbeginn(new Date(Math.min(t, inTagenAb(60, new Date(jetzt)).getTime()))).getTime();
+      return new Date(tag > jetzt ? tag : t).toISOString();
     };
 
     // Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen;
@@ -493,9 +538,9 @@ export class HeuteDienst {
       if (!e.ablaufAm || Date.parse(e.ablaufAm) < neu) e.ablaufAm = new Date(neu).toISOString();
     };
     if (r.art === "erledigt" && r.ergebnis === "nicht_erreicht") {
-      // Nicht erreicht: morgen noch einmal, der Anlass bleibt derselbe.
+      // Nicht erreicht: am naechsten Werktag noch einmal, der Anlass bleibt derselbe.
       e.zustand = "spaeter";
-      e.faelligAb = new Date(jetzt + TAG_MS).toISOString();
+      e.faelligAb = naechsterWerktagAb(new Date(jetzt)).toISOString();
       e.ergebnis = "nicht_erreicht";
       e.versuche = (e.versuche ?? 0) + 1;
       ablaufNachSpaeter();
@@ -726,12 +771,15 @@ export class HeuteDienst {
     const firmen = [...new Set(ziele.filter((z): z is { e: GespeicherterEintrag; neu: boolean } => z !== null).map((z) => z.e.companyId))];
     const relevanz = firmen.length > 0 ? await this.deps.relevanz(firmen).catch(() => new Map<string, number>()) : new Map<string, number>();
     for (const companyId of firmen) {
-      const k = await this.deps.kontakte(companyId).catch(() => null);
+      const [k, personen] = await Promise.all([this.deps.kontakte(companyId).catch(() => null), this.angabenLesen(companyId, true)]);
       const ausschluss = new Set(d.personenAusschluss[companyId] ?? []);
       ziele.forEach((z, i) => {
         if (!z || z.e.companyId !== companyId) return;
         const r = ergebnisse[i]!;
-        if (k === "nicht_im_bestand") {
+        if (k === "nicht_im_bestand" && !z.neu && bleibtOhneFirma(z.e)) {
+          // Der Eintrag traegt Person, Wege und Anlass schon selbst: aufgefrischt, auch ohne Kontakte der Firma.
+          z.e.angereichertAt = iso;
+        } else if (k === "nicht_im_bestand") {
           // Nur Firmen aus „Meine Firmen“: Neue Eintraege fallen weg, vorhandene entfallen wie bei Meldungen.
           if (!vorschau) {
             if (z.neu) d.eintraege = d.eintraege.filter((x) => x !== z.e);
@@ -744,8 +792,10 @@ export class HeuteDienst {
           ziele[i] = null;
           return;
         }
-        if (k) anreichernVorgemerkt(z.e, k, ausschluss, relevanz.get(companyId) ?? z.e.relevanz, jetzt);
-        else if (z.e.vormerkung && z.e.vormerkung.kanaele.length > 0 && !z.e.bereit) {
+        if (k && k !== "nicht_im_bestand") {
+          anreichernVorgemerkt(z.e, k, ausschluss, relevanz.get(companyId) ?? z.e.relevanz, jetzt);
+          angabenSetzen(z.e, personen);
+        } else if (z.e.vormerkung && z.e.vormerkung.kanaele.length > 0 && !z.e.bereit) {
           const [erster, ...rest] = z.e.vormerkung.kanaele;
           z.e.kanal = erster!;
           z.e.weitereKanaele = rest.filter((x) => x.art === "mail" || x.art === "linkedin");
@@ -758,9 +808,76 @@ export class HeuteDienst {
     }
     if (!vorschau) {
       this.schreibe();
+      this.uebergaben.merke(quelle, ergebnisse);
       if (this.fingerabdruck() !== vorher) this.deps.geaendert();
     }
     return ergebnisse;
+  }
+
+  /**
+   * Verlauf der Uebergaben in einem Zeitraum (PM-2026-0097), neueste zuerst: was wurde wann von
+   * welchem Lauf auf die Liste gesetzt, aufgefrischt oder ausgelassen, und wie steht es heute darum?
+   * Seit Bestehen des Protokolls daraus, davor aus den gespeicherten Workflow-Laeufen.
+   */
+  verlauf(vonMs: number, bisMs: number): HeuteVerlauf {
+    const d = this.lade();
+    const jetzt = this.jetzt();
+    const protokollSeit = Date.parse(this.uebergaben.seit());
+    const ausLaeufen = vonMs < protokollSeit && this.deps.laeufe ? uebergabenAusLaeufen(this.deps.laeufe(vonMs)).filter((z) => Date.parse(z.am) < protokollSeit) : [];
+    const sichtbar = new Set(this.zusammen(jetzt).eintraege.map((e) => e.id));
+    const jeId = new Map(d.eintraege.map((e) => [e.id, e]));
+    const zeilen = [...ausLaeufen, ...this.uebergaben.zeilen()]
+      .filter((z) => Date.parse(z.am) >= vonMs && Date.parse(z.am) <= bisMs)
+      .sort((a, b) => Date.parse(b.am) - Date.parse(a.am))
+      .map((z) => ({ ...z, ...heutigerStand(z, z.eintragId ? jeId.get(z.eintragId) : undefined, sichtbar, jetzt) }));
+    return { von: new Date(vonMs).toISOString(), bis: new Date(bisMs).toISOString(), zeilen };
+  }
+
+  /**
+   * Alle offenen Eintraege dieser Firmen so speichern, dass sie ohne die Firma auskommen: Person,
+   * Wege, Anlass und Angaben stehen danach am Eintrag (PM-2026-0093). Gerufen, bevor ein Workflow
+   * eine Firma ruhen laesst oder aus „Meine Firmen“ nimmt. `gesichert: false` = die Kontakte waren
+   * gerade nicht abrufbar und am Eintrag steht noch kein Weg; dann bleibt die Firma besser, wo sie ist.
+   */
+  async festhalten(companyIds: string[]): Promise<Map<string, { eintraege: number; gesichert: boolean }>> {
+    const d = this.lade();
+    const jetzt = this.jetzt();
+    const out = new Map<string, { eintraege: number; gesichert: boolean }>();
+    for (const companyId of new Set(companyIds)) {
+      const eintraege = d.eintraege.filter((e) => e.companyId === companyId && (e.zustand === "offen" || e.zustand === "spaeter") && nochGueltig(e, jetzt));
+      if (eintraege.length === 0) {
+        out.set(companyId, { eintraege: 0, gesichert: true });
+        continue;
+      }
+      const [k, personen] = await Promise.all([this.deps.kontakte(companyId).catch(() => null), this.angabenLesen(companyId, true)]);
+      const ausschluss = new Set(d.personenAusschluss[companyId] ?? []);
+      for (const e of eintraege) {
+        if (istVorgemerkt(e) && k && k !== "nicht_im_bestand") anreichernVorgemerkt(e, k, ausschluss, e.relevanz, jetzt);
+        angabenSetzen(e, personen);
+        if (!e.bereit) continue;
+        const wege = [e.kanal, ...e.weitereKanaele].filter((w) => w.art !== "keiner" && !!w.wert);
+        if (e.vormerkung) e.vormerkung = { ...e.vormerkung, rolle: e.vormerkung.rolle ?? e.person?.rolle ?? null, kanaele: wege };
+        e.festgehaltenAm = new Date(jetzt).toISOString();
+      }
+      out.set(companyId, { eintraege: eintraege.length, gesichert: eintraege.every((e) => e.bereit) });
+    }
+    this.schreibe();
+    return out;
+  }
+
+  /**
+   * Im Minutentakt: Ist ein zurueckgestellter Eintrag seit der letzten Pruefung wieder dran, das
+   * offene Fenster und die App melden. Sonst erschiene er erst beim naechsten Ereignis.
+   */
+  faelligPruefen(): boolean {
+    const bis = this.jetzt();
+    const von = this.faelligGeprueft;
+    this.faelligGeprueft = bis;
+    const d = this.lade();
+    const dran = (iso: string | null | undefined): boolean => !!iso && Date.parse(iso) > von && Date.parse(iso) <= bis;
+    const neu = d.eintraege.some((e) => e.zustand === "spaeter" && dran(e.faelligAb)) || Object.values(d.entscheidungSpaeter).some((x) => dran(x.bis));
+    if (neu) this.deps.geaendert();
+    return neu;
   }
 
   /** Ist die Art „vorgemerkt“ in der Einstellung ausgeblendet? (Hinweis fuer das Werkzeug.) */
@@ -871,12 +988,12 @@ function kanaeleMischen(neu: HeuteKanal[], alt: HeuteKanal[]): HeuteKanal[] {
   return [...neu, ...alt.filter((k) => !arten.has(k.art))];
 }
 
-/** Faelligkeit: JJJJ-MM-TT (dann 8 Uhr Ortszeit) oder ISO; Vergangenes heisst „sofort“, hoechstens 180 Tage voraus. */
+/** Faelligkeit: JJJJ-MM-TT (ab 00:00 Uhr Ortszeit) oder ISO; Vergangenes heisst „sofort“, hoechstens 180 Tage voraus. */
 function faelligAbAus(v: unknown, jetzt: number): string | null {
   const s = sauber(v, 40);
   if (!s) return null;
   const tag = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  const t = tag ? new Date(Number(tag[1]), Number(tag[2]) - 1, Number(tag[3]), 8, 0, 0).getTime() : Date.parse(s);
+  const t = tag ? new Date(Number(tag[1]), Number(tag[2]) - 1, Number(tag[3]), 0, 0, 0).getTime() : Date.parse(s);
   if (!Number.isFinite(t) || t <= jetzt) return null;
   return new Date(Math.min(t, jetzt + 180 * TAG_MS)).toISOString();
 }
@@ -919,6 +1036,38 @@ function anreichernVorgemerkt(e: GespeicherterEintrag, k: KontakteFuerHeute, aus
   e.angereichertAt = new Date(jetzt).toISOString();
 }
 
+/** Angaben zur Person setzen; nicht abrufbar oder (bei festgehaltenen) nicht mehr gefunden = das Gespeicherte bleibt. */
+function angabenSetzen(e: GespeicherterEintrag, personen: PersonMitAngaben[] | null): void {
+  const neu = e.person && personen ? angabenFuer(e.person.name, personen) : null;
+  if (neu || (personen && !e.festgehaltenAm)) e.angaben = neu;
+  else e.angaben ??= null;
+}
+
+/**
+ * Vorgemerkte Anrufe mit gespeichertem Weg ueberleben, dass die Firma ruht oder aus „Meine Firmen“
+ * genommen wurde: Der Nutzer wollte genau diese Person anrufen, und alles Noetige steht am Eintrag.
+ */
+const bleibtOhneFirma = (e: GespeicherterEintrag): boolean => !!e.festgehaltenAm || (istVorgemerkt(e) && e.bereit && e.kanal.art !== "keiner");
+
+const ERGEBNIS_TEXT: Record<string, string> = { erreicht: "erreicht", termin: "Termin vereinbart" };
+const GRUND_TEXT: Record<string, string> = { person: "falsche Person", firma: "Firma passt nicht", anlass: "Anlass uninteressant", kontakt: "schon in Kontakt" };
+
+/** Wie es heute um eine Uebergabe steht, als Zustand und als Satz. */
+function heutigerStand(z: HeuteUebergabe, e: GespeicherterEintrag | undefined, sichtbar: ReadonlySet<string>, jetzt: number): { heute: HeuteVerlaufZustand; heuteText: string } {
+  if (z.status === "uebersprungen") return { heute: "keiner", heuteText: "nicht auf die Liste gesetzt" };
+  if (!e) return { heute: "unbekannt", heuteText: "nicht mehr gespeichert" };
+  const am = tagText(e.geaendertAt);
+  if (e.zustand === "erledigt") return { heute: "erledigt", heuteText: `erledigt am ${am}${e.ergebnis && ERGEBNIS_TEXT[e.ergebnis] ? ` (${ERGEBNIS_TEXT[e.ergebnis]})` : ""}` };
+  if (e.zustand === "verworfen") return { heute: "verworfen", heuteText: `abgelehnt am ${am}${e.ablehnGrund && GRUND_TEXT[e.ablehnGrund] ? ` (${GRUND_TEXT[e.ablehnGrund]})` : ""}` };
+  if (e.zustand === "entfallen") return { heute: "entfallen", heuteText: `entfallen am ${am}, weil die Firma nicht mehr in „Meine Firmen“ stand` };
+  if (sichtbar.has(e.id)) return { heute: "offen", heuteText: "steht auf der Liste" };
+  if (!nochGueltig(e, jetzt)) return { heute: "abgelaufen", heuteText: `unbearbeitet abgelaufen${e.ablaufAm ? ` am ${tagText(e.ablaufAm)}` : ""}` };
+  if (e.zustand === "spaeter" && e.faelligAb && Date.parse(e.faelligAb) > jetzt) {
+    return { heute: "spaeter", heuteText: `${e.ergebnis === "nicht_erreicht" ? "nicht erreicht, " : ""}wieder auf der Liste ${terminText(new Date(e.faelligAb), new Date(jetzt))}` };
+  }
+  return { heute: "ausgeblendet", heuteText: "gespeichert, aber gerade ausgeblendet (Firma ruht auf der Liste, Statuswarnung oder Einstellung)" };
+}
+
 function fuerOberflaeche(e: GespeicherterEintrag, rangWert: number): HeuteEintrag {
   return {
     id: e.id,
@@ -926,6 +1075,7 @@ function fuerOberflaeche(e: GespeicherterEintrag, rangWert: number): HeuteEintra
     companyId: e.companyId,
     companyName: e.companyName,
     person: e.person,
+    angaben: e.angaben ?? null,
     kanal: e.kanal,
     weitereKanaele: e.weitereKanaele,
     grund: e.grund,

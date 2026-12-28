@@ -22,6 +22,8 @@ import {
   startScan,
   saveProfile,
   profilFehlerMerken,
+  impressumMerken,
+  ignorierteZurueckholen,
   saveDecisions,
   clearDecisions,
   findRegisterCandidates,
@@ -423,6 +425,8 @@ const saveProfileRoute = createRoute({
              *  wenn der Kandidat noch keinen Ort hat (Personen-Radar liefert keinen). */
             ort: z.string().trim().min(2).max(120).optional(),
             plz: z.string().trim().max(10).optional(),
+            /** PM-2026-0085: wurde dabei das Impressum gelesen? Fehlt: nicht festgestellt. */
+            impressum: z.object({ gelesen: z.boolean(), grund: z.string().trim().max(200).nullish() }).optional(),
           }),
         },
       },
@@ -450,12 +454,13 @@ discoveryRouter.openapi(saveProfileRoute, async (c) => {
     throw new HTTPException(401, { message: "auth_context_missing" });
   }
   const { discoveryId } = c.req.valid("param");
-  const { profileJson, profileText, embedding, ort, plz } = c.req.valid("json");
+  const { profileJson, profileText, embedding, ort, plz, impressum } = c.req.valid("json");
   const result = await saveProfile(getGatewayPool(), {
     discoveryId,
     profileJson,
     profileText,
     embedding,
+    ...(impressum ? { impressum } : {}),
   });
   if ("error" in result) {
     throw new HTTPException(404, { message: "candidate_not_found" });
@@ -509,6 +514,35 @@ discoveryRouter.openapi(profilFehlerRoute, async (c) => {
   return c.json({ gemerkt }, 200);
 });
 
+// PM-2026-0085 — Impressum nachgelesen: Firmenname daraus bzw. der Grund, warum es nicht ging.
+const impressumRoute = createRoute({
+  method: "put",
+  path: "/discovery/candidates/{discoveryId}/impressum",
+  tags: ["discovery"],
+  summary: "Ergebnis der Impressumspruefung eines Kandidaten merken: gelesen oder nicht, mit Firmenname bzw. Grund.",
+  request: {
+    params: z.object({ discoveryId: z.string().min(4).max(100) }),
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({ gelesen: z.boolean(), firmenname: z.string().trim().max(200).nullish(), grund: z.string().trim().max(200).nullish() }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { content: { "application/json": { schema: z.object({ gemerkt: z.boolean() }) } }, description: "gemerkt (false: unbekannt oder noch ohne Mini-Profil)" },
+    401: { content: { "application/json": { schema: ErrorShape } }, description: "unauthenticated" },
+  },
+});
+
+discoveryRouter.openapi(impressumRoute, async (c) => {
+  const auth = c.get("auth");
+  if (!auth?.tenantId) throw new HTTPException(401, { message: "auth_context_missing" });
+  const { discoveryId } = c.req.valid("param");
+  return c.json({ gemerkt: await impressumMerken(getGatewayPool(), { discoveryId, ...c.req.valid("json") }) }, 200);
+});
+
 // ---- GET /discovery/candidates ---------------------------------------------
 
 const CandidateRowShape = z
@@ -540,6 +574,10 @@ const CandidateRowShape = z
     registerName: z.string().optional(),
     /** Warum es kein Mini-Profil gibt (Website nicht lesbar u. a.); nur beim Seitenabruf und beim Nachschlagen. */
     profilFehler: z.string().nullable().optional(),
+    /** PM-2026-0085: Impressum gelesen? null = noch nicht geprueft. Nur beim Seitenabruf. */
+    impressumName: z.string().optional(),
+    impressumGelesen: z.boolean().nullable().optional(),
+    impressumGrund: z.string().optional(),
   })
   .openapi("DiscoveryCandidate");
 
@@ -898,6 +936,31 @@ const decisionsRoute = createRoute({
       description: "unauthenticated",
     },
   },
+});
+
+// ---- POST /discovery/decisions/zuruecknehmen -------------------------------
+//
+// PM-2026-0079: „Ignorieren“ rueckgaengig machen. Bewusst ein eigener Pfad und kein DELETE mit
+// Liste: Ein Gateway, das die Liste nicht kennt, loeschte sonst ALLE Entscheidungen des Nutzers.
+
+const zuruecknehmenRoute = createRoute({
+  method: "post",
+  path: "/discovery/decisions/zuruecknehmen",
+  tags: ["discovery"],
+  summary: "Ignorierte Kandidaten wieder oeffnen (nur eigene, nur dismissed).",
+  request: {
+    body: { content: { "application/json": { schema: z.object({ discoveryIds: z.array(z.string().min(4).max(100)).min(1).max(500) }) } } },
+  },
+  responses: {
+    200: { content: { "application/json": { schema: z.object({ zurueckgeholt: z.number().int() }) } }, description: "So viele sind wieder offen" },
+    401: { content: { "application/json": { schema: ErrorShape } }, description: "unauthenticated" },
+  },
+});
+
+discoveryRouter.openapi(zuruecknehmenRoute, async (c) => {
+  const auth = c.get("auth");
+  if (!auth?.tenantId) throw new HTTPException(401, { message: "auth_context_missing" });
+  return c.json(await ignorierteZurueckholen(getGatewayPool(), { userId: auth.actorId, discoveryIds: c.req.valid("json").discoveryIds }), 200);
 });
 
 // ---- DELETE /discovery/decisions -------------------------------------------

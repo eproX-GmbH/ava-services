@@ -18,12 +18,12 @@ import { listeRegisterVerlauf } from "../../lib/register-verlauf";
 import { applySingleEmployeeCandidate } from "../../lib/contact-extraction-apply";
 import { normalizeLinkedInProfileUrl } from "../../lib/contact-extraction/employee-contact";
 import { logger } from "../../lib/logger";
-import { kopfzahlenJeAbschluss, ladeKopfzahlen } from "../../lib/abschluss-kennzahlen";
+import { konzernzahlen, kopfzahlenJeAbschluss, ladeKopfzahlen, type AbschlussEingabe } from "../../lib/abschluss-kennzahlen";
 import { rollenArtAus } from "../../lib/register-rolle";
 import { radarErsatz } from "../../lib/radar-ersatz";
 import { firmenNachGruendungsjahr, gruendungsFilterAktiv } from "../../lib/companies-gruendungsjahr";
 import { requireFeature } from "../../lib/policy-guard";
-import { ensurePersonComplianceSchema } from "../../lib/person-compliance";
+import { ensurePersonComplianceSchema, isPersonTombstoned } from "../../lib/person-compliance";
 import {
   CompanyContactShape,
   CompanyIdParam,
@@ -646,8 +646,8 @@ companiesRouter.openapi(publicationsRoute, async (c) => {
     }
   }
 
-  const kopf = kopfzahlenJeAbschluss(
-    rows.rows.map((r) => ({
+  const eingaben = rows.rows.map(
+    (r): AbschlussEingabe => ({
       year: r.year,
       end: r.end,
       art: publikationsArt(r.name),
@@ -655,8 +655,9 @@ companiesRouter.openapi(publicationsRoute, async (c) => {
       umsatz: r.salesValue !== null && r.salesCurrency === "EURO" ? Number(r.salesValue) : null,
       jahresergebnis: r.revenueValue !== null && r.revenueCurrency === "EURO" ? Number(r.revenueValue) : null,
       kpis: r.soaId === null ? [] : (kpisByAggregate.get(r.soaId) ?? []),
-    })),
+    }),
   );
+  const kopf = kopfzahlenJeAbschluss(eingaben);
   const items: Array<z.infer<typeof CompanyPublicationShape>> = rows.rows.map(
     (r, i) => ({
       companyId: r.companyId,
@@ -666,6 +667,7 @@ companiesRouter.openapi(publicationsRoute, async (c) => {
       end: r.end ? r.end.toISOString() : null,
       employeeCount: kopf[i].mitarbeiter?.wert ?? null,
       kennzahlen: kopf[i],
+      konzernzahlen: konzernzahlen(eingaben[i]!),
       art: publikationsArt(r.name),
       salesVolume: r.salesValue
         ? { value: Number(r.salesValue), currency: r.salesCurrency ?? "EURO" }
@@ -1378,6 +1380,8 @@ const contactPersonBody = z.object({
   linkedinUrl: z.string().max(500).optional(),
   xingUrl: z.string().max(500).optional(),
   evidenceUrl: z.string().max(1000).optional(),
+  /** Ohne Rueckfrage beim Nutzer gefunden (Profilsuche des Kontakt-Producers, PM-2026-0089). */
+  automatisch: z.boolean().optional(),
 });
 companiesRouter.post("/companies/:companyId/contacts/person", async (c) => {
   await requireFeature(getGatewayPool(), c.get("auth"), "kontakte");
@@ -1390,6 +1394,10 @@ companiesRouter.post("/companies/:companyId/contacts/person", async (c) => {
   const beleg = body.data.evidenceUrl && /^https?:\/\//i.test(body.data.evidenceUrl) ? body.data.evidenceUrl : null;
   if (!linkedin && !xing && !beleg) throw new HTTPException(400, { message: "Ohne Beleg wird keine Person angelegt: Profil-URL oder Fundstelle (evidenceUrl) angeben." });
   const auth = c.get("auth");
+  // Wiedererfassungs-Sperre (C1): Eine auf Wunsch geloeschte Person legt keine Automatik neu an.
+  if (body.data.automatisch && (await isPersonTombstoned(getProducerPool("company-contact"), { fullName: body.data.fullName, linkedinUrl: linkedin, xingUrl: xing }))) {
+    return c.json({ saved: false, gesperrt: true }, 200);
+  }
   try {
     const r = await applySingleEmployeeCandidate({
       companyId,
@@ -1397,6 +1405,7 @@ companiesRouter.post("/companies/:companyId/contacts/person", async (c) => {
       source: "agent:person_recherche",
       evidenceUrl: beleg ?? linkedin ?? xing,
       runId: `person-recherche:${auth?.tenantId ?? "?"}:${Date.now()}`,
+      herkunft: { tenantId: auth?.tenantId ?? null, actorId: auth?.actorId ?? null },
     });
     return c.json({ saved: true, personId: r.personId, created: r.created, linkedinUrl: linkedin, xingUrl: xing }, 200);
   } catch (err) {

@@ -60,7 +60,8 @@ export function streckeErklaeren(s: Kontaktstrecke): string {
   const zeilen: string[] = [];
   const tage = s.arbeitstage.length === 5 && [1, 2, 3, 4, 5].every((t) => s.arbeitstage.includes(t)) ? "montags bis freitags" : s.arbeitstage.map((t) => WOCHENTAG[t]).join(", ");
   zeilen.push(`„${s.name}“${s.aktiv ? "" : " (angehalten)"}: gearbeitet wird ${tage}.${s.tagesziel ? ` Jeden Arbeitstag gehen bis zu ${s.tagesziel} neue, geprüfte Leads in die Strecke; was darüber hinaus qualifiziert ist, wartet im Vorrat.` : " Jeder geprüfte Lead geht sofort in die Strecke."}`);
-  if (s.zufuhr) zeilen.push(zufuhrText(s.zufuhr));
+  zeilen.push(s.zufuhr ? zufuhrText(s.zufuhr) : "Neue Leads kommen nur aus einem Workflow oder von Hand; die Strecke sucht nicht selbst.");
+  zeilen.push("Jeder Lead steht für sich: Nimmst du mehrere Personen einer Firma auf, hat jede ihren eigenen Verlauf und eigene Aufgaben, und jede zählt einzeln für das Tagesziel.");
   const name = (id: string | null): string => (id ? (s.stufen.find((x) => x.id === id)?.name ?? id) : "");
   zeilen.push("");
   zeilen.push("Schritte:");

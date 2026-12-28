@@ -26,6 +26,7 @@ import type {
   WorkflowApproval,
   WorkflowDefinition,
   WorkflowExecution,
+  WorkflowImporte,
   WorkflowItem,
   WorkflowNode,
   WorkflowNodeRun,
@@ -36,7 +37,8 @@ import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
 import { versandStreng } from "../agent/versand";
 import { resultToItems } from "./runner-items";
 import { engstelleText, ersteEngstelle } from "./engstelle";
-import { liefertVorschau, mitWorkflowLauf, prueftDoppelSelbst } from "./lauf-kontext";
+import { AUFRAEUMEN_WERKZEUG, liefertVorschau, mitWorkflowLauf, prueftDoppelSelbst } from "./lauf-kontext";
+import { AUFRAEUMEN_FRIST_TAGE, aufraeumText, bestandMerken, bringtFirmen, raeumeAuf, vorgaengeAus, vorgangsLage, type AufraeumDeps } from "./aufraeumen";
 import { buildCompanyContext, type CompanyContext, type CompanyScope } from "./context";
 import { applyPlaceholders, findPlaceholders, resolvePlaceholdersWithLlm } from "./placeholders";
 import { evaluate, resolveValue, type ExpressionContext } from "./expressions";
@@ -50,6 +52,8 @@ const WAIT_MAX_DAYS_DEFAULT = 14;
 /** Probelauf: so viele schon verarbeitete Firmen springen am Warten-Schritt als Stellvertreter ein. */
 const PROBE_FIRMEN = 2;
 const MAX_SUBWORKFLOW_DEPTH = 3;
+/** So lange gilt der gemerkte Stand von „Meine Firmen“ innerhalb eines Import-Schritts (aufraeumen.ts). */
+const BESTAND_ALT_MS = 60_000;
 const APPROVAL_TIMEOUT_MS = 48 * 3600_000;
 /** Beginn des Fehlertexts, wenn die Mail-Obergrenze je Tag erreicht ist (Meldung nur einmal je Tag). */
 export const MAIL_CAP_FEHLER = "Tages-Obergrenze für Mails erreicht";
@@ -67,6 +71,8 @@ export interface RunnerDeps {
   getDefinition: (id: string) => WorkflowDefinition | null;
   /** Gateway-Lesezugriff (Warten auf Vorgangs-Abschluss). */
   gatewayRequest: <T>(path: string) => Promise<T>;
+  /** Neu importierte Firmen am Ende aufraeumen (PM-2026-0093); fehlt es, meldet der Schritt einen Fehler. */
+  aufraeumen?: Omit<AufraeumDeps, "request">;
   /** Meldung an den Nutzer (Meldungen-Panel, OS-Notification, Telegram). */
   notify: (m: { art: "fertig" | "freigabe" | "fehler"; title: string; body: string; workflowId: string; executionId: string; approvalId?: string; dedupKey?: string }) => void;
 }
@@ -87,6 +93,10 @@ export interface RunOptions {
   resumeFrom?: { execution: WorkflowExecution; doneOutputs: Map<string, WorkflowItem[][]> };
   /** Intern: wartenden Lauf am Warten-Node mit neu fertigen Firmen weiterfuehren (siehe continueWaiting()). */
   continueAt?: { node: string; items: WorkflowItem[]; warten: WorkflowWaiting | null; hinweis: string };
+  /** Intern: alle Schritte sind durch, nur noch aufraeumen (siehe aufraeumenAmEnde()). */
+  nurAufraeumen?: boolean;
+  /** Intern (Sub-Workflow): Importe zaehlen fuer den Hauptlauf mit. */
+  importe?: WorkflowImporte;
 }
 
 interface PendingApproval {
@@ -129,6 +139,8 @@ export class WorkflowRunner {
       return ex;
     };
     if (this.running.has(stored.id)) return stored;
+    // Mitten im Aufraeumen beendet: weitermachen, erledigte Firmen werden dabei erkannt.
+    if ((stored.importe?.begonnen || stored.waiting?.aufraeumen) && stored.aufraeumen?.length) return this.aufraeumenFortsetzen(def, stored);
     const offen = Object.entries(stored.nodeRuns).filter(([, runs]) => runs.at(-1)?.status === "running");
     const [nodeName] = offen[0] ?? [];
     const node = nodeName ? def.nodes.find((n) => n.name === nodeName) : undefined;
@@ -165,6 +177,18 @@ export class WorkflowRunner {
   async continueWaiting(def: WorkflowDefinition, stored: WorkflowExecution): Promise<WorkflowExecution | null> {
     const w = stored.waiting;
     if (!w || stored.status !== "waiting" || this.running.has(stored.id)) return null;
+    if (w.aufraeumen) {
+      const lage = stored.importe ? await vorgangsLage(stored.importe, this.deps.gatewayRequest) : null;
+      if (stored.importe && !lage) return null; // Gateway gerade nicht erreichbar, naechster Takt
+      if (lage && lage.offen > 0 && Date.now() <= Date.parse(w.bis)) {
+        if (w.offen !== lage.offen || w.fertig !== lage.fertig.size) {
+          stored.waiting = { ...w, offen: lage.offen, fertig: lage.fertig.size };
+          this.deps.store.saveExecution(stored);
+        }
+        return null;
+      }
+      return this.aufraeumenFortsetzen(def, stored);
+    }
     const node = def.nodes.find((n) => n.name === w.node);
     if (!node) {
       const ex: WorkflowExecution = { ...stored, status: "cancelled", finishedAt: new Date().toISOString(), error: `Warten-Node „${w.node}“ existiert nicht mehr.`, waiting: undefined };
@@ -231,6 +255,91 @@ export class WorkflowRunner {
       resumeFrom: { execution: stored, doneOutputs },
       continueAt: { node: w.node, items, warten, hinweis },
     });
+  }
+
+  private aufraeumenFortsetzen(def: WorkflowDefinition, stored: WorkflowExecution): Promise<WorkflowExecution> {
+    return this.run(def, { trigger: stored.trigger, ...(stored.scope ? { company: stored.scope } : {}), resumeFrom: { execution: stored, doneOutputs: new Map() }, nurAufraeumen: true });
+  }
+
+  /**
+   * Der Lauf ist durch: neu importierte Firmen aufraeumen, sobald alle fertig verarbeitet sind.
+   * Rueckgabe: worauf noch gewartet wird, sonst null. Schritte, die es inzwischen im Workflow
+   * nicht mehr gibt oder die abgeschaltet sind, werden nicht mehr ausgefuehrt.
+   */
+  private async aufraeumenAmEnde(ctx: RunContext): Promise<WorkflowWaiting | null> {
+    const { execution, def } = ctx;
+    const auftraege = (execution.aufraeumen ?? []).filter((a) => def.nodes.some((n) => n.name === a.node && !n.disabled && n.parameters.tool === AUFRAEUMEN_WERKZEUG));
+    const importe = execution.importe;
+    if (auftraege.length === 0 || execution.dryRun || ctx.depth > 0 || ctx.untilNode) return null;
+    const node = auftraege[0]!.node;
+    const jetzt = new Date();
+    const melde = (name: string, r: Partial<WorkflowNodeRun> & { status: WorkflowNodeRun["status"] }): void => {
+      const run: WorkflowNodeRun = { startedAt: jetzt.toISOString(), finishedAt: new Date().toISOString(), inputItems: 0, outputItems: [0], ...r };
+      (execution.nodeRuns[name] ??= []).push(run);
+      this.deps.emit({ kind: "node-finished", executionId: execution.id, workflowId: def.id, node: name, run });
+    };
+    if (!importe || importe.vorgaenge.length === 0) {
+      melde(node, { status: "success", hinweise: ["In diesem Lauf wurden keine Firmen importiert; nichts aufzuräumen."] });
+      return null;
+    }
+    const seit = execution.waiting?.aufraeumen ? execution.waiting.seit : jetzt.toISOString();
+    const bis = execution.waiting?.aufraeumen ? execution.waiting.bis : new Date(jetzt.getTime() + AUFRAEUMEN_FRIST_TAGE * 86_400_000).toISOString();
+    const warten = (fertig?: number, offen?: number): WorkflowWaiting => ({ node, transactionId: importe.vorgaenge.at(-1)!.id, stufen: [], weitergegeben: [], seit, bis, aufraeumen: true, ...(fertig !== undefined ? { fertig, offen } : {}) });
+    const lage = await withAbort(ctx.signal, vorgangsLage(importe, this.deps.gatewayRequest));
+    if (!lage) return warten();
+    if (lage.offen > 0 && Date.now() <= Date.parse(bis)) return warten(lage.fertig.size, lage.offen);
+    if (!this.deps.aufraeumen) throw new Error("Aufräumen ist hier nicht verfügbar.");
+    importe.begonnen = true;
+    this.deps.store.saveExecution(execution);
+    const ergebnis = await raeumeAuf({ request: this.deps.gatewayRequest, ...this.deps.aufraeumen }, auftraege, importe, lage, def.name, ctx.signal);
+    if (!ergebnis) {
+      importe.begonnen = false;
+      return warten(lage.fertig.size, lage.offen);
+    }
+    for (const a of auftraege) {
+      const zeilen = ergebnis.get(a.node) ?? [];
+      const text = aufraeumText(a.aktion, zeilen);
+      const fehler = zeilen.filter((z) => z.ergebnis === "fehler");
+      const items = zeilen.map((json) => ({ json }));
+      const unberuehrt = importe.vorgaenge.some((v) => v.dazu === null) ? ["Bei mindestens einem Import war „Meine Firmen“ vorher nicht lesbar. Diese Firmen bleiben unberührt, weil sie schon vorhanden gewesen sein könnten."] : [];
+      melde(a.node, {
+        status: fehler.length > 0 && fehler.length === zeilen.length ? "error" : "success",
+        inputItems: zeilen.length,
+        outputItems: [zeilen.length],
+        output: [truncateItems(items)],
+        hinweise: [text, ...unberuehrt, ...zeilen.filter((z) => z.grund).slice(0, 20).map((z) => `${z.companyName}: ${z.grund}`)],
+        ...(fehler.length > 0 ? { error: `${fehler.length} Firmen ließen sich nicht aufräumen: ${fehler[0]!.grund}` } : {}),
+      });
+      (ctx.aufgeraeumt ??= []).push(text);
+      this.deps.audit({ action: "workflow.aufraeumen", severity: fehler.length > 0 ? "warning" : "info", summary: `Workflow „${def.name}“: ${text}`, metadata: { workflowId: def.id, executionId: execution.id, aktion: a.aktion, firmen: zeilen.filter((z) => z.ergebnis === "erledigt").map((z) => z.companyId).slice(0, 200) } });
+    }
+    // Die gemerkte Firmenliste wird nicht mehr gebraucht.
+    execution.importe = { vorher: null, vorgaenge: importe.vorgaenge.map((v) => ({ id: v.id, dazu: null })) };
+    return null;
+  }
+
+  /** Schritt neue_firmen_aufraeumen: pruefen, freigeben lassen, vormerken; die Eingabe geht unveraendert weiter. */
+  private async aufraeumenBestellen(ctx: RunContext, node: WorkflowNode, items: WorkflowItem[]): Promise<WorkflowItem[]> {
+    const tool = this.deps.registry.get(AUFRAEUMEN_WERKZEUG);
+    if (!tool) throw new Error(`Tool nicht verfuegbar: ${AUFRAEUMEN_WERKZEUG}`);
+    if (ctx.depth > 0) throw new Error("„Neue Firmen aufräumen“ gehört in den Hauptablauf, nicht in einen Sub-Workflow: Erst dort steht fest, dass alle Firmen fertig sind. Importe aus Sub-Workflows zählen im Hauptablauf mit.");
+    const args = tool.parseArgs(resolveValue(node.parameters.args ?? {}, this.exprContext(ctx, node, items, 0))) as { aktion: "aussetzen" | "ruhen" | "entfernen"; umfang?: string };
+    const nurEingabe = args.umfang === "eingabe";
+    if (nurEingabe && this.ohneEingabe(ctx, node, items)) return [];
+    const weiter = items.map((it, i) => ({ json: it.json, pairedItem: { item: i } }));
+    let auftrag = ctx.execution.aufraeumen?.find((a) => a.node === node.name);
+    if (!auftrag) {
+      const kind = toolActionKind(AUFRAEUMEN_WERKZEUG);
+      const r = (await withAbort(ctx.signal, tool.run(args, this.toolContext(ctx, node, ctx.execution.dryRun ? "none" : this.effectiveLevel(ctx, node, kind), kind, items)))) as { error?: string; vorgemerkt?: boolean; hinweis?: string };
+      if (r.error) throw new Error(r.error);
+      const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+      if (run && r.hinweis) (run.hinweise ??= []).push(r.hinweis);
+      if (r.vorgemerkt !== true) return weiter;
+      auftrag = { node: node.name, aktion: args.aktion, ...(nurEingabe ? { firmen: [] } : {}) };
+      (ctx.execution.aufraeumen ??= []).push(auftrag);
+    }
+    if (auftrag.firmen) auftrag.firmen = [...new Set([...auftrag.firmen, ...items.map((it) => it.json.companyId).filter((x): x is string => typeof x === "string" && x.length > 0)])];
+    return weiter;
   }
 
   /** Wartenden Lauf abbrechen (kein Prozess aktiv → nur Status setzen). */
@@ -331,6 +440,9 @@ export class WorkflowRunner {
       metadata: { workflowId: def.id, executionId: execution.id, version: def.version },
     });
 
+    // Raeumt der Ablauf am Ende auf, merkt sich der Lauf ab hier, welche Firmen er selbst bringt.
+    if (depth === 0 && !opts.resumeFrom && !execution.dryRun && def.nodes.some((n) => !n.disabled && n.parameters.tool === AUFRAEUMEN_WERKZEUG)) execution.importe = { vorher: null, vorgaenge: [] };
+
     const state = this.deps.store.getState(def.id);
     const ctx: RunContext = {
       def,
@@ -348,6 +460,7 @@ export class WorkflowRunner {
       gestoppt: false,
       stufenFertig: new Set(),
       warten: opts.continueAt?.warten ?? null,
+      importe: opts.importe ?? execution.importe ?? null,
       itemKontexte: new Map(),
       itemPlatzhalter: new Map(),
       freigegebeneSchritte: new Set(),
@@ -357,13 +470,15 @@ export class WorkflowRunner {
       const trigger = def.nodes.find((n) => n.type === "trigger");
       if (!trigger) throw new Error("Kein Start-Node.");
       // Firmen-Kontext vollstaendig laden (Stammdaten, Profil, Finanzen, Kontakte, CRM, Radar).
-      if (opts.company?.companyId || opts.company?.discoveryId) {
+      if (!opts.nurAufraeumen && (opts.company?.companyId || opts.company?.discoveryId)) {
         ctx.company = await withAbort(abort.signal, buildCompanyContext(this.deps.registry, opts.company, this.toolContext(ctx, trigger, "none", "read", [])));
         execution.scope = ctx.company.scope;
         execution.contextQuellen = ctx.company.quellen;
         this.deps.store.saveExecution(execution);
       }
-      if (opts.resumeFrom && opts.continueAt) {
+      if (opts.nurAufraeumen) {
+        // Alle Schritte sind durch; unten wird nur noch aufgeraeumt.
+      } else if (opts.resumeFrom && opts.continueAt) {
         // v0.1.610 — Wartender Lauf: neu fertige Firmen an die Nachfolger des
         // Warten-Nodes geben; alle anderen fertigen Nodes liefern ihre
         // gespeicherten Ausgaben (fuer $('Node')-Bezuege).
@@ -396,8 +511,9 @@ export class WorkflowRunner {
         execution.status = "waiting";
         execution.waiting = ctx.warten;
       } else if (execution.status === "running") {
-        execution.status = "success";
-        execution.waiting = undefined;
+        const warten = await this.aufraeumenAmEnde(ctx);
+        execution.status = warten ? "waiting" : "success";
+        execution.waiting = warten ?? undefined;
       }
     } catch (err) {
       if (abort.signal.aborted && execution.status === "running") {
@@ -1043,7 +1159,7 @@ export class WorkflowRunner {
         for (const g of gruppen) {
           if (ctx.signal.aborted) throw new Error("aborted");
           try {
-            const ex = await this.run(sub, { trigger: ctx.execution.trigger, dryRun: ctx.execution.dryRun, inputItems: g.items, signal: ctx.signal, depth: ctx.depth + 1, company: g.company });
+            const ex = await this.run(sub, { trigger: ctx.execution.trigger, dryRun: ctx.execution.dryRun, inputItems: g.items, signal: ctx.signal, depth: ctx.depth + 1, company: g.company, ...(ctx.importe ? { importe: ctx.importe } : {}) });
             if (ex.status !== "success") throw new Error(`${ex.status}${ex.error ? ` — ${ex.error}` : ""}`);
             const last = Object.values(ex.nodeRuns).at(-1)?.at(-1)?.output?.[0] ?? [];
             out.push({ json: { subExecutionId: ex.id, status: ex.status, firma: ex.scope ?? null, summary: ex.summary ?? null, ergebnis: last.slice(0, 20).map((i) => i.json) }, pairedItem: { item: g.pairedIndex } });
@@ -1288,8 +1404,9 @@ export class WorkflowRunner {
   }
 
   private async executeTool(ctx: RunContext, node: WorkflowNode, items: WorkflowItem[]): Promise<WorkflowItem[]> {
-    if (this.ohneEingabe(ctx, node, items)) return [];
     const toolName = String(node.parameters.tool ?? "");
+    if (toolName === AUFRAEUMEN_WERKZEUG) return this.aufraeumenBestellen(ctx, node, items);
+    if (this.ohneEingabe(ctx, node, items)) return [];
     if (!isToolAllowedInWorkflows(toolName)) throw new Error(`Tool nicht fuer Workflows freigegeben: ${toolName}`);
     const tool = this.deps.registry.get(toolName);
     if (!tool) throw new Error(`Tool nicht verfuegbar: ${toolName} (abgeschaltet oder unbekannt)`);
@@ -1302,6 +1419,15 @@ export class WorkflowRunner {
     // am ersten Schluessel des Items (companyId) liesse sonst nur eine Person je Firma durch.
     const skipProcessed = kind !== "read" && (prueftDoppelSelbst(toolName) ? node.parameters.skipProcessed === true : node.parameters.skipProcessed !== false);
     const processed = new Set(ctx.state.processedKeys[node.name] ?? []);
+    // Raeumt der Lauf am Ende auf: den Stand von „Meine Firmen“ vor diesem Import festhalten.
+    const importe = !ctx.execution.dryRun && bringtFirmen(toolName) ? ctx.importe : null;
+    // Nach einer Freigabe und bei langen Schritten neu: Dazwischen kann der Nutzer selbst Firmen aufnehmen.
+    let dazu: string[] | null = null;
+    let dazuAm = 0;
+    const bestand = async (): Promise<void> => {
+      dazu = await withAbort(ctx.signal, bestandMerken(importe!, this.deps.gatewayRequest));
+      dazuAm = Date.now();
+    };
 
     // Vollmacht fuer Schreib-Nodes.
     const level = this.effectiveLevel(ctx, node, kind);
@@ -1335,11 +1461,12 @@ export class WorkflowRunner {
       // Vorschau der Freigabe: alle Eintraege des Schritts, die Freigabe gilt fuer alle.
       // Bei strengem Versand nur der eine Eintrag, um den es geht.
       const vorschau = !versandStreng(toolName) && ectx.inputItems.length > 0 ? ectx.inputItems : [{ json: ectx.json }];
+      if (importe && Date.now() - dazuAm > BESTAND_ALT_MS) await bestand();
       let result: unknown;
       try {
         // Im Trockenlauf ohne Vollmacht: Jede Schreib-Bestaetigung des Werkzeugs geht an die Bruecke,
         // und die sagt ab (auch bei Werkzeugen, die der Katalog als lesend fuehrt).
-        result = await withAbort(ctx.signal, tool.run(parsed, this.toolContext(ctx, node, ctx.execution.dryRun ? "none" : level, kind, vorschau)));
+        result = await withAbort(ctx.signal, tool.run(parsed, this.toolContext(ctx, node, ctx.execution.dryRun ? "none" : level, kind, vorschau, importe ? bestand : undefined)));
       } catch (err) {
         if (ctx.execution.dryRun && err instanceof Error && err.message === TROCKENLAUF_OHNE_SCHREIBEN) {
           return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, hinweis: TROCKENLAUF_OHNE_SCHREIBEN, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
@@ -1350,6 +1477,8 @@ export class WorkflowRunner {
         ctx.state.mailsToday.count++;
         ctx.mailsSent++;
       }
+      // Vor der Fehlerpruefung: Auch ein Teilerfolg kann schon Firmen gebracht haben.
+      if (importe) for (const id of vorgaengeAus(result)) if (!importe.vorgaenge.some((v) => v.id === id)) importe.vorgaenge.push({ id, dazu });
       if (result && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string") {
         throw new Error(String((result as { error: string }).error));
       }
@@ -1422,7 +1551,7 @@ export class WorkflowRunner {
     return level;
   }
 
-  private toolContext(ctx: RunContext, node: WorkflowNode, level: AutonomyLevel, kind: ActionKind | "read", items: WorkflowItem[]): ToolContext {
+  private toolContext(ctx: RunContext, node: WorkflowNode, level: AutonomyLevel, kind: ActionKind | "read", items: WorkflowItem[], nachFreigabe?: () => Promise<void>): ToolContext {
     const remoteAsk: RemoteAskHandler = {
       askChoice: async (prompt: string, options: AgentChoiceOption[]) => {
         // Trockenlauf: keine Freigabe anfordern und nichts bestaetigen (agent/ui-bridge.ts).
@@ -1449,6 +1578,7 @@ export class WorkflowRunner {
         if (!r.approved) throw new Error(`Freigabe abgelehnt${r.note ? `: ${r.note}` : ""}`);
         ctx.freigegebeneSchritte.add(node.name);
         if (r.immer) this.schrittDauerhaftFreigeben(ctx, node.name);
+        await nachFreigabe?.();
         return yes.value;
       },
       askText: async () => {
@@ -1517,6 +1647,8 @@ export class WorkflowRunner {
     parts.push(`${runs.length} Schritte`);
     if (last) parts.push(`zuletzt „${last[0]}“ (${last[1].at(-1)?.outputItems.reduce((a, b) => a + b, 0) ?? 0} Items)`);
     if (ctx.mailsSent > 0) parts.push(`${ctx.mailsSent} Mails`);
+    if (ctx.aufgeraeumt) parts.push(...ctx.aufgeraeumt);
+    if (ctx.execution.waiting?.aufraeumen) parts.push(`räumt neue Firmen auf, sobald alle fertig verarbeitet sind${ctx.execution.waiting.offen ? ` (${ctx.execution.waiting.offen} offen)` : ""}`);
     // Erfolgreich, aber ein Schritt hat alles verworfen: beim Namen nennen statt nur „Erfolg“.
     if (!ctx.execution.error) {
       const enge = ersteEngstelle(ctx.execution, ctx.def.nodes);
@@ -1556,6 +1688,10 @@ interface RunContext {
   itemKontexte: Map<string, CompanyContext | null>;
   /** Platzhalter-Werte je Firma (Item-Kontext). */
   itemPlatzhalter: Map<string, Record<string, unknown>>;
+  /** Welche Firmen dieser Lauf (samt Sub-Workflows) neu bringt; null = der Ablauf raeumt nicht auf. */
+  importe?: WorkflowImporte | null;
+  /** Ergebnis des Aufraeumens fuer die Zusammenfassung. */
+  aufgeraeumt?: string[];
   /** Firmennamen fuer Werkzeuge im Lauf (heute_vormerken), je companyId einmal nachgeschlagen. */
   firmenNamen?: Map<string, string | null>;
 }

@@ -10,9 +10,10 @@ import { RadarImportWarteschlange } from "../discovery/import-warteschlange";
 import { windows } from "../../core/platform";
 import type { RadarWarteKandidat } from "../../shared/radar-warteschlange-types";
 import { buildCustomerInputs, icpAusText, runIcpAnalysis } from "../discovery/icp-assistant";
-import { aktuellerTier, freePlanAusschnitt, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
+import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
 import { suchgebiete } from "../discovery/suchgebiet";
-import { istPassend, passtBisAufRechtsform, radarZielText } from "../../shared/radar-ziel";
+import { istPassend, passtBisAufRechtsform, passtUndBekannt, radarZielText } from "../../shared/radar-ziel";
+import type { AuswahlZeile } from "../../shared/radar-auswahl";
 import { domainFromUrl } from "../discovery/scan";
 import { join } from "node:path";
 import type { AgentOrchestrator, GatewayClient, LlmProviderManager, UserProfileStore } from "../agent";
@@ -21,7 +22,6 @@ import type { AuditEventInput } from "../audit/audit-types";
 import type { CustomerProfileStore } from "../discovery/customer-profiles";
 import type { DecideInput } from "../discovery/decide";
 import type { MatchStore } from "../discovery/match-store";
-import type { ProfileWorker } from "../discovery/profile-worker";
 import type { RadarSupervisor } from "../discovery/radar-supervisor";
 
 /** So viele Zeilen zeigt die Radar-Tabelle, die besten zuerst. */
@@ -36,24 +36,26 @@ export interface DiscoveryIpcDeps {
   /** Schreibbar: der Handler setzt die Sperre selbst. */
   icpAnalysisRunning: { current: boolean };
   icpStore: IcpStore;
-  profileWorker: { readonly current: ProfileWorker | null };
   providers: LlmProviderManager;
   radarSupervisor: { readonly current: RadarSupervisor | null };
   userProfile: UserProfileStore;
 }
 
 export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
-  const { agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning, icpStore, profileWorker, providers, radarSupervisor, userProfile } = deps;
+  const { agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning, icpStore, providers, radarSupervisor, userProfile } = deps;
 
   // v0.1.636 — Live-Aktivitaet des Radars (Indikator + Popup).
   ipcMain.handle("discovery:activity", () => radarActivity.get());
+
+  const rangliste = async () =>
+    kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX, gebiete: await suchgebiete(gatewayClient, icpStore.suchgebiet()), vorgabe: icpStore.rechtsformvorgabe() });
 
   ipcMain.handle("discovery:candidates", async () => {
     try {
       // Plan frisch lesen: im Free-Plan verlassen nur die ersten beiden Treffer den
       // Hauptprozess, der Rest erreicht die Oberflaeche nie (auch nicht geblurred).
       const [alle, tier] = await Promise.all([
-        suchgebiete(gatewayClient, icpStore.suchgebiet()).then((gebiete) => kandidatenRangliste(gatewayClient, discoveryMatches, { limit: RANGLISTE_ABRUF_MAX, gebiete, vorgabe: icpStore.rechtsformvorgabe() })),
+        rangliste(),
         aktuellerTier(gatewayClient),
       ]);
       const ausschnitt = freePlanAusschnitt(tier, alle.rows.slice(0, RADAR_TABELLE_ZEILEN));
@@ -63,7 +65,9 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         // Ueber ALLE offenen Firmen gezaehlt, nicht nur ueber die gezeigten Zeilen: dieselbe Zahl,
         // nach der die Automatik pausiert.
         passende: alle.rows.filter(istPassend).length,
+        passendeBekannt: alle.rows.filter(passtUndBekannt).length,
         passendeOhneRechtsform: alle.rows.filter(passtBisAufRechtsform).length,
+        passendeFormAusstehend: alle.rows.filter((r) => passtBisAufRechtsform(r) && r.rechtsformStand === "ausstehend").length,
         gesamtOffen: alle.gesamtOffen,
         ohnePunkte: alle.ohnePunkte,
         ...(ausschnitt.weitere > 0 ? { gesperrt: { weitere: ausschnitt.weitere } } : {}),
@@ -76,11 +80,28 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     }
   });
 
+  // PM-2026-0079: alle bewerteten Firmen fuer die Sammelaktion, auch jenseits der gezeigten Zeilen.
+  ipcMain.handle("discovery:auswahl", async (): Promise<{ zeilen: AuswahlZeile[]; ohneScore: number } | { error: string }> => {
+    try {
+      const [alle, tier] = await Promise.all([rangliste(), aktuellerTier(gatewayClient)]);
+      if (!istVollzugriff(tier)) return { error: "Die Sammelaktion gibt es ab dem Plan Pro." };
+      const zeilen = alle.rows.flatMap((r): AuswahlZeile[] =>
+        r.matchScore === null
+          ? []
+          : [{ discoveryId: r.discoveryId, name: r.name, land: r.land, ort: r.ort, plz: r.plz, website: r.website, matchScore: r.matchScore, rechtsform: r.rechtsform, rechtsformStand: r.rechtsformStand, bereitsInAva: r.bereitsInAva }],
+      );
+      return { zeilen, ohneScore: alle.gesamtOffen - zeilen.length };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
   ipcMain.handle(
     "discovery:decide",
     async (_e, decisions: DecideInput[]) => {
       const result = await decideCandidates(gatewayClient, decisions ?? []);
       if (!("error" in result)) {
+        radarSupervisor.current?.anstossen();
         audit({
           actorType: "user",
           actorId: null,
@@ -105,7 +126,9 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
   // Pause gesammelt entscheiden (siehe discovery/import-warteschlange.ts).
   const warteschlange = new RadarImportWarteschlange({
     gateway: gatewayClient,
-    nachLauf: (r) =>
+    nachLauf: (r) => {
+      // Entschieden macht Platz: Fehlen jetzt passende Firmen, sucht der Radar gleich weiter.
+      radarSupervisor.current?.anstossen();
       audit({
         actorType: "user",
         actorId: null,
@@ -116,7 +139,8 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         subjectId: r.transactionId,
         summary: `Radar: ${r.importiert} Firmen importiert, ${r.ignoriert} ignoriert`,
         metadata: { importiert: r.importiert, ignoriert: r.ignoriert, ohneOrt: r.ohneOrt, ohneZuordnung: r.ohneZuordnung },
-      }),
+      });
+    },
   });
   warteschlange.on("changed", (stand) => windows().broadcast("discovery:warteschlange:changed", stand));
   ipcMain.handle("discovery:warteschlange", () => warteschlange.stand());
@@ -124,6 +148,8 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     warteschlange.hinzufuegen(Array.isArray(kandidaten) ? kandidaten.filter((k) => k && typeof k.discoveryId === "string" && typeof k.name === "string") : [], entscheidung === "dismissed" ? "dismissed" : "imported"),
   );
   ipcMain.handle("discovery:warteschlange:rueckgaengig", (_e, id: string) => warteschlange.rueckgaengig(String(id)));
+  ipcMain.handle("discovery:warteschlange:alleRueckgaengig", (_e, status: unknown) => warteschlange.alleRueckgaengig(status === "fehler" ? "fehler" : "wartet"));
+  ipcMain.handle("discovery:warteschlange:ignorierteZurueck", () => warteschlange.ignorierteZurueck());
   ipcMain.handle("discovery:warteschlange:erneut", (_e, id: string, entscheidung?: "imported" | "dismissed") =>
     warteschlange.erneut(String(id), entscheidung === "dismissed" || entscheidung === "imported" ? entscheidung : undefined),
   );
@@ -239,8 +265,6 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
       // ICP-abgeleitete Felder werden aktualisiert; vom Nutzer
       // bearbeitete bleiben unangetastet und werden gemeldet.
       const sync = fillProfileFromIcp(userProfile, next);
-      // Neues Profil, alte Bewertungen: gleich neu bewerten, nicht erst beim naechsten Takt.
-      void profileWorker.current?.drain();
       const profilErgaenzt = sync.aktualisiert;
       const profilBeibehalten = sync.beibehalten;
       audit({

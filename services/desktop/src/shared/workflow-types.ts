@@ -173,6 +173,27 @@ export interface WorkflowWaiting {
   /** Zuletzt beobachtet: fertig / offen (nur Anzeige). */
   fertig?: number;
   offen?: number;
+  /** Alle Schritte sind durch; gewartet wird nur noch auf die Verarbeitung, um danach aufzuraeumen. */
+  aufraeumen?: boolean;
+}
+
+/** Bestelltes Aufraeumen (Schritt neue_firmen_aufraeumen); ausgefuehrt am Ende des Laufs. */
+export interface WorkflowAufraeumen {
+  /** Schritt, der es bestellt hat. */
+  node: string;
+  aktion: "aussetzen" | "ruhen" | "entfernen";
+  /** Nur diese Firmen (umfang „eingabe“); fehlt = alle in diesem Lauf neu importierten. */
+  firmen?: string[];
+}
+
+/** Welche Firmen ein Lauf neu gebracht hat; nur gefuehrt, wenn er am Ende aufraeumt. */
+export interface WorkflowImporte {
+  /** „Meine Firmen“ vor dem ersten Import dieses Laufs; null = noch nicht gelesen oder nicht lesbar. */
+  vorher: string[] | null;
+  /** Vorgaenge dieses Laufs; dazu = Firmen, die seit `vorher` vor diesem Import dazukamen (null = unbekannt, dann bleibt der Vorgang unberuehrt). */
+  vorgaenge: Array<{ id: string; dazu: string[] | null }>;
+  /** Das Aufraeumen hat begonnen; nach einem Neustart geht es damit weiter. */
+  begonnen?: boolean;
 }
 
 export interface WorkflowNodeRun {
@@ -209,6 +230,9 @@ export interface WorkflowExecution {
   contextQuellen?: string[];
   /** v0.1.610 — Lauf wartet passiv auf einen Vorgang (kein Timer, kein Prozess). */
   waiting?: WorkflowWaiting;
+  /** Bestelltes Aufraeumen neu importierter Firmen (PM-2026-0093). */
+  aufraeumen?: WorkflowAufraeumen[];
+  importe?: WorkflowImporte;
   /** v0.1.619 — Stand des Workflows zum Startzeitpunkt (wie n8n): alte Laeufe zeigen ihre damaligen Nodes. */
   snapshot?: { nodes: WorkflowNode[]; connections: WorkflowConnections };
   status: WorkflowExecutionStatus;

@@ -7,6 +7,8 @@
 // Billigere schon bestanden haben. Der Katalog ist allgemein; welche Felder eine
 // Strecke nutzt und mit welchen Schwellen, ist ihre Einstellung.
 
+import type { Beginn } from "../gesellschafter-seit";
+
 export const FELD_STUFEN = [
   { stufe: 0, id: "stammdaten", name: "Stammdaten", beschreibung: "Name, Rechtsform, Registerart, Sitz; ohne Abruf vorhanden" },
   { stufe: 1, id: "register", name: "Registerabruf", beschreibung: "Geschäftsführung mit Geburtsjahr, Gründung, Gegenstand" },
@@ -126,6 +128,30 @@ export interface PersonKandidat {
   name: string;
   /** Felder des Bereichs person.* und kontakt.* fuer diese Person. */
   werte: FeldWerte;
+  /** Beginn der Organstellung und der unmittelbaren Beteiligung (B34, lib/gesellschafter-seit.ts). */
+  seit?: { geschaeftsfuehrer: Beginn | null; gesellschafter: Beginn | null };
+  /**
+   * Die Gesellschafterliste nennt jemanden, bei dem vieles auf diese Person deutet, aber Name oder
+   * Geburtsdatum weicht ab (B34, PM-2026-0080). Nicht zusammengefuehrt; ein Mensch prueft es.
+   */
+  abweichung?: Abweichung;
+  /**
+   * Eintrag dieser Person in den Kontaktdaten der Firma (B34, PM-2026-0089). Der Name kann kuerzer
+   * sein als im Register; wer etwas zur Person nachtraegt, nutzt ihn, damit kein zweiter Eintrag entsteht.
+   */
+  kontakt?: { personId: string; name: string };
+}
+
+export interface Abweichung {
+  was: "schreibweise" | "nachname" | "geburtsdatum";
+  /** Name im Registerblatt. */
+  registerName: string;
+  /** Name in der Gesellschafterliste. */
+  listenName: string;
+  /** Anteil, den die Liste diesem Namen zuschreibt; null = nicht genannt. */
+  anteilProzent: number | null;
+  /** Firma, deren Liste den Namen fuehrt; null = die Firma selbst. */
+  ueberFirma: string | null;
 }
 
 export interface FirmenDaten {

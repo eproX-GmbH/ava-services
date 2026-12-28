@@ -8,9 +8,10 @@ import { defineTool } from "../define-tool";
 import type { Tool } from "../types";
 import type { HeuteDienst, HeuteEinstellungenStore } from "../../heute/dienst";
 import { workflowLauf } from "../../workflows/lauf-kontext";
-import { HEUTE_VORMERKEN_ABLAUF_TAGE, HEUTE_VORMERKEN_SPERRE_TAGE, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteRueckmeldung, type HeuteVormerkErgebnis, type HeuteVormerkQuelle, type HeuteVormerkung } from "../../../shared/heute-types";
-
-const TAG_MS = 86_400_000;
+import { ZEITRAUM_FELDER, ZEITRAUM_PARAMETER, zeitraumAus } from "../../workflows/zeitraum";
+import { inTagenAb, naechsteWocheAb, naechsterWerktagAb, terminText } from "../../../shared/heute-termine";
+import { angabenTeile } from "../../../shared/person-dauer";
+import { HEUTE_VORMERKEN_ABLAUF_TAGE, HEUTE_VORMERKEN_SPERRE_TAGE, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteRueckmeldung, type HeuteVerlaufZustand, type HeuteVormerkErgebnis, type HeuteVormerkQuelle, type HeuteVormerkung } from "../../../shared/heute-types";
 
 /**
  * Textfeld aus Chat oder Workflow-Ausdruck: Zahl wird Text, Liste nimmt den ersten Text,
@@ -63,7 +64,7 @@ const EINTRAG_PARAMETER = {
   email: { type: "string", description: "E-Mail-Adresse der Person" },
   anlass: { type: "string", description: "Pflicht: ein Satz, warum der Anruf jetzt dran ist" },
   quelleUrl: { type: "string", description: "Fundstelle zum Anlass (Registerbekanntmachung, Post, Website), wenn es eine gibt" },
-  faelligAb: { type: "string", description: "Erst ab diesem Tag auf der Liste (JJJJ-MM-TT); leer = sofort" },
+  faelligAb: { type: "string", description: "Erst ab diesem Tag auf der Liste, ab 0 Uhr (JJJJ-MM-TT); leer = sofort" },
   ablaufTage: { type: "integer", minimum: 1, maximum: 90, description: `Unbearbeitet nach so vielen Tagen ab Fälligkeit wieder von der Liste (Standard ${HEUTE_VORMERKEN_ABLAUF_TAGE})` },
 } as const;
 
@@ -80,6 +81,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "Liefert die Heute-Liste des Nutzers: ALLE Handlungen, die JETZT dran sind, nach Rang (das Wichtigste zuerst, keine Obergrenze). Sind es viele, nenne im Gespraech zuerst die obersten und sag, wie viele es insgesamt sind. " +
       "art 'anruf': Firma (companyId), Person mit Rolle (falls bekannt), bester Weg (durchwahl, zentrale, mail, linkedin oder keiner) mit Nummer bzw. Adresse, " +
       "der Anlass als ein Satz (grund), die Einordnung der Meldung (einordnung) und die Quellen. " +
+      "angaben nennt zur Person, was belegt ist: Alter, Dauer als Gesellschafter und als Geschaeftsfuehrer, Beteiligung; was fehlt, ist nicht bekannt (nie schaetzen), 'seit mindestens' heisst: nur bis dahin nachgewiesen. " +
       "signalArt 'vorgemerkt' heisst: ein Workflow oder der Nutzer im Chat hat diesen Anruf ausdruecklich auf die Liste gesetzt (heute_vormerken); einordnung nennt, wer. " +
       "art 'freigabe', 'lead', 'radar': eine Entscheidung, die schon wartet (offene Workflow-Freigabe, LinkedIn-Leads, heisse Radar-Treffer) mit Anzahl und der Seite, auf der entschieden wird (ziel). " +
       "`wartend` nennt, wie viele offene Handlungen es insgesamt gibt; `einstellungen` zeigt, was der Nutzer eingestellt hat. " +
@@ -87,6 +89,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "und die in den letzten 30 Minuten endeten (kuerzlich, ergebnis erfolg oder fehler mit Schritt und Ursache). Nutze es bei 'laeuft gerade ein Workflow', 'ist der Ablauf durch', 'warum ist der Workflow gescheitert'. " +
       "Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). " +
       "Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. " +
+      "Die Liste kennt nur, was JETZT dran ist. Fragt der Nutzer, was in den letzten Tagen auf die Liste kam oder was daraus wurde, nimm heute_verlauf. " +
       "Ist die Liste leer, liegt heute nichts vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.",
     parameters: { type: "object", properties: { frisch: { type: "boolean", description: "Erst mit den Meldungen abgleichen, dann antworten" } } },
     schema: yup.object({ frisch: yup.boolean().optional() }).noUnknown(true),
@@ -99,7 +102,16 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         dienst.anstossen({ entscheidungen: true });
         await dienst.fertig();
       }
-      return { ...dienst.liste(), ablaeufe: dienst.ablaeufe(), einstellungen: deps.settings()?.get() ?? null };
+      const l = dienst.liste();
+      return {
+        ...l,
+        eintraege: l.eintraege.map((e) => {
+          const angaben = angabenTeile(e.angaben).map((t) => t.text);
+          return { ...e, angaben: angaben.length > 0 ? angaben : undefined };
+        }),
+        ablaeufe: dienst.ablaeufe(),
+        einstellungen: deps.settings()?.get() ?? null,
+      };
     },
   });
 
@@ -110,28 +122,31 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
     description:
       "Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). " +
       "Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. " +
-      "art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf morgen), spaeter (tage: in wie vielen Tagen wieder, Standard 1), " +
+      "art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf den naechsten Werktag, Montag bis Freitag, Feiertage kennt AVA nicht), " +
+      "spaeter (wann: morgen, naechster_werktag oder naechste_woche = kommender Montag; oder tage: in wie vielen Kalendertagen; ohne Angabe morgen). Der Eintrag steht immer ab 0 Uhr Ortszeit dieses Tages wieder auf der Liste, das Ergebnis nennt den Tag (wiederAb). " +
       "passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). " +
       "Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite.",
     parameters: {
       type: "object",
       required: ["art"],
       properties: {
-        nummer: { type: "integer", minimum: 1, maximum: 5, description: "Platz in der Liste, 1 = oben" },
+        nummer: { type: "integer", minimum: 1, description: "Platz in der Liste, 1 = oben" },
         id: { type: "string" },
         art: { type: "string", enum: ["erledigt", "spaeter", "passt_nicht"] },
         ergebnis: { type: "string", enum: ["erreicht", "nicht_erreicht", "termin"] },
         grund: { type: "string", enum: ["person", "anlass", "kontakt", "firma"] },
-        tage: { type: "integer", minimum: 1, maximum: 60 },
+        wann: { type: "string", enum: ["morgen", "naechster_werktag", "naechste_woche"], description: "Nur bei spaeter; geht vor tage" },
+        tage: { type: "integer", minimum: 1, maximum: 60, description: "Nur bei spaeter: in so vielen Kalendertagen" },
       },
     },
     schema: yup
       .object({
-        nummer: yup.number().integer().min(1).max(5).optional(),
+        nummer: yup.number().integer().min(1).optional(),
         id: yup.string().trim().optional(),
         art: yup.string().oneOf(["erledigt", "spaeter", "passt_nicht"]).required(),
         ergebnis: yup.string().oneOf(["erreicht", "nicht_erreicht", "termin"]).optional(),
         grund: yup.string().oneOf(["person", "anlass", "kontakt", "firma"]).optional(),
+        wann: yup.string().oneOf(["morgen", "naechster_werktag", "naechste_woche"]).optional(),
         tage: yup.number().integer().min(1).max(60).optional(),
       })
       .noUnknown(true),
@@ -145,24 +160,26 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       if (!e) return { error: "Diesen Eintrag gibt es auf der Heute-Liste nicht. Rufe heute_liste auf und nimm id oder nummer von dort." };
       if (e.art !== "anruf" && args.art !== "spaeter") return { error: `Über „${e.grund}“ wird auf der Seite ${e.ziel} entschieden; hier lässt sich der Eintrag nur zurückstellen (art: spaeter).` };
       const wer = e.art === "anruf" ? `${e.person?.name ?? e.companyName}${e.person ? ` (${e.companyName})` : ""}` : e.grund;
+      const wiederAb = args.wann === "naechste_woche" ? naechsteWocheAb() : args.wann === "naechster_werktag" ? naechsterWerktagAb() : inTagenAb(args.wann === "morgen" ? 1 : (args.tage ?? 1));
       const r: HeuteRueckmeldung =
         args.art === "erledigt"
           ? { art: "erledigt", ...(args.ergebnis ? { ergebnis: args.ergebnis as HeuteErgebnis } : {}) }
           : args.art === "spaeter"
-            ? { art: "spaeter", bis: new Date(Date.now() + (args.tage ?? 1) * TAG_MS).toISOString() }
+            ? { art: "spaeter", bis: wiederAb.toISOString() }
             : { art: "passt_nicht", ...(args.grund ? { grund: args.grund as HeuteAblehnGrund } : {}) };
       const was =
         r.art === "erledigt"
-          ? r.ergebnis === "nicht_erreicht" ? "als nicht erreicht vermerken und auf morgen legen" : "als erledigt abhaken"
+          ? r.ergebnis === "nicht_erreicht" ? `als nicht erreicht vermerken und zurückstellen (wieder auf der Liste ${terminText(naechsterWerktagAb())})` : "als erledigt abhaken"
           : r.art === "spaeter"
-            ? `um ${args.tage ?? 1} ${(args.tage ?? 1) === 1 ? "Tag" : "Tage"} zurückstellen`
+            ? `zurückstellen (wieder auf der Liste ${terminText(wiederAb)})`
             : r.grund === "person" ? "als falsche Person ablehnen" : r.grund === "firma" ? "ablehnen und die Firma 90 Tage ruhen lassen" : "von der Liste nehmen";
       const value = await c.ui.confirmAction(
         { kind: "additive", prompt: `Heute-Liste: „${wer}“ ${was}?`, confirmValue: "ja", options: [{ value: "ja", label: "Ja" }, { value: "nein", label: "Abbrechen" }] },
         c.signal,
       );
       if (value !== "ja") return { gemeldet: false, abgebrochen: true };
-      return { gemeldet: true, ...dienst.rueckmeldung(e.id, r) };
+      const zurueck = r.art === "spaeter" ? wiederAb : r.art === "erledigt" && r.ergebnis === "nicht_erreicht" ? naechsterWerktagAb() : null;
+      return { gemeldet: true, ...(zurueck ? { wiederAb: terminText(zurueck) } : {}), ...dienst.rueckmeldung(e.id, r) };
     },
   });
 
@@ -339,7 +356,100 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
     },
   });
 
-  return [liste, rueckmeldung, einstellen, vormerken];
+  const verlauf = defineTool({
+    name: "heute_verlauf",
+    summary: "Rückschau: welche Personen in einem Zeitraum auf die Heute-Liste kamen, aus welchem Workflow-Lauf, neu, aufgefrischt oder übersprungen, und wie es heute um sie steht.",
+    category: "heute liste verlauf historie rueckschau letzte tage woche uebergeben workflow lauf erledigt verschoben entfernt doppelt uebersprungen wer kam auf die liste",
+    description:
+      "Liefert den Verlauf der Übergaben an die Heute-Liste in einem Zeitraum (Standard: die letzten 7 Tage), neueste zuerst. Je Übergabe: Zeitpunkt (am), Person, Firma, Workflow und Lauf (oder Chat), " +
+      "status (angelegt = neu, aufgefrischt = stand schon offen auf der Liste, also kein Doppel, wieder_offen, uebersprungen mit grund) und der heutige Stand (heute, heuteText): offen, spaeter, erledigt, verworfen, abgelaufen, entfallen, ausgeblendet, unbekannt; " +
+      "auch Personen, die längst abgehakt, verschoben oder entfernt sind. `zaehler` und `jeLauf` fassen alles im Zeitraum zusammen, auch wenn ergebnisse gekürzt ist (gesamt nennt die volle Zahl). " +
+      "Nutze es bei „wer kam letzte Woche auf die Liste“, „was wurde aus den Kandidaten von Montag“, „welche Personen hat der Workflow übergeben“, „warum fehlt X auf der Liste“ (suche). " +
+      "Läufe ohne Übergabe stehen hier nicht; die zeigt workflow_laeufe. Die Heute-Liste selbst (heute_liste) kennt nur, was jetzt dran ist.",
+    parameters: {
+      type: "object",
+      properties: {
+        ...ZEITRAUM_PARAMETER,
+        workflow: { type: "string", description: "Nur Übergaben dieses Workflows (id oder Teil des Namens)" },
+        executionId: { type: "string", description: "Nur Übergaben dieses Laufs" },
+        status: { type: "string", enum: ["angelegt", "aufgefrischt", "wieder_offen", "uebersprungen"] },
+        heute: { type: "string", enum: ["offen", "spaeter", "erledigt", "verworfen", "abgelaufen", "entfallen", "ausgeblendet", "unbekannt"], description: "Nur Übergaben mit diesem heutigen Stand" },
+        suche: { type: "string", description: "Teil des Namens der Person oder Firma" },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Höchstens so viele Zeilen (Standard 200)" },
+      },
+    },
+    schema: yup
+      .object({
+        ...ZEITRAUM_FELDER,
+        workflow: yup.string().trim().optional(),
+        executionId: yup.string().trim().optional(),
+        status: yup.string().oneOf(["angelegt", "aufgefrischt", "wieder_offen", "uebersprungen"]).optional(),
+        heute: yup.string().oneOf(["offen", "spaeter", "erledigt", "verworfen", "abgelaufen", "entfallen", "ausgeblendet", "unbekannt"]).optional(),
+        suche: yup.string().trim().optional(),
+        limit: yup.number().integer().min(1).max(500).optional(),
+      })
+      .noUnknown(true),
+    preview: (r: Record<string, any>) => (r.error ? r.error : `${r.gesamt ?? 0} Übergaben an die Heute-Liste`),
+    run: async (args) => {
+      const dienst = deps.get();
+      if (!dienst) return { error: "Heute-Liste noch nicht bereit." };
+      if (!deps.erlaubt()) return gesperrt;
+      const z = zeitraumAus(args);
+      if ("error" in z) return z;
+      const v = dienst.verlauf(z.vonMs, z.bisMs);
+      const enthaelt = (text: string | null | undefined, q: string): boolean => (text ?? "").toLowerCase().includes(q.toLowerCase());
+      const zeilen = v.zeilen.filter(
+        (x) =>
+          (!args.workflow || (x.quelle.art === "workflow" && (x.quelle.workflowId === args.workflow || enthaelt(x.quelle.workflowName, args.workflow)))) &&
+          (!args.executionId || (x.quelle.art === "workflow" && x.quelle.executionId === args.executionId)) &&
+          (!args.status || x.status === args.status) &&
+          (!args.heute || x.heute === args.heute) &&
+          (!args.suche || enthaelt(x.person, args.suche) || enthaelt(x.companyName, args.suche)),
+      );
+      const zaehle = (liste: typeof zeilen): Record<HeuteVormerkErgebnis["status"], number> => {
+        const n = { angelegt: 0, aufgefrischt: 0, wieder_offen: 0, uebersprungen: 0 };
+        for (const x of liste) n[x.status]++;
+        return n;
+      };
+      const stand: Partial<Record<HeuteVerlaufZustand, number>> = {};
+      // Je Eintrag einmal: Eine Person, die drei Laeufe aufgefrischt haben, steht nur einmal auf der Liste.
+      const gezaehlt = new Set<string>();
+      for (const x of zeilen) {
+        if (!x.eintragId || gezaehlt.has(x.eintragId)) continue;
+        gezaehlt.add(x.eintragId);
+        stand[x.heute] = (stand[x.heute] ?? 0) + 1;
+      }
+      const jeLauf = new Map<string, typeof zeilen>();
+      for (const x of zeilen) {
+        const k = x.quelle.art === "workflow" ? x.quelle.executionId : "chat";
+        jeLauf.set(k, [...(jeLauf.get(k) ?? []), x]);
+      }
+      const limit = args.limit ?? 200;
+      return {
+        zeitraum: { von: v.von, bis: v.bis },
+        gesamt: zeilen.length,
+        personenAufDerListe: gezaehlt.size,
+        zaehler: zaehle(zeilen),
+        standHeute: stand,
+        jeLauf: Object.fromEntries(
+          [...jeLauf].map(([k, liste]) => {
+            const q = liste[0]!.quelle;
+            return [k, { quelle: q.art === "workflow" ? q.workflowName : "Chat", ...(q.art === "workflow" ? { workflowId: q.workflowId } : {}), zuletzt: liste[0]!.am, ...zaehle(liste) }];
+          }),
+        ),
+        ...(zeilen.length > limit ? { hinweis: `Gekürzt auf ${limit} von ${zeilen.length} Übergaben; für alle den Zeitraum teilen oder limit erhöhen.` } : {}),
+        ergebnisse: zeilen.slice(0, limit).map(({ quelle: q, eintragId, ...x }) => ({
+          ...x,
+          statusText: STATUS_TEXT[x.status],
+          workflow: q.art === "workflow" ? q.workflowName : "Chat",
+          ...(q.art === "workflow" ? { workflowId: q.workflowId, executionId: q.executionId } : {}),
+          ...(eintragId ? { id: eintragId } : {}),
+        })),
+      };
+    },
+  });
+
+  return [liste, rueckmeldung, einstellen, vormerken, verlauf];
 }
 
 /** Ergebnis fuer Chat und Workflow: Zaehler, Hinweise und je Eintrag eine Zeile (wird im Workflow zu Items). */

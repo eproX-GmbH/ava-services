@@ -24,6 +24,16 @@ import { masterData, refreshAnfordern } from "./register-jobs";
 export const AUTO_TIEFE = 1;
 /** Sperre wie bei allen Producern: eine Gesellschafterliste wird fruehestens nach 30 Tagen erneut gelesen. */
 export const LISTE_SPERRE_TAGE = 30;
+/** "Keine Liste im Registerordner" kann sich schnell aendern (neue Firma, Nachreichung): kuerzere Sperre. */
+export const KEINE_SPERRE_TAGE = 7;
+/** Hoechstens so viele fruehere Listen je Lauf (wie im Producer). */
+export const FRUEHERE_HOECHSTENS = 8;
+/**
+ * Stand des Listen-Lesers fuer KEINE (B34, PM-2026-0081): Der Leser vor v0.1.1026 uebersah Listen,
+ * die im Registerordner unter Datumsordnern liegen. Ein KEINE von davor gilt deshalb als offen.
+ * Gemeinsam mit LESER_STAND (gesellschafterliste-nachholung.ts) anheben.
+ */
+export const KEINE_GILT_AB = "2026-12-31T00:00:00+01:00";
 export const MAX_TIEFE = 6;
 export const MAX_FIRMEN = 200;
 /** Firmen ohne Registereintrag in master-data: so lange wird nachgezogen. */
@@ -247,7 +257,7 @@ export async function nachListe(
 /** Auf Wunsch (App, Chat): tieferer Lauf ab einer Firma; die Wurzel wird neu angestossen. */
 export async function kontextAnlegen(
   q: Q,
-  p: { tenantId: string; userId: string; companyId: string; ursprungName: string | null; maxTiefe?: number; ohneBremse?: boolean },
+  p: { tenantId: string; userId: string; companyId: string; ursprungName: string | null; maxTiefe?: number; ohneBremse?: boolean; fruehere?: number },
 ): Promise<{ kontext: string; transactionId: string; angestossen: boolean; unbekannt: boolean }> {
   const kontext = `${p.companyId}:${Date.now().toString(36)}`;
   const k: Kontext = {
@@ -267,7 +277,7 @@ export async function kontextAnlegen(
     [k.kontext, k.tenantId, k.ursprungCompanyId, k.transactionId, k.userId, k.maxTiefe, k.maxFirmen, k.ohneBremse],
   );
   await q.query(`INSERT INTO "VerflechtungBesuch" ("kontext","companyId","tiefe","status") VALUES ($1,$2,0,'offen')`, [k.kontext, p.companyId]);
-  await erzwingen(q, p.companyId); // manueller Start: Sperre gilt nicht
+  await erzwingen(q, p.companyId, p.fruehere ?? 0); // manueller Start: Sperre gilt nicht
   const a = await anstossen(k, [p.companyId], p.ursprungName);
   await anstossVerbuchen(q, k, a, new Map());
   return { kontext, transactionId: k.transactionId, angestossen: a.angestossen.includes(p.companyId), unbekannt: a.unbekannt.includes(p.companyId) };
@@ -358,27 +368,61 @@ export function startVerflechtungenCron(pool: pg.Pool): void {
   }, 5 * 60_000);
 }
 
-/** Manueller Start: naechster Lauf liest die Liste trotz Sperre (eine Stunde gueltig). */
-export async function erzwingen(q: Q, companyId: string): Promise<void> {
+/**
+ * Manueller Start: naechster Lauf liest die Liste trotz Sperre (eine Stunde gueltig), auf Wunsch
+ * dazu bis zu `fruehere` aeltere Listen (PM-2026-0092). Ein zweiter Start ohne diesen Wunsch
+ * nimmt einen noch offenen nicht zurueck.
+ */
+export async function erzwingen(q: Q, companyId: string, fruehere = 0): Promise<void> {
   await q.query(
-    `INSERT INTO "VerflechtungErzwungen" ("companyId","bis") VALUES ($1, NOW() + interval '1 hour')
-     ON CONFLICT ("companyId") DO UPDATE SET "bis" = EXCLUDED."bis"`,
-    [companyId],
+    `INSERT INTO "VerflechtungErzwungen" ("companyId","bis","fruehere") VALUES ($1, NOW() + interval '1 hour', $2)
+     ON CONFLICT ("companyId") DO UPDATE SET "bis" = EXCLUDED."bis",
+       "fruehere" = GREATEST(EXCLUDED."fruehere", CASE WHEN "VerflechtungErzwungen"."bis" > NOW() THEN "VerflechtungErzwungen"."fruehere" ELSE 0 END)`,
+    [companyId, Math.min(Math.max(Math.trunc(fruehere) || 0, 0), FRUEHERE_HOECHSTENS)],
   );
+}
+
+export interface ListeFaellig {
+  faellig: boolean;
+  grund: string;
+  /** Ausdruecklich verlangte aeltere Listen und die Daten der schon gelesenen (nur bei manuellem Start). */
+  fruehere?: number;
+  gelesen?: string[];
 }
 
 /**
  * Darf der Producer die Gesellschafterliste jetzt lesen? Manuell erzwungen
  * (Eintrag wird verbraucht) oder letzte Pruefung aelter als LISTE_SPERRE_TAGE.
  */
-export async function listeFaellig(q: Q, companyId: string): Promise<{ faellig: boolean; grund: string }> {
-  const e = await q.query(`DELETE FROM "VerflechtungErzwungen" WHERE "companyId" = $1 AND "bis" > NOW() RETURNING "companyId"`, [companyId]);
-  if ((e.rowCount ?? 0) > 0) return { faellig: true, grund: "manuell gestartet" };
+export async function listeFaellig(q: Q, companyId: string, gelesen: (companyId: string) => Promise<string[]> = geleseneListen): Promise<ListeFaellig> {
+  const e = await q.query<{ fruehere: number }>(`DELETE FROM "VerflechtungErzwungen" WHERE "companyId" = $1 AND "bis" > NOW() RETURNING "fruehere"`, [companyId]);
+  if ((e.rowCount ?? 0) > 0) {
+    const fruehere = Number(e.rows[0]?.fruehere ?? 0);
+    if (fruehere <= 0) return { faellig: true, grund: "manuell gestartet" };
+    return { faellig: true, grund: `manuell gestartet, mit bis zu ${fruehere} früheren Listen`, fruehere, gelesen: await gelesen(companyId) };
+  }
   await q.query(`DELETE FROM "VerflechtungErzwungen" WHERE "bis" <= NOW()`).catch(() => undefined);
-  const r = await masterData<{ companyIds: string[] }>("POST", "/internal/companies/shareholders/due", { companyIds: [companyId], aelterAlsTage: LISTE_SPERRE_TAGE });
+  const r = await masterData<{ companyIds: string[] }>("POST", "/internal/companies/shareholders/due", { companyIds: [companyId], aelterAlsTage: LISTE_SPERRE_TAGE, keineAelterAlsTage: KEINE_SPERRE_TAGE, keineVor: KEINE_GILT_AB });
   const faellig = r.companyIds.includes(companyId);
   if (faellig) return { faellig, grund: `keine gueltige Lesung in den letzten ${LISTE_SPERRE_TAGE} Tagen (nie gelesen, verworfen oder gescheitert)` };
   return { faellig, grund: await sperrGrund(companyId) };
+}
+
+/** Daten der gelesenen Listen einer Firma, die aelter sind als die gueltige. Nicht lesbar: leer (dann liest der Lauf sie erneut). */
+async function geleseneListen(companyId: string): Promise<string[]> {
+  try {
+    const { getMasterDataPool } = await import("./discovery");
+    const r = await getMasterDataPool().query<{ d: string }>(
+      `SELECT DISTINCT to_char(b."listeDatum", 'YYYY-MM-DD') AS d FROM "Shareholding" b
+         JOIN "ShareholderListCheck" s ON s."companyId" = b."companyId" AND b."listeDatum" < s."listeDatum"
+        WHERE b."companyId" = $1 ORDER BY d DESC LIMIT 50`,
+      [companyId],
+    );
+    return r.rows.map((x) => x.d);
+  } catch (err) {
+    logger.warn({ companyId, err: (err as Error).message }, "[verflechtungen] gelesene fruehere Listen nicht abfragbar");
+    return [];
+  }
 }
 
 const tagDe = (d: Date) => d.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
@@ -395,8 +439,9 @@ export async function sperrGrund(companyId: string): Promise<string> {
     if (!f) return "Firma nicht als deutsche Registerfirma in den Stammdaten";
     if (f.stand && (f.stand.ergebnis === "LISTE" || f.stand.ergebnis === "KEINE")) {
       const am = new Date(f.stand.geprueftAt);
-      const ab = new Date(am.getTime() + LISTE_SPERRE_TAGE * 86_400_000);
-      return `letzte Lesung am ${tagDe(am)} ergab ${f.stand.ergebnis}; erneut ab ${tagDe(ab)} (${LISTE_SPERRE_TAGE}-Tage-Sperre)`;
+      const tage = f.stand.ergebnis === "KEINE" ? KEINE_SPERRE_TAGE : LISTE_SPERRE_TAGE;
+      const ab = new Date(am.getTime() + tage * 86_400_000);
+      return `letzte Lesung am ${tagDe(am)} ergab ${f.stand.ergebnis}; erneut ab ${tagDe(ab)} (${tage}-Tage-Sperre)`;
     }
     return `nicht faellig, Stand ${f.stand?.ergebnis ?? "keiner"}`;
   } catch {

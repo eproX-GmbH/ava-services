@@ -7,7 +7,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { gatewayFetch } from "../../api/gateway";
 import { fmtShareCapital, mapsEmbedUrl, mapsHref, telHref } from "../../lib/format";
-import { juengsterLagebericht, type Publikation } from "../../lib/finanzen";
+import { hatBeideArten, juengsterLagebericht, type Publikation } from "../../lib/finanzen";
 import { gruendungsLabel, kapitalLabel, positionText, registerName, wichtigstePersonen, type FirmenPerson } from "../../lib/firma-personen";
 import { genau, relativ, useZeitachse, type Eintrag } from "../../lib/zeitachse";
 import { parseNaceFromProfile } from "../../../../shared/nace-divisions";
@@ -15,16 +15,6 @@ import { kartenSuche } from "../../../../shared/adresse";
 import type { RegisterLand } from "../../../../shared/register-land";
 import { CompanyCrmPanel } from "../CompanyCrmPanel";
 
-const SOCIAL_LABEL: Record<string, string> = {
-  linkedin: "LinkedIn",
-  xing: "XING",
-  instagram: "Instagram",
-  facebook: "Facebook",
-  twitter: "X",
-  x: "X",
-  youtube: "YouTube",
-  tiktok: "TikTok",
-};
 const NEUESTES_MAX = 4;
 const GEGENSTAND_KURZ = 160;
 
@@ -42,7 +32,6 @@ export interface UebersichtProps {
   gruendungsjahr: string | number | null;
   adresse: { zeilen: string[]; quelle: string; land: RegisterLand } | null;
   websiteUrl: string | null;
-  social: Array<{ platform: string; url: string }>;
   telefon: string | null;
   bewertung: { note: string; anzahl: number | null } | null;
   pubs: Publikation[];
@@ -137,7 +126,7 @@ function Abschluss({ pubs, onReiter }: Pick<UebersichtProps, "pubs" | "onReiter"
   if (!p || punkte.length === 0) return null;
   return (
     <article className="panel">
-      <h3>Aus dem {p.art === "konzern" ? "Konzernabschluss" : "Abschluss"}{p.year ? ` ${p.year}` : ""}</h3>
+      <h3>Aus dem {p.art === "konzern" ? "Konzernabschluss" : hatBeideArten(pubs) ? "Einzelabschluss" : "Abschluss"}{p.year ? ` ${p.year}` : ""}</h3>
       <ul className="fk-punkte">
         {punkte.map((x, i) => (
           <li key={i}>{x}</li>
@@ -165,7 +154,6 @@ function Steckbrief({ p }: { p: UebersichtProps }) {
   const kapital = fmtShareCapital(p.kapital);
   const gruendung = gruendungsLabel(p.registerType);
   const gegenstand = p.gegenstand ?? p.profil?.businessPurpose ?? null;
-  const social = p.social.filter((s, i, alle) => s.url && alle.findIndex((x) => x.platform.toLowerCase() === s.platform.toLowerCase()) === i);
   return (
     <article className="panel">
       <h3>Steckbrief</h3>
@@ -198,18 +186,6 @@ function Steckbrief({ p }: { p: UebersichtProps }) {
             <a href={p.websiteUrl} target="_blank" rel="noreferrer">
               {domain(p.websiteUrl)}
             </a>
-          </Zeile>
-        )}
-        {social.length > 0 && (
-          <Zeile label="Social Media">
-            {social.map((s, i) => (
-              <span key={s.platform}>
-                {i > 0 && " · "}
-                <a href={s.url} target="_blank" rel="noreferrer" title={s.url}>
-                  {SOCIAL_LABEL[s.platform.toLowerCase()] ?? s.platform}
-                </a>
-              </span>
-            ))}
           </Zeile>
         )}
         {nace && (

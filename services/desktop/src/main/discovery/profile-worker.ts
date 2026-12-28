@@ -51,6 +51,8 @@ export interface ProfileWorkerDeps {
   /** Eine Runde ist gelesen, weitere folgen: schon bewerten, damit die Liste nicht bis zum Schluss ohne
    *  Punkte bleibt. Ein Durchgang mit mehreren hundert Websites dauert eine halbe Stunde und mehr. */
   zwischenBewerten?: () => Promise<void>;
+  /** Impressum nachholen, wo eine verlangte Rechtsform noch offen ist (impressum-nachlesen.ts). */
+  nachlesen?: (halt: { shouldStop: () => boolean; shouldPause: () => boolean }) => Promise<number>;
   /** Plan (Cache); im kostenlosen Plan gilt das Wochenkontingent aus profil-budget.ts,
    *  unbekannt zaehlt wie kostenlos. Fehlt der Hook: unbegrenzt. */
   getTier?: () => string | null;
@@ -118,6 +120,18 @@ export class ProfileWorker {
     return this.current;
   }
 
+  /**
+   * Das Idealkundenprofil wurde geaendert. Ein laufender Durchgang liest noch nach dem alten, mit mehreren
+   * hundert Websites eine halbe Stunde und mehr, und der Radar wartet darauf (PM-2026-0084): Er hoert nach
+   * den Firmen in Arbeit auf, dann beginnt einer nach dem neuen.
+   */
+  neuAnsetzen(): Promise<ProfilerSummary | { error: string }> {
+    if (!this.current) return this.drain();
+    this.abbruch = true;
+    return this.current.then(() => this.drain());
+  }
+  private abbruch = false;
+
   private exclude(): Set<string> {
     const now = Date.now();
     for (const [id, at] of this.failedAt) {
@@ -127,6 +141,7 @@ export class ProfileWorker {
   }
 
   private async drainInner(): Promise<ProfilerSummary | { error: string }> {
+    this.abbruch = false;
     // Worker-Modus: gar nicht erst anfangen (auch nicht der erste Lauf).
     if (arbeitAbbrechen()) return { error: "Worker-Modus aktiv." };
     if (!this.deps.isSignedIn()) return { error: "Nicht angemeldet." };
@@ -158,7 +173,7 @@ export class ProfileWorker {
     let zwischen: Promise<void> | null = null;
     for (let round = 0; round < MAX_ROUNDS_PER_DRAIN; round++) {
       // Worker-Modus: keine weitere Runde anfangen.
-      if (arbeitAbbrechen()) break;
+      if (arbeitAbbrechen() || this.abbruch) break;
       const rest = budget.rest(tier);
       if (rest === 0) break;
       const r = await runProfiler(this.deps.gateway, this.deps.providers, {
@@ -170,7 +185,7 @@ export class ProfileWorker {
         shouldPause: this.deps.isLlmBusy,
         // Der Zeitgeber allein reicht nicht: eine schon laufende Runde muss
         // selbst merken, dass sie aufhoeren soll.
-        shouldStop: () => arbeitAbbrechen(),
+        shouldStop: () => arbeitAbbrechen() || this.abbruch,
         concurrency: this.deps.providers.getStatus().kind === "ollama" ? PARALLEL_LOKALES_MODELL : PARALLEL,
       });
       if ("error" in r) {
@@ -204,6 +219,9 @@ export class ProfileWorker {
       if (r.profiliert > 0 && !arbeitAbbrechen()) {
         zwischen ??= (this.deps.zwischenBewerten?.() ?? Promise.resolve()).catch(() => {}).finally(() => (zwischen = null));
       }
+    }
+    if (!arbeitAbbrechen() && !this.abbruch) {
+      await this.deps.nachlesen?.({ shouldStop: () => arbeitAbbrechen() || this.abbruch, shouldPause: this.deps.isLlmBusy }).catch((err) => console.warn("[profile-worker] Impressum nachlesen:", err));
     }
     // Eine laufende Bewertung kennt die zuletzt gelesenen Firmen nicht; erst danach folgt die abschliessende.
     if (zwischen) await zwischen;

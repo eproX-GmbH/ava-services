@@ -1,6 +1,7 @@
 // Gezielte Recherche nach einer Person (src/main/agent/person-recherche.ts, PM-2026-0061):
 // nur Treffer, in denen Name UND Firma belegt sind.
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import P0 from "../src/main/agent/person-recherche.ts";
 const P = P0.default ?? P0;
 let fehler = 0;
@@ -341,6 +342,19 @@ await pruefeAsync("contact_linkedin_lookup: ein Vorname → eine Abfrage, Verhal
   const partikel = aufbau(() => [{ link: "https://de.linkedin.com/in/nic-palombini", title: "Nic Palombini" }]);
   const r3 = await partikel.lookup("Nic von Palombini");
   assert.deepEqual([partikel.anfragen.length, r3.saved, r3.nameVoll], [1, true, true]);
+});
+
+console.log("Kopie im Kontakt-Producer (B34, PM-2026-0089)");
+pruefe("Bewertungsregel und Kernwoerter sind in company-contact dieselben", () => {
+  const lies = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const ordner = "../../../company-contact/src/infrastructure/contact-extraction/";
+  // Ohne ausgecheckten Producer (eigenes Repository) gibt es nichts zu vergleichen.
+  if (!existsSync(new URL(ordner, import.meta.url))) return;
+  const ohneImport = (t) => t.replace(/^import \{ kernWoerter \} from .*$/m, "");
+  assert.equal(ohneImport(lies(`${ordner}person-recherche.ts`)), ohneImport(lies("../src/main/agent/person-recherche.ts")), "beide Fassungen von person-recherche.ts immer zusammen aendern");
+  const original = lies("../src/main/discovery/namensabgleich.ts");
+  const teil = original.slice(original.indexOf("const RECHTSFORM"), original.indexOf("export function kernName(")).trim();
+  assert.ok(lies(`${ordner}firmenname.ts`).includes(teil), "kernWoerter in namensabgleich.ts und firmenname.ts immer zusammen aendern");
 });
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");
 process.exit(fehler ? 1 : 0);

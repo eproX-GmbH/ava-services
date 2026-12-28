@@ -316,6 +316,9 @@ if (PROD) void import("./lib/start-analyse/auftrag").then(({ startLaeuferStarten
 // Einmaliger Durchgang in kleinen Buendeln; endet von selbst.
 if (PROD) startGfRollenNachtrag();
 
+// Kontaktstrecke — Leads je Person: alten Schluessel je Firma entfernen, sobald nur noch neuer Code laeuft.
+if (PROD) void import("./lib/kontaktstrecke/firmenschluessel").then(({ starteFirmenschluesselUmstellung }) => starteFirmenschluesselUmstellung(getGatewayPool(), logger)).catch(() => undefined);
+
 // Relevanz — taegliche Tilgung der Rohsignale (400 Tage), abgelaufene
 // Sperren aufraeumen, verfallene Werte nachrechnen.
 if (PROD) startRelevanzCron();

@@ -201,7 +201,7 @@ providers.streamChat = async function* (o: any) {
   check(z("b000.de").ohnePunkte === null && z("hamburg.de").ohnePunkte === "ausserhalb", "Liste: bewertet und außerhalb unterschieden");
   check(z("kaputt.de").ohnePunkte === "nicht_lesbar" && /kein automatisches Lesen/.test(Z.ohnePunkteText("nicht_lesbar", z("kaputt.de").ohnePunkteGrund)), `Liste: ${Z.ohnePunkteText("nicht_lesbar", z("kaputt.de").ohnePunkteGrund)}`);
   check(z("ki-aus.de").ohnePunkte === "wird_gelesen", "Aussetzer der KI gilt nicht als unlesbare Website");
-  check(JSON.stringify(liste.ohnePunkte) === JSON.stringify({ wird_gelesen: 1, nicht_lesbar: 1, ausserhalb: 2, wird_bewertet: 0, andere_rechtsform: 0, rechtsform_offen: 0 }), `Zahlen: ${Z.ohnePunkteZahlen(liste.ohnePunkte).join(", ")}`);
+  check(JSON.stringify(liste.ohnePunkte) === JSON.stringify({ wird_gelesen: 1, nicht_lesbar: 1, ausserhalb: 2, wird_bewertet: 0, andere_rechtsform: 0, rechtsform_ausstehend: 0, rechtsform_offen: 0 }), `Zahlen: ${Z.ohnePunkteZahlen(liste.ohnePunkte).join(", ")}`);
 }
 {
   const nah = { lat: BIELEFELD.lat, lon: BIELEFELD.lon };

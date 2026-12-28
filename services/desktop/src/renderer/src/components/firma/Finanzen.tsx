@@ -11,6 +11,7 @@ import {
   jahresreihe,
   juengsteZuerst,
   juengsterLagebericht,
+  konzernStand,
   kategorie,
   KATEGORIEN,
   kopfKacheln,
@@ -197,7 +198,7 @@ function Abschluss({ p, offen, mitLagebericht }: { p: Publikation; offen: boolea
         <ChevronDown size={16} aria-hidden />
       </summary>
       <div className="fk-abschluss__inhalt">
-        {p.art === "konzern" && <p className="muted small">Mitarbeiter, Umsatz und Ergebnis oben beziehen sich auf die Gesellschaft selbst. Konzernsummen tragen den Vorsatz „Konzern:“.</p>}
+        {p.art === "konzern" && <p className="muted small">Angaben mit dem Vorsatz „Konzern:“ sind Summen des gesamten Konzerns, alle anderen gelten der Gesellschaft selbst.</p>}
         {bericht && (
           <>
             <Punkte titel="Kernpunkte" items={soa?.bullets} />
@@ -236,10 +237,14 @@ export function Finanzen({ pubs }: { pubs: Publikation[] }) {
   const jetzt = jahr !== null ? reihe.get(jahr)! : {};
   const vor = jahr !== null ? (reihe.get(jahr - 1) ?? {}) : {};
   // Was schon im Kopf oder gleich darunter im Diagramm steht, steht hier nicht noch einmal.
-  const imKopf = new Set(kopfKacheln(pubs).filter((k) => k.jahr === jahr).map((k) => k.feld));
+  const kopf = kopfKacheln(pubs);
+  const imKopf = new Set(kopf.filter((k) => k.ebene === "gesellschaft" && k.jahr === jahr).map((k) => k.feld));
   const verlauf = entwicklung(pubs);
   const imDiagramm = new Set(verlauf.map((v) => v.feld));
   const kacheln = KACHELN.filter((k) => jetzt[k.feld] !== undefined && !imKopf.has(k.feld) && !imDiagramm.has(k.feld));
+  const konzern = konzernStand(pubs);
+  const konzernImKopf = new Set(kopf.filter((k) => k.ebene === "konzern" && k.jahr === (konzern?.year ?? null)).map((k) => k.feld));
+  const konzernKacheln = KACHELN.filter((k) => konzern?.konzernzahlen?.[k.feld] && !konzernImKopf.has(k.feld));
   const lagebericht = juengsterLagebericht(pubs);
   const ersterOffen = lagebericht ? null : sortiert.find((p) => kpisDesJahres(p).length > 0) ?? null;
 
@@ -253,6 +258,18 @@ export function Finanzen({ pubs }: { pubs: Publikation[] }) {
               <KachelZahl key={k.feld} {...k} wert={jetzt[k.feld]!} vorjahr={vor[k.feld] ?? null} />
             ))}
           </dl>
+        </section>
+      )}
+      {konzern && konzernKacheln.length > 0 && (
+        <section>
+          <h3>Konzern {konzern.year ?? ""}</h3>
+          <dl className="fk-zahlen">
+            {konzernKacheln.map((k) => {
+              const z = konzern.konzernzahlen![k.feld]!;
+              return <KachelZahl key={k.feld} {...k} wert={z.wert} vorjahr={z.vorjahr} />;
+            })}
+          </dl>
+          <p className="fk-zahlen__hinweis muted small">Summen des gesamten Konzerns laut Konzernabschluss, nicht der Gesellschaft allein.</p>
         </section>
       )}
       {/* Ein oder zwei Diagramme fuellen die Breite nicht: dann steht die Bilanzstruktur daneben. */}

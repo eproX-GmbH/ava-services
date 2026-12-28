@@ -97,7 +97,7 @@ console.log("Firmensitz");
 // ---- Gateway mit Rechtsformen --------------------------------------------------------
 
 const BI = { lat: 52.02, lon: 8.53 };
-type K = { id: string; form: string | null; gelesen?: boolean; ort?: { lat: number; lon: number } };
+type K = { id: string; form: string | null; gelesen?: boolean; impressum?: boolean; impressumGrund?: string; profilFehler?: string; ort?: { lat: number; lon: number } };
 function gateway(firmen: K[]) {
   const pfade: string[] = [];
   const google: string[] = [];
@@ -106,7 +106,7 @@ function gateway(firmen: K[]) {
     request: async (pfad: string, opts: any = {}) => {
       pfade.push(decodeURIComponent(pfad.replace(/\+/g, " ")));
       const u = new URL(pfad, "http://x");
-      const zeile = (f: K) => ({ discoveryId: f.id, name: f.id, country: "DE", city: "Bielefeld", ...(f.ort ?? BI), plz: null, domain: f.id, category: null, source: "osm", masterCompanyId: null, profiledAt: f.gelesen === false ? null : "2026-12-26T08:00:00.000Z", profilFehler: null, inMeinerListe: false });
+      const zeile = (f: K) => ({ discoveryId: f.id, name: f.id, country: "DE", city: "Bielefeld", ...(f.ort ?? BI), plz: null, domain: f.id, category: null, source: "osm", masterCompanyId: null, profiledAt: f.gelesen === false ? null : "2026-12-26T08:00:00.000Z", profilFehler: f.profilFehler ?? null, inMeinerListe: false, impressumGelesen: f.impressum ?? null, ...(f.impressumGrund ? { impressumGrund: f.impressumGrund } : {}) });
       if (u.pathname === "/v1/geo/places") return { origin: { name: "Bielefeld", kreis: "", ...BI, plz: ["33602"] }, places: ["Bielefeld", "Herford", "Gütersloh"].map((name) => ({ name, plz: ["1"] })), bbox: { minLat: 51.9, maxLat: 52.1, minLon: 8.4, maxLon: 8.6 } };
       if (u.pathname === "/v1/discovery/candidates") return { naechsteSeite: null, candidates: firmen.map((f) => ({ ...zeile(f), ...(u.searchParams.get("rechtsform") ? { rechtsform: f.form } : {}) })) };
       if (u.pathname === "/v1/discovery/candidates/nachschlagen") return { candidates: opts.body.discoveryIds.map((id: string) => ({ ...zeile(firmen.find((f) => f.id === id)!), profileText: id, embedding: [1, 0] })) };
@@ -183,7 +183,7 @@ console.log("Bewerten: nur die Rechtsform");
   const r: any = await runMatch(gw, providers, icp, store);
   check(ki.length === 0 && r.bewertet === 2 && store.getAll()["gmbh.de"].score === 100 && "gmbh-ungelesen.de" in store.getAll(), "GmbHs im Umkreis passen, ohne KI und ohne gelesene Website");
   const l = await liste(gw, store, icp);
-  check(zeile(l, "unklar.de").ohnePunkte === "rechtsform_offen" && zeile(l, "gmbh-hamburg.de").ohnePunkte === "ausserhalb", "unklare und weit entfernte bleiben ohne Punkte");
+  check(zeile(l, "unklar.de").ohnePunkte === "rechtsform_ausstehend" && zeile(l, "gmbh-hamburg.de").ohnePunkte === "ausserhalb", "unklare und weit entfernte bleiben ohne Punkte");
   icp.set({ rechtsformen: ["AG"] });
   await runMatch(gw, providers, icp, store);
   check((await liste(gw, store, icp)).rows.filter(Z.istPassend).map((x: any) => x.discoveryId).join() === "ag.de", "umgestellt auf AG: nur noch die AG passt");
@@ -198,6 +198,66 @@ console.log("Bewerten: nur die Rechtsform");
   check(/fehlt ein Ort/.test(((await runMatch(gw, providers, ohneOrt, new MatchStore(dir()))) as any).error ?? ""), "ohne Ort und Firmensitz: keine Bewertung über ganz Deutschland");
 }
 
+console.log("Wie weit ist die Prüfung der Rechtsform? (PM-2026-0085)");
+{
+  const firmen: K[] = [
+    { id: "ungelesen.de", form: null, gelesen: false },
+    { id: "altes-profil.de", form: null },
+    { id: "geprueft.de", form: null, impressum: true },
+    { id: "ohne-impressum.de", form: null, impressum: false, impressumGrund: "auf der Website wurde kein Impressum gefunden" },
+    { id: "tot.de", form: null, gelesen: false, profilFehler: "Website nicht erreichbar (https und http)" },
+    { id: "ki-aus.de", form: null, gelesen: false, profilFehler: "KI: 503" },
+    { id: "gmbh.de", form: "GmbH", gelesen: false },
+  ];
+  const erwartet: Record<string, string> = {
+    "ungelesen.de": "Rechtsformprüfung ausstehend",
+    "altes-profil.de": "Rechtsformprüfung ausstehend",
+    "geprueft.de": "Rechtsform nicht erkennbar: Im Impressum steht keine eindeutige",
+    "ohne-impressum.de": "Rechtsform nicht prüfbar: auf der Website wurde kein Impressum gefunden",
+    "tot.de": "Rechtsform nicht prüfbar: die Website ist nicht erreichbar",
+    "ki-aus.de": "Rechtsformprüfung ausstehend",
+    "gmbh.de": "Rechtsform bekannt",
+  };
+  const icp = new IcpStore(dir(), sitz("Bielefeld"));
+  icp.set({ rechtsformen: ["GmbH"] });
+  const l = await liste(gateway(firmen), new MatchStore(dir()), icp);
+  for (const [id, text] of Object.entries(erwartet)) {
+    const z = zeile(l, id);
+    check(Z.rechtsformStandText(z.rechtsformStand, z.rechtsformGrund) === text, `${id}: ${Z.rechtsformStandText(z.rechtsformStand, z.rechtsformGrund)}`);
+  }
+  const satz = (id: string) => Z.ohnePunkteText(zeile(l, id).ohnePunkte, zeile(l, id).ohnePunkteGrund);
+  check(satz("altes-profil.de") === "Rechtsformprüfung ausstehend: Das Impressum wird noch gelesen." && satz("geprueft.de") === "Rechtsform nicht erkennbar: Im Impressum steht keine eindeutige. Deshalb gibt es keine Punkte.", `in der Tabelle: ${satz("altes-profil.de")} / ${satz("geprueft.de")}`);
+  check(l.ohnePunkte.rechtsform_ausstehend === 3 && l.ohnePunkte.rechtsform_offen === 3, `Zahlen: ${Z.ohnePunkteZahlen(l.ohnePunkte).join(", ")}`);
+}
+
+console.log("Impressum lesen");
+{
+  const I = await load("../src/main/discovery/impressum.ts");
+  const name = (html: string, n: string, domain: string) => I.firmennameAusImpressum(I.htmlZeilen(html), { name: n, domain });
+  check(name("<h1>Impressum</h1><p>Angaben gemäß § 5 TMG</p><p>Müller Metallbau GmbH<br>Weg 5</p>", "Müller Metallbau", "mueller-metallbau.de") === "Müller Metallbau GmbH", "der Name steht unter den Pflichtangaben");
+  check(name("<h1>Impressum</h1><p>Elbgold Handels GmbH &amp; Co. KG</p><p>vertreten durch die Elbgold Verwaltungs GmbH</p>", "Kaffeerösterei", "kaffeezeit.de") === "Elbgold Handels GmbH & Co. KG", "Marke statt Firmenname: Es zählt der Betreiber der Seite");
+  check(name("<h1>Impressum</h1><p>Max Mustermann</p><p>Hauptstr. 1</p><p>Umsetzung:</p><p>Pixel GmbH</p>", "Malerbetrieb Mustermann", "maler-mustermann.de") === null, "die Agentur ist nicht die Firma");
+  check(name("<h1>Impressum</h1><p>Verantwortlich für den Inhalt: Beispiel UG (haftungsbeschränkt)</p>", "Beispiel", "beispiel.de") === "Beispiel UG (haftungsbeschränkt)", "Vorsatz vor dem Namen stört nicht");
+  check(I.nenntRechtsform("DENIOS SE") && !I.nenntRechtsform("SE Handel") && !I.nenntRechtsform("Muster"), "Initialen am Anfang sind keine Rechtsform");
+
+  const N = await load("../src/main/discovery/impressum-nachlesen.ts");
+  const gw = gateway([{ id: "altes-profil.de", form: null }, { id: "zuerst.de", form: null }, { id: "geprueft.de", form: null, impressum: true }, { id: "ungelesen.de", form: null, gelesen: false }, { id: "ag.de", form: "AG" }, { id: "kaputt.de", form: null }, { id: "weit-weg.de", form: null, ort: { lat: 53.55, lon: 10 } }]);
+  const gemeldet: Record<string, any> = {};
+  const echt = gw.request;
+  gw.request = async (pfad: string, opts: any = {}) => (pfad.endsWith("/impressum") ? ((gemeldet[pfad.split("/").at(-2)!] = opts.body), { gemerkt: true }) : echt(pfad, opts));
+  const besucht: string[] = [];
+  const { suchgebiete } = await load("../src/main/discovery/suchgebiet.ts");
+  const gebiete = await suchgebiete(gw, { orte: ["Bielefeld"], radiusKm: 30 });
+  const lauf = (rechtsformen: string[]) => N.impressumNachlesen({
+    gateway: gw, rechtsformen, gebiete, punkte: { "zuerst.de": { score: 90 } }, shouldStop: () => false, shouldPause: () => false,
+    pruefen: async (domain: string) => { besucht.push(domain); if (domain === "kaputt.de") throw new Error("kaputt"); return domain === "zuerst.de" ? { gelesen: true, zeilen: ["Impressum", "Zuerst GmbH"], grund: null } : { gelesen: false, zeilen: [], grund: "auf der Website wurde kein Impressum gefunden" }; },
+  });
+  check((await lauf([])) === 0 && besucht.length === 0, "ohne verlangte Rechtsform wird nichts nachgelesen");
+  const n = await lauf(["GmbH"]);
+  check(n === 1 && besucht[0] === "zuerst.de" && [...besucht].sort().join() === "altes-profil.de,kaputt.de,zuerst.de", `nachgelesen, wo noch niemand nachgesehen hat, die besten zuerst (${besucht.join(", ")})`);
+  check(gemeldet["zuerst.de"].firmenname === "Zuerst GmbH" && gemeldet["altes-profil.de"].gelesen === false && !("kaputt.de" in gemeldet), "Ergebnis steht im Bestand; ein Fehler hält die anderen nicht auf");
+}
+
 console.log("Suchen");
 {
   const gw = gateway([]);
@@ -207,6 +267,36 @@ console.log("Suchen");
   const alt = gateway([]);
   await runDiscoveryScan(alt as any, null, { ort: "Bielefeld", radiusKm: 30, branchen: ["Maschinenbau"] });
   check(alt.google.every((q) => q.startsWith("Maschinenbau ")) && !alt.pfade.some((p) => p.includes("rechtsformen")), "ohne Vorgabe wie bisher");
+}
+
+console.log("Profilwechsel mitten in der Suche (PM-2026-0084)");
+{
+  const { RadarSupervisor } = await load("../src/main/discovery/radar-supervisor.ts");
+  const icp = new IcpStore(dir(), sitz("Bielefeld"));
+  icp.set({ rechtsformen: ["GmbH"], orte: ["Bielefeld"], radiusKm: 30 });
+  let gelesen = 0;
+  const lauf = (aendern: boolean) => {
+    const sup: any = new RadarSupervisor({
+      gateway: gateway([]), providers, icp, matchStore: new MatchStore(dir()), customerStore: { list: () => [] }, radarAlerts: { emit: () => {} },
+      profileWorker: { drain: async () => { gelesen++; if (aendern) { icp.set({ orte: ["Herford"] }); sup.profilGeaendert(); } return { profiliert: 0 }; } },
+      isSignedIn: () => true, getTier: () => "pro", onAudit: () => {},
+    } as any, dir());
+    return sup;
+  };
+  const a = lauf(true);
+  a.setConfigInternal({ enabled: true });
+  a.start();
+  let danach = 0;
+  a.tick = async () => { danach++; };
+  const satz = await a.runNow("manuell");
+  check(/geändertes Idealkundenprofil/.test(satz) && a.stand().pause === null && a.heute().suchen === 0, `die Suche nach dem alten Profil zählt nicht für das neue: ${satz}`);
+  await new Promise((r) => setTimeout(r, 1_300));
+  a.stop();
+  check(danach === 1 && gelesen === 1, "gleich danach geht es mit dem neuen Profil weiter");
+  const b = lauf(false);
+  b.setConfigInternal({ enabled: true });
+  const ohne = await b.runNow("manuell");
+  check(/Keine neuen Firmen/.test(ohne) && b.heute().suchen === 1 && b.heute().leer === 1, "ohne Wechsel zählt sie wie bisher");
 }
 
 console.log("Übernehmen");

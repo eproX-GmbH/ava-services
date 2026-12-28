@@ -10,14 +10,15 @@ import { PERSON_R, WURZEL_ZEICHEN, kurz, knotenGroesse, labelLage, radialLayout,
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gatewayFetch, GatewayError } from "../api/gateway";
+import { beginnBeleg, dauerText, tagText, type Beginn } from "../../../shared/person-dauer";
 import { FirmaUebernehmen, useIstUebernommen } from "../routes/firma-uebernehmen";
 
 type Knoten = { id: string; typ: "FIRMA" | "PERSON"; name: string; land?: string | null; registerStatus?: string | null; insolvencyStatus?: string | null; geburtsjahr?: number | null; wohnort?: string | null; tiefe: number };
 type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRUNG" | "ADRESSE"; prozent?: number | null; nennbetragEur?: number | null; aktuell: boolean; seit?: string | null; bis?: string | null; quelle: string };
 type Netz = { companyId: string; tiefe: number; knoten: Knoten[]; kanten: Kante[]; abgeschnitten: boolean };
-type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean };
+type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean; seit?: Beginn | null };
 type Stand = { geprueftAt: string; listeDatum: string | null; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; format: string | null; modell: string | null; fehler: string | null; gruende: string[]; dokumentId: number | null };
-type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[] };
+type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[]; gelesenListen?: string[] };
 // K4: Angaben laut juengstem Konzernabschluss (Gateway /konzern-angaben).
 type KonzernTochter = { id: number; name: string; sitz: string | null; land: string | null; anteilProzent: number | null; verbundenSeit: string | null; kerngeschaeft: string | null; match: { companyId: string; name: string; location: string | null; stufe?: "sicher" | "unsicher" } | null };
 type KonzernAngaben = { quelle: string | null; jahr: number | null; toechter: KonzernTochter[]; konzernmutter: KonzernTochter | null; geschaeftsfuehrung: Array<{ name: string; status: string; datum: string | null }> };
@@ -444,6 +445,10 @@ const HRB_OHNE_STAND = "Noch keine Gesellschafterliste gelesen. AVA holt sie im 
 const OHNE_AUTOMATIK = /KI-Modell nicht freigegeben|nicht im Portal-Select|kein Download-Format/i;
 /** So lange nach "Jetzt lesen" wird der Stand regelmaessig neu geladen. */
 const NACH_ANSTOSS_MS = 15 * 60_000;
+/** Fruehere Listen kommen einzeln an, jede mit eigenem Abruf und eigener Lesung. */
+const FRUEHERE_MS = 40 * 60_000;
+/** So viele fruehere Listen je Anstoss (Grenze des Gateways). */
+const FRUEHERE_HOECHSTENS = 8;
 const satz = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
 /** Laeuft ein mit "Jetzt lesen" angestossener Lauf noch (kein neuerer Stand, Frist nicht vorbei)? */
@@ -465,6 +470,14 @@ function standText(stand: Stand): string {
   return `Die Gesellschafterliste konnte am ${datum(stand.geprueftAt)} nicht gelesen werden: ${satz(grund || "ohne Angabe eines Grundes")}${OHNE_AUTOMATIK.test(grund) ? "" : " AVA versucht es automatisch erneut, solange die App läuft."}`;
 }
 
+/** Woraus "Gesellschafter seit" stammt: welche Listen gelesen sind (B34, PM-2026-0092). */
+function listenText(listen: string[] | undefined): string | null {
+  const tage = (listen ?? []).map((d) => tagText(d)).filter((t): t is string => !!t);
+  if (tage.length === 0) return null;
+  const grund = "„Seit mindestens“ heißt: so weit zurück nennen die gelesenen Listen die Person oder Firma ohne Lücke. Der Beginn kann früher liegen.";
+  return tage.length === 1 ? `Bisher ist nur die Liste vom ${tage[0]} gelesen. ${grund}` : `Gelesene Listen: ${tage.join(", ")}. ${grund}`;
+}
+
 export function VerflechtungenTab({ id, name }: { id: string; name: string | null }) {
   const qc = useQueryClient();
   const [tiefe, setTiefe] = useState(2);
@@ -472,6 +485,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
   const [ohneBremse, setOhneBremse] = useState(false);
   const [bestaetigen, setBestaetigen] = useState(false);
   const [leseAnstoss, setLeseAnstoss] = useState<number | null>(null);
+  const [fruehereAnstoss, setFruehereAnstoss] = useState<number | null>(null);
   const istHra = /^[A-Z0-9]+_HRA_/.test(id);
   const istHrb = /^[A-Z0-9]+_HRB_/.test(id);
 
@@ -480,7 +494,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
     queryFn: () => gatewayFetch<Gesellschafter>(`/v1/companies/${id}/shareholders`),
     retry: false,
     // Nach "Jetzt lesen" den Stand nachladen, bis der Lauf durch ist (Register plus zwei Lesungen).
-    refetchInterval: (q) => (wartetAufLauf(leseAnstoss, q.state.data?.stand) ? 20_000 : false),
+    refetchInterval: (q) => (wartetAufLauf(leseAnstoss, q.state.data?.stand) ? 20_000 : fruehereAnstoss !== null && Date.now() - fruehereAnstoss < FRUEHERE_MS ? 45_000 : false),
   });
   const netz = useQuery<Netz>({ queryKey: ["company", id, "network", tiefe], queryFn: () => gatewayFetch<Netz>(`/v1/companies/${id}/network?tiefe=${tiefe}`), retry: false });
   const kontexte = useQuery<{ items: Kontext[] }>({ queryKey: ["company", id, "verflechtungen-kontexte"], queryFn: () => gatewayFetch<{ items: Kontext[] }>(`/v1/verflechtungen/kontexte?companyId=${encodeURIComponent(id)}`), retry: false, refetchInterval: 60_000 });
@@ -500,15 +514,28 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
       void qc.invalidateQueries({ queryKey: ["company", id, "verflechtungen-kontexte"] });
     },
   });
+  // "Fruehere Listen lesen" (B34, PM-2026-0092): derselbe Weg mit den aelteren Listen des
+  // Registerordners. Nur auf Wunsch: Jede Liste kostet Registerabfragen und eine Lesung.
+  const fruehereLesen = useMutation({
+    mutationFn: () => gatewayFetch<{ kontext: string; angestossen: boolean; unbekannt: boolean }>("/v1/verflechtungen/kontexte", { method: "POST", body: { companyId: id, name: name ?? undefined, maxTiefe: 1, fruehere: FRUEHERE_HOECHSTENS } }),
+    onSuccess: (r) => {
+      if (r.angestossen) setFruehereAnstoss(Date.now());
+      void qc.invalidateQueries({ queryKey: ["company", id, "verflechtungen-kontexte"] });
+    },
+  });
   useEffect(() => {
     setBestaetigen(false);
     setLeseAnstoss(null);
+    setFruehereAnstoss(null);
     jetztLesen.reset();
+    fruehereLesen.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const stand = gesellschafter.data?.stand ?? null;
-  const lesenAnbieten = istHrb && !gesellschafter.isLoading && (!stand || stand.ergebnis === "FEHLER" || stand.ergebnis === "UNSICHER");
+  const lesenAnbieten = istHrb && !gesellschafter.isLoading && (!stand || stand.ergebnis !== "LISTE");
+  const listenHinweis = listenText(gesellschafter.data?.gelesenListen);
+  const fruehereAnbieten = istHrb && stand?.ergebnis === "LISTE" && (gesellschafter.data?.gesellschafter.length ?? 0) > 0;
   const ohneStandHinweis = istHra ? HRA_HINWEIS : HRB_OHNE_STAND;
   const fehler = (e: unknown) => (e instanceof GatewayError && e.status === 404 ? null : e instanceof Error ? e.message : null);
   const laufend = (kontexte.data?.items ?? []).filter((k) => k.offen > 0);
@@ -582,13 +609,14 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
         )}
         {gesellschafter.data && gesellschafter.data.gesellschafter.length > 0 ? (
           <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+            <table className="data-table vf-tabelle">
               <thead>
                 <tr>
                   <th>Gesellschafter</th>
                   <th>Art</th>
                   <th style={{ textAlign: "right" }}>Nennbetrag</th>
                   <th style={{ textAlign: "right" }}>Anteil</th>
+                  <th>Gesellschafter seit</th>
                   <th>Anteile Nr.</th>
                 </tr>
               </thead>
@@ -604,6 +632,10 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
                       {g.prozent != null ? `${g.prozent.toLocaleString("de-DE", { maximumFractionDigits: 2 })} %` : "–"}
                       {g.prozentGerechnet ? <span className="muted small"> gerechnet</span> : null}
                     </td>
+                    <td title={beginnBeleg(g.seit) ?? undefined}>
+                      {dauerText(g.seit) ?? "–"}
+                      {g.seit ? <span className="muted small"> ({tagText(g.seit.datum)})</span> : null}
+                    </td>
                     <td className="muted small">{g.anteileNummern ?? "–"}</td>
                   </tr>
                 ))}
@@ -613,6 +645,26 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
         ) : (
           // Nur mit Antwort ohne Stand; bei einem Fehler (auch 404) steht der Hinweis schon oben.
           gesellschafter.data && !stand && <p className="muted">{ohneStandHinweis}</p>
+        )}
+        {fruehereAnbieten && (
+          <div style={{ marginTop: "0.8rem" }}>
+            {listenHinweis && <p className="muted small">{listenHinweis}</p>}
+            <div style={{ display: "flex", gap: "0.8rem", alignItems: "center", flexWrap: "wrap" }}>
+              <button type="button" className="secondary" onClick={() => fruehereLesen.mutate()} disabled={fruehereLesen.isPending || fruehereAnstoss !== null} title={`Liest bis zu ${FRUEHERE_HOECHSTENS} ältere Listen aus dem Registerordner. Jede braucht eigene Registerabfragen und eine Lesung mit deinem KI-Modell.`}>
+                {fruehereLesen.isPending ? "Startet…" : "Frühere Listen lesen"}
+              </button>
+              {fruehereLesen.data && (
+                <span className="small">
+                  {fruehereLesen.data.unbekannt
+                    ? "Die Firma ist noch nicht in den Stammdaten. AVA trägt sie nach."
+                    : fruehereLesen.data.angestossen
+                      ? "Gestartet. Ältere Listen erscheinen nach und nach, solange die App läuft."
+                      : "Der Lauf wurde zurückgestellt, weil dein Kontingent gerade erschöpft ist."}
+                </span>
+              )}
+              {fruehereLesen.error && <span className="error small">{(fruehereLesen.error as Error).message}</span>}
+            </div>
+          </div>
         )}
         {gesellschafter.data && gesellschafter.data.beteiligungen.length > 0 && (
           <>

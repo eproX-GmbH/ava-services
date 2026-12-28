@@ -48,10 +48,12 @@ export interface Publikation {
   year?: number | null;
   begin?: string | null;
   end?: string | null;
-  /** Bei konzern sind die Kennzahlen Angaben zur Gesellschaft selbst, nie Konzernsummen. */
+  /** Bei konzern sind die `kennzahlen` Angaben zur Gesellschaft selbst, nie Konzernsummen. */
   art?: "einzel" | "konzern" | null;
   employeeCount?: number | null;
   kennzahlen?: Partial<Kopfzahlen> | null;
+  /** Nur beim Konzernabschluss: Summen des gesamten Konzerns, Vorjahr aus demselben Abschluss. */
+  konzernzahlen?: Partial<Kopfzahlen> | null;
   stateOfAffairs?: {
     topic?: string | null;
     isRelevant?: boolean | null;
@@ -108,16 +110,20 @@ function zahlVon(p: Publikation, feld: Feld): Kopfzahl | null {
   return p.kennzahlen?.[feld] ?? null;
 }
 
-export function neuesterWert(pubs: Publikation[], feld: Feld): Treffer | null {
+function juengster(pubs: Publikation[], lies: (p: Publikation) => Kopfzahl | null): Treffer | null {
   const sortiert = juengsteZuerst(pubs);
   const neuestes = sortiert[0]?.year ?? null;
   for (const pub of sortiert) {
     if (neuestes !== null && (pub.year ?? 0) < neuestes - ALTER_HOECHSTENS) return null;
-    const z = zahlVon(pub, feld);
+    const z = lies(pub);
     if (z) return { z, jahr: pub.year ?? null, pub };
   }
   return null;
 }
+/** Juengster Wert der Gesellschaft selbst. Vorjahr und Wert stammen immer aus demselben Abschluss. */
+export const neuesterWert = (pubs: Publikation[], feld: Feld): Treffer | null => juengster(pubs, (p) => zahlVon(p, feld));
+/** Juengste Summe des gesamten Konzerns. */
+export const neuesterKonzernwert = (pubs: Publikation[], feld: Feld): Treffer | null => juengster(pubs, (p) => p.konzernzahlen?.[feld] ?? null);
 
 export interface Kachel {
   feld: Feld;
@@ -126,6 +132,9 @@ export interface Kachel {
   wert: string;
   zusatz: string | null;
   titel: string | null;
+  ebene: "gesellschaft" | "konzern";
+  /** Sichtbare Kennzeichnung; beides, sobald im Kopf Gesellschaft und Konzern nebeneinanderstehen. */
+  marke: "Gesellschaft" | "Konzern" | null;
 }
 const LABEL: Record<"umsatz" | "mitarbeiter" | "jahresergebnis" | "betriebsergebnis" | "eigenkapitalquote" | "bilanzsumme", string> = {
   umsatz: "Umsatz",
@@ -136,7 +145,7 @@ const LABEL: Record<"umsatz" | "mitarbeiter" | "jahresergebnis" | "betriebsergeb
   bilanzsumme: "Bilanzsumme",
 };
 
-function kachel(feld: keyof typeof LABEL, t: Treffer): Kachel {
+function kachel(feld: keyof typeof LABEL, t: Treffer, ebene: Kachel["ebene"]): Kachel {
   const delta = feld === "umsatz" ? veraenderung(t.z) : null;
   const zusatz =
     delta !== null
@@ -145,19 +154,32 @@ function kachel(feld: keyof typeof LABEL, t: Treffer): Kachel {
         ? `Vorjahr ${wertText(feld, t.z.vorjahr)}`
         : null;
   const genau = EINHEIT[feld] ? null : euroVoll(t.z.wert);
-  const quelle = t.pub.art === "konzern" ? "Angabe zur Gesellschaft selbst im Konzernabschluss" : null;
-  return { feld, jahr: t.jahr, label: t.jahr ? `${LABEL[feld]} ${t.jahr}` : LABEL[feld], wert: wertText(feld, t.z.wert), zusatz, titel: [genau, quelle].filter(Boolean).join(" · ") || null };
+  const quelle = ebene === "konzern" ? "Summe des gesamten Konzerns laut Konzernabschluss" : t.pub.art === "konzern" ? "Angabe zur Gesellschaft selbst im Konzernabschluss" : null;
+  return {
+    feld,
+    jahr: t.jahr,
+    label: t.jahr ? `${LABEL[feld]} ${t.jahr}` : LABEL[feld],
+    wert: wertText(feld, t.z.wert),
+    zusatz,
+    titel: [genau, quelle].filter(Boolean).join(" · ") || null,
+    ebene,
+    marke: ebene === "konzern" ? "Konzern" : null,
+  };
 }
 
 /**
  * Die Zahlen unter dem Firmennamen: Umsatz, Mitarbeiter, Ergebnis, Eigenkapitalquote; was der
  * Abschluss nicht nennt, faellt weg und die Bilanzsumme rueckt nach. Leere Kacheln gibt es nicht.
+ * Es gilt je Kennzahl das juengste Jahr; im selben Jahr geht die Gesellschaft dem Konzern vor.
  */
 export function kopfKacheln(pubs: Publikation[], max = 4): Kachel[] {
   const out: Kachel[] = [];
   const nimm = (feld: keyof typeof LABEL): boolean => {
-    const t = neuesterWert(pubs, feld);
-    if (t && out.length < max) out.push(kachel(feld, t));
+    const eigen = neuesterWert(pubs, feld);
+    const konzern = neuesterKonzernwert(pubs, feld);
+    const nimmKonzern = konzern !== null && (eigen === null || (konzern.jahr ?? 0) > (eigen.jahr ?? 0));
+    const t = nimmKonzern ? konzern : eigen;
+    if (t && out.length < max) out.push(kachel(feld, t, nimmKonzern ? "konzern" : "gesellschaft"));
     return t !== null;
   };
   nimm("umsatz");
@@ -165,8 +187,30 @@ export function kopfKacheln(pubs: Publikation[], max = 4): Kachel[] {
   if (!nimm("jahresergebnis")) nimm("betriebsergebnis");
   nimm("eigenkapitalquote");
   nimm("bilanzsumme");
-  return out;
+  return out.some((k) => k.ebene === "konzern") ? out.map((k) => ({ ...k, marke: k.ebene === "konzern" ? "Konzern" : "Gesellschaft" })) : out;
 }
+
+/**
+ * Stehen im Kopf aeltere Zahlen, obwohl ein neuerer Abschluss vorliegt, sagt eine Zeile, warum.
+ * Sonst widerspraeche der Kopf den Kernpunkten des neueren Abschlusses darunter (PM-2026-0078).
+ */
+export function kopfHinweis(pubs: Publikation[], kacheln: Kachel[]): string | null {
+  const neuestes = juengsteZuerst(pubs)[0]?.year ?? null;
+  if (neuestes === null) return null;
+  const aelter = kacheln.filter((k) => k.jahr !== null && k.jahr < neuestes).map((k) => LABEL[k.feld as keyof typeof LABEL]);
+  if (aelter.length === 0) return null;
+  const liste = aelter.length === 1 ? aelter[0]! : `${aelter.slice(0, -1).join(", ")} und ${aelter[aelter.length - 1]!}`;
+  return `Zu ${liste} hat AVA im Abschluss ${neuestes} keine Angabe gefunden. Gezeigt ist das jüngste Jahr mit Angabe.`;
+}
+
+/** Juengster Konzernabschluss mit gelesenen Konzernsummen, hoechstens zwei Jahre hinter dem juengsten Abschluss. */
+export function konzernStand(pubs: Publikation[]): Publikation | null {
+  const sortiert = juengsteZuerst(pubs);
+  const neuestes = sortiert[0]?.year ?? 0;
+  return sortiert.find((p) => (p.year ?? 0) >= (neuestes ?? 0) - ALTER_HOECHSTENS && FELDER.some((f) => p.konzernzahlen?.[f])) ?? null;
+}
+/** Liegen Einzel- und Konzernabschluss vor? Dann heisst jeder bei seinem Namen. */
+export const hatBeideArten = (pubs: Publikation[]): boolean => pubs.some((p) => p.art === "konzern") && pubs.some((p) => p.art !== "konzern");
 
 /** Werte je Jahr, aeltestes zuerst. Die Vorjahresspalte fuellt nur Jahre ohne eigenen Wert. */
 export function jahresreihe(pubs: Publikation[]): Map<number, Partial<Record<Feld, number>>> {

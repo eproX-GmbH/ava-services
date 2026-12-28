@@ -42,7 +42,8 @@ import { RECHTSFORMEN, type FeldStufe, type FeldWert, type FeldWerte, type Firme
 import { amtWiderspricht, istRollenArt, rollenArtAus, rollenVerbinden, type RollenArt } from "../register-rolle";
 import { heuteBerlin } from "./logik";
 // Namensvergleich aus der gemeinsamen Personen-Regel (Umsetzungskatalog 2026-12-13, B11).
-import { GEBURT_PLATZHALTER, laengstes, namensTeile, personenVergleich as passt, type NamensTraeger } from "../personen-regel";
+import { GEBURT_PLATZHALTER, laengstes, namensTeile, personenVergleich as passt, personenWiderspruch, type NamensTraeger, type Widerspruch } from "../personen-regel";
+import { gesellschafterSeit, gleicherGesellschafter, VERLAUF_SQL, type VerlaufZeile } from "../gesellschafter-seit";
 import { KETTEN_TIEFE, mittelbareBeteiligung } from "./mittelbar";
 
 /** Hoechstzahl der Firmen je Aufruf (so viele nimmt auch /internal/companies/by-ids). */
@@ -267,6 +268,8 @@ export interface Rohdaten {
   veraltet?: VeraltetZeile[];
   listenStand?: ListenStandZeile[];
   beteiligungen?: BeteiligungZeile[];
+  /** Zeilen ALLER gelesenen Listen der Firmen (auch aelterer), fuer "Gesellschafter seit". */
+  listenVerlauf?: VerlaufZeile[];
   /** Listen der Firmen-Gesellschafter (Holdings) bis KETTEN_TIEFE, fuer die mittelbare Beteiligung. */
   kettenStand?: ListenStandZeile[];
   kettenBeteiligungen?: BeteiligungZeile[];
@@ -581,6 +584,7 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
   const veraltet = einzeln(roh.veraltet);
   const listenStand = einzeln(roh.listenStand);
   const beteiligungen = gruppiere(roh.beteiligungen);
+  const listenVerlauf = gruppiere(roh.listenVerlauf ?? roh.beteiligungen);
   // Ketten ueber Firmen-Gesellschafter: Stand und Zeilen aller geladenen Listen (Zielfirmen und Holdings).
   const kettenStand = einzeln([...(roh.listenStand ?? []), ...(roh.kettenStand ?? [])]);
   const kettenZeilen = gruppiere([...(roh.beteiligungen ?? []), ...(roh.kettenBeteiligungen ?? [])]);
@@ -833,6 +837,10 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
       const abdruckGelesen = zeit(sc?.abdruckGelesenAm) !== null || leute.some((p) => p.bestelltAm || p.bestelltSpaetestens);
       leute.forEach((p, i) => {
         const w = kandidaten[i]!.werte;
+        // Beginn der Organstellung in DIESER Gesellschaft; ein Datum aus einem anderen Amt zaehlt nicht.
+        const beginn = p.bestelltAm ?? p.bestelltSpaetestens;
+        const alsOrgan = (rollenArtAus(p.rolle) ?? p.bestelltAmt) === "organ" && !amtWiderspricht(rollenArtAus(p.rolle), p.bestelltAmt);
+        kandidaten[i]!.seit = { geschaeftsfuehrer: beginn && beginn <= heute && alsOrgan ? { datum: beginn, mindestens: !p.bestelltAm, quelle: "chronologischer Abdruck des Handelsregisters" } : null, gesellschafter: null };
         const jahre = p.bestelltAm ? volleJahre(p.bestelltAm, heute) : null;
         const mindestens = !p.bestelltAm && p.bestelltSpaetestens ? volleJahre(p.bestelltSpaetestens, heute) : null;
         // Ein Datum aus einem anderen Amt (Prokura statt Geschaeftsfuehrung) sagt nichts ueber die heutige Rolle.
@@ -879,21 +887,32 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
         leute.forEach((p, i) => {
           const w = kandidaten[i]!.werte;
           const sicher: BeteiligungZeile[] = [];
+          /** Vieles deutet auf diese Person, Name oder Geburtsdatum weicht ab (B34, PM-2026-0080). */
+          const aehnlich: Array<{ z: BeteiligungZeile; was: Widerspruch }> = [];
           let moeglich = 0;
           // Ist diese Zeile einer Liste die Person? Kennung aus den Stammdaten, sonst Name plus Geburtsdatum.
-          const zeileIst = (z: BeteiligungZeile): "sicher" | "moeglich" | "nein" => {
-            if (p.personId && z.personId === p.personId) return "sicher";
-            return passt(p, {
-              teile: z.nachname ? namensTeile(z.vorname, z.nachname) : namensTeile(z.personName),
-              geburtsdatum: (teile(z.geburtsdatum) ? z.geburtsdatum! : teile(z.personGeburtsdatum) ? z.personGeburtsdatum! : "").slice(0, 10) || null,
-            });
-          };
+          const traeger = (z: BeteiligungZeile): NamensTraeger => ({
+            teile: z.nachname ? namensTeile(z.vorname, z.nachname) : namensTeile(z.personName),
+            geburtsdatum: (teile(z.geburtsdatum) ? z.geburtsdatum! : teile(z.personGeburtsdatum) ? z.personGeburtsdatum! : "").slice(0, 10) || null,
+          });
+          const zeileIst = (z: BeteiligungZeile): "sicher" | "moeglich" | "nein" => (p.personId && z.personId === p.personId ? "sicher" : passt(p, traeger(z)));
           for (const z of zeilen) {
             if (z.typ !== "PERSON") continue;
             const wie = zeileIst(z);
             if (wie === "sicher") sicher.push(z);
             else if (wie === "moeglich") moeglich++;
+            else {
+              const was = personenWiderspruch(p, traeger(z));
+              if (was) aehnlich.push({ z, was });
+            }
           }
+          const nameDer = (z: BeteiligungZeile): string => (z.personName ?? `${z.vorname ?? ""} ${z.nachname ?? ""}`).replace(/\s+/g, " ").trim();
+          /** Was auffiel, in einem Satz; AVA fuehrt nicht zusammen, ein Mensch prueft es. */
+          const widerspruchText = (z: BeteiligungZeile, was: Widerspruch, wo: string): string =>
+            was === "geburtsdatum"
+              ? `${wo} führt „${nameDer(z)}“ mit einem anderen Geburtsdatum als das Registerblatt. Vermutlich dieselbe Person, bitte am Dokument prüfen.`
+              : `${wo} führt „${nameDer(z)}“, das Registerblatt „${p.name}“, mit demselben Geburtsdatum. Vermutlich dieselbe Person${was === "nachname" ? " mit geändertem Nachnamen" : " in anderer Schreibweise"}, bitte am Dokument prüfen.`;
+          let ketteAehnlich: { z: BeteiligungZeile; was: Widerspruch } | null = null;
           // Mittelbare Beteiligung ueber Firmen-Gesellschafter (Holding), siehe mittelbar.ts.
           const mittel =
             firmenHalter > 0
@@ -901,7 +920,13 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
                   companyId,
                   zeilenVon: (id) => kettenZeilen.get(id) ?? [],
                   standVon: (id) => kettenStand.get(id),
-                  istPerson: (z) => zeileIst(z as BeteiligungZeile),
+                  istPerson: (z) => {
+                    const wie = zeileIst(z as BeteiligungZeile);
+                    const was = wie === "nein" ? personenWiderspruch(p, traeger(z as BeteiligungZeile)) : null;
+                    if (!was) return wie;
+                    ketteAehnlich = { z: z as BeteiligungZeile, was };
+                    return "moeglich"; // nicht entscheidbar, nie "nicht beteiligt"
+                  },
                 })
               : { beteiligt: false as boolean | null, anteilProzent: 0 as number | null, ueber: [] as string[], offen: [] as string[], offenFirmen: [] as Array<{ companyId: string; name: string }>, moeglich: false };
           for (const f of mittel.offenFirmen ?? []) ketteOffen.set(f.companyId, f.name);
@@ -911,7 +936,9 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
             mittel.beteiligt === true
               ? `Mittelbar beteiligt über ${liste(mittel.ueber)}${mittel.anteilProzent === null ? "; die Quote lässt sich nicht durchrechnen" : ""}${mittel.offen.length > 0 ? `. Nicht geprüft: ${liste(mittel.offen)}` : ""}.`
               : mittel.beteiligt === null
-                ? mittel.moeglich
+                ? mittel.moeglich && ketteAehnlich !== null
+                  ? widerspruchText((ketteAehnlich as { z: BeteiligungZeile }).z, (ketteAehnlich as { was: Widerspruch }).was, "Die Gesellschafterliste einer beteiligten Firma")
+                  : mittel.moeglich
                   ? "In der Liste einer beteiligten Firma steht jemand gleichen Namens, ein Geburtsdatum zum Abgleich fehlt."
                   : `Mittelbare Beteiligung noch nicht geprüft: Die Gesellschafterliste von ${liste(mittel.offen)} ist nicht gelesen.`
                 : firmenHalter > 0
@@ -933,6 +960,12 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
             w["person.anteilGesamtProzent"] = fw(summe, q, { hinweis: mittelHinweis });
           };
           if (sicher.length > 0) {
+            // Dauer der unmittelbaren Beteiligung ueber alle gelesenen Listen (lib/gesellschafter-seit.ts).
+            kandidaten[i]!.seit!.gesellschafter = gesellschafterSeit(
+              (v) => v.typ === "PERSON" && (zeileIst(v as BeteiligungZeile) === "sicher" || sicher.some((z) => gleicherGesellschafter(z, v))),
+              listenVerlauf.get(companyId) ?? [],
+              check?.listeDatum,
+            );
             const lese = sicher.some((z) => z.unsicher) ? "Die Zeile der Liste trägt einen Lesehinweis; bitte am Dokument prüfen." : null;
             w["person.istGesellschafter"] = fw(true, qListe, { hinweis: lese });
             const anteile = sicher.map(anteil);
@@ -946,6 +979,13 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
               alle(w, ["person.anteilProzent", "person.beherrschend"], fw(null, qListe, { hinweis: "Die Liste nennt zu dieser Person weder Prozent noch einen umrechenbaren Nennbetrag." }));
               gesamt(true, null);
             }
+          } else if (aehnlich.length > 0) {
+            // Kein stilles "nicht beteiligt, 0 %": Die Zeile gehoert vermutlich zu dieser Person.
+            const { z, was } = aehnlich[0]!;
+            const anteile = aehnlich.filter((x) => nameDer(x.z) === nameDer(z)).map((x) => anteil(x.z)?.prozent ?? null);
+            const prozent = anteile.every((x) => x !== null) ? Math.round(anteile.reduce((x: number, y) => x + (y as number), 0) * 100) / 100 : null;
+            alle(w, FELDER_LISTE_PERSON, fw(null, qListe, { hinweis: `${widerspruchText(z, was, `Die ${qListe}`)}${prozent !== null ? ` Anteil laut Liste: ${prozent.toLocaleString("de-DE", { maximumFractionDigits: 2 })} %.` : ""}` }));
+            kandidaten[i]!.abweichung = { was, registerName: p.name, listenName: nameDer(z), anteilProzent: prozent, ueberFirma: null };
           } else if (moeglich > 0) {
             alle(w, FELDER_LISTE_PERSON, fw(null, qListe, { hinweis: "Die Liste führt einen Gesellschafter gleichen Namens, ein Geburtsdatum zum Abgleich fehlt. Die Zuordnung ist nicht sicher." }));
           } else {
@@ -956,6 +996,10 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
             w["person.anteilProzent"] = fw(0, qListe, { hinweis: firmen });
             w["person.beherrschend"] = fw(false, qListe, { hinweis: firmen });
             gesamt(false, 0);
+            if (mittel.beteiligt === null && ketteAehnlich !== null) {
+              const k = ketteAehnlich as { z: BeteiligungZeile; was: Widerspruch };
+              kandidaten[i]!.abweichung = { was: k.was, registerName: p.name, listenName: nameDer(k.z), anteilProzent: null, ueberFirma: k.z.companyId };
+            }
           }
         });
       } else if (ergebnis === "UNSICHER") {
@@ -964,7 +1008,7 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
         for (const k of kandidaten) alle(k.werte, FELDER_LISTE_PERSON, fw(null, qListe, { hinweis: "Die Gesellschafterliste wurde nicht sicher gelesen." }));
       } else if (ergebnis === "KEINE") {
         const geprueft = datumDe(tagVon(check?.geprueftAt));
-        listenFelderNull("Im Registerportal ist keine Gesellschafterliste hinterlegt.", `${regName}${geprueft ? `, geprüft am ${geprueft}` : ""}`);
+        listenFelderNull("Beim letzten Abruf lag im Registerportal keine Gesellschafterliste.", `${regName}${geprueft ? `, geprüft am ${geprueft}` : ""}`);
       } else if (!listeMoeglich) {
         listenFelderNull(istWeb ? H_KEIN_REGISTER : H_LISTE_NUR_HRB, q0);
       }
@@ -1018,8 +1062,8 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
           const abrufKontakt = datumDe(tagVon(kf?.updatedAt ?? frische.get(`${companyId}|company-contact`)?.updatedAt));
           const qKontakt = `Kontaktdaten der Firma${abrufKontakt ? `, Stand ${abrufKontakt}` : ""}`;
           const aktuelle = aktuellTrotzGeteilterSeite(kontaktPersonen.get(companyId) ?? []).filter((k) => k.isCurrent !== false);
-          const eintraege = new Map<string, { personId: string; teile: string[] }>();
-          for (const k of aktuelle) if (!eintraege.has(k.personId)) eintraege.set(k.personId, { personId: k.personId, teile: namensTeile(k.fullName) });
+          const eintraege = new Map<string, { personId: string; name: string; teile: string[] }>();
+          for (const k of aktuelle) if (!eintraege.has(k.personId)) eintraege.set(k.personId, { personId: k.personId, name: (k.fullName ?? "").trim(), teile: namensTeile(k.fullName) });
 
           leute.forEach((p, i) => {
             const w = kandidaten[i]!.werte;
@@ -1045,6 +1089,7 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
               return;
             }
             const ids = wahl.map((e) => e.personId);
+            if (wahl[0]!.name) kandidaten[i]!.kontakt = { personId: wahl[0]!.personId, name: wahl[0]!.name };
             const eigene = ids.flatMap((id) => fakten.get(id) ?? []);
             Object.assign(w, kontaktWerte({ companyId, website, zentrale, qKontakt, fakten: eigene, pruefungen: ids.map((id) => pruefungen.get(`${id}|${companyId}`)).filter((x): x is ProfilPruefungZeile => !!x) }));
             const titel = [...new Set(aktuelle.filter((k) => ids.includes(k.personId)).map((k) => (k.title ?? "").trim()).filter(Boolean))];
@@ -1318,21 +1363,12 @@ export async function ladeRohdaten(companyIds: string[], opts: { bisStufe: FeldS
           [ids],
         )
       ).rows;
-      // Nur die Zeilen der Liste, auf die der Stand zeigt (wie listeVon in master-data).
-      roh.beteiligungen = (
-        await db.query<BeteiligungZeile>(
-          `SELECT b."companyId", to_char(b."listeDatum", 'YYYY-MM-DD') AS "listeDatum", b.typ, b."personId", b."personName",
-                  to_char(b.geburtsdatum, 'YYYY-MM-DD') AS geburtsdatum, p.vorname, p.nachname,
-                  to_char(p.geburtsdatum, 'YYYY-MM-DD') AS "personGeburtsdatum",
-                  b."gesellschafterCompanyId", b."gesellschafterFirmaText",
-                  b."nennbetragEur"::text AS "nennbetragEur", b.prozent::text AS prozent, b.unsicher
-             FROM "Shareholding" b
-             JOIN "ShareholderListCheck" c ON c."companyId" = b."companyId" AND c."listeDatum" = b."listeDatum" AND c.ergebnis = 'LISTE'
-             LEFT JOIN "Person" p ON p.id = b."personId"
-            WHERE b."companyId" = ANY($1::text[])`,
-          [ids],
-        )
-      ).rows;
+      // Alle gelesenen Listen (fuer "Gesellschafter seit"); als Beteiligung zaehlen nur die Zeilen der
+      // Liste, auf die der Stand zeigt (wie listeVon in master-data).
+      const verlauf = (await db.query<BeteiligungZeile>(VERLAUF_SQL, [ids])).rows;
+      roh.listenVerlauf = verlauf;
+      const gueltig = new Map(roh.listenStand.filter((x) => x.ergebnis === "LISTE").map((x) => [x.companyId, x.listeDatum]));
+      roh.beteiligungen = verlauf.filter((z) => z.listeDatum != null && gueltig.get(z.companyId) === z.listeDatum);
       // Mittelbare Beteiligung: Listen der Firmen-Gesellschafter (Holdings) nachladen, Ebene fuer
       // Ebene. Gleiche Abfragen wie oben, nur fuer die Firmen, die in den Listen als Halter stehen.
       const bekannt = new Set(ids);

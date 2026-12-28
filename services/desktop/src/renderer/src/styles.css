@@ -3516,6 +3516,12 @@ a.heartbeat-decision__company:hover {
 }
 :root.dark .pc__lead { color: var(--color-brand-300); }
 .pc__role { margin: 0.15rem 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+/* Alter, Dauer in der Rolle, Beteiligung: das, was im Vertrieb zaehlt, deshalb in Textfarbe. */
+.pc__angaben { display: flex; flex-wrap: wrap; gap: 0 0.4rem; margin: 0.3rem 0 0; font-size: 12.5px; line-height: 1.5; }
+.pc__angaben > span:not(:last-child)::after { content: "·"; margin-left: 0.4rem; color: var(--muted); }
+.pc__belege { list-style: none; margin: 0.4rem 0 0; padding: 0; font-size: 12px; }
+.pc__belege li { margin: 0.15rem 0; }
+.pc > p.small { margin: 0; }
 /* v0.1.690 — Herkunft des Kontakts. Steht in derselben Zeile wie Position
    und Abteilung, aber eine Spur zurueckgenommen: die Angabe hilft beim
    Einordnen, sie ist nicht die Hauptsache an der Karte. */
@@ -7848,6 +7854,28 @@ tr.held-row td:first-child::after {
   font-size: 12px;
   color: var(--color-fg-muted, #94a3b8);
 }
+.radar-listenkopf { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0.9rem 0 0.5rem; }
+.radar-listenkopf h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.radar-listenkopf .radar-meta { margin: 0.2rem 0 0; }
+.radar-listenkopf .proc-toggle { flex-shrink: 0; }
+.radar-warte .btn { padding: 2px 10px; font-size: 12.5px; }
+.ek-dialog.radar-sammel { width: min(600px, 100%); }
+.radar-sammel { display: flex; flex-direction: column; gap: 0.75rem; max-height: calc(100vh - 2rem); }
+.radar-sammel h4, .radar-sammel p { margin: 0; }
+.radar-sammel__wahl, .radar-sammel__felder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13.5px; }
+.radar-sammel__wahl label, .radar-sammel__felder label { display: inline-flex; align-items: center; gap: 8px; }
+.radar-sammel__wahl label { cursor: pointer; }
+.radar-sammel__wahl input { width: auto; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.radar-sammel__felder input { width: 4.5rem; }
+.radar-sammel__felder select { width: auto; }
+.radar-sammel__zahl { font-size: 13.5px; }
+.radar-sammel__liste { flex: 1 1 auto; min-height: 5rem; max-height: 300px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--color-border-muted, rgba(148, 163, 184, 0.3)); border-radius: 8px; }
+.radar-sammel__liste li { padding: 4px 10px; font-size: 13px; }
+.radar-sammel__liste label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.radar-sammel__liste input { width: auto; margin: 0; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
+.radar-sammel__score { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.radar-sammel__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radar-sammel__liste label .muted { margin: 0 0 0 auto; flex-shrink: 0; }
 .radar-empty {
   margin-top: 1.2rem;
   font-size: 13px;
@@ -8972,8 +9000,13 @@ html.dark .wf-badge--err { color: #fca5a5; }
 .company-hero .fk-zahlen { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 760px) { .company-hero .fk-zahlen { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .fk-zahl { border: 1px solid var(--border); border-radius: 10px; background: var(--color-bg-1); padding: 0.65rem 0.85rem; min-width: 0; }
-.fk-zahl dt { font-size: 12px; color: var(--muted); }
+.fk-zahl dt { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.4rem; font-size: 12px; color: var(--muted); }
 .fk-zahl dd { margin: 0; }
+/* Gesellschaft oder Konzern: steht hinter der Bezeichnung, sobald beides im Kopf vorkommt (PM-2026-0078). */
+.fk-zahl__ebene { padding: 0 0.4rem; border-radius: 999px; background: rgba(127, 127, 127, 0.15); font-size: 11px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.fk-zahl__ebene--konzern { background: color-mix(in srgb, var(--color-brand-500) 14%, transparent); color: var(--color-brand-700); }
+:root.dark .fk-zahl__ebene--konzern { color: var(--color-brand-300); }
+p.fk-zahlen__hinweis { margin: 0.5rem 0 0; }
 .fk-zahl__wert { font-size: 1.25rem; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .fk-zahl__zusatz { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.35rem; font-size: 12px; color: var(--muted); min-height: 1.2em; }
 .fk-delta { display: inline-flex; align-items: center; gap: 0.15rem; font-weight: 500; }
@@ -8982,12 +9015,18 @@ html.dark .wf-badge--err { color: #fca5a5; }
 .fk-delta--schwach { color: var(--error); }
 :root.dark .fk-delta--gut { color: var(--color-emerald-500); }
 
+/* Social-Media-Profile der Firma, im Kopf unter dem Namen */
+.fk-netz { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.75rem 0 0; padding: 0; }
+.fk-netz__link { display: inline-flex; align-items: center; gap: 0.4rem; height: 28px; padding: 0 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--color-bg-1); color: var(--fg); font-size: 12.5px; font-weight: 500; line-height: 1; text-decoration: none; transition: var(--ctrl-transition); }
+.fk-netz__link svg { flex: none; display: block; color: var(--muted); }
+.fk-netz__link:hover, .fk-netz__link:hover svg { border-color: var(--accent); color: var(--accent); }
+
 /* Uebersicht: links, was man liest; rechts, was man nachschlaegt */
 .fk-uebersicht { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .fk-spalte { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; min-width: 0; }
 .fk-uebersicht .chips, .fk-recherche .chips { border: 0; padding: 0; background: none; }
-.fk-uebersicht a, .fk-recherche a { color: var(--accent); text-decoration: none; }
-.fk-uebersicht a:hover, .fk-recherche a:hover { color: var(--accent-hover); }
+.fk-uebersicht a, .fk-recherche a, .vf-tabelle a { color: var(--accent); text-decoration: none; }
+.fk-uebersicht a:hover, .fk-recherche a:hover, .vf-tabelle a:hover { color: var(--accent-hover); }
 .fk-uebersicht > :not(.fk-spalte) { grid-column: 1 / -1; }
 @media (max-width: 900px) { .fk-uebersicht { grid-template-columns: minmax(0, 1fr); } }
 /* Die Karten dieser Seite sind keine Knoepfe: kein Anheben beim Ueberfahren. */
@@ -9003,7 +9042,7 @@ button.fk-mehr:hover { color: var(--accent-hover); }
 .fk-liste time { flex: none; }
 .fk-liste__text > .muted { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* .small bringt global Aussenabstaende mit; in diesen Zeilen regelt das der Rahmen. */
-.fk-liste .small, .fk-steckbrief .small, .fk-abschluss summary .small, .fk-abschluss--leer .small, .fk-person .small, .fk-struktur > .small, .fk-kopfzeile .small, .fk-abschnitt__kopf .small { margin: 0; }
+.fk-liste .small, .fk-steckbrief .small, .fk-abschluss summary .small, .fk-abschluss--leer .small, .fk-struktur > .small, .fk-kopfzeile .small, .fk-abschnitt__kopf .small { margin: 0; }
 .fk-liste__rolle { text-align: right; max-width: 60%; }
 .fk-punkte { margin: 0 0 0.75rem; padding-left: 1.1rem; }
 .fk-punkte li { margin: 0.3rem 0; }
@@ -9081,10 +9120,7 @@ button.fk-mehr:hover { color: var(--accent-hover); }
 
 /* Personen */
 .kontakt-suche--breit { margin-left: 0; max-width: 28rem; }
-.fk-personenliste { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; }
-.fk-personenliste--breit { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
-.grid-2 + .fk-personenliste { margin-top: 0.75rem; }
-.fk-person { display: grid; gap: 0.1rem; align-content: start; border: 1px solid var(--border); border-radius: 10px; background: var(--color-bg-1); padding: 0.7rem 0.9rem; }
+.fk-personenliste { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0.75rem; align-items: start; }
 
 /* ---- Gezielte Recherche je Firma (2026-09-24) ---------------------------- */
 .rl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
@@ -10143,6 +10179,8 @@ button.link.zeitachse__quelle { padding: 0; }
 .heute__alter { flex: none; margin-left: auto; font-size: 12px; line-height: 1.3; color: var(--color-fg-muted); }
 .heute__firma { justify-self: start; font-size: 13px; line-height: 1.3; color: var(--color-fg-muted); text-decoration: none; }
 .heute__firma:hover { color: var(--accent); }
+.heute__angaben { display: flex; flex-wrap: wrap; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--fg); }
+.heute__angaben span:not(:last-child)::after { content: "·"; margin: 0 0.4rem; color: var(--color-fg-muted); }
 .heute__wege { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin-top: 0.15rem; }
 .heute__weg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.55rem; font-size: 13px; }
 .heute__weg--leer { font-size: 12.5px; color: var(--color-fg-muted); }
@@ -10171,8 +10209,9 @@ button.link.zeitachse__quelle { padding: 0; }
 .heute__knopf--leise { margin-left: auto; border-color: transparent; background: transparent; color: var(--color-fg-muted); }
 .heute__knopf--leise:hover:not(:disabled) { background: color-mix(in oklab, var(--color-indigo-500) 9%, transparent); border-color: transparent; color: var(--accent); }
 .heute__mit-menue { position: relative; display: inline-flex; }
+.heute__termin { font-size: 11.5px; font-weight: 400; line-height: 1.3; color: var(--color-fg-muted); white-space: nowrap; }
 .heute__menue { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: grid; min-width: 190px; padding: 4px; background: var(--color-bg-3); border: 1px solid var(--color-border); border-radius: 10px; box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.3); }
-.heute__menue button { justify-content: flex-start; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; font-size: 13px; line-height: 1.3; text-align: left; }
+.heute__menue button { display: flex; align-items: baseline; justify-content: space-between; gap: 1.25rem; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; font-size: 13px; line-height: 1.3; text-align: left; white-space: nowrap; }
 .heute__menue button:hover:not(:disabled) { background: color-mix(in oklab, var(--color-fg) 7%, transparent); transform: none; box-shadow: none; }
 .chat-sidebar__heute { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 4px 8px 2px; padding: 7px 10px; border: 1px solid color-mix(in oklab, var(--color-indigo-500) 35%, var(--color-border)); border-radius: 8px; background: color-mix(in oklab, var(--color-indigo-500) 8%, transparent); box-shadow: none; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--fg); }
 .chat-sidebar__heute:hover:not(:disabled) { background: color-mix(in oklab, var(--color-indigo-500) 14%, transparent); border-color: var(--color-indigo-500); transform: none; box-shadow: none; }

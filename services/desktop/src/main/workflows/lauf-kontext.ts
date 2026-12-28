@@ -34,6 +34,12 @@ export function workflowLauf(c: ToolContext): WorkflowLauf | null {
  */
 const MIT_VORSCHAU = new Set(["heute_vormerken"]);
 
+/**
+ * Werkzeug, das im Schritt nur bestellt und erst am Ende des Laufs wirkt (workflows/aufraeumen.ts):
+ * Der Schritt reicht seine Eingabe unveraendert weiter.
+ */
+export const AUFRAEUMEN_WERKZEUG = "neue_firmen_aufraeumen";
+
 export function liefertVorschau(werkzeug: string): boolean {
   return MIT_VORSCHAU.has(werkzeug);
 }

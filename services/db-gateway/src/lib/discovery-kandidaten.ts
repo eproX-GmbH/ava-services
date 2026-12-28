@@ -27,6 +27,9 @@ type Abfrage = { query: Pool["query"] };
 /** Hoechstens so viele Kandidaten je Seite (wie die bisherige Obergrenze der Route). */
 export const SEITE_MAX = 500;
 
+/** Ein nicht lesbares Impressum gilt so lange als geprueft, danach wird es neu versucht (PM-2026-0085). */
+export const IMPRESSUM_NEU_NACH_TAGEN = 30;
+
 export interface SeitenArgs {
   userId: string;
   limit: number;
@@ -64,6 +67,8 @@ function zeile(row: Record<string, unknown>): CandidateRow {
     profilFehler: row.profiledAt ? null : ((row.profilFehler as string | null) ?? null),
     decision: (row.decision as string | null) ?? null,
     ...(row.impressumName ? { impressumName: String(row.impressumName) } : {}),
+    ...(row.impressumGelesen !== undefined ? { impressumGelesen: row.impressumGelesen as boolean | null } : {}),
+    ...(row.impressumGelesen === false && row.impressumGrund ? { impressumGrund: String(row.impressumGrund) } : {}),
   };
 }
 
@@ -136,7 +141,12 @@ export async function kandidatenSeite(pool: Abfrage, args: SeitenArgs): Promise<
       `SELECT dc."discoveryId", dc.name, dc.country, dc.city, dc.plz, dc.lat, dc.lon,
               dc.domain, dc.category, dc.source, dc."masterCompanyId",
               dc."profiledAt", dc."metaJson"->'profilFehler'->>'grund' AS "profilFehler", dd.decision,
-              dc."profileJson"->>'firmenname' AS "impressumName"
+              dc."profileJson"->>'firmenname' AS "impressumName",
+              CASE WHEN dc."metaJson"->'impressum'->>'gelesen' = 'true' THEN TRUE
+                   WHEN dc."metaJson"->'impressum'->>'gelesen' = 'false'
+                        AND (dc."metaJson"->'impressum'->>'am')::timestamptz > NOW() - INTERVAL '${IMPRESSUM_NEU_NACH_TAGEN} days' THEN FALSE
+              END AS "impressumGelesen",
+              dc."metaJson"->'impressum'->>'grund' AS "impressumGrund"
          FROM "DiscoveredCompany" dc
          LEFT JOIN "DiscoveryDecision" dd
            ON dd."discoveryId" = dc."discoveryId" AND dd."userId" = $1

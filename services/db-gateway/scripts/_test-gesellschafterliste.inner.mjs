@@ -108,6 +108,24 @@ await pruefe("LISTE ohne Inhalt und unbekanntes Ergebnis werden sichtbar", async
   await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "TEILWEISE" }), x.d);
   assert.deepEqual(x.md.map((m) => m.body.fehler), ["Liste ohne Inhalt übermittelt", "Unbekanntes Ergebnis vom Leser: TEILWEISE"]);
 });
+await pruefe("fruehere Liste (PM-2026-0092): eigener Weg, kein Stand, keine Rekursion", async () => {
+  const x = abh([{ gespeichert: true, zeilen: 2 }]);
+  const e = ereignis({ ...listeErgebnis, historisch: true, listeDatum: "2015-03-01" }, null);
+  assert.equal(G.istFruehereListe(e), true);
+  assert.equal(G.istFruehereListe(ereignis(listeErgebnis)), false);
+  await G.gesellschafterlisteUebernehmen(e, x.d);
+  assert.deepEqual(x.md.map((m) => m.path), ["/internal/companies/shareholders/historisch"]);
+  assert.equal(x.md[0].body.liste.gesellschafter[1].gesellschafterCompanyId, "BIELEFELD_HRB_777");
+  assert.equal(x.rek.length, 0);
+  // Aelterer Stammdatendienst: nie als gueltige Liste speichern, nur vermerken. Andere Fehler an den Bus.
+  const alt = abh([new Error("master-data POST /internal/companies/shareholders/historisch → 404")]);
+  await G.gesellschafterlisteUebernehmen(e, alt.d);
+  assert.equal(alt.md.length, 1);
+  await assert.rejects(G.gesellschafterlisteUebernehmen(e, abh([new Error("fetch failed")]).d), /fetch failed/);
+  const leer = abh();
+  await G.gesellschafterlisteUebernehmen(ereignis({ companyId: ID, ergebnis: "UNSICHER", historisch: true }, null), leer.d);
+  assert.equal(leer.md.length, 0);
+});
 await pruefe("ohne companyId: Wurf", async () => {
   await assert.rejects(G.gesellschafterlisteUebernehmen({ data: { result: {} } }, abh().d), /missing result.companyId/);
 });
@@ -137,6 +155,17 @@ await pruefe("frische LISTE: Datum der Lesung und ab wann erneut", async () => {
   const r = await V.listeFaellig(keinErzwungen, ID);
   assert.deepEqual(r, { faellig: false, grund: "letzte Lesung am 01.12.2026 ergab LISTE; erneut ab 31.12.2026 (30-Tage-Sperre)" });
 });
+await pruefe("KEINE sperrt nur 7 Tage; ein KEINE vom alten Leser gar nicht (keineVor)", async () => {
+  const anfragen = md({ "/internal/companies/shareholders/due": { companyIds: [] }, "/internal/companies/shareholders/staende": { firmen: [{ companyId: ID, registerType: "HRB", stand: { ergebnis: "KEINE", fehler: null, geprueftAt: "2027-01-10T09:00:00.000Z" } }] } });
+  const r = await V.listeFaellig(keinErzwungen, ID);
+  assert.equal(r.grund, "letzte Lesung am 10.01.2027 ergab KEINE; erneut ab 17.01.2027 (7-Tage-Sperre)");
+  assert.deepEqual(anfragen[0].body, { companyIds: [ID], aelterAlsTage: 30, keineAelterAlsTage: 7, keineVor: N.LESER_STAND.seit });
+});
+await pruefe("manueller Start: ohne und mit frueheren Listen", async () => {
+  const erzwungen = (fruehere) => ({ query: async () => ({ rows: [{ fruehere }], rowCount: 1 }) });
+  assert.deepEqual(await V.listeFaellig(erzwungen(0), ID, async () => assert.fail("nicht noetig")), { faellig: true, grund: "manuell gestartet" });
+  assert.deepEqual(await V.listeFaellig(erzwungen(8), ID, async () => ["2019-05-05"]), { faellig: true, grund: "manuell gestartet, mit bis zu 8 früheren Listen", fruehere: 8, gelesen: ["2019-05-05"] });
+});
 await pruefe("unbekannte Firma heisst nicht mehr 'innerhalb der Sperre'", async () => {
   md({ "/internal/companies/shareholders/due": { companyIds: [] }, "/internal/companies/shareholders/staende": { firmen: [] } });
   const r = await V.listeFaellig(keinErzwungen, ID);
@@ -158,6 +187,8 @@ await pruefe("offeneListenAusMasterData: Auswahl in master-data, 404 heisst aelt
   const anfragen = md({ "/internal/companies/shareholders/staende": (b) => ({ firmen: b.companyIds.map((companyId) => ({ companyId, registerType: "HRB", stand: null })) }) });
   assert.deepEqual(await N.offeneListenAusMasterData(["A_HRB_1"]), [{ companyId: "A_HRB_1", registerType: "HRB", stand: null }]);
   assert.deepEqual(anfragen[0].body, { companyIds: ["A_HRB_1"], nurOffen: true, fehlerAelterAlsStunden: 6 });
+  await N.offeneListenAusMasterData(["A_HRB_1"], true);
+  assert.equal(anfragen[1].body.keineVor, N.LESER_STAND.seit, "ueberholte KEINE nur beim neuen Leser");
   md({});
   assert.equal(await N.offeneListenAusMasterData(["A_HRB_1"]), null);
 });
@@ -232,7 +263,7 @@ await pruefe("G6: eine Verwerfung von vor dem Stand des Lesers ist fuer den neue
   assert.equal(N.istDauerhafterFehler({ ...alt, fehler: "KI-Modell nicht freigegeben" }, true), true, "andere dauerhafte Fehler bleiben dauerhaft");
 });
 await pruefe("G6: neuer Leser ab der Version aus LESER_STAND; unbekannte Version zaehlt nicht", () => {
-  assert.equal(N.LESER_STAND.version, "0.1.1016", "Stand vom 2026-12-16 (B20); beim Anheben hier mitziehen");
+  assert.equal(N.LESER_STAND.version, "0.1.1026", "Stand vom 2026-12-28 (B34); beim Anheben hier mitziehen");
   for (const v of [N.LESER_STAND.version, VERSION_NEU, `v${VERSION_NEU}`, "0.2.0", "1.0.0"]) assert.equal(N.hatNeuenLeser(v), true, v);
   for (const v of [VERSION_ALT, "0.1.999", "", null, undefined, "Desktop", "abc"]) assert.equal(N.hatNeuenLeser(v), false, String(v));
 });
@@ -326,6 +357,8 @@ if (!PGlite) {
     INSERT INTO "VerflechtungBesuch" (kontext, "companyId", tiefe, status) VALUES ('k1', '${ID}', 1, 'angestossen');
     CREATE TABLE "VerflechtungErzwungen" ("companyId" TEXT PRIMARY KEY, bis TIMESTAMP NOT NULL);
   `);
+  const { readFileSync: lies } = await import("node:fs");
+  await db.exec(lies(new URL("../prisma/migrations/20261228_verflechtung_fruehere/migration.sql", import.meta.url), "utf8"));
   await pruefe("aktive Nutzer: nur AVA in den letzten 15 Minuten, mit Tenant", async () => {
     assert.deepEqual(await N.aktiveNutzerAus(q), [{ actorId: "online", tenantId: "t1", version: "0.1.1012" }]);
   });
@@ -347,6 +380,17 @@ if (!PGlite) {
     const r = await V.listeFaellig(q, ID);
     assert.deepEqual(r, { faellig: true, grund: "manuell gestartet" });
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM "VerflechtungErzwungen"`)).rows[0].n, 0);
+  });
+  await pruefe("fruehere Listen: Migration, Wunsch bleibt bis zum Lauf, gedeckelt, verfaellt nach der Stunde", async () => {
+    await db.exec(lies(new URL("../prisma/migrations/20261228_verflechtung_fruehere/migration.sql", import.meta.url), "utf8")); // zweites Mal: ohne Wirkung
+    const gelesen = async () => ["2019-05-05"];
+    await V.erzwingen(q, ID, 99);
+    await V.erzwingen(q, ID); // gewoehnlicher Start danach nimmt den Wunsch nicht zurueck
+    assert.equal((await V.listeFaellig(q, ID, gelesen)).fruehere, 8);
+    await V.erzwingen(q, ID, 5);
+    await db.query(`UPDATE "VerflechtungErzwungen" SET bis = NOW() - interval '1 minute'`);
+    await V.erzwingen(q, ID);
+    assert.deepEqual(await V.listeFaellig(q, ID, gelesen), { faellig: true, grund: "manuell gestartet" });
   });
 }
 

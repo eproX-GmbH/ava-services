@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import type { KontaktLead, Kontaktstrecke } from "../../../../shared/kontaktstrecke-types";
 import { KriteriumZeile } from "./Pruefergebnis";
-import { Fehler, FirmaLink, Laedt, Leer, Meldung, fehlerText, grundText, hole, useAbruf, wertText, type MeldungZustand } from "./gemeinsam";
+import { Fehler, FirmaLink, Laedt, Leer, Meldung, fehlerText, grundText, hole, leadName, useAbruf, wertText, type MeldungZustand } from "./gemeinsam";
 
 export function PrueflisteReiter({
   strecke,
@@ -29,7 +29,7 @@ export function PrueflisteReiter({
     setMeldung(null);
     try {
       await hole(window.api.kontaktstrecke.leadAendern(l.id, { art }));
-      const name = l.companyName ?? "Der Lead";
+      const name = leadName(l, "Der Lead");
       setMeldung({ text: art === "aufnehmen" ? `${name} ist jetzt in der Strecke.` : art === "vorrat" ? `${name} wartet im Vorrat auf die nächste Tagesfreigabe.` : `${name} ist als „passt nicht“ aussortiert.` });
       onGeaendert();
     } catch (e) {

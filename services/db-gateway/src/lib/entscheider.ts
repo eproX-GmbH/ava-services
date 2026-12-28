@@ -11,7 +11,8 @@
 // ist. Der Abgleich selbst bleibt in lib/kontaktstrecke/felder-lader.ts (eine Regel fuer alle).
 // Drei Werte ueberall: true, false oder null = nicht entscheidbar (mit Grund in `hinweise`).
 
-import type { FeldWert, FeldWerte, FirmenDaten, QuellenStand } from "./kontaktstrecke/felder";
+import type { Beginn } from "./gesellschafter-seit";
+import type { Abweichung, FeldWert, FeldWerte, FirmenDaten, QuellenStand } from "./kontaktstrecke/felder";
 
 export interface EntscheiderPerson {
   companyId: string;
@@ -23,7 +24,13 @@ export interface EntscheiderPerson {
   /** Geschaeftsfuehrer, Vorstand, Inhaber oder persoenlich haftender Gesellschafter; Prokuristen nicht. */
   istOrgan: boolean | null;
   geburtsjahr: number | null;
+  /** Volle Jahre laut Geburtsdatum im Register; null = nicht bekannt. */
+  alter: number | null;
   rolleSeitJahre: number | null;
+  /** Bestellung in DIESER Gesellschaft (B34); mindestens = belegt ist nur die frueheste Nennung. */
+  geschaeftsfuehrerSeit: Beginn | null;
+  /** Aelteste Gesellschafterliste, seit der die Person ohne Unterbrechung genannt ist; immer mindestens. */
+  gesellschafterSeit: Beginn | null;
   /** Steht selbst in der Gesellschafterliste der Firma. */
   istGesellschafter: boolean | null;
   anteilProzent: number | null;
@@ -51,6 +58,13 @@ export interface EntscheiderPerson {
   emailStatus: string | null;
   telefon: boolean | null;
   position: string | null;
+  /**
+   * Die Gesellschafterliste fuehrt vermutlich dieselbe Person mit anderem Namen oder Geburtsdatum
+   * (B34, PM-2026-0080). Beteiligung und Quote stehen dann auf null; ein Mensch entscheidet.
+   */
+  abweichung: Abweichung | null;
+  /** Name, unter dem die Person in den Kontaktdaten der Firma steht; null = kein zugeordneter Kontakt. */
+  kontaktName: string | null;
   /** Gruende fuer jedes "nicht entscheidbar" und Lesehinweise, in Alltagssprache. */
   hinweise: string[];
 }
@@ -193,7 +207,11 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
       rolle: wert<string>(w, "person.rolle", "string"),
       istOrgan,
       geburtsjahr: wert<number>(w, "person.geburtsjahr", "number"),
+      // Nur aus dem vollen Geburtsdatum: mit dem Jahr allein kann das Alter um eins falsch sein.
+      alter: w["person.alter"]?.hinweis?.startsWith("Nur das Geburtsjahr") ? null : wert<number>(w, "person.alter", "number"),
       rolleSeitJahre: wert<number>(w, "person.rolleSeitJahre", "number"),
+      geschaeftsfuehrerSeit: p.seit?.geschaeftsfuehrer ?? null,
+      gesellschafterSeit: p.seit?.gesellschafter ?? null,
       istGesellschafter: wert<boolean>(w, "person.istGesellschafter", "boolean"),
       anteilProzent: wert<number>(w, "person.anteilProzent", "number"),
       mittelbarBeteiligt: wert<boolean>(w, "person.mittelbarBeteiligt", "boolean"),
@@ -209,6 +227,8 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
       emailStatus: wert<string>(w, "kontakt.emailStatus", "string"),
       telefon: wert<boolean>(w, "kontakt.telefon", "boolean"),
       position: wert<string>(w, "person.position", "string"),
+      abweichung: p.abweichung ?? null,
+      kontaktName: p.kontakt?.name ?? null,
       hinweise,
     };
   });
@@ -229,6 +249,8 @@ export function entscheiderAus(d: FirmenDaten): EntscheiderErgebnis {
     hinweise.push(`Für die mittelbare Beteiligung fehlt die Gesellschafterliste von ${kette.map((k) => k.name).slice(0, 3).join(", ")}${kette.length > 3 ? ` und ${kette.length - 3} weiteren` : ""}.`);
   if (stand.kontakte === "fehlt") hinweise.push("Die Kontakte der Firma sind noch nicht verarbeitet (ohne gefundene Website startet die Kontaktsuche nicht). LinkedIn-Profile lassen sich je Person gezielt suchen.");
   else if (stand.kontakte === "laeuft") hinweise.push("Die Kontakte der Firma werden gerade verarbeitet. LinkedIn-Profile und Adressen folgen.");
+  const zuPruefen = personen.filter((p) => p.abweichung !== null && p.istOrgan !== false);
+  if (zuPruefen.length > 0) hinweise.push(`Bitte prüfen: ${zuPruefen.map((p) => `${p.abweichung!.registerName} (Registerblatt) und ${p.abweichung!.listenName} (Gesellschafterliste)`).join("; ")} sind vermutlich dieselbe Person. Bis dahin gilt die Beteiligung als nicht entscheidbar.`);
   const ohneProfil = personen.filter((p) => p.geschaeftsfuehrenderGesellschafter === true && !p.linkedin).map((p) => p.name);
   if (ohneProfil.length > 0 && stand.kontakte !== "laeuft")
     hinweise.push(`Ohne LinkedIn-Profil in den Kontaktdaten: ${ohneProfil.join(", ")}. Gezielt suchen mit Name und dieser Firma (nicht mit der Holding).`);

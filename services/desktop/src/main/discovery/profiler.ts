@@ -23,6 +23,7 @@ import { platform } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
 import { radarActivity } from "./activity";
 import { ortAusImpressum } from "./ort-impressum";
+import { firmennameAusImpressum, hatPflichtangaben, htmlZeilen, impressumAusschnitt, impressumLinks, IMPRESSUM_PFADE, istImpressum, nenntRechtsform, type ImpressumBefund } from "./impressum";
 import { keineFirmenDomain } from "./keine-firmenseite";
 import { hardenBackgroundWindow } from "../download-guard";
 import { fensterSkript } from "../fenster-skript";
@@ -41,8 +42,10 @@ const MAX_SUBPAGES = 4;
 const MAX_TEXT_PER_PAGE = 6_000;
 const PROFILE_MAX_AGE_MS = 6 * 30 * 24 * 3600 * 1000; // A9: 6 Monate
 
+// Das Impressum fehlt hier bewusst: Es bekommt einen eigenen Platz (impressumLesen). Unter den ersten
+// vier Links stand es selten, weil es ganz unten auf der Seite verlinkt ist (PM-2026-0085).
 const SUBPAGE_RE =
-  /impressum|imprint|leistung|service|angebot|produkt|portfolio|referenz|ueber-?uns|über-?uns|about|unternehmen|kompetenz|branche|karriere|career|jobs/i;
+  /leistung|service|angebot|produkt|portfolio|referenz|ueber-?uns|über-?uns|about|unternehmen|kompetenz|branche|karriere|career|jobs/i;
 
 // T4 (v0.1.510) — Datenschutzseite GETRENNT einsammeln. Sie gehoert
 // nicht in die Leistungs-Unterseiten (dort wuerde sie ein Platz aus
@@ -205,6 +208,55 @@ export function pickPrivacyLink(
   return null;
 }
 
+/** Adressen, unter denen das Impressum zu suchen ist: die verlinkten, sonst die ueblichen. */
+function impressumAdressen(homeHtml: string, base: URL, coreDomain: string): string[] {
+  const links = impressumLinks(homeHtml, base, coreDomain);
+  return links.length > 0 ? links : IMPRESSUM_PFADE.map((p) => `${base.origin}${p}`);
+}
+
+/** Impressum einer Website lesen, deren Startseite schon geladen ist. `browser`: auch gerendert versuchen
+ *  (teuer, die Fenster laufen einzeln). null = so nicht festzustellen. */
+async function impressumLesen(homeHtml: string, base: URL, coreDomain: string, disallows: string[], browser: boolean): Promise<ImpressumBefund | null> {
+  const start = htmlZeilen(homeHtml);
+  const adressen = impressumAdressen(homeHtml, base, coreDomain).filter((a) => isAllowed(new URL(a).pathname, disallows));
+  if (adressen.length === 0) return hatPflichtangaben(start) ? { gelesen: true, zeilen: start, grund: null } : { gelesen: false, zeilen: [], grund: "die Website erlaubt kein automatisches Lesen des Impressums" };
+  let geladen: string | null = null;
+  for (const adresse of adressen) {
+    const html = await fetchPageText(adresse);
+    if (!html) continue;
+    geladen ??= adresse;
+    const zeilen = htmlZeilen(html);
+    if (istImpressum(zeilen)) return { gelesen: true, zeilen, grund: null };
+  }
+  if (hatPflichtangaben(start)) return { gelesen: true, zeilen: start, grund: null };
+  // Eine Seite gibt es, aber ohne Angaben im Quelltext: Sie entsteht erst im Browser.
+  if (!browser) return geladen ? null : { gelesen: false, zeilen: [], grund: "auf der Website wurde kein Impressum gefunden" };
+  const text = await fetchTextViaBrowser(geladen ?? adressen[0]!, true);
+  if (text === null && geladen) return { gelesen: false, zeilen: [], grund: "das Impressum ließ sich nicht laden" };
+  const zeilen = (text ?? "").split("\n").map((z) => z.trim()).filter(Boolean);
+  return istImpressum(zeilen) ? { gelesen: true, zeilen, grund: null } : { gelesen: false, zeilen: [], grund: "auf der Website wurde kein Impressum gefunden" };
+}
+
+/**
+ * Nur das Impressum einer Firma pruefen, ohne KI-Modell (Nachholen fuer Mini-Profile, bei denen es nie
+ * gelesen wurde).
+ */
+export async function impressumPruefen(coreDomain: string): Promise<ImpressumBefund> {
+  let base: URL | null = null;
+  let homeHtml: string | null = null;
+  for (const adresse of [`https://${coreDomain}`, `https://www.${coreDomain}`, `http://${coreDomain}`]) {
+    homeHtml = await fetchPageText(adresse);
+    if (homeHtml) {
+      base = new URL(adresse);
+      break;
+    }
+  }
+  if (!homeHtml || !base) return { gelesen: false, zeilen: [], grund: "die Website ist nicht erreichbar" };
+  const disallows = await fetchDisallows(base.origin);
+  if (disallows.includes("/")) return { gelesen: false, zeilen: [], grund: "die Website erlaubt kein automatisches Lesen" };
+  return (await impressumLesen(homeHtml, base, coreDomain, disallows, true))!;
+}
+
 // ---- Browser-Fallback ------------------------------------------------------
 //
 // Plain-HTTP scheitert an JS-gerenderten Seiten (SPA liefert leeres
@@ -217,7 +269,7 @@ export function pickPrivacyLink(
 
 let browserFetchChain: Promise<unknown> = Promise.resolve();
 
-export async function fetchTextViaBrowser(url: string): Promise<string | null> {
+export async function fetchTextViaBrowser(url: string, mitZeilen = false): Promise<string | null> {
   const run = async (): Promise<string | null> => {
     // Beim Beenden keine neuen Fenster mehr (Absturz beim Beenden, 2026-10-04).
     if (appWirdBeendet()) return null;
@@ -252,7 +304,7 @@ export async function fetchTextViaBrowser(url: string): Promise<string | null> {
       // Kurz rendern lassen (Hydration/Nachlade-Inhalte).
       await new Promise((r) => setTimeout(r, 2_500));
       const text = await fensterSkript<string>(win, "document.body ? document.body.innerText : ''", { geste: true });
-      const cleaned = (text ?? "").replace(/\s+/g, " ").trim();
+      const cleaned = (text ?? "").replace(mitZeilen ? /[^\S\n]+/g : /\s+/g, " ").trim();
       return cleaned.length >= 200 ? cleaned.slice(0, 30_000) : null;
     } catch {
       return null;
@@ -297,6 +349,8 @@ export async function crawlSite(
   /** Bekommt den Grund, wenn nichts Lesbares herauskam. Je Aufruf, nicht ueber eine gemeinsame
    *  Variable: Es laufen mehrere Websites gleichzeitig, sonst landet der Grund bei der falschen Firma. */
   fehler: (grund: string) => void = () => {},
+  /** Bekommt, was beim Impressum herauskam; ohne Aufruf ist es nicht festgestellt. */
+  impressum: (befund: ImpressumBefund) => void = () => {},
 ): Promise<string | null> {
   let homeHtml: string | null = null;
   let base: URL | null = null;
@@ -343,6 +397,12 @@ export async function crawlSite(
     return null;
   }
   const parts: string[] = [htmlToText(homeHtml)];
+  // Gleich hinter der Startseite: Der Text wird fuer das KI-Modell hinten abgeschnitten.
+  const befund = await impressumLesen(homeHtml, base, coreDomain, disallows, false);
+  if (befund) {
+    impressum(befund);
+    if (befund.gelesen) parts.push(`[Seite /impressum] ${impressumAusschnitt(befund.zeilen)}`);
+  }
   for (const link of pickSubpageLinks(homeHtml, base, coreDomain)) {
     const path = new URL(link).pathname;
     if (!isAllowed(path, disallows)) continue;
@@ -627,7 +687,8 @@ export async function runProfiler(
   async function firmaLesen(cand: CandidateForProfiling): Promise<void> {
     const keineFirma = keineFirmenDomain(cand.domain);
     let grund = keineFirma ?? "Website nicht lesbar";
-    const siteText = keineFirma ? null : await crawlSite(cand.domain, undefined, (g) => (grund = g));
+    let impressum: ImpressumBefund | null = null;
+    const siteText = keineFirma ? null : await crawlSite(cand.domain, undefined, (g) => (grund = g), (b) => (impressum = b));
     if (!siteText) {
       summary.crawlFehler++;
       summary.fehlgeschlagenIds.push(cand.discoveryId);
@@ -644,6 +705,11 @@ export async function runProfiler(
       radarActivity.profileFirma(cand.name, "fehler", { art: "ki", text: grund });
       await profilFehlerMelden(gateway, cand.discoveryId, grund);
       return;
+    }
+    // Nennt das Modell keine Rechtsform, zaehlt, was woertlich im Impressum steht.
+    const befund = impressum as ImpressumBefund | null;
+    if (befund?.gelesen && !nenntRechtsform(profile.firmenname)) {
+      profile.firmenname = firmennameAusImpressum(befund.zeilen, cand) ?? profile.firmenname;
     }
     // Kein Ort von der KI (z. B. Impressum nur mit Schraegstrich erreichbar): Impressum direkt lesen.
     if (!cand.city && !profile.ort && cand.domain) {
@@ -667,6 +733,7 @@ export async function runProfiler(
             embedding,
             // Ort nur nachtragen, wenn der Kandidat keinen hat (Personen-Radar).
             ...(!cand.city && profile.ort ? { ort: profile.ort, plz: profile.plz || undefined } : {}),
+            ...(befund ? { impressum: { gelesen: befund.gelesen, grund: befund.grund } } : {}),
           },
         },
       );

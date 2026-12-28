@@ -1741,6 +1741,72 @@ Reiterleiste sind weg, in Desktop und Web-App. Im Desktop hat die Leiste nur noc
 Fläche, solange sie beim Scrollen oben klebt; sonst stünde sie als heller Kasten auf dem
 Farbverlauf. Gebaut und in der Vorschau hell und dunkel angesehen, noch nicht ausgeliefert.
 
+## Befunde vom 28.12. (PM-2026-0077 bis 0097, Patrick, App 0.1.1024/1025) – B34 gebaut, nicht ausgeliefert
+
+21 Meldungen vom 26. und 27.12., alle mit Protokoll. Rückmeldung dazu: Der Workflow läuft stabil. Alle Punkte
+sind umgesetzt (Joyce, 28.12.: „implementiere einen adäquaten fix für jeden der Punkte“), nichts davon ist
+committet, getaggt oder in Produktion.
+
+| Meldung | Ursache | Umsetzung |
+|---|---|---|
+| 0077 Radar-Überschrift | „passend“ zählte nur neue Firmen, die Liste zeigte auch bekannte | „52 neu, 2 bereits bekannt“; für das Ziel zählen nur neue |
+| 0078 Kopfzahlen Zimmer Group | Kopf nahm nur einen Abschluss; leere Spalte wurde als 0 gelesen | je Kennzahl der jüngste belegte Wert mit Jahr, Konzern getrennt, Schein-Null fällt weg |
+| 0079 Sammelaktion | Wunsch | „Sammelaktion“ über der Liste und im Chat; Vorschau, höchstens 300 Importe, Ignorieren rücknehmbar |
+| 0080 Namensvarianten | Abgleich kannte nur gleich oder ungleich (Wellerdiek/Wellendiek) | Stufe „ähnlich“: gleicher Vorname, gleiches Geburtsdatum, sehr ähnlicher Nachname → „nicht entscheidbar“ mit beiden Namen, nie 0 % |
+| 0081 Liste „nicht vorhanden“ | Am Portal belegt: Die Listen liegen bei LEMGO_HRB_739 in einem Unterordner mit Datum | Unterordner werden geöffnet; ein unklarer Abruf ist ein Fehler, kein „keine Liste“ |
+| 0082 Geschäftsführerkarte | eigene, schmalere Karte für Registerpersonen | eine Karte für alle |
+| 0083 Social-Media-Links | mit v0.1.1021 in den Steckbrief gerutscht | unter dem Firmennamen, in jedem Reiter |
+| 0084 Radar sucht nicht nach | Profiländerung erst beim nächsten Takt, alte Tagesgrenze galt weiter (nur am Code belegt) | Neustart sofort nach Änderung, Grenzen zurückgesetzt, Wartegrund sichtbar |
+| 0085 „Rechtsform nicht erkennbar“ | Hinweis entstand schon aus dem Google-Namen | erst nach gelesenem Impressum; Nachlesen ohne KI-Modell; vorher „ausstehend“ |
+| 0086 Registernummer im Kopf | jede abweichende Nummer verwarf die Liste | nur noch Hinweis, wenn der Firmenname im Kopf passt |
+| 0087 fehlende Beteiligungswerte | Zeile ohne Betrag und Prozent verwarf die ganze Liste | Person wird übernommen, Werte bleiben leer |
+| 0088 Beruf im Namen | „Bartsch, Dipl.-Ingenieur …“ zählte als anderer Name | Beruf, Titel und Geburtsname werden vor dem Vergleich abgetrennt |
+| 0089 LinkedIn der Geschäftsführer | Wunsch | nach der Kontaktsuche gezielte Suche je Geschäftsführer, höchstens vier je Firma, nur eindeutige Profile |
+| 0090, 0091, 0092 Alter und Dauer | Wunsch | eine Berechnung (`gesellschafter-seit.ts`, `person-dauer.ts`) für Heute-Liste, Personen und Verflechtungen; „Frühere Listen lesen“ auf Wunsch |
+| 0093 Aufräumen im Workflow | Wunsch | Schritt `neue_firmen_aufraeumen`: ruhen, aussetzen oder entfernen, nur im Lauf neu importierte Firmen |
+| 0094 Wiedervorlage | 9 Uhr bzw. 24 Stunden später | 0 Uhr am Kalendertag, „Nicht erreicht“ am nächsten Werktag |
+| 0095, 0096 Kontaktstrecke je Person | Lead war je Organisation und Firma eindeutig | eindeutig je Firma und Person, Nachschub nur aus dem Workflow möglich |
+| 0097 Verlauf der Heute-Liste | Übergaben wurden nicht festgehalten | Protokoll 120 Tage, Fragen im Chat; rückwirkend aus gespeicherten Läufen |
+
+**Probe am echten Registerportal (28.12.2026, mit Joyces Okay, ohne Speichern in AVA):**
+- Hartmann Heizungsbau (LEMGO_HRB_739): Unterordner „02.10.2024“ mit drei Listen desselben Tages. AVA nimmt die
+  oberste; an den beiden anderen geprüft, dass sie die neueste ist (Teilung → Abtretung → Umstellung auf Euro).
+  Ergebnis Stefan und Philipp Hartmann mit je 50 %. „Frühere Listen“ zählt je Tag nur eine Liste, hier also keine.
+- wendweb GmbH (HANNOVER_HRB_203979): Stand aus dem chronologischen Abdruck gelesen. Einmal kam die PDF erst nach
+  mehr als 30 s; die Wartezeit ist jetzt 120 s. Einmal lieferte das Portal die Liste gar nicht: Fehler statt „keine Liste“.
+- Dabei gefunden und behoben: „Aufnahmedatum unbekannt“ (AVA nannte der KI den heutigen Tag) und Gründungslisten mit
+  „HRB neu“ oder ohne Firmennamen im Kopf (galt als fremde Angabe).
+
+**Beim Prüfen gefunden, nicht gemeldet:** Das Registerportal bietet den strukturierten Registerinhalt für
+Bayern und Niedersachsen vorübergehend nicht an (Hinweis auf der Portalseite). AVA nimmt dort jetzt den
+chronologischen Abdruck. Außerdem wurde bei mehreren Treffern der erste Link der Seite genommen statt der
+Zeile mit der passenden Registernummer.
+
+**Reihenfolge beim Ausliefern:** master-data (eigener Produktions-Deploy) → Gateway (zwei Migrationen:
+`20261228_verflechtung_fruehere`, `20261228_kontaktstrecke_personen`) → App.
+
+**An den Freigabetag gebunden:** `KEINE_GILT_AB` (31.12.2026) und `LESER_STAND.version` (0.1.1026) im Gateway.
+Alte „keine Liste“ und alte Verwerfungen werden dadurch einmal neu gelesen. Verschiebt sich die Freigabe oder die
+Version, beide Werte und die Testerwartung anpassen.
+
+**Noch nicht erprobt**
+- Mehrere frühere Listen nacheinander: nur an einer nachgebauten Portalseite. Die KI-Lesung der neuen Fälle: nur mit
+  nachgestellten Antworten.
+- Impressum-Erkennung: nur an nachgestellten Seiten. Vor der Freigabe eine echte Suche mit „nur GmbH“ ansehen.
+- LinkedIn-Suche für Geschäftsführer: nur mit nachgestellten Treffern. Im Bestand greift sie erst beim nächsten
+  Kontakt-Lauf einer Firma. XING ist nicht dabei.
+- Kontaktstrecke je Person: nur lokal. Die Migration ergänzt nur; die alte Regel „eine Firma, ein Lead“ entfernt das
+  freigegebene Produktions-Gateway zehn Minuten nach dem Start (`kontaktstrecke/firmenschluessel.ts`). Bis dahin meldet
+  AVA eine zweite Person als schon vorhanden. Ein Rückfall auf einen Stand vor 0.1.1026 braucht danach die alte Regel wieder.
+
+**Bewusst offen**
+- Töchter der Zimmer Group stehen offenbar nur im Fließtext des Abschlusses und fehlen in den Verflechtungen.
+- Web-App zeigt Alter, Dauer und Konzernzahlen noch nicht.
+- STUTTGART_HRB_205101: ZIP ohne PDF und TIFF, Ursache unbekannt; die Fehlermeldung nennt künftig die Dateiarten.
+- Dauerhafte Regeln für die Sammelaktion (0079, Stufe 2): Vorschlag mit Tageslimit, nicht gebaut.
+- Frühere Listen automatisch für alle Firmen zu lesen kostet je Liste zwei bis drei Portalabfragen und eine
+  KI-Lesung; das ist eine Kostenentscheidung.
+
 ## Befunde vom 25.12. (PM-2026-0072 bis 0076 und Sprachnachricht Patrick, App 0.1.1021) – B28 bis B33 gebaut
 
 Grundlage: die fünf Protokoll-ZIPs aus der Konsole, die Sprachnachricht (273 s) und der
@@ -2529,7 +2595,7 @@ PM-2026-0068/0069 (je ein Zip in der Konsole) für Patricks Firmen.
 - Patricks gespeicherter Workflow nutzt `bereitsInAva === false`. Nach B6 wird er
   ohne Änderung richtig; vorher würde er weiter nur ungematchte Treffer importieren.
 
-### Umsetzungsstand 26.12. (Joyce: „Ja, bauen“), B33 – gebaut und getestet, nicht ausgeliefert
+### Umsetzungsstand 26.12. (Joyce: „Ja, bauen“), B33, v0.1.1025
 
 - **Feld im Profil:** Häkchen im Formular (acht häufige, Rest unter „Weitere“), `rechtsformen` in `icp_set`,
   Übernahme aus einem Dokument, Kontext für verbundene KIs. Nichts angehakt heißt alle.
@@ -2547,3 +2613,7 @@ PM-2026-0068/0069 (je ein Zip in der Konsole) für Patricks Firmen.
 - **Nur die Rechtsform:** 100 Punkte im Suchgebiet ohne KI, Google-Suche „GmbH Bielefeld“ reihum über die Orte.
 - **Vorrang:** Eine ausdrückliche Rechtsform im Chat oder Workflow geht dem Profil vor.
 - Tests: `test:radar-rechtsform` (neu), Gateway `test-discovery-kandidaten.mjs`. Hilfekarte `radar-rechtsform`.
+- **Freigabe 26.12.** (Joyce: „auf production ausrollen“): v0.1.1025 seit 12:44 Uhr in Produktion (Gateway, Desktop
+  für Apple Silicon und Windows, Web-Apps).
+- **Noch nicht erprobt:** eine echte Radar-Suche mit gesetzter Rechtsform. In Joyces Radar hätten mit „nur GmbH“
+  119 der 253 passenden Firmen die richtige Form, bei 79 ist sie nicht erkennbar, 55 haben eine andere.

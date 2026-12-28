@@ -9,6 +9,8 @@ import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 import { StreckenClient, gatewayText, type StreckeEingabe } from "../../kontaktstrecke/client";
 import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, streckeErklaeren } from "../../kontaktstrecke/erklaeren";
+import { leadsDerFirma, type StreckenLeadMitVerlauf } from "../../../shared/kontaktstrecke-ansicht";
+import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
 import { ANRUF_ERGEBNISSE, ANTWORT_KLASSEN, LEAD_STATUS, SPERR_ARTEN, STUFEN_BEDARF, WIRKUNGEN, type KontaktAktivitaet, type KontaktLead, type ZufuhrErgebnis, type Kontaktstrecke, type LeadStatus, type StreckenStufe } from "../../../shared/kontaktstrecke-types";
 import { ablaeufeFuerStrecke, entwurfsart, heuteBerlin } from "../../kontaktstrecke/stufen-workflows";
 import { DokumentAblage } from "../../dokument/ablage";
@@ -51,6 +53,38 @@ const scoringSchema = yup.object({
   mindestScore: yup.number().min(0).max(100).optional(),
 });
 
+/** So viele Leads nimmt ein Aufruf von strecke_lead_aufnehmen hoechstens auf. */
+const LEADS_JE_AUFRUF = 100;
+
+// Ein Workflow reicht Personen auch als blossen Namen oder mit `name` weiter; beides gilt.
+const personSchema = yup
+  .object({ personId: yup.string().trim().nullable().optional(), personName: yup.string().trim().max(160).nullable().optional(), name: yup.string().trim().max(160).nullable().optional() })
+  .transform((v: unknown, roh: unknown) => (typeof roh === "string" ? { personName: roh } : v));
+
+interface LeadEintrag {
+  companyId: string;
+  companyName: string | null;
+  personId: string | null;
+  personName: string | null;
+  /** Personen verlangt, aber keine genannt. */
+  unklar?: boolean;
+}
+
+interface LeadAusgang {
+  companyId: string;
+  firma?: string;
+  person?: string;
+  personId?: string;
+  ausgang: "aufgenommen" | "uebernommen" | "schon_lead" | "bei_anderem_mitglied" | "gesperrt" | "ohne_person" | "fehler";
+  leadId?: string;
+  stand?: string;
+  liegtBei?: string;
+  sperre?: string;
+  grund?: string;
+}
+
+const PERSON_FELD = { type: "string", description: "Name der Person, wenn bei der Firma mehrere Leads laufen" };
+
 function fehler(err: unknown): { error: string } {
   return { error: gatewayText(err) };
 }
@@ -83,17 +117,64 @@ export interface KontaktstreckeToolDeps {
 export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
   const client = new StreckenClient(deps.gateway);
 
-  /** Lead ueber leadId oder companyId finden; nur eigene bzw. einsehbare. */
-  async function findeLead(args: { leadId?: string; companyId?: string }, signal: AbortSignal): Promise<{ lead: KontaktLead; aktivitaeten: KontaktAktivitaet[]; strecke: Kontaktstrecke | null } | { error: string }> {
-    if (args.leadId) {
-      const r = await client.lead(args.leadId, signal);
-      return r;
-    }
+  type LeadWahl = { leadId?: string; companyId?: string; person?: string };
+  type NichtGefunden = { error: string; leads?: Array<Record<string, unknown>> };
+
+  const wer = (l: KontaktLead): string => `${l.companyName ?? l.companyId}${l.personName ? `, ${l.personName}` : ""}`;
+
+  /** Alle Leads zur Angabe: der genannte, der der genannten Person oder alle der Firma. */
+  async function findeLeads(args: LeadWahl, signal: AbortSignal): Promise<StreckenLeadMitVerlauf[] | NichtGefunden> {
+    if (args.leadId) return [await client.lead(args.leadId, signal)];
     if (!args.companyId) return { error: "companyId oder leadId angeben." };
     const r = await client.leadZuFirma(args.companyId, signal);
-    if (r.lead) return { lead: r.lead, aktivitaeten: r.aktivitaeten, strecke: r.strecke };
-    if (r.vorhanden) return { error: `Diese Firma ist schon Lead von ${r.vorhanden.zustaendigName ?? "einem anderen Mitglied"} (${STATUS_TEXT[r.vorhanden.status]}). Damit niemand doppelt anspricht, bleibt sie dort.` };
-    return { error: "Diese Firma ist in keiner Strecke. Mit strecke_lead_aufnehmen aufnehmen." };
+    const alle = leadsDerFirma(r);
+    if (alle.length === 0) {
+      if (r.vorhanden) return { error: `Diese Firma ist schon Lead von ${r.vorhanden.zustaendigName ?? "einem anderen Mitglied"} (${STATUS_TEXT[r.vorhanden.status]}). Damit niemand doppelt anspricht, bleibt sie dort.` };
+      return { error: "Diese Firma ist in keiner Strecke. Mit strecke_lead_aufnehmen aufnehmen." };
+    }
+    if (!args.person) return alle;
+    const x = eintragDerPerson(alle, { name: args.person }, (e) => e.lead);
+    if (x) return [x];
+    return { error: `Zu „${args.person}“ finde ich bei dieser Firma keinen eindeutigen Lead.`, leads: alle.map(auswahl) };
+  }
+
+  const auswahl = (x: StreckenLeadMitVerlauf): Record<string, unknown> => ({ leadId: x.lead.id, person: x.lead.personName ?? "ohne Ansprechpartner", stand: STATUS_TEXT[x.lead.status], ...(x.strecke ? { strecke: x.strecke.name } : {}) });
+
+  /** Genau ein Lead; laufen bei der Firma mehrere Personen, muss klar sein, wer gemeint ist. */
+  async function findeLead(args: LeadWahl, signal: AbortSignal): Promise<StreckenLeadMitVerlauf | NichtGefunden> {
+    const r = await findeLeads(args, signal);
+    if (!Array.isArray(r)) return r;
+    if (r.length === 1) return r[0]!;
+    return { error: "Bei dieser Firma laufen mehrere Personen als eigene Leads. Mit leadId oder person angeben, wer gemeint ist.", leads: r.map(auswahl) };
+  }
+
+  // Ablaeufe je Firma nennen nur die companyId. Hat die Firma mehrere Leads, kommt sie in einem
+  // Takt entsprechend oft dran; der Reihe nach ist dann jede Person einmal an der Reihe.
+  const zuletztDran = new Map<string, number>();
+  let dranZaehler = 0;
+  const reihum = (zweck: string, liste: StreckenLeadMitVerlauf[]): StreckenLeadMitVerlauf | null => {
+    const wann = (x: StreckenLeadMitVerlauf): number => zuletztDran.get(`${zweck}:${x.lead.id}`) ?? 0;
+    const x = liste.reduce<StreckenLeadMitVerlauf | null>((best, y) => (best === null || wann(y) < wann(best) ? y : best), null);
+    if (x) zuletztDran.set(`${zweck}:${x.lead.id}`, ++dranZaehler);
+    return x;
+  };
+
+  /** Der eigene Ablauf „Kandidaten nachfüllen“ dieser Strecke, solange er laeuft (nur, wenn er sonst nichts tut). */
+  function nachfuellAblaeufe(streckeId: string): Array<{ id: string; name: string }> {
+    const dienst = deps.getWorkflows?.() ?? null;
+    if (!dienst) return [];
+    return dienst.list().flatMap((w) => {
+      const def = dienst.get(w.id);
+      if (!def?.enabled) return [];
+      const schritte = def.nodes.filter((n) => n.type !== "trigger");
+      const nurNachfuellen = schritte.length > 0 && schritte.every((n) => n.parameters["tool"] === "strecke_kandidaten" && (n.parameters["args"] as { streckeId?: unknown } | undefined)?.streckeId === streckeId);
+      return nurNachfuellen ? [{ id: def.id, name: def.name }] : [];
+    });
+  }
+
+  function haltAn(ablaeufe: Array<{ id: string; name: string }>): string[] {
+    const dienst = deps.getWorkflows?.() ?? null;
+    return ablaeufe.filter((w) => dienst?.patch(w.id, { enabled: false })).map((w) => w.name);
   }
 
   const strecken = defineTool({
@@ -102,8 +183,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     category: "strecke",
     description:
       "Zeigt die Kontaktstrecken der Organisation (mehrstufige Ansprache je Lead über mehrere Kanäle, z. B. Mail, LinkedIn, Brief, Anruf): je Strecke die Schritte, das Tagesziel, die eigenen Leads nach Stand und was heute fällig ist. " +
-      "Einstieg für alle Fragen wie „wo stehen meine Leads“, „was ist heute dran“, „wie läuft meine Akquise-Strecke“.",
-    parameters: { type: "object", properties: { streckeId: { type: "string", description: "Nur diese Strecke" } } },
+      "Einstieg für alle Fragen wie „wo stehen meine Leads“, „was ist heute dran“, „wie läuft meine Akquise-Strecke“. Mit streckeId kommt zusätzlich die vollständige Einstellung der Strecke.",
+    parameters: { type: "object", properties: { streckeId: { type: "string", description: "Nur diese Strecke, mit vollständiger Einstellung" } } },
     schema: yup.object({ streckeId: yup.string().trim().optional() }),
     run: async (args, c) => {
       try {
@@ -130,9 +211,13 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
               name: s.name,
               aktiv: s.aktiv,
               tagesziel: s.tagesziel ?? null,
+              neueLeads: s.zufuhr ? `eigene Suche: Registerfirmen im Umkreis von ${s.zufuhr.radiusKm} km um ${s.zufuhr.near}` : "keine eigene Suche; nur über einen Workflow oder von Hand (strecke_lead_aufnehmen)",
               schritte: s.stufen.map((st) => `${st.name} (${kanalName(st.kanal)})`),
               meineLeads: jeStatus,
               heuteFaellig: jeStufe,
+              ...(args.streckeId
+                ? { einstellung: { beschreibung: s.beschreibung ?? null, stufen: s.stufen, kriterien: s.kriterien, scoring: s.scoring ?? null, arbeitstage: s.arbeitstage, wirkungen: s.wirkungen ?? null, abwesenheitTage: s.abwesenheitTage ?? null, ansprechpartner: s.ansprechpartner ?? "register", zufuhr: s.zufuhr ?? null, optionen: s.optionen ?? {} } }
+                : {}),
             };
           }),
         };
@@ -171,7 +256,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       "Legt eine Kontaktstrecke an oder ändert sie (mit streckeId). Eine Strecke ist frei aufgebaut: beliebig viele Schritte, jeder mit Kanal (mail, linkedin, brief, telefon oder ein eigener Kurzname), Vorgänger (nach; null = beginnt mit der Aufnahme; mehrere Schritte mit demselben Vorgänger laufen nebeneinander), Wartezeit in Arbeitstagen und wer handelt " +
       "(ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), optional (auslassen, wenn etwas fehlt), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen. " +
       "Kriterien sind Regeln über Felder (feld, vergleich, wert, muss); welche Felder es gibt, zeigt strecke_felder. Scoring: Dimensionen mit Gewicht und Formel (Ergebnis 0 bis 1). wirkungen: was eine Antwortklasse bewirkt (nichts, stoppen, pausieren, verschieben, pruefliste); ein Widerspruch sperrt immer. " +
-      "Beim Ändern immer die vollständige Definition übergeben (vorher mit strecken lesen). Erst mit dem Nutzer klären, wie sein Ablauf läuft; nichts annehmen, was er nicht gesagt hat. Danach strecke_erklaeren aufrufen.",
+      "Beim Ändern (streckeId) nur angeben, was sich ändert; alles nicht Genannte bleibt. Listen wie stufen und kriterien dabei immer vollständig (vorher mit strecken und streckeId lesen). Für eine neue Strecke name und stufen angeben. " +
+      "Sollen neue Leads nur aus einem Workflow oder von Hand kommen: zufuhr=null. Erst mit dem Nutzer klären, wie sein Ablauf läuft; nichts annehmen, was er nicht gesagt hat. Danach strecke_erklaeren aufrufen.",
     parameters: {
       type: "object",
       properties: {
@@ -220,19 +306,18 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         },
         zufuhr: {
           type: ["object", "null"],
-          description: "Woher neue Kandidaten kommen: { art: 'register', near: Ort, radiusKm, country: DE|AT|CH }. AVA sucht dann selbst Registerfirmen mit Sitz im Umkreis und nimmt so viele auf, wie für den Vorrat nötig sind. Nicht genannt = bleibt, wie sie ist; null = entfernen (dann kommen Leads nur über strecke_lead_aufnehmen).",
+          description: "Woher neue Kandidaten kommen: { art: 'register', near: Ort, radiusKm, country: DE|AT|CH }. AVA sucht dann selbst Registerfirmen mit Sitz im Umkreis und nimmt so viele auf, wie für den Vorrat nötig sind. Nicht genannt = bleibt, wie sie ist; null = eigene Suche aus: Leads kommen dann nur über strecke_lead_aufnehmen, aus einem Workflow oder von Hand, und der Ablauf zum Nachfüllen wird angehalten.",
           properties: { art: { type: "string", enum: ["register"] }, near: { type: "string" }, radiusKm: { type: "number" }, country: { type: "string", enum: ["DE", "AT", "CH"] }, inPruefung: { type: "integer", description: "So viele sollen höchstens gleichzeitig in Prüfung stehen" } },
           required: ["art", "near"],
         },
       },
-      required: ["name", "stufen"],
     },
     schema: yup.object({
       streckeId: yup.string().trim().optional(),
-      name: yup.string().trim().min(2).max(80).required(),
+      name: yup.string().trim().min(2).max(80).optional(),
       beschreibung: yup.string().trim().max(600).nullable().optional(),
       aktiv: yup.boolean().optional(),
-      stufen: yup.array().of(stufeSchema).min(1).max(20).required(),
+      stufen: yup.array().of(stufeSchema).min(1).max(20).optional(),
       kriterien: yup.array().of(kriteriumSchema).max(40).optional(),
       scoring: scoringSchema.nullable().default(undefined).optional(),
       tagesziel: yup.number().integer().min(1).max(500).nullable().optional(),
@@ -255,21 +340,57 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     }),
     run: async (args, c) => {
       const { streckeId, ...rest } = args;
-      const eingabe = rest as unknown as StreckeEingabe;
-      const schritte = eingabe.stufen.map((s) => `${s.name} (${kanalName(s.kanal)})`).join(" → ");
-      const v = await c.ui.confirmAction(
-        {
-          kind: "mutating",
-          prompt: `${streckeId ? "Strecke ändern" : "Strecke anlegen"}: „${eingabe.name}“\n\nSchritte: ${schritte}${eingabe.tagesziel ? `\nTagesziel: ${eingabe.tagesziel} neue Leads je Arbeitstag` : ""}${(eingabe.kriterien ?? []).length ? `\nKriterien: ${(eingabe.kriterien ?? []).length}` : ""}${eingabe.zufuhr ? `\nNeue Kandidaten: Registerfirmen im Umkreis von ${eingabe.zufuhr.radiusKm} km um ${eingabe.zufuhr.near}` : eingabe.zufuhr === null ? "\nNeue Kandidaten: keine eigene Suche" : ""}${eingabe.optionen?.linkedinBeobachten ? "\nLinkedIn: Leads der laufenden Strecke werden beobachtet (Abrufkosten, nur mit Monatslimit)" : ""}`,
-          confirmValue: "ja",
-          options: [{ value: "ja", label: streckeId ? "Ändern" : "Anlegen" }, { value: "nein", label: "Verwerfen" }],
-        },
-        c.signal,
-      );
-      if (v !== "ja") return userDeclined("Strecke einrichten");
+      const neu = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as unknown as Partial<StreckeEingabe>;
       try {
-        const s = await client.speichere(streckeId ?? null, eingabe, c.signal);
-        return { streckeId: s.id, name: s.name, erklaerung: streckeErklaeren(s) };
+        const alt = streckeId ? await client.strecke(streckeId, c.signal) : null;
+        if (streckeId && !alt) return { error: "Strecke nicht gefunden." };
+        if (!alt && (!neu.name || !neu.stufen)) return { error: "Für eine neue Strecke name und stufen angeben." };
+        if (Object.keys(neu).length === 0) return { error: "Nichts zu ändern angegeben." };
+        const eingabe: StreckeEingabe = {
+          ...(alt
+            ? { beschreibung: alt.beschreibung ?? null, aktiv: alt.aktiv, kriterien: alt.kriterien, scoring: alt.scoring ?? null, tagesziel: alt.tagesziel ?? null, arbeitstage: alt.arbeitstage, wirkungen: alt.wirkungen ?? null, abwesenheitTage: alt.abwesenheitTage ?? null }
+            : {}),
+          ...neu,
+          name: neu.name ?? alt!.name,
+          // Der Ablauf einer Stufe bleibt ihr zugeordnet, auch wenn die neue Fassung ihn nicht nennt.
+          stufen: neu.stufen ? neu.stufen.map((st) => { const wf = st.workflowId ?? alt?.stufen.find((x) => x.id === st.id)?.workflowId; return wf ? { ...st, workflowId: wf } : st; }) : alt!.stufen,
+        };
+        const zufuhr = neu.zufuhr === undefined ? (alt?.zufuhr ?? null) : neu.zufuhr;
+        const anzuhalten = alt && !zufuhr ? nachfuellAblaeufe(alt.id) : [];
+        const zeilen = [
+          neu.name && alt && neu.name !== alt.name ? `Neuer Name: ${neu.name}` : "",
+          neu.stufen ? `Schritte: ${neu.stufen.map((x) => `${x.name} (${kanalName(x.kanal)})`).join(" → ")}` : "",
+          neu.aktiv !== undefined && neu.aktiv !== alt?.aktiv ? (neu.aktiv ? "Die Strecke läuft." : "Die Strecke wird angehalten; nichts wird fällig.") : "",
+          neu.tagesziel ? `Tagesziel: ${neu.tagesziel} neue Leads je Arbeitstag` : neu.tagesziel === null && alt?.tagesziel ? "Tagesziel: keines, geprüfte Leads gehen sofort in die Strecke" : "",
+          neu.kriterien && (neu.kriterien.length > 0 || alt) ? `Kriterien: ${neu.kriterien.length}` : "",
+          neu.scoring !== undefined && alt ? (neu.scoring ? "Bewertung: neu gefasst" : "Bewertung: keine") : "",
+          neu.arbeitstage && alt ? `Arbeitstage: ${neu.arbeitstage.length} je Woche` : "",
+          (neu.wirkungen !== undefined || neu.abwesenheitTage !== undefined) && alt ? "Wirkung von Antworten: geändert" : "",
+          neu.ansprechpartner ? `Ansprechpartner: ${neu.ansprechpartner === "kontakte" ? "aus den Kontakten der Firma" : "Geschäftsführung laut Register"}` : "",
+          neu.beschreibung !== undefined && alt ? "Beschreibung: geändert" : "",
+          neu.zufuhr ? `Neue Kandidaten: Registerfirmen im Umkreis von ${neu.zufuhr.radiusKm} km um ${neu.zufuhr.near}` : neu.zufuhr === null ? "Neue Kandidaten: keine eigene Suche, nur über einen Workflow oder von Hand" : "",
+          anzuhalten.length > 0 ? `Angehalten wird: ${anzuhalten.map((w) => `„${w.name}“`).join(", ")}` : "",
+          neu.optionen?.linkedinBeobachten ? "LinkedIn: Leads der laufenden Strecke werden beobachtet (Abrufkosten, nur mit Monatslimit)" : neu.optionen?.linkedinBeobachten === false && alt ? "LinkedIn: Leads werden nicht beobachtet" : "",
+        ].filter(Boolean);
+        const v = await c.ui.confirmAction(
+          {
+            kind: "mutating",
+            prompt: `${alt ? "Strecke ändern" : "Strecke anlegen"}: „${alt?.name ?? eingabe.name}“${zeilen.length ? `\n\n${zeilen.join("\n")}` : ""}`,
+            confirmValue: "ja",
+            options: [{ value: "ja", label: alt ? "Ändern" : "Anlegen" }, { value: "nein", label: "Verwerfen" }],
+          },
+          c.signal,
+        );
+        if (v !== "ja") return userDeclined("Strecke einrichten");
+        const gespeichert = await client.speichere(alt?.id ?? null, eingabe, c.signal);
+        const angehalten = haltAn(anzuhalten);
+        return {
+          streckeId: gespeichert.id,
+          name: gespeichert.name,
+          erklaerung: streckeErklaeren(gespeichert),
+          ...(angehalten.length > 0 ? { angehalteneAblaeufe: angehalten } : {}),
+          ...(alt && neu.zufuhr && !alt.zufuhr ? { hinweis: "Regelmäßig gesucht wird erst mit dem Ablauf dazu: strecke_ablaeufe_anlegen legt ihn an oder schaltet ihn wieder ein." } : {}),
+        };
       } catch (err) {
         return fehler(err);
       }
@@ -342,13 +463,23 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     summary: "Stand und vollständiger Verlauf eines Leads (alle Kontaktpunkte über alle Kanäle), dazu Prüfergebnis je Kriterium",
     category: "strecke",
     description:
-      "Liefert zu einer Firma (companyId) oder einem Lead (leadId) den Stand in der Strecke, das Prüfergebnis je Kriterium mit Quelle und den vollständigen Verlauf über alle Kanäle (Entwürfe, Versand, Antworten mit Einordnung, LinkedIn, Briefe, Anrufe, Termine). Vor jedem Gesprächsleitfaden, Brief oder Nachfassen aufrufen.",
-    parameters: { type: "object", properties: { companyId: { type: "string" }, leadId: { type: "string" } } },
-    schema: yup.object({ companyId: yup.string().trim().optional(), leadId: yup.string().trim().optional() }),
+      "Liefert zu einer Firma (companyId) oder einem Lead (leadId) den Stand in der Strecke, das Prüfergebnis je Kriterium mit Quelle und den vollständigen Verlauf über alle Kanäle (Entwürfe, Versand, Antworten mit Einordnung, LinkedIn, Briefe, Anrufe, Termine). Vor jedem Gesprächsleitfaden, Brief oder Nachfassen aufrufen. Laufen bei der Firma mehrere Personen mit je eigenem Lead, kommt mit companyId allein die Übersicht aller Personen; person oder leadId wählt eine aus.",
+    parameters: { type: "object", properties: { companyId: { type: "string" }, person: PERSON_FELD, leadId: { type: "string" } } },
+    schema: yup.object({ companyId: yup.string().trim().optional(), person: yup.string().trim().max(160).optional(), leadId: yup.string().trim().optional() }),
     run: async (args, c) => {
       try {
-        const r = await findeLead(args, c.signal);
-        if ("error" in r) return r;
+        const alle = await findeLeads(args, c.signal);
+        if (!Array.isArray(alle)) return alle;
+        if (alle.length > 1) {
+          return {
+            companyId: alle[0]!.lead.companyId,
+            ...(alle[0]!.lead.companyName ? { firma: alle[0]!.lead.companyName } : {}),
+            statusText: `${alle.length} Personen`,
+            leads: alle.map((x) => ({ ...leadKurz(x.lead, x.strecke), strecke: x.strecke?.name ?? null, kontakte: x.aktivitaeten.length, ...(x.aktivitaeten[0] ? { letzterKontakt: verlaufKurz(x.aktivitaeten.reduce((a, b) => (b.zeitpunkt > a.zeitpunkt ? b : a))) } : {}) })),
+            hinweis: "Jede Person hat ihren eigenen Stand und Verlauf. Den vollständigen Verlauf einer Person mit leadId oder person abrufen.",
+          };
+        }
+        const r = alle[0]!;
         return {
           ...leadKurz(r.lead, r.strecke),
           strecke: r.strecke?.name ?? null,
@@ -364,56 +495,132 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
 
   const aufnehmen = defineTool({
     name: "strecke_lead_aufnehmen",
-    summary: "Firmen als Leads in eine Kontaktstrecke aufnehmen; erkennt Dubletten in der Organisation und Kontaktsperren",
+    summary: "Firmen oder einzelne Personen als Leads in eine Kontaktstrecke aufnehmen; erkennt Dubletten je Person und Kontaktsperren",
     category: "strecke",
     description:
-      "Nimmt eine oder mehrere Firmen als Leads in eine Strecke auf. status: 'pruefung' (Standard: die Kriterien werden erst geprüft), 'bereit' (qualifiziert, wartet auf die Tagesfreigabe) oder 'aktiv' (geht sofort in die Strecke). " +
-      "Ist eine Firma schon Lead eines Mitglieds der Organisation, wird sie NICHT doppelt aufgenommen; das Ergebnis nennt, bei wem sie liegt. Gesperrte Firmen oder Personen werden nicht aufgenommen. Immer companyId aus der Firmensuche verwenden, nie raten.",
+      "Nimmt Leads in eine Strecke auf, im Chat oder als Schritt eines Workflows. Je Firma entweder ohne Person (die Prüfung wählt dann den Ansprechpartner) oder mit personen: Dann entsteht für jede Person ein eigener Lead mit eigenem Verlauf, eigener Aufgabe, Antwort und Wiedervorlage, und die Kriterien werden für genau diese Person geprüft. " +
+      "status: 'pruefung' (Standard: die Kriterien werden erst geprüft), 'bereit' (qualifiziert, wartet auf die Tagesfreigabe) oder 'aktiv' (geht sofort in die Strecke). " +
+      "Dieselbe Person derselben Firma wird nie doppelt aufgenommen; mehrfaches Aufrufen mit derselben Liste ist unschädlich. Liegt die Firma bei einem anderen Mitglied, bleibt sie dort. Gesperrte Firmen oder Personen werden nicht aufgenommen. " +
+      "ergebnisse nennt je Person den Ausgang: aufgenommen, uebernommen (der wartende Lead der Firma ohne Ansprechpartner gilt jetzt dieser Person), schon_lead, bei_anderem_mitglied, gesperrt, ohne_person, fehler. companyId und personId immer aus einem Werkzeugergebnis verwenden, nie raten.",
     parameters: {
       type: "object",
       properties: {
         streckeId: { type: "string" },
-        firmen: { type: "array", description: "Höchstens 100 je Aufruf", items: { type: "object", properties: { companyId: { type: "string" }, companyName: { type: "string" }, personId: { type: "string" }, personName: { type: "string" } }, required: ["companyId"] } },
+        firmen: {
+          type: "array",
+          description: `Je Firma ein Eintrag; insgesamt höchstens ${LEADS_JE_AUFRUF} Leads je Aufruf`,
+          items: {
+            type: "object",
+            properties: {
+              companyId: { type: "string" },
+              companyName: { type: "string" },
+              personen: { type: "array", description: "Eine oder mehrere Personen dieser Firma, je Person ein eigener Lead. Leer = für diese Firma wird nichts aufgenommen", items: { type: "object", properties: { personId: { type: "string" }, personName: { type: "string" } }, required: ["personName"] } },
+              personId: { type: "string", description: "Kurzform für genau eine Person" },
+              personName: { type: "string", description: "Kurzform für genau eine Person" },
+            },
+            required: ["companyId"],
+          },
+        },
         status: { type: "string", enum: ["pruefung", "bereit", "aktiv"] },
       },
       required: ["streckeId", "firmen"],
     },
     schema: yup.object({
       streckeId: yup.string().trim().required(),
-      firmen: yup.array().of(yup.object({ companyId: yup.string().trim().min(1).required(), companyName: yup.string().trim().max(240).optional(), personId: yup.string().trim().optional(), personName: yup.string().trim().max(160).optional() })).min(1).max(100).required(),
+      firmen: yup
+        .array()
+        .of(
+          yup.object({
+            companyId: yup.string().trim().min(1).required(),
+            companyName: yup.string().trim().max(240).nullable().optional(),
+            personId: yup.string().trim().nullable().optional(),
+            personName: yup.string().trim().max(160).nullable().optional(),
+            personen: yup.array().of(personSchema).max(LEADS_JE_AUFRUF).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(LEADS_JE_AUFRUF)
+        .required(),
       status: yup.string().oneOf(["pruefung", "bereit", "aktiv"]).optional(),
     }),
     run: async (args, c) => {
       try {
+        // Ein Eintrag je Lead. personen ausdruecklich leer heisst „niemand“, nicht „irgendwer“.
+        const eintraege = args.firmen.flatMap((f): LeadEintrag[] => {
+          const firma = { companyId: f.companyId, companyName: f.companyName || null };
+          const einzeln = f.personId || f.personName ? [{ ...firma, personId: f.personId || null, personName: f.personName || null }] : [];
+          if (!f.personen) return einzeln.length > 0 ? einzeln : [{ ...firma, personId: null, personName: null }];
+          const mehrere = f.personen.map((p) => ({ ...firma, personId: p.personId || null, personName: p.personName || p.name || null, unklar: !(p.personId || p.personName || p.name) }));
+          return einzeln.length + mehrere.length > 0 ? [...einzeln, ...mehrere] : [{ ...firma, personId: null, personName: null, unklar: true }];
+        });
+        if (eintraege.length > LEADS_JE_AUFRUF) return { error: `Höchstens ${LEADS_JE_AUFRUF} Leads je Aufruf; angegeben sind ${eintraege.length}. Bitte aufteilen.` };
         const s = await client.strecke(args.streckeId, c.signal);
         if (!s) return { error: "Strecke nicht gefunden." };
         const status = (args.status ?? "pruefung") as "pruefung" | "bereit" | "aktiv";
-        const namen = args.firmen.slice(0, 8).map((f) => f.companyName ?? f.companyId).join(", ");
-        const v = await c.ui.confirmAction(
-          {
-            kind: "additive",
-            prompt: `${args.firmen.length} ${args.firmen.length === 1 ? "Firma" : "Firmen"} in die Strecke „${s.name}“ aufnehmen (${STATUS_TEXT[status]})?\n\n${namen}${args.firmen.length > 8 ? " …" : ""}`,
-            confirmValue: "ja",
-            options: [{ value: "ja", label: "Aufnehmen" }, { value: "nein", label: "Verwerfen" }],
-          },
-          c.signal,
-        );
-        if (v !== "ja") return userDeclined("Leads aufnehmen");
-        const neu: Array<Record<string, unknown>> = [];
-        const vorhanden: Array<Record<string, unknown>> = [];
-        const gesperrt: Array<Record<string, unknown>> = [];
-        for (const f of args.firmen) {
-          const r = await client.leadAnlegen({ streckeId: s.id, companyId: f.companyId, ...(f.companyName ? { companyName: f.companyName } : {}), ...(f.personId ? { personId: f.personId } : {}), ...(f.personName ? { personName: f.personName } : {}), status }, c.signal);
-          if (r.gesperrt.length > 0) gesperrt.push({ companyId: f.companyId, firma: f.companyName, sperre: r.gesperrt[0]!.art, grund: r.gesperrt[0]!.grund });
-          else if (r.neu && r.lead) neu.push({ leadId: r.lead.id, companyId: f.companyId, firma: f.companyName });
-          else if (r.vorhanden) vorhanden.push({ companyId: f.companyId, firma: f.companyName, liegtBei: r.vorhanden.zustaendigName ?? "anderem Mitglied", stand: STATUS_TEXT[r.vorhanden.status] });
+        const gueltig = eintraege.filter((e) => !e.unklar);
+        const mitPerson = gueltig.some((e) => e.personId || e.personName);
+        const firmen = new Set(gueltig.map((e) => e.companyId)).size;
+        const nenne = (e: LeadEintrag): string => (e.personName || e.personId ? `${e.personName ?? e.personId} (${e.companyName ?? e.companyId})` : (e.companyName ?? e.companyId));
+        if (gueltig.length > 0) {
+          const wieViele = mitPerson ? `${gueltig.length} ${gueltig.length === 1 ? "Lead" : "Leads"} aus ${firmen} ${firmen === 1 ? "Firma" : "Firmen"}` : `${gueltig.length} ${gueltig.length === 1 ? "Firma" : "Firmen"}`;
+          const v = await c.ui.confirmAction(
+            {
+              kind: "additive",
+              prompt: `${wieViele} in die Strecke „${s.name}“ aufnehmen (${STATUS_TEXT[status]})?\n\n${gueltig.slice(0, 8).map(nenne).join(", ")}${gueltig.length > 8 ? " …" : ""}`,
+              confirmValue: "ja",
+              options: [{ value: "ja", label: "Aufnehmen" }, { value: "nein", label: "Verwerfen" }],
+            },
+            c.signal,
+          );
+          if (v !== "ja") return userDeclined("Leads aufnehmen");
         }
-        return { strecke: s.name, aufgenommen: neu.length, neu, schonLead: vorhanden, gesperrt };
+        const ergebnisse: LeadAusgang[] = [];
+        let fehlerInFolge = 0;
+        for (const e of eintraege) {
+          const wen = { companyId: e.companyId, ...(e.companyName ? { firma: e.companyName } : {}), ...(e.personName ? { person: e.personName } : {}), ...(e.personId ? { personId: e.personId } : {}) };
+          if (e.unklar) {
+            ergebnisse.push({ ...wen, ausgang: "ohne_person", grund: "Keine Person angegeben; für diese Firma wurde nichts aufgenommen." });
+            continue;
+          }
+          if (fehlerInFolge >= 3) {
+            ergebnisse.push({ ...wen, ausgang: "fehler", grund: "Nicht versucht, weil die Aufnahme davor mehrfach gescheitert ist." });
+            continue;
+          }
+          try {
+            const r = await client.leadAnlegen({ streckeId: s.id, companyId: e.companyId, ...(e.companyName ? { companyName: e.companyName } : {}), ...(e.personId ? { personId: e.personId } : {}), ...(e.personName ? { personName: e.personName } : {}), status }, c.signal);
+            fehlerInFolge = 0;
+            const sperre = r.gesperrt[0];
+            if (sperre) ergebnisse.push({ ...wen, ausgang: "gesperrt", sperre: sperre.art, ...(sperre.grund ? { grund: sperre.grund } : {}) });
+            else if (r.lead && (r.neu || r.uebernommen)) ergebnisse.push({ ...wen, ausgang: r.neu ? "aufgenommen" : "uebernommen", leadId: r.lead.id });
+            else if (r.lead) ergebnisse.push({ ...wen, ausgang: "schon_lead", leadId: r.lead.id, stand: STATUS_TEXT[r.lead.status], ...(r.lead.zustaendigName ? { liegtBei: r.lead.zustaendigName } : {}), ...(r.lead.streckeId !== s.id ? { grund: "Läuft schon in einer anderen Strecke." } : {}) });
+            else if (r.vorhanden) ergebnisse.push({ ...wen, ausgang: "bei_anderem_mitglied", stand: STATUS_TEXT[r.vorhanden.status], liegtBei: r.vorhanden.zustaendigName ?? "anderem Mitglied" });
+            else ergebnisse.push({ ...wen, ausgang: "fehler", grund: "Unerwartete Antwort; der Lead wurde nicht angelegt." });
+          } catch (err) {
+            if (c.signal.aborted) throw err;
+            fehlerInFolge++;
+            ergebnisse.push({ ...wen, ausgang: "fehler", grund: gatewayText(err) });
+          }
+        }
+        const mit = (...a: LeadAusgang["ausgang"][]): LeadAusgang[] => ergebnisse.filter((x) => a.includes(x.ausgang));
+        const gescheitert = mit("fehler");
+        // Gar nichts gelungen: als Fehler melden, damit ein Workflow es wiederholt.
+        if (gescheitert.length === ergebnisse.length) return { error: gescheitert[0]!.grund ?? "Die Aufnahme ist gescheitert.", ergebnisse };
+        const ohneAusgang = (x: LeadAusgang): Omit<LeadAusgang, "ausgang"> => { const { ausgang: _, ...rest } = x; return rest; };
+        return {
+          strecke: s.name,
+          aufgenommen: mit("aufgenommen").length,
+          ...(mit("uebernommen").length ? { uebernommen: mit("uebernommen").length } : {}),
+          ...(gescheitert.length ? { gescheitert: gescheitert.length } : {}),
+          ergebnisse,
+          neu: mit("aufgenommen").map(ohneAusgang),
+          schonLead: mit("schon_lead", "bei_anderem_mitglied").map(ohneAusgang),
+          gesperrt: mit("gesperrt").map(ohneAusgang),
+        };
       } catch (err) {
         return fehler(err);
       }
     },
-    preview: (r) => ("error" in r ? `Fehler: ${r.error}` : "userDeclined" in r ? "verworfen" : `${r.aufgenommen} aufgenommen, ${r.schonLead.length} schon Lead, ${r.gesperrt.length} gesperrt`),
+    preview: (r) => ("error" in r ? `Fehler: ${r.error}` : "userDeclined" in r ? "verworfen" : `${r.aufgenommen} aufgenommen, ${r.schonLead.length} schon Lead, ${r.gesperrt.length} gesperrt${r.gescheitert ? `, ${r.gescheitert} gescheitert` : ""}`),
   });
 
   const aendern = defineTool({
@@ -421,8 +628,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     summary: "Lead pausieren, stoppen, wieder aufnehmen, übergeben; Kontaktgrundlage oder Ansprechpartner festhalten",
     category: "strecke",
     description:
-      "Ändert einen Lead: status ('aktiv' = (wieder) in die Strecke, 'pausiert' mit pausiertBis, 'gestoppt' mit stoppGrund, 'abgeschlossen', 'pruefliste', 'bereit', 'ausgeschieden'), zustaendig (Kennung eines Mitglieds), Ansprechpartner (personId, personName) und kontaktgrundlage je Kanal " +
-      "(einwilligung, bestandskunde, anfrage, mutmasslich, keine). Aus der Prüfliste zurück in die Strecke: status 'aktiv' (wenn der Nutzer das fehlende Kriterium selbst bestätigt hat) oder 'bereit'.",
+      "Ändert einen Lead: status ('aktiv' = (wieder) in die Strecke, 'pausiert' mit pausiertBis, 'gestoppt' mit stoppGrund, 'abgeschlossen', 'pruefliste', 'bereit', 'ausgeschieden'), zustaendig (Kennung eines Mitglieds), Ansprechpartner (personId, personName; der Lead gilt dann genau dieser Person) und kontaktgrundlage je Kanal " +
+      "(einwilligung, bestandskunde, anfrage, mutmasslich, keine). Aus der Prüfliste zurück in die Strecke: status 'aktiv' (wenn der Nutzer das fehlende Kriterium selbst bestätigt hat) oder 'bereit'. Laufen bei der Firma mehrere Personen, leadId angeben; zustaendig gilt immer für alle Leads der Firma.",
     parameters: {
       type: "object",
       properties: {
@@ -455,13 +662,13 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         const was = [
           args.status ? `Stand: ${STATUS_TEXT[args.status as LeadStatus]}${args.pausiertBis ? ` bis ${args.pausiertBis}` : ""}` : "",
           args.stoppGrund ? `Grund: ${args.stoppGrund}` : "",
-          args.zustaendig ? `übergeben an ${args.zustaendig}` : "",
+          args.zustaendig ? `übergeben an ${args.zustaendig} (gilt für alle Leads dieser Firma)` : "",
           args.personName ? `Ansprechpartner: ${args.personName}` : "",
           args.kontaktgrundlage ? `Kontaktgrundlage: ${Object.entries(args.kontaktgrundlage).map(([k, v]) => `${kanalName(k)} ${String(v)}`).join(", ")}` : "",
         ].filter(Boolean);
         if (was.length === 0) return { error: "Nichts zu ändern angegeben." };
         const v = await c.ui.confirmAction(
-          { kind: "mutating", prompt: `Lead ${r.lead.companyName ?? r.lead.companyId} ändern?\n\n${was.join("\n")}`, confirmValue: "ja", options: [{ value: "ja", label: "Ändern" }, { value: "nein", label: "Verwerfen" }] },
+          { kind: "mutating", prompt: `Lead ${wer(r.lead)} ändern?\n\n${was.join("\n")}`, confirmValue: "ja", options: [{ value: "ja", label: "Ändern" }, { value: "nein", label: "Verwerfen" }] },
           c.signal,
         );
         if (v !== "ja") return userDeclined("Lead ändern");
@@ -528,12 +735,14 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       "Hält eine Aktivität zu einem Lead fest und schreibt die Strecke fort. So bestätigt der Nutzer Schritte, die er selbst ausgeführt hat, und so vermerkt AVA Vorbereitetes. " +
       "ereignis: entwurf (AVA hat vorbereitet), gesendet (Mail oder Nachricht ist raus), angefragt (Kontaktanfrage gesendet), angenommen (Anfrage angenommen), kommentar, antwort (mit klasse: interesse, einwand, spaeter, absage, widerspruch, abwesenheit, unklar), ruecklaeufer (unzustellbar), " +
       "freigegeben, uebergeben, zugestellt, fehler, ergebnis (Anruf, mit ergebnis: erreicht, nicht_erreicht, termin, spaeter, kein_interesse, widerspruch), termin, uebersprungen (Schritt auslassen, mit notiz als Grund), notiz. " +
-      "Wirkung: Interesse und Absage beenden die Strecke auf allen Kanälen, Widerspruch setzt zusätzlich eine Kontaktsperre, 'spaeter' pausiert bis wiedervorlage, Abwesenheit verschiebt, ein Termin schließt ab. " +
+      "Festgehalten wird immer bei einer Person: Laufen bei der Firma mehrere, person oder leadId angeben. " +
+      "Wirkung: Interesse und Absage beenden die Strecke dieser Person auf allen Kanälen (andere Personen der Firma laufen weiter), Widerspruch setzt eine Kontaktsperre und hält alle Leads der Firma an, 'spaeter' pausiert bis wiedervorlage, Abwesenheit verschiebt, ein Termin schließt ab. " +
       "erfasstVon 'mitglied', wenn der Nutzer es selbst getan oder berichtet hat. Sagt der Nutzer „ist raus“, „hab ich geschickt“, „hat angenommen“, „nicht erreicht“, dann genau das festhalten und nicht nachfragen.",
     parameters: {
       type: "object",
       properties: {
         companyId: { type: "string" },
+        person: PERSON_FELD,
         leadId: { type: "string" },
         kanal: { type: "string", description: "mail, linkedin, brief, telefon oder der Kanal der Stufe" },
         ereignis: { type: "string" },
@@ -553,6 +762,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     },
     schema: yup.object({
       companyId: yup.string().trim().optional(),
+      person: yup.string().trim().max(160).optional(),
       leadId: yup.string().trim().optional(),
       kanal: kurzname().required(),
       ereignis: kurzname().required(),
@@ -580,7 +790,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         }
         const was = `${kanalName(args.kanal)}: ${ereignisName(args.ereignis)}${args.klasse ? ` (${klasseName(args.klasse)})` : ""}${args.ergebnis ? ` (${args.ergebnis.replace(/_/g, " ")})` : ""}`;
         const v = await c.ui.confirmAction(
-          { kind: "additive", prompt: `Festhalten für ${r.lead.companyName ?? r.lead.companyId}${r.lead.personName ? `, ${r.lead.personName}` : ""}?\n\n${was}${args.wiedervorlage ? `\nWiedervorlage: ${args.wiedervorlage}` : ""}${args.notiz ? `\n${args.notiz.slice(0, 300)}` : ""}`, confirmValue: "ja", options: [{ value: "ja", label: "Festhalten" }, { value: "nein", label: "Verwerfen" }] },
+          { kind: "additive", prompt: `Festhalten für ${wer(r.lead)}?\n\n${was}${args.wiedervorlage ? `\nWiedervorlage: ${args.wiedervorlage}` : ""}${args.notiz ? `\n${args.notiz.slice(0, 300)}` : ""}`, confirmValue: "ja", options: [{ value: "ja", label: "Festhalten" }, { value: "nein", label: "Verwerfen" }] },
           c.signal,
         );
         if (v !== "ja") return userDeclined("Schritt festhalten");
@@ -672,7 +882,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       try {
         const s = await client.strecke(args.streckeId, c.signal);
         if (!s) return { error: "Strecke nicht gefunden." };
-        if (!s.zufuhr) return { error: `Für „${s.name}“ ist nicht festgelegt, woher neue Kandidaten kommen. Mit dem Nutzer Ort und Umkreis klären und über strecke_einrichten (zufuhr) setzen, oder Firmen mit strecke_lead_aufnehmen aufnehmen.` };
+        // Kein Fehler: Die eigene Suche ist bewusst aus, ein noch laufender Ablauf soll nicht scheitern.
+        if (!s.zufuhr) return { strecke: s.name, aufgenommen: 0, firmen: [], hinweis: `„${s.name}“ sucht nicht selbst nach neuen Kandidaten. Leads kommen über einen Workflow oder von Hand (strecke_lead_aufnehmen). Soll die Strecke selbst suchen, mit dem Nutzer Ort und Umkreis klären und über strecke_einrichten (zufuhr) setzen.` };
         if (!args.vorschau) {
           const v = await c.ui.confirmAction(
             {
@@ -878,28 +1089,39 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     return { weiter: false, pruefliste: true, grund, hinweis: "Der Lead steht jetzt in der Prüfliste." };
   }
 
+  /** Warum die Stufe bei diesem Lead gerade nicht vorzubereiten ist; null = sie ist dran. */
+  function nichtDran(x: StreckenLeadMitVerlauf, stufeId: string): string | null {
+    const { lead, strecke } = x;
+    if (!strecke) return "Die Firma ist in keiner Strecke.";
+    if (!strecke.stufen.some((s) => s.id === stufeId)) return `Die Strecke „${strecke.name}“ hat keine Stufe „${stufeId}“.`;
+    if (!strecke.aktiv) return "Die Strecke ist angehalten.";
+    if (lead.status !== "aktiv") return `Der Lead ist nicht in der Strecke (${STATUS_TEXT[lead.status]}).`;
+    const st = lead.stand?.[stufeId];
+    if (st?.erledigtAm || st?.uebersprungenAm) return "Die Stufe ist schon erledigt.";
+    if (st?.vorbereitetAm) return "Die Stufe ist schon vorbereitet und wartet auf den Menschen.";
+    if (!st?.faelligAb || st.faelligAb > heuteBerlin()) return "Die Stufe ist noch nicht dran.";
+    return null;
+  }
+
   const stufeBeginnen = defineTool({
     name: "strecke_stufe_beginnen",
     summary: "Erster Schritt eines Ablaufs, der eine Stufe der Kontaktstrecke vorbereitet: prüft Stand, Kontaktsperre und Kontaktgrundlage",
     category: "strecke",
     description:
-      "Für Abläufe, die eine Stufe einer Kontaktstrecke vorbereiten: prüft für die Firma, ob die Stufe jetzt dran und noch nicht vorbereitet ist, ob eine Kontaktsperre besteht und, wenn die Stufe es verlangt, ob eine Kontaktgrundlage für den Kanal dokumentiert ist. " +
+      "Für Abläufe, die eine Stufe einer Kontaktstrecke vorbereiten: prüft für die Firma, ob die Stufe jetzt dran und noch nicht vorbereitet ist (laufen mehrere Personen der Firma, ist je Aufruf eine an der Reihe), ob eine Kontaktsperre besteht und, wenn die Stufe es verlangt, ob eine Kontaktgrundlage für den Kanal dokumentiert ist. " +
       "Liefert `weiter` (true/false), den Lead, den Ansprechpartner, die Art des Entwurfs (`art` für ansprache_vorbereiten) und bei Briefen die Anschrift. Bei `weiter: false` nichts vorbereiten. Fehlt die Kontaktgrundlage, wird die Stufe ausgelassen (wenn sie optional ist) oder der Lead kommt in die Prüfliste.",
-    parameters: { type: "object", properties: { companyId: { type: "string" }, stufe: { type: "string", description: "id der Stufe" } }, required: ["companyId", "stufe"] },
-    schema: yup.object({ companyId: yup.string().trim().required(), stufe: kurzname().required() }),
+    parameters: { type: "object", properties: { companyId: { type: "string" }, stufe: { type: "string", description: "id der Stufe" }, streckeId: { type: "string", description: "Nur Leads dieser Strecke" }, leadId: { type: "string", description: "Genau dieser Lead; ohne Angabe die nächste Person der Firma, bei der die Stufe dran ist" } }, required: ["companyId", "stufe"] },
+    schema: yup.object({ companyId: yup.string().trim().required(), stufe: kurzname().required(), streckeId: yup.string().trim().optional(), leadId: yup.string().trim().optional() }),
     run: async (args, c) => {
       try {
         const r = await client.leadZuFirma(args.companyId, c.signal);
-        if (!r.lead || !r.strecke) return { weiter: false, grund: r.vorhanden ? "Der Lead gehört einem anderen Mitglied." : "Die Firma ist in keiner Strecke." };
-        const lead = r.lead;
-        const stufe = r.strecke.stufen.find((s) => s.id === args.stufe);
-        if (!stufe) return { weiter: false, grund: `Die Strecke „${r.strecke.name}“ hat keine Stufe „${args.stufe}“.` };
-        if (!r.strecke.aktiv) return { weiter: false, grund: "Die Strecke ist angehalten." };
-        if (lead.status !== "aktiv") return { weiter: false, grund: `Der Lead ist nicht in der Strecke (${STATUS_TEXT[lead.status]}).` };
-        const st = lead.stand?.[stufe.id];
-        if (st?.erledigtAm || st?.uebersprungenAm) return { weiter: false, grund: "Die Stufe ist schon erledigt." };
-        if (st?.vorbereitetAm) return { weiter: false, grund: "Die Stufe ist schon vorbereitet und wartet auf den Menschen." };
-        if (!st?.faelligAb || st.faelligAb > heuteBerlin()) return { weiter: false, grund: "Die Stufe ist noch nicht dran." };
+        const alle = leadsDerFirma(r).filter((x) => (!args.leadId || x.lead.id === args.leadId) && (!args.streckeId || x.lead.streckeId === args.streckeId));
+        if (alle.length === 0) return { weiter: false, grund: !r.lead && r.vorhanden ? "Der Lead gehört einem anderen Mitglied." : "Die Firma ist in keiner Strecke." };
+        const dran = alle.filter((x) => nichtDran(x, args.stufe) === null);
+        const gewaehlt = reihum(`stufe:${args.stufe}`, dran);
+        const stufe = gewaehlt?.strecke?.stufen.find((s) => s.id === args.stufe);
+        if (!gewaehlt || !stufe) return { weiter: false, grund: nichtDran(alle[0]!, args.stufe) ?? "Die Stufe ist noch nicht dran." };
+        const { lead, strecke, aktivitaeten } = gewaehlt;
         const sperre = await client.pruefe({ companyId: lead.companyId, ...(lead.personId ? { personId: lead.personId } : {}), kanal: stufe.kanal }, c.signal);
         if (sperre.gesperrt) return { weiter: false, gesperrt: true, grund: "Für diese Firma oder Person besteht eine Kontaktsperre." };
         if (stufe.grundlagePflicht) {
@@ -918,14 +1140,14 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           firma: lead.companyName ?? null,
           person: lead.personName ?? null,
           personId: lead.personId ?? null,
-          strecke: r.strecke.name,
+          strecke: strecke?.name ?? null,
           stufe: stufe.id,
           schritt: stufe.name,
           kanal: stufe.kanal,
           art: entwurfsart(stufe),
           ausfuehrung: stufe.ausfuehrung,
           ...(anschrift ? { anschrift } : {}),
-          bisherigeKontakte: r.aktivitaeten.length,
+          bisherigeKontakte: aktivitaeten.length,
         };
       } catch (err) {
         return { weiter: false, ...fehler(err) };
@@ -939,14 +1161,18 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     summary: "Stufe einer Kontaktstrecke auslassen, weil etwas fehlt (z. B. keine Adresse, kein Profil)",
     category: "strecke",
     description: "Für Abläufe: lässt eine Stufe für einen Lead aus, weil eine Voraussetzung fehlt (z. B. keine nutzbare Mail-Adresse, kein LinkedIn-Profil). Ist die Stufe als optional eingestellt, laufen die folgenden Schritte weiter; sonst kommt der Lead mit dem Grund in die Prüfliste. `grund` in einem Satz für den Nutzer.",
-    parameters: { type: "object", properties: { companyId: { type: "string" }, stufe: { type: "string" }, grund: { type: "string" } }, required: ["companyId", "stufe", "grund"] },
-    schema: yup.object({ companyId: yup.string().trim().required(), stufe: kurzname().required(), grund: yup.string().trim().min(3).max(200).required() }),
+    parameters: { type: "object", properties: { companyId: { type: "string" }, leadId: { type: "string", description: "Der Lead aus strecke_stufe_beginnen" }, stufe: { type: "string" }, grund: { type: "string" } }, required: ["companyId", "stufe", "grund"] },
+    schema: yup.object({ companyId: yup.string().trim().required(), leadId: yup.string().trim().optional(), stufe: kurzname().required(), grund: yup.string().trim().min(3).max(200).required() }),
     run: async (args, c) => {
       try {
-        const r = await client.leadZuFirma(args.companyId, c.signal);
-        if (!r.lead || !r.strecke) return { error: "Die Firma ist kein eigener Lead." };
+        const alle = leadsDerFirma(await client.leadZuFirma(args.companyId, c.signal));
+        // Aeltere Ablaeufe nennen den Lead nicht: gemeint ist der, dessen Stufe zuletzt begonnen wurde.
+        const wann = (x: StreckenLeadMitVerlauf): number => zuletztDran.get(`stufe:${args.stufe}:${x.lead.id}`) ?? 0;
+        const r = args.leadId ? alle.find((x) => x.lead.id === args.leadId) : [...alle].sort((x, y) => wann(y) - wann(x))[0];
+        if (!r?.strecke) return { error: "Die Firma ist kein eigener Lead." };
         const stufe = r.strecke.stufen.find((s) => s.id === args.stufe);
         if (!stufe) return { error: `Die Strecke hat keine Stufe „${args.stufe}“.` };
+        if (alle.length > 1 && !args.leadId && nichtDran(r, args.stufe) !== null) return { error: "Bei dieser Firma laufen mehrere Personen als eigene Leads. Mit leadId angeben, wer gemeint ist.", leads: alle.map(auswahl) };
         return await lasseAus(r.lead, stufe, args.grund, c.signal);
       } catch (err) {
         return fehler(err);
@@ -986,12 +1212,14 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         const s = await client.strecke(args.streckeId, c.signal);
         if (!s) return { error: "Strecke nicht gefunden." };
         const plan = ablaeufeFuerStrecke(s, { takt: args.takt ?? 60, werkzeugDa: (n) => deps.werkzeugDa?.(n) ?? true });
+        const anzuhalten = s.zufuhr ? [] : nachfuellAblaeufe(s.id);
         const v = await c.ui.confirmAction(
           {
             kind: "mutating",
             prompt:
               `Abläufe für „${s.name}“ anlegen?\n\n${plan.map((p) => `• ${p.def.name}`).join("\n")}\n\n` +
               `Sie laufen alle ${args.takt ?? 60} Minuten, solange AVA läuft, und bereiten vor, ohne jedes Mal zu fragen: Entwürfe ablegen, Texte und Dokumente erstellen, Schritte festhalten. Versendet wird dabei nichts.` +
+              (anzuhalten.length > 0 ? `\n\nDie Strecke sucht nicht mehr selbst; angehalten wird: ${anzuhalten.map((w) => `„${w.name}“`).join(", ")}` : "") +
               (plan.some((p) => p.hinweis) ? `\n\nHinweise:\n${plan.filter((p) => p.hinweis).map((p) => `• ${p.hinweis}`).join("\n")}` : ""),
             confirmValue: "ja",
             options: [{ value: "ja", label: "Anlegen" }, { value: "nein", label: "Verwerfen" }],
@@ -1012,7 +1240,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           }
         }
         await client.speichere(s.id, { name: s.name, beschreibung: s.beschreibung ?? null, aktiv: s.aktiv, stufen, kriterien: s.kriterien, scoring: s.scoring ?? null, tagesziel: s.tagesziel ?? null, arbeitstage: s.arbeitstage, wirkungen: s.wirkungen ?? null, abwesenheitTage: s.abwesenheitTage ?? null }, c.signal);
-        return { strecke: s.name, angelegt, hinweis: "Die Abläufe laufen, solange AVA läuft. Was an einem Tag liegen bleibt, ist beim nächsten Lauf weiter fällig." };
+        const angehalten = haltAn(anzuhalten);
+        return { strecke: s.name, angelegt, ...(angehalten.length > 0 ? { angehalteneAblaeufe: angehalten } : {}), hinweis: "Die Abläufe laufen, solange AVA läuft. Was an einem Tag liegen bleibt, ist beim nächsten Lauf weiter fällig." };
       } catch (err) {
         return fehler(err);
       }
@@ -1057,12 +1286,13 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       type: "object",
       properties: {
         companyId: { type: "string" },
+        person: PERSON_FELD,
         leadId: { type: "string" },
         stufe: { type: "string", description: "id der Stufe; ohne Angabe die Stufe, deren Fassung wartet" },
         dienstWerkzeug: { type: "string", description: "Nur wenn mehrere verbundene Dienste in Frage kommen: der gewählte Name aus `kandidaten`" },
       },
     },
-    schema: yup.object({ companyId: yup.string().trim().optional(), leadId: yup.string().trim().optional(), stufe: kurzname().optional(), dienstWerkzeug: yup.string().trim().max(80).optional() }),
+    schema: yup.object({ companyId: yup.string().trim().optional(), person: yup.string().trim().max(160).optional(), leadId: yup.string().trim().optional(), stufe: kurzname().optional(), dienstWerkzeug: yup.string().trim().max(80).optional() }),
     run: async (args, c) => {
       try {
         const r = await findeLead(args, c.signal);
@@ -1163,23 +1393,29 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     preview: (r) => ("error" in r ? `Fehler: ${String(r.error)}` : "userDeclined" in r ? "abgebrochen" : `${(r as { anzahl: number }).anzahl} Vorgänge`),
   });
 
+  /** Wann die vollstaendige Aufbereitung einer Firma zuletzt angestossen wurde (diese Sitzung). */
+  const aufbereitungAb = new Map<string, number>();
+
   const leadPruefen = defineTool({
     name: "strecke_lead_pruefen",
     summary: "Lead gegen die Kriterien seiner Kontaktstrecke prüfen: je Kriterium erfüllt, nicht erfüllt oder unbekannt, mit Quelle; holt fehlende Daten von der günstigsten Quelle an",
     category: "strecke",
     description:
-      "Prüft einen Lead gegen die Kriterien und die Bewertung seiner Strecke. Ergebnis je Kriterium mit Wert und Quelle. Alles belegt: der Lead kommt in den Vorrat. Ein Pflichtkriterium verfehlt: er scheidet aus. Unbelegt, obwohl die Quelle vorliegt: Prüfliste. " +
+      "Prüft einen Lead gegen die Kriterien und die Bewertung seiner Strecke. Gilt der Lead einer bestimmten Person, werden die Kriterien nur für sie geprüft, nie für eine andere Person der Firma. Laufen mehrere Personen, nimmt companyId allein die nächste, die auf ihre Prüfung wartet. Ergebnis je Kriterium mit Wert und Quelle. Alles belegt: der Lead kommt in den Vorrat. Ein Pflichtkriterium verfehlt: er scheidet aus. Unbelegt, obwohl die Quelle vorliegt: Prüfliste. " +
       "Fehlt noch eine Datenquelle, wird die günstigste angestoßen (erst der Registerabruf, dann Gesellschafterliste und Abdruck, zuletzt die vollständige Aufbereitung für Abschluss und Kontaktdaten, die gegen das Kontingent zählt) und beim nächsten Aufruf weitergeprüft; das dauert Minuten bis Stunden. " +
       "Nie ein Kriterium als erfüllt annehmen, das hier als unbekannt steht. nurLesen=true prüft, ohne etwas abzurufen.",
-    parameters: { type: "object", properties: { companyId: { type: "string" }, leadId: { type: "string" }, nurLesen: { type: "boolean" } } },
-    schema: yup.object({ companyId: yup.string().trim().optional(), leadId: yup.string().trim().optional(), nurLesen: yup.boolean().optional() }),
+    parameters: { type: "object", properties: { companyId: { type: "string" }, person: PERSON_FELD, leadId: { type: "string" }, nurLesen: { type: "boolean" } } },
+    schema: yup.object({ companyId: yup.string().trim().optional(), person: yup.string().trim().max(160).optional(), leadId: yup.string().trim().optional(), nurLesen: yup.boolean().optional() }),
     run: async (args, c) => {
       try {
-        const r = await findeLead(args, c.signal);
-        if ("error" in r) return r;
+        const alle = await findeLeads(args, c.signal);
+        if (!Array.isArray(alle)) return alle;
+        const wartend = alle.filter((x) => x.lead.status === "pruefung").sort((x, y) => (x.lead.pruefStand?.zuletzt ?? "").localeCompare(y.lead.pruefStand?.zuletzt ?? ""));
+        const r = alle.length === 1 ? alle[0]! : reihum("pruefen", wartend);
+        if (!r) return { error: "Bei dieser Firma laufen mehrere Personen als eigene Leads, und keine wartet auf die Prüfung. Mit leadId oder person angeben, wer gemeint ist.", leads: alle.map(auswahl) };
         if (!args.nurLesen) {
           const v = await c.ui.confirmAction(
-            { kind: "mutating", prompt: `${r.lead.companyName ?? r.lead.companyId} gegen die Kriterien der Strecke prüfen?\n\nFehlende Daten rufe ich von der günstigsten Quelle ab; die Prüfung der Registerdaten zählt nicht als aktive Firma. Erfüllt die Firma alle Pflichtkriterien oder braucht ein Kriterium Abschluss oder Kontaktdaten, wird sie vollständig aufbereitet; das zählt gegen dein Kontingent.`, confirmValue: "ja", options: [{ value: "ja", label: "Prüfen" }, { value: "nein", label: "Verwerfen" }] },
+            { kind: "mutating", prompt: `${wer(r.lead)} gegen die Kriterien der Strecke prüfen?\n\nFehlende Daten rufe ich von der günstigsten Quelle ab; die Prüfung der Registerdaten zählt nicht als aktive Firma. Erfüllt die Firma alle Pflichtkriterien oder braucht ein Kriterium Abschluss oder Kontaktdaten, wird sie vollständig aufbereitet; das zählt gegen dein Kontingent.`, confirmValue: "ja", options: [{ value: "ja", label: "Prüfen" }, { value: "nein", label: "Verwerfen" }] },
             c.signal,
           );
           if (v !== "ja") return userDeclined("Lead prüfen");
@@ -1189,7 +1425,9 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         // Wer alle Pflichtkriterien erfuellt, wird vollstaendig aufbereitet (Profil, Website, Kontakte),
         // auch wenn kein Kriterium diese Daten brauchte: Sonst fehlt der Ansprache die Grundlage.
         // Erst damit zaehlt die Firma als aktive Firma im Tarif.
-        const qualifiziertOhneBestand = p.urteil === "erfuellt" && p.imBestand === false && p.ruhend !== true;
+        // Weitere Personen derselben Firma stossen sie nicht noch einmal an.
+        const laeuftSchon = Date.now() - (aufbereitungAb.get(r.lead.companyId) ?? 0) < 60 * 60_000;
+        const qualifiziertOhneBestand = p.urteil === "erfuellt" && p.imBestand === false && p.ruhend !== true && !laeuftSchon;
         if (p.urteil === "erfuellt" && p.ruhend === true) aufbereitung = "Die Firma ruht in deinem Bestand; aktiviere sie, damit sie vollständig aufbereitet wird.";
         if ((p.verlangt === "aufbereiten" || qualifiziertOhneBestand) && !args.nurLesen) {
           // Abschluss und Kontaktdaten entstehen nur bei der vollstaendigen Aufbereitung in der AVA des Nutzers.
@@ -1198,6 +1436,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           else {
             try {
               const e = (await imp.run(imp.parseArgs({ companyIds: [r.lead.companyId], transactionName: `${qualifiziertOhneBestand ? "Leads" : "Prüfung"}: ${r.strecke?.name ?? "Kontaktstrecke"}` }), c)) as Record<string, unknown>;
+              if (e?.userDeclined !== true && typeof e?.error !== "string") aufbereitungAb.set(r.lead.companyId, Date.now());
               aufbereitung = e?.userDeclined === true ? "Die Aufbereitung wurde abgelehnt." : typeof e?.error === "string" ? `Aufbereitung nicht gestartet: ${e.error}` : qualifiziertOhneBestand ? "Der Lead ist qualifiziert; die Firma wird jetzt vollständig aufbereitet (Profil, Website, Kontakte)." : "Die Firma wird vollständig aufbereitet; die Prüfung geht danach von selbst weiter.";
             } catch (err) {
               aufbereitung = `Aufbereitung nicht gestartet: ${err instanceof Error ? err.message : String(err)}`;
@@ -1206,6 +1445,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         }
         const urteilText = { erfuellt: "Alle Pflichtkriterien sind belegt", ausgeschieden: "Scheidet aus", pruefliste: "Braucht deine Prüfung", offen: "Noch nicht entschieden" }[p.urteil];
         return {
+          leadId: r.lead.id,
+          ...(r.lead.personName ? { person: r.lead.personName } : {}),
           urteil: urteilText,
           begruendung: p.begruendung,
           ...(p.fehlt ? { fehlt: p.fehlt } : {}),
@@ -1216,6 +1457,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           ...(p.score != null ? { bewertung: p.score, bewertungJeDimension: p.scoreDetails.map((d) => `${d.name} (${d.gewicht} %): ${d.wert == null ? "nicht bestimmbar" : Math.round(d.wert * 100) + " von 100"}`) } : {}),
           kriterien: (p.lead.pruefung ?? []).map((k) => ({ kriterium: k.name ?? k.feld, pflicht: k.muss, status: k.status === "erfuellt" ? "erfüllt" : k.status === "nicht_erfuellt" ? "nicht erfüllt" : "unbekannt", ...(k.wert != null ? { wert: k.wert } : {}), ...(k.quelle ? { quelle: k.quelle } : {}), ...(k.quelleUrl ? { quelleUrl: k.quelleUrl } : {}), ...(k.hinweis ? { hinweis: k.hinweis } : {}) })),
           stand: STATUS_TEXT[p.lead.status],
+          ...(wartend.length > 1 ? { weitereInPruefung: wartend.filter((x) => x !== r).map((x) => ({ leadId: x.lead.id, person: x.lead.personName ?? "ohne Ansprechpartner" })) } : {}),
         };
       } catch (err) {
         return fehler(err);

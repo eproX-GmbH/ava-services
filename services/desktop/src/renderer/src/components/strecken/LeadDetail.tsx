@@ -10,7 +10,7 @@ import { ereignisName, ergebnisName, kanalName, klasseName, sperrArtName, status
 import { XIcon } from "../icons";
 import { Pruefergebnis } from "./Pruefergebnis";
 import { Vorbereitet } from "./Vorbereitet";
-import { Fehler, FirmaLink, Laedt, Meldung, datumText, fehlerText, grundText, heuteIso, hole, inTagenIso, useAbruf, wertText, zeitText, type MeldungZustand } from "./gemeinsam";
+import { Fehler, FirmaLink, Laedt, Meldung, datumText, fehlerText, grundText, heuteIso, hole, inTagenIso, leadName, useAbruf, wertText, zeitText, type MeldungZustand } from "./gemeinsam";
 
 type Formular = "pausieren" | "stoppen" | "sperre" | null;
 
@@ -144,7 +144,7 @@ function SperrFormular({
         </label>
       </div>
       <p className="strecken-leise strecken-formular__hinweis">
-        Die Sperre gilt für deine ganze Organisation. Ohne Kanal endet die laufende Strecke für diesen Kontakt.
+        Die Sperre gilt für deine ganze Organisation. Ohne Kanal endet die laufende Strecke {nurPerson ? "für diese Person" : "für alle Personen dieser Firma"}.
         {art === "widerspruch" ? " Einen Widerspruch können später nur Admins aufheben." : ""}
       </p>
       <div className="strecken-formular__knoepfe">
@@ -230,7 +230,7 @@ export function LeadDetail({
   }
 
   const { lead, aktivitaeten, strecke } = abruf.daten;
-  const name = lead.companyName ?? "Lead";
+  const name = leadName(lead);
   const laeuft = lead.status === "aktiv" || lead.status === "bereit" || lead.status === "pruefung" || lead.status === "pruefliste";
   const ruht = lead.status === "pausiert" || lead.status === "gestoppt" || lead.status === "abgeschlossen" || lead.status === "ausgeschieden";
   // Prüfliste und Vorrat: der Lead kann von Hand in die Strecke genommen werden.
@@ -364,7 +364,7 @@ export function LeadDetail({
                     ...(e.grund ? { grund: e.grund } : {}),
                   }),
                 ),
-              `Kontaktsperre für ${e.nurPerson ? lead.personName || "die Person" : name} gesetzt.`,
+              `Kontaktsperre für ${e.nurPerson ? lead.personName || "die Person" : lead.companyName || "die Firma"} gesetzt.`,
             )
           }
         />

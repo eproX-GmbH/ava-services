@@ -44,4 +44,12 @@ const engine = spawnSync(
   ["--import", "tsx", join(here, "_test-workflows-engine.inner.mjs")],
   { stdio: "inherit", cwd: root },
 );
-process.exit(engine.status ?? 1);
+if ((engine.status ?? 1) !== 0) process.exit(engine.status ?? 1);
+
+// Neue Firmen am Ende aufraeumen und die Rueckschau ueber Laeufe (PM-2026-0093/0097).
+const aufraeumen = spawnSync(
+  process.execPath,
+  ["--import", "tsx", join(here, "_test-workflows-aufraeumen.inner.mjs")],
+  { stdio: "inherit", cwd: root },
+);
+process.exit(aufraeumen.status ?? 1);

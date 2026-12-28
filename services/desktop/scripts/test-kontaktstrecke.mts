@@ -300,7 +300,7 @@ check(problemeZ.length === 0, `der Ablauf ist gültig (${problemeZ.join("; ")})`
 check(toolActionKind("strecke_kandidaten") === "additive" && isToolAllowedInWorkflows("strecke_kandidaten") && werkzeugTitel("strecke_kandidaten") === "Neue Kandidaten in eine Kontaktstrecke aufnehmen", "Wirkungsklasse, Workflow-Freigabe und Titel");
 antwort = "ja"; fragen = [];
 r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
-check(/nicht festgelegt, woher neue Kandidaten kommen/.test(r.error) && fragen.length === 0, "ohne Zufuhr an der Strecke: klare Auskunft, keine Rückfrage");
+check(r.error === undefined && r.aufgenommen === 0 && /sucht nicht selbst nach neuen Kandidaten/.test(r.hinweis) && fragen.length === 0, "ohne Zufuhr an der Strecke: klare Auskunft, kein Fehler, keine Rückfrage");
 (lang as any).zufuhr = mitZufuhr.zufuhr;
 zufuhrBody = null;
 r = await lauf("strecke_kandidaten", { streckeId: "ks_1", vorschau: true });
@@ -318,6 +318,170 @@ r = await lauf("strecke_kandidaten", { streckeId: "ks_1" });
 check(r.userDeclined === true, "abgelehnt: nichts aufgenommen");
 delete (lang as any).zufuhr;
 check(/aus den aktuellen Kontakten der Firma \(nach Position\)/.test(streckeErklaeren({ ...lang, ansprechpartner: "kontakte" })) && !/aus den aktuellen Kontakten/.test(streckeErklaeren(lang)), "Erklärung nennt die Wahl der Ansprechpartner aus den Kontakten");
+
+console.log("Mehrere Personen einer Firma");
+{
+  const { heuteBerlin } = await load("../src/main/kontaktstrecke/stufen-workflows.ts");
+  const heute = heuteBerlin();
+  const person = (id: string, name: string, mehr: any = {}): any => ({ ...leadA, id, companyId: "DE_M", companyName: "Muster GmbH", personId: `p_${id}`, personName: name, personGebunden: true, stand: { opener: { faelligAb: heute } }, ...mehr });
+  let firma: any[] = [person("kl_jan", "Jan Jung"), person("kl_eva", "Berg, Eva")];
+  const verlauf: Record<string, any[]> = {
+    kl_jan: [{ id: "ka_j", leadId: "kl_jan", companyId: "DE_M", kanal: "mail", ereignis: "gesendet", zeitpunkt: "2026-12-20T09:00:00.000Z", erfasstVon: "mitglied" }],
+    kl_eva: [{ id: "ka_e1", leadId: "kl_eva", companyId: "DE_M", kanal: "linkedin", ereignis: "angefragt", zeitpunkt: "2026-12-21T09:00:00.000Z", erfasstVon: "mitglied" }],
+  };
+  const strecke = { ...lang, stufen: [{ ...lang.stufen[0], grundlagePflicht: false }, ...lang.stufen.slice(1)] };
+  const gemeldetM: any[] = [];
+  const geaendert: any[] = [];
+  const geprueft: string[] = [];
+  let anlegen: (b: any) => any = () => ({});
+  const gespeichert: any[] = [];
+  let streckeJetzt: any = { ...strecke, zufuhr: mitZufuhr.zufuhr, stufen: strecke.stufen.map((x: any, i: number) => (i === 0 ? { ...x, workflowId: "wf_opener" } : x)) };
+  const gwM: any = { request: async (pfad: string, o: any = {}) => {
+    const method = o.method ?? "GET";
+    if (pfad === "/v1/kontaktstrecke/strecken" && method === "GET") return { items: [streckeJetzt] };
+    if (pfad === "/v1/kontaktstrecke/strecken/ks_1" && method !== "GET") { gespeichert.push(o.body); streckeJetzt = { ...streckeJetzt, ...o.body }; return streckeJetzt; }
+    if (pfad === "/v1/kontaktstrecke/leads/firma/DE_M") { const [e1, ...rest] = firma.map((lead) => ({ lead, aktivitaeten: verlauf[lead.id] ?? [], strecke })); return { ...e1, vorhanden: null, weitere: rest }; }
+    if (pfad === "/v1/kontaktstrecke/leads" && method === "POST") return anlegen(o.body);
+    if (pfad === "/v1/kontaktstrecke/leads" && method === "GET") return { items: firma, gesamt: firma.length };
+    if (pfad === "/v1/kontaktstrecke/faellig") return { heute, items: [] };
+    if (pfad === "/v1/kontaktstrecke/sperren/pruefen") return { gesperrt: false, sperren: [], lead: null };
+    const akt = /^\/v1\/kontaktstrecke\/leads\/(kl_[a-z]+)\/aktivitaeten$/.exec(pfad);
+    if (akt) { gemeldetM.push({ leadId: akt[1], ...o.body }); return { aktivitaet: { id: "ka_x" }, lead: firma.find((l) => l.id === akt[1]), neu: true, fortschritt: { stufe: null, wirkung: null, hinweis: null, gesperrt: false } }; }
+    const pr = /^\/v1\/kontaktstrecke\/leads\/(kl_[a-z]+)\/pruefen$/.exec(pfad);
+    if (pr) { geprueft.push(pr[1]!); return { urteil: "erfuellt", begruendung: "", fehlt: null, angestossen: null, verlangt: null, score: null, scoreDetails: [], person: null, imBestand: false, ruhend: false, lead: firma.find((l) => l.id === pr[1]) }; }
+    const ei = /^\/v1\/kontaktstrecke\/leads\/(kl_[a-z]+)$/.exec(pfad);
+    if (ei && method === "PATCH") { geaendert.push({ leadId: ei[1], ...o.body }); return { ...firma.find((l) => l.id === ei[1]), ...o.body }; }
+    if (ei) { const lead = firma.find((l) => l.id === ei[1]); return { lead, aktivitaeten: verlauf[lead.id] ?? [], strecke }; }
+    throw new Error(`gateway 404: unbekannt ${method} ${pfad}`);
+  } };
+  const abl: any[] = [
+    { id: "wf_nach", name: "Akquise: Kandidaten nachfüllen", enabled: true, nodes: [{ type: "trigger", parameters: {} }, { type: "tool", parameters: { tool: "strecke_kandidaten", args: { streckeId: "ks_1" } } }] },
+    { id: "wf_eigen", name: "Mein Ablauf", enabled: true, nodes: [{ type: "tool", parameters: { tool: "strecke_kandidaten", args: { streckeId: "ks_1" } } }, { type: "tool", parameters: { tool: "notify", args: {} } }] },
+    { id: "wf_andere", name: "Zweite: Kandidaten nachfüllen", enabled: true, nodes: [{ type: "tool", parameters: { tool: "strecke_kandidaten", args: { streckeId: "ks_2" } } }] },
+  ];
+  const dienst: any = { list: () => abl.map((w) => ({ id: w.id, name: w.name })), get: (id: string) => abl.find((w) => w.id === id) ?? null, patch: (id: string, x: any) => { const w = abl.find((y) => y.id === id); if (w) Object.assign(w, x); return w ?? null; } };
+  const importeM: any[] = [];
+  const tm: any[] = buildKontaktstreckeTools({ gateway: gwM, getWorkflows: () => dienst, werkzeuge: () => [{ name: "import_companies", parseArgs: (x: any) => x, run: async (x: any) => { importeM.push(x); return { ok: true }; } } as any] });
+  const m = async (n: string, a: any) => { const t = tm.find((x) => x.name === n); return t.run(t.parseArgs(a), tctx(n)); };
+  antwort = "ja";
+
+  // Aufnehmen: mehrere Personen je Firma, Ausgang je Person.
+  const angelegt: any[] = [];
+  anlegen = (b) => {
+    angelegt.push(b);
+    if (b.personName === "Zweite Person") return { neu: false, uebernommen: true, lead: person("kl_neu", b.personName), vorhanden: null, gesperrt: [] };
+    if (b.personName === "Schon Da") return { neu: false, uebernommen: false, lead: person("kl_da", b.personName, { status: "pausiert" }), vorhanden: { id: "kl_da", status: "pausiert", zustaendig: "ben", zustaendigName: "Ben" }, gesperrt: [] };
+    if (b.personName === "Gesperrt") return { neu: false, uebernommen: false, lead: null, vorhanden: null, gesperrt: [{ id: "sp", art: "widerspruch", grund: null }] };
+    if (b.personName === "Kaputt") throw new Error("gateway 500: kaputt");
+    if (b.companyId === "DE_FREMD") return { neu: false, uebernommen: false, lead: null, vorhanden: { id: "kl_f", status: "aktiv", zustaendig: "cleo", zustaendigName: "Cleo" }, gesperrt: [] };
+    return { neu: true, uebernommen: false, lead: person(`kl_${angelegt.length}`, b.personName), vorhanden: null, gesperrt: [] };
+  };
+  fragen = [];
+  let q = await m("strecke_lead_aufnehmen", { streckeId: "ks_1", firmen: [
+    { companyId: "DE_M", companyName: "Muster GmbH", personen: [{ personId: "p1", personName: "Erste Person" }, { personName: "Zweite Person" }, "Schon Da", { name: "Gesperrt" }, { personName: "Kaputt" }] },
+    { companyId: "DE_FREMD", companyName: "Fremd GmbH", personen: [{ personName: "Dritte Person" }] },
+    { companyId: "DE_LEER", companyName: "Leer GmbH", personen: [] },
+    { companyId: "DE_FIRMA", companyName: "Nur Firma GmbH" },
+  ] });
+  check(q.ergebnisse.map((x: any) => x.ausgang).join(",") === "aufgenommen,uebernommen,schon_lead,gesperrt,fehler,bei_anderem_mitglied,ohne_person,aufgenommen", `Ausgang je Person: ${q.ergebnisse.map((x: any) => `${x.person ?? x.firma}=${x.ausgang}`).join(", ")}`);
+  check(q.aufgenommen === 2 && q.uebernommen === 1 && q.gescheitert === 1 && q.schonLead.length === 2 && q.gesperrt.length === 1, "Zählung passt zu den Einzelergebnissen; ein Fehler hält die übrigen nicht auf");
+  check(!angelegt.some((b) => b.companyId === "DE_LEER") && angelegt.find((b) => b.companyId === "DE_FIRMA").personName === undefined && angelegt[0].personId === "p1" && angelegt[2].personName === "Schon Da", "leere Personenliste legt nichts an; ohne Personen gilt die Firma wie bisher");
+  check(fragen.length === 1 && /^7 Leads aus 3 Firmen in die Strecke „Akquise“ aufnehmen/.test(fragen[0]!) && /Erste Person \(Muster GmbH\)/.test(fragen[0]!), "eine Rückfrage, sie nennt die Personen");
+  anlegen = () => { throw new Error("gateway 503: nicht erreichbar"); };
+  q = await m("strecke_lead_aufnehmen", { streckeId: "ks_1", firmen: [{ companyId: "DE_M", personen: ["A B", "C D", "E F", "G H", "I J"] }] });
+  check(typeof q.error === "string" && q.ergebnisse.length === 5 && /Nicht versucht/.test(q.ergebnisse[4].grund), "nichts gelungen: Fehler für den Workflow, nach drei Fehlversuchen kein weiterer Versuch");
+  q = await m("strecke_lead_aufnehmen", { streckeId: "ks_1", firmen: Array.from({ length: 2 }, (_, i) => ({ companyId: `DE_${i}`, personen: Array.from({ length: 60 }, (_x, j) => `Person ${j}`) })) });
+  check(/Höchstens 100 Leads/.test(q.error), "Obergrenze zählt Leads, nicht Firmen");
+
+  // Lesen und Festhalten: eindeutig oder nachfragen.
+  q = await m("strecke_lead", { companyId: "DE_M" });
+  check(q.leads.length === 2 && q.leads[1].person === "Berg, Eva" && q.leads[1].letzterKontakt.kanal === "LinkedIn", "nur die Firma genannt: Übersicht aller Personen mit letztem Kontakt");
+  q = await m("strecke_lead", { companyId: "DE_M", person: "Eva Berg" });
+  check(q.leadId === "kl_eva" && q.verlauf.length === 1 && q.verlauf[0].kanal === "LinkedIn", "mit Namen: Verlauf genau dieser Person");
+  q = await m("strecke_schritt_melden", { companyId: "DE_M", kanal: "mail", ereignis: "gesendet" });
+  check(/mehrere Personen/.test(q.error) && q.leads.map((x: any) => x.leadId).join() === "kl_jan,kl_eva" && gemeldetM.length === 0, "Festhalten ohne Person: nichts geraten, Auswahl genannt");
+  q = await m("strecke_schritt_melden", { companyId: "DE_M", person: "Frau Berg", kanal: "linkedin", ereignis: "angenommen" });
+  check(q.festgehalten === true && gemeldetM.length === 1 && gemeldetM[0].leadId === "kl_eva", "Nachname genügt, wenn er eindeutig ist");
+  q = await m("strecke_lead_aendern", { companyId: "DE_M", status: "pausiert", pausiertBis: "2027-02-01" });
+  check(/mehrere Personen/.test(q.error) && geaendert.length === 0, "Ändern ohne Person: ebenfalls Auswahl");
+  fragen = [];
+  await m("strecke_lead_aendern", { leadId: "kl_eva", status: "pausiert", pausiertBis: "2027-02-01" });
+  check(geaendert[0].leadId === "kl_eva" && /Lead Muster GmbH, Berg, Eva ändern/.test(fragen[0]!), "mit leadId: nur diese Person, Rückfrage nennt sie");
+
+  // Vorbereitung: Der Ablauf nennt nur die Firma und kommt je Lead einmal dran.
+  let b1 = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" });
+  let b2 = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" });
+  check(b1.weiter && b2.weiter && b1.leadId === "kl_jan" && b2.leadId === "kl_eva" && b2.person === "Berg, Eva" && b2.bisherigeKontakte === 1, "zwei Läufe zur selben Firma bereiten zwei Personen vor");
+  q = await m("strecke_stufe_auslassen", { companyId: "DE_M", stufe: "opener", grund: "Keine Adresse." });
+  check(gemeldetM.at(-1).leadId === "kl_eva" && gemeldetM.at(-1).ereignis === "uebersprungen", "Auslassen aus einem älteren Ablauf trifft die zuletzt begonnene Person");
+  await m("strecke_stufe_auslassen", { companyId: "DE_M", leadId: "kl_jan", stufe: "opener", grund: "Keine Adresse." });
+  check(gemeldetM.at(-1).leadId === "kl_jan", "Auslassen mit leadId trifft genau diese Person");
+  firma = [person("kl_jan", "Jan Jung", { status: "gestoppt", stoppGrund: "Absage" }), firma[1]];
+  b1 = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" });
+  check(b1.weiter && b1.leadId === "kl_eva", "Absage der einen Person hält die andere nicht auf");
+  b2 = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener", streckeId: "ks_2" });
+  check(b2.weiter === false, "Leads einer anderen Strecke bleiben außen vor");
+  const auslass = mailPlan.nodes.find((n: any) => n.name === "Auslassen").parameters.args;
+  check(resolveValue(auslass, ectx({})).leadId === "kl_a" && resolveValue(knoten(mailPlan, "Stufe beginnen").parameters.args, ectx({})).streckeId === "ks_1", "neue Abläufe geben Lead und Strecke mit");
+
+  // Pruefung je Person, Aufbereitung je Firma einmal.
+  firma = [person("kl_jan", "Jan Jung", { status: "pruefung", pruefStand: { zuletzt: "2026-12-27T10:00:00Z" } }), person("kl_eva", "Berg, Eva", { status: "pruefung" }), person("kl_ida", "Ida Alt", { status: "aktiv" })];
+  q = await m("strecke_lead_pruefen", { companyId: "DE_M" });
+  check(geprueft[0] === "kl_eva" && q.person === "Berg, Eva" && q.weitereInPruefung.length === 1 && q.weitereInPruefung[0].leadId === "kl_jan", "Prüfung: zuerst, wer am längsten wartet, mit Hinweis auf die übrigen");
+  await m("strecke_lead_pruefen", { companyId: "DE_M" });
+  check(geprueft[1] === "kl_jan" && importeM.length === 1, "zweiter Lauf prüft die nächste Person; die Firma wird nur einmal aufbereitet");
+
+  // Eigene Suche abschalten: Teilaenderung, Ablauf angehalten, Rest bleibt.
+  check(streckeJetzt.zufuhr !== null && /Neue Kandidaten suche ich selbst/.test(streckeErklaeren(streckeJetzt)), "Ausgangslage: die Strecke sucht selbst");
+  fragen = [];
+  q = await m("strecke_einrichten", { streckeId: "ks_1", zufuhr: null });
+  const g = gespeichert[0];
+  check(g.zufuhr === null && g.name === "Akquise" && g.stufen.length === 5 && g.stufen[0].workflowId === "wf_opener" && g.kriterien.length === 2 && g.tagesziel === 20 && g.scoring.mindestScore === 50, "nur die Suche genannt: alles andere bleibt, auch die Zuordnung der Abläufe");
+  check(q.angehalteneAblaeufe.join() === "Akquise: Kandidaten nachfüllen" && abl[0].enabled === false && abl[1].enabled === true && abl[2].enabled === true, "der Ablauf zum Nachfüllen wird angehalten, eigene und fremde Abläufe nicht");
+  check(/keine eigene Suche, nur über einen Workflow oder von Hand/.test(fragen[0]!) && /Angehalten wird: „Akquise: Kandidaten nachfüllen“/.test(fragen[0]!) && !/Schritte:/.test(fragen[0]!), "die Rückfrage nennt nur, was sich ändert");
+  check(/Neue Leads kommen nur aus einem Workflow oder von Hand/.test(q.erklaerung) && /jede zählt einzeln für das Tagesziel/.test(q.erklaerung), "die Erklärung sagt, woher neue Leads kommen und dass je Person gezählt wird");
+  q = await m("strecke_kandidaten", { streckeId: "ks_1" });
+  check(q.aufgenommen === 0 && q.error === undefined, "die Strecke nimmt selbst nichts mehr auf");
+  q = await m("strecken", { streckeId: "ks_1" });
+  check(/keine eigene Suche/.test(q.strecken[0].neueLeads) && q.strecken[0].einstellung.stufen.length === 5 && q.strecken[0].einstellung.zufuhr === null, "Überblick zeigt die Quelle neuer Leads und die ganze Einstellung");
+  await m("strecke_einrichten", { streckeId: "ks_1", stufen: streckeJetzt.stufen.map(({ workflowId: _w, ...x }: any) => x) });
+  check(gespeichert.at(-1).stufen[0].workflowId === "wf_opener" && gespeichert.at(-1).zufuhr === undefined, "neue Schritte ohne Ablauf-Kennung: die Zuordnung bleibt");
+  q = await m("strecke_einrichten", { stufen: lang.stufen });
+  check(/name und stufen/.test(q.error), "neue Strecke ohne Namen wird abgelehnt");
+  q = await m("strecke_einrichten", { streckeId: "ks_1" });
+  check(/Nichts zu ändern/.test(q.error), "ohne Angabe wird nichts gespeichert");
+
+  console.log("Antworten der richtigen Person zuordnen");
+  const { verfolgungZuStrecke } = await load("../src/main/kontaktstrecke/verfolgung-anbindung.ts");
+  firma = [person("kl_jan", "Jan Jung"), person("kl_eva", "Müller, Eva")];
+  const meldungen: any[] = [];
+  const { StreckenClient } = await load("../src/main/kontaktstrecke/client.ts");
+  const verfolge = verfolgungZuStrecke({ client: new StreckenClient(gwM), melde: (x: any) => meldungen.push(x), log: () => {} });
+  const ereignis = (x: any): any => ({ art: "antwort", companyId: "DE_M", zeitpunkt: "2026-12-28T08:00:00.000Z", belegHash: `h${Math.random()}`, klasse: "interesse", ...x });
+  gemeldetM.length = 0;
+  await verfolge(ereignis({ email: "e.mueller@muster.de" }));
+  check(gemeldetM.length === 1 && gemeldetM[0].leadId === "kl_eva", "über die Adresse erkannt, auch mit ausgeschriebenem Umlaut");
+  await verfolge(ereignis({ person: "Jan Jung", email: "info@muster.de" }));
+  check(gemeldetM.length === 2 && gemeldetM[1].leadId === "kl_jan", "über den Namen erkannt");
+  meldungen.length = 0;
+  await verfolge(ereignis({ email: "info@muster.de" }));
+  check(gemeldetM.length === 2 && meldungen.length === 1 && meldungen[0].dringend === true && /Jan Jung, Müller, Eva/.test(meldungen[0].text), "nicht erkennbar: nichts festgehalten, dafür eine Meldung mit den Personen");
+  await verfolge(ereignis({ email: "info@muster.de", klasse: "widerspruch" }));
+  check(gemeldetM.length === 3 && gemeldetM[2].klasse === "widerspruch" && !/Jan Jung/.test(meldungen[1].titel), "Widerspruch wird immer festgehalten, ohne eine Person zu behaupten");
+  firma = [person("kl_jan", "Jan Jung")];
+  await verfolge(ereignis({ email: "info@muster.de" }));
+  check(gemeldetM.length === 4 && gemeldetM[3].leadId === "kl_jan", "nur ein Lead bei der Firma: wie bisher");
+
+  console.log("Verlauf für die Ansprache");
+  const { verlaufLaden, protokollFuer } = await load("../src/main/agent/tools/ansprache.ts");
+  firma = [person("kl_jan", "Jan Jung"), person("kl_eva", "Berg, Eva")];
+  const alle = await verlaufLaden(gwM, "DE_M");
+  let va = protokollFuer(alle, { name: "Eva Berg" });
+  check(alle.length === 2 && va.stand.personName === "Berg, Eva" && va.eintraege.length === 1 && va.eintraege[0].kanal === "linkedin", "Verlauf der Person, an die geschrieben wird");
+  va = protokollFuer(alle, { name: "Otto Neu" });
+  check(va.stand === null && va.eintraege.length === 0, "andere Person der Firma: kein fremder Verlauf im Text");
+  check(protokollFuer(alle.slice(0, 1), { name: "Otto Neu" }).stand.personName === "Jan Jung", "nur ein Lead bei der Firma: wie bisher");
+}
 
 if (fails > 0) { console.log(`\n${fails} Fehler`); process.exit(1); }
 console.log("\nKontaktstrecke (Desktop) ok");

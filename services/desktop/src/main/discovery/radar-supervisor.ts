@@ -28,7 +28,7 @@ import type { CustomerProfileStore } from "./customer-profiles";
 import type { RadarAlertEmitter } from "./radar-alerts";
 import { runDiscoveryScan } from "./scan";
 import { ortMitLand } from "./land";
-import { hashText, runMatch } from "./matcher";
+import { hashText, punkteKennung, runMatch } from "./matcher";
 import type { ProfileWorker } from "./profile-worker";
 import { radarActivity } from "./activity";
 import { arbeitAbbrechen } from "../worker-modus";
@@ -39,6 +39,8 @@ import { istPassend, RADAR_PASSEND_AB, RADAR_ZIEL_STANDARD, radarPause, radarPau
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 /** Zwischen zwei Laeufen kurz Luft lassen. */
 const WEITER_NACH_MS = 15_000;
+/** Nach einer Aenderung am Idealkundenprofil: nur so lange, dass zwei schnelle Aenderungen ein Anstoss sind. */
+const NACH_AENDERUNG_MS = 1_000;
 
 // v0.1.466 — Hinweis, wenn die Automatik am Free-Plan haengt (landet in
 // lastOutcome und ist damit im Radar-UI-Status sichtbar).
@@ -146,12 +148,39 @@ export class RadarSupervisor {
   private folgelauf: ReturnType<typeof setTimeout> | null = null;
 
   /** Gleich den naechsten Schritt anstossen, statt auf den Grundtakt zu warten. */
-  private weiter(): void {
-    if (!this.timer || this.folgelauf || !this.getConfig().enabled) return;
+  private weiter(nachMs = WEITER_NACH_MS): void {
+    if (!this.timer || !this.getConfig().enabled) return;
+    if (this.folgelauf) {
+      if (nachMs >= WEITER_NACH_MS) return;
+      clearTimeout(this.folgelauf);
+    }
     this.folgelauf = setTimeout(() => {
       this.folgelauf = null;
       void this.tick();
-    }, WEITER_NACH_MS);
+    }, nachMs);
+  }
+
+  /**
+   * Das Idealkundenprofil wurde geaendert: gleich danach suchen. PM-2026-0084: Der Radar merkte es erst
+   * beim naechsten Grundtakt (bis zu zehn Minuten), und Tagesgrenze, Fehlerpause und „nichts mehr zu
+   * bewerten“ galten weiter, obwohl sie zum alten Profil gehoerten. Laeuft gerade etwas, setzt es
+   * danach selbst neu an (runNow, vorratBewerten).
+   */
+  profilGeaendert(): void {
+    this.vorratLeerSeit = 0;
+    if (this.getConfig().letzteFehlgeschlagen) this.setConfigInternal({ letzteFehlgeschlagen: false });
+    if (!this.running) this.weiter(NACH_AENDERUNG_MS);
+  }
+
+  /** Der Nutzer hat Firmen entschieden oder es wurde neu bewertet: Fehlen jetzt passende, geht die Suche
+   *  gleich weiter, nicht erst beim naechsten Grundtakt. */
+  anstossen(): void {
+    if (!this.running) this.weiter();
+  }
+
+  /** Kennung von allem, wonach und wo gesucht wird. */
+  private profilId(): string {
+    return hashText(this.deps.icp.suchKennung());
   }
 
   getConfig(): RadarConfig {
@@ -208,7 +237,7 @@ export class RadarSupervisor {
   /** Einstellung und was der Radar gerade tut (Oberflaeche und Chat). */
   stand(): RadarStand {
     const { enabled, ziel, lastRunAt, lastOutcome, letzteFehlgeschlagen } = this.getConfig();
-    return { enabled, ziel, lastRunAt, lastOutcome, letzteFehlgeschlagen, laeuft: this.running, pause: this.pause(), hindernis: this.hindernis() };
+    return { enabled, ziel, lastRunAt, lastOutcome, letzteFehlgeschlagen, laeuft: this.running, bewertet: this.running && this.bewertetGerade, pause: this.pause(), hindernis: this.hindernis() };
   }
 
   /** Warum der Radar gerade gar nicht suchen kann; null = nichts im Weg. */
@@ -229,41 +258,67 @@ export class RadarSupervisor {
     return radarPause({ heute: this.heute(), orte: this.deps.icp.suchOrte().length, letzteFehlgeschlagen: cfg.letzteFehlgeschlagen, lastRunAt: cfg.lastRunAt });
   }
 
-  /** Zaehler des heutigen Tages; ein geaendertes Idealkundenprofil hebt „nichts Neues“ auf. */
+  /** Zaehler des heutigen Tages. Ein geaendertes Idealkundenprofil faengt bei null an: Die Suchen fuer das
+   *  alte sagen nichts ueber das neue. Das Kontingent im Gateway bleibt die harte Grenze. */
   private heute(): RadarHeute {
     const tag = radarTag(new Date());
-    const profil = hashText(this.deps.icp.renderText());
+    const profil = this.profilId();
     const h = this.getConfig().heute;
-    if (!h || h.tag !== tag) return { tag, suchen: 0, leer: 0, profil };
-    return h.profil === profil ? h : { ...h, leer: 0, profil };
+    return h && h.tag === tag && h.profil === profil ? h : { tag, suchen: 0, leer: 0, profil };
   }
 
   private async tick(): Promise<void> {
-    const cfg = this.getConfig();
-    if (!cfg.enabled || this.running) return;
+    if (!this.getConfig().enabled || this.running) return;
+    try {
+      await this.schritt();
+    } catch (err) {
+      // Ohne das verschwand ein Fehler spurlos, und die Seite sagte weiter „startet gleich“.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[radar] abgebrochen:", err);
+      this.finishRun(new Date().toISOString(), `Fehler: ${msg}`, "automatik", "error");
+    }
+  }
+
+  private async schritt(): Promise<void> {
     if (this.deps.isSignedIn()) await this.deps.icp.sitzKlaeren();
     // Der Grund steht in stand(); hier nur nicht loslaufen.
-    if (this.hindernis()) return;
+    const hindernis = this.hindernis();
+    if (hindernis) return this.wartet(hindernis);
     // Fuer heute genug gesucht heisst nicht, dass Gefundenes unbewertet bleibt: stuendlich nachsehen.
     const pause = this.pause();
-    if (pause && (pause.grund === "fehler" || Date.now() - this.vorratLeerSeit < 3600_000)) return;
+    if (pause && (pause.grund === "fehler" || Date.now() - this.vorratLeerSeit < 3600_000)) return this.wartet(`Pause (${pause.grund}) bis ${pause.bis}`);
     // Genug passende Firmen offen: warten, bis der Nutzer entschieden hat.
-    if (await this.zielErreicht()) return;
+    if (await this.zielErreicht()) return this.wartet(`Ziel erreicht (${this.getConfig().ziel} passende offen)`);
     // Erst bewerten, was schon da ist. Kam etwas dazu, kann das Ziel jetzt erreicht sein: neu pruefen.
     if (await this.vorratBewerten()) return this.weiter();
-    if (this.pause()) return;
+    const danach = this.pause();
+    if (danach) return this.wartet(`Pause (${danach.grund}) bis ${danach.bis}`);
+    this.wartetWeil = null;
+    console.log("[radar] Suche startet");
     await this.runNow("automatik");
   }
+
+  /** Ins Protokoll, warum gerade nicht gesucht wird, je Grund einmal. In PM-2026-0084 stand dort nichts. */
+  private wartet(grund: string): void {
+    if (this.wartetWeil === grund) return;
+    this.wartetWeil = grund;
+    console.log(`[radar] keine Suche: ${grund}`);
+  }
+  private wartetWeil: string | null = null;
+  private bewertetGerade = false;
 
   /** Wann zuletzt nichts mehr zu bewerten war (ms); 0 = noch nicht nachgesehen. */
   private vorratLeerSeit = 0;
 
-  /** Offene Firmen ohne Punkte bewerten; true = es wurde etwas bewertet. */
+  /** Offene Firmen ohne Punkte bewerten; true = es wurde etwas bewertet oder ist neu zu bewerten. */
   async vorratBewerten(): Promise<boolean> {
     if (this.running) return false;
     this.running = true;
+    this.bewertetGerade = true;
+    const profil = this.profilId();
     try {
       const match = await runMatch(this.deps.gateway, this.deps.providers, this.deps.icp, this.deps.matchStore, this.deps.customerStore);
+      if (this.profilId() !== profil) return true;
       if ("error" in match) {
         // Ohne Bewertung braucht es auch keine neue Suche: spaeter erneut.
         this.finishRun(new Date().toISOString(), `Bewertung: ${match.error}`, "automatik", "warning");
@@ -274,6 +329,7 @@ export class RadarSupervisor {
       return match.bewertet > 0;
     } finally {
       this.running = false;
+      this.bewertetGerade = false;
     }
   }
 
@@ -292,6 +348,8 @@ export class RadarSupervisor {
   async zielErreicht(): Promise<boolean> {
     const { ziel } = this.getConfig();
     if (ziel <= 0) return false;
+    // Punkte aus einem frueheren Idealkundenprofil sagen nichts ueber das jetzige.
+    if (this.deps.matchStore.getIcpHash() !== punkteKennung(this.deps.icp)) return false;
     const bewertet = Object.values(this.deps.matchStore.getAll()).filter((m) => m.score >= RADAR_PASSEND_AB).length;
     if (bewertet < ziel) return false;
     try {
@@ -307,8 +365,11 @@ export class RadarSupervisor {
     if (this.running) return "Der Radar sucht gerade schon.";
     this.running = true;
     const startedAt = new Date().toISOString();
+    let profil: string | null = null;
+    const profilNeu = (): boolean => profil !== null && this.profilId() !== profil;
     try {
       await this.deps.icp.sitzKlaeren();
+      profil = this.profilId();
       const icp = this.deps.icp.get();
       const fehlt = this.deps.icp.fehlendeFelder();
       if (fehlt.length > 0) {
@@ -345,7 +406,8 @@ export class RadarSupervisor {
       this.setConfigInternal({
         serpHistory: [...cfgVorLauf.serpHistory, ...scan.serpQueries].slice(-SERP_VERLAUF),
         runCount: cfgVorLauf.runCount + 1,
-        heute: this.gesucht(scan.added),
+        // Wurde das Profil waehrend der Suche geaendert, zaehlt sie nicht fuer das neue.
+        heute: profilNeu() ? this.heute() : this.gesucht(scan.added),
         lastRunDetails: {
           quellen: scan.quellen,
           neu: scan.added,
@@ -361,6 +423,11 @@ export class RadarSupervisor {
         "error" in prof
           ? `Profile: ${prof.error}`
           : `${prof.profiliert} Profile`;
+      if (profilNeu()) {
+        const msg = `${scan.added} neue ${scan.added === 1 ? "Firma" : "Firmen"} gefunden. Inzwischen gilt ein geändertes Idealkundenprofil, danach geht es gleich weiter.`;
+        this.finishRun(startedAt, msg, trigger, "info");
+        return msg;
+      }
       const match = await runMatch(
         this.deps.gateway,
         this.deps.providers,
@@ -412,7 +479,10 @@ export class RadarSupervisor {
       return msg;
     } finally {
       this.running = false;
-      this.weiter();
+      const neu = profilNeu();
+      // Ein Fehler mit dem alten Profil haelt das neue nicht auf.
+      if (neu) this.setConfigInternal({ letzteFehlgeschlagen: false });
+      this.weiter(neu ? NACH_AENDERUNG_MS : undefined);
     }
   }
 

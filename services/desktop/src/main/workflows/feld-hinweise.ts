@@ -7,12 +7,22 @@
 // Workflow nur die schwaechsten Radar-Treffer importieren.
 
 import type { WorkflowDefinition } from "../../shared/workflow-types";
+import { AUFRAEUMEN_WERKZEUG } from "./lauf-kontext";
+import { bringtFirmen } from "./aufraeumen";
 import type { ValidationProblem } from "./store";
 
 const REGISTER_FELD = /\bregisterZugeordnet\b/;
 
 export function feldHinweise(def: Pick<WorkflowDefinition, "nodes">): ValidationProblem[] {
   const hinweise: ValidationProblem[] = [];
+  const aktiv = def.nodes.filter((n) => !n.disabled);
+  const aufraeumen = aktiv.find((n) => n.parameters?.tool === AUFRAEUMEN_WERKZEUG);
+  if (aufraeumen && !aktiv.some((n) => n.type === "subworkflow" || bringtFirmen(String(n.parameters?.tool ?? "")))) {
+    hinweise.push({
+      node: aufraeumen.name,
+      message: "Dieser Schritt räumt nur Firmen auf, die derselbe Lauf neu importiert hat. In diesem Workflow importiert kein Schritt Firmen, er bliebe also ohne Wirkung.",
+    });
+  }
   for (const n of def.nodes) {
     if (n.disabled || n.type === "note") continue;
     let text: string;

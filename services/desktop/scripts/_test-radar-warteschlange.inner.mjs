@@ -24,6 +24,7 @@ function gateway(log) {
       if (pfad === "/v1/imports/from-list") return { transactionId: "tx-1" };
       if (pfad === "/v1/companies/web") { if (body.website === "kaputt.de") throw new Error("nicht erreichbar"); return { companyId: `WEB_${body.website}`, neu: true }; }
       if (pfad === "/v1/imports/by-ids") return { transactionId: "tx-2" };
+      if (pfad === "/v1/discovery/decisions/zuruecknehmen") { if (gateway.aus) throw new Error("gateway 503"); log.push(body.discoveryIds.join()); return { zurueckgeholt: body.discoveryIds.length }; }
       if (pfad === "/v1/discovery/decisions") return { saved: body.decisions.length };
       throw new Error("unerwartet: " + pfad);
     },
@@ -66,6 +67,21 @@ q.verwerfen("d");
 check(!q.stand().eintraege.some((e) => e.discoveryId === "d"), "Zurück in die Liste entfernt den Fehler");
 await pause(500);
 check(!q.stand().eintraege.some((e) => e.discoveryId === "c"), "ignoriert nach zweitem Lauf");
+
+console.log("Sammelaktion zurücknehmen (PM-2026-0079)");
+q.hinzufuegen([k("s1", "S1 GmbH", "Herford", "s1.de"), k("s2", "S2 GmbH", "Herford", "s2.de")], "dismissed");
+check(q.alleRueckgaengig().eintraege.length === 0, "solange sie warten: alle auf einmal");
+q.hinzufuegen([k("o1", "O1 GmbH", null, "o1.de"), k("o2", "O2 GmbH", null, "o2.de")], "imported");
+await q.jetzt();
+check(q.stand().eintraege.length === 2 && q.alleRueckgaengig("wartet").eintraege.length === 2 && q.alleRueckgaengig("fehler").eintraege.length === 0, "gescheiterte alle zurück in die Liste");
+q.hinzufuegen([k("s1", "S1 GmbH", "Herford", "s1.de"), k("s2", "S2 GmbH", null, null)], "dismissed");
+await q.jetzt();
+check(q.stand().zuletzt.ignoriert === 2 && q.stand().zuletzt.ruecknehmbar, "danach sind die Ignorierten zurücknehmbar");
+gateway.aus = true;
+check("error" in (await q.ignorierteZurueck()) && q.stand().zuletzt.ruecknehmbar, "Gateway weg: Es bleibt möglich");
+gateway.aus = false;
+check((await q.ignorierteZurueck()).zurueckgeholt === 2 && log.includes("s1,s2") && !q.stand().zuletzt.ruecknehmbar, "zurückgeholt werden genau die des letzten Laufs");
+check((await q.ignorierteZurueck()).zurueckgeholt === 0, "ein zweites Mal ändert nichts");
 
 console.log("Neustart");
 q.hinzufuegen([k("g", "Eta GmbH", "Herford", "eta.de")], "imported");

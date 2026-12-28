@@ -53,6 +53,8 @@ const dynamischeArten = new Map<string, WorkflowCatalogEntry["actionKind"]>([
   // Umsetzungskatalog 2026-12-13 (B4): legt Eintraege auf der eigenen Heute-Liste an. Additiv, damit
   // der Trockenlauf nichts anlegt (nur Vorschau); im Lauf ohne Freigabe (das Werkzeug fragt nur im Chat).
   ["heute_vormerken", "additive"],
+  // Nimmt neu importierte Firmen am Ende des Laufs aus der Verarbeitung oder aus der Liste (PM-2026-0093).
+  ["neue_firmen_aufraeumen", "mutating"],
   // Sucht im Netz und legt die Person als Kontakt an. Vorher galt sie als lesend und lief im
   // Trockenlauf echt (Befund 2026-12-15). Im Trockenlauf jetzt nur als Vorschau des Schritts.
   ["person_recherche", "additive"],

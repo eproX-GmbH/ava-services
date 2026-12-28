@@ -74,7 +74,7 @@ import { schreibeKonzernAngaben, type KonzernAngabenEingang } from "./konzern-an
 import { featureEnabledForEventTenant } from "./policy-guard";
 import { masterData } from "./register-jobs";
 import { nachListe } from "./verflechtungen";
-import { gesellschafterlisteUebernehmen } from "./gesellschafterliste-persist";
+import { gesellschafterlisteUebernehmen, istFruehereListe } from "./gesellschafterliste-persist";
 import { recordUsage } from "./billing";
 import { tierShouldWrite, type ModelTier } from "./tier";
 
@@ -2807,6 +2807,8 @@ class PersistBus {
             // transactions.ts / companies-matrix.ts).
             // Zwischenstand eines Laufs: gespeichert, aber die Stufe bleibt offen (siehe istZwischenstand).
             if (istZwischenstand(event)) return;
+            // Eine fruehere Gesellschafterliste gehoert zu keiner Stufe; die gueltige Liste schliesst sie.
+            if (istFruehereListe(event)) return;
             let progressState: "completed" | "failed" = "completed";
             let progressError: string | null = null;
             if (binding.routingKey === "tenant.persist.website.v1") {

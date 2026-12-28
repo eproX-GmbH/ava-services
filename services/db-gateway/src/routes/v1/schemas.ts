@@ -295,6 +295,9 @@ export const CompanyPublicationShape = z
      *  Uebergaben nur diese verwenden: salesVolume traegt im Bestand haeufig eine falsche 0,
      *  revenueVolume ist das Jahresergebnis und nicht der Umsatz. */
     kennzahlen: KopfzahlenShape.optional(),
+    /** Nur beim Konzernabschluss: Summen des gesamten Konzerns, Vorjahr aus demselben Abschluss.
+     *  Immer als Konzernwert kennzeichnen und nie mit `kennzahlen` (Gesellschaft) verrechnen. */
+    konzernzahlen: KopfzahlenShape.nullable().optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

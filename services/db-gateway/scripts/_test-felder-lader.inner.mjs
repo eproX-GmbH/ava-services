@@ -345,6 +345,43 @@ await pruefe("gleicher Name, anderes Geburtsdatum (Vater und Tochter): keine Ges
   const d = bilde(mitListe({ personen: [person("Anna", "Becker", "1995-03-01")], listenStand: [liste("LISTE")], beteiligungen: [anteil({ personName: "Anna Becker", geburtsdatum: "1960-08-08", prozent: "100.0000" })] }), 2);
   assert.equal(kandidat(d, "Anna Becker").werte["person.istGesellschafter"].wert, false);
 });
+// PM-2026-0080: Registerblatt und Liste schreiben denselben Nachnamen verschieden.
+for (const [firma, register, inListe, geb] of [["SW-Paratus", ["Lars", "Wellerdiek"], ["Lars", "Wellendiek"], "1971-04-05"], ["Baumgarten", ["Tristan", "Frerichs"], ["Tristan", "Freirichs"], "1992-06-07"]]) {
+  await pruefe(`${firma}: gleiches Geburtsdatum, abweichende Schreibweise: nicht entscheidbar mit Hinweis, nie 0 %`, () => {
+    const d = bilde(mitListe({ personen: [person(...register, geb, { rolle: "Geschäftsführer(in)" })], listenStand: [liste("LISTE")], beteiligungen: [anteil({ personId: "p9", vorname: inListe[0], nachname: inListe[1], personName: inListe.join(" "), geburtsdatum: geb, prozent: "50.0000" }), anteil({ personId: "p8", vorname: "Ute", nachname: "Vogel", personName: "Ute Vogel", geburtsdatum: "1960-01-02", prozent: "50.0000" })] }), 2);
+    const p = kandidat(d, register.join(" "));
+    for (const f of ["person.istGesellschafter", "person.anteilProzent", "person.beherrschend", "person.beteiligt", "person.anteilGesamtProzent"]) assert.equal(p.werte[f].wert, null, f);
+    assert.match(p.werte["person.istGesellschafter"].hinweis, new RegExp(`${inListe.join(" ")}.*${register.join(" ")}.*demselben Geburtsdatum.*prüfen.*50 %`));
+    assert.deepEqual(p.abweichung, { was: "schreibweise", registerName: register.join(" "), listenName: inListe.join(" "), anteilProzent: 50, ueberFirma: null });
+  });
+}
+await pruefe("abweichende Schreibweise in der Liste der Holding: mittelbar nicht entscheidbar", () => {
+  const H = "BIELEFELD_HRB_99";
+  const d = bilde(mitListe({
+    personen: [person("Lars", "Wellerdiek", "1971-04-05")], listenStand: [liste("LISTE")],
+    beteiligungen: [anteil({ typ: "FIRMA", gesellschafterCompanyId: H, gesellschafterFirmaText: "LW Holding GmbH", prozent: "100.0000" })],
+    kettenStand: [{ ...liste("LISTE"), companyId: H }], kettenBeteiligungen: [{ ...anteil({ personName: "Lars Wellendiek", geburtsdatum: "1971-04-05", prozent: "100.0000" }), companyId: H }],
+  }), 2);
+  const p = kandidat(d, "Lars Wellerdiek");
+  assert.equal(p.werte["person.beteiligt"].wert, null);
+  assert.match(p.werte["person.mittelbarBeteiligt"].hinweis, /Wellendiek/);
+  assert.equal(p.abweichung.ueberFirma, H);
+});
+await pruefe("Zwillinge und Fremde bleiben ein sicheres Nein; Zahlendreher im Geburtsdatum wird zum Prüffall", () => {
+  const fall = (vor, nach, geb) => kandidat(bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01")], listenStand: [liste("LISTE")], beteiligungen: [anteil({ personName: `${vor} ${nach}`, geburtsdatum: geb, prozent: "100.0000" })] }), 2), "Anna Becker");
+  assert.equal(fall("Petra", "Becker", "1970-03-01").werte["person.istGesellschafter"].wert, false, "Zwilling");
+  assert.equal(fall("Jörg", "Schulte", "1970-03-01").werte["person.istGesellschafter"].wert, false, "Fremder mit gleichem Geburtsdatum");
+  assert.equal(fall("Anna", "Becker", "1970-08-01").abweichung.was, "geburtsdatum");
+  assert.equal(fall("Anna", "Schmidt", "1970-03-01").abweichung.was, "nachname");
+});
+await pruefe("Gesellschafter seit: älteste Liste ohne Unterbrechung; Geschäftsführer seit aus dem Abdruck", () => {
+  const z = (listeDatum, f) => ({ ...anteil(f), listeDatum });
+  const anna = { personName: "Anna Becker", geburtsdatum: "1970-03-01" };
+  const listenVerlauf = [z("2024-05-03", { ...anna, prozent: "60" }), z("2018-02-01", { ...anna, prozent: "100" }), z("2015-01-01", { personName: "Karl Becker", geburtsdatum: "1940-01-01", prozent: "100" }), z("2011-01-01", { ...anna, prozent: "10" })];
+  const d = bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01", { rolle: "Geschäftsführer(in)", bestelltSpaetestens: "2013-07-08", bestelltAmt: "organ" }), person("Paul", "Prokur", "1980-01-01", { rolle: "Prokurist(in)", bestelltAm: "2019-01-01", bestelltAmt: "prokura" })], listenStand: [liste("LISTE")], beteiligungen: [listenVerlauf[0]], listenVerlauf }), 2);
+  assert.deepEqual(kandidat(d, "Anna Becker").seit, { geschaeftsfuehrer: { datum: "2013-07-08", mindestens: true, quelle: "chronologischer Abdruck des Handelsregisters" }, gesellschafter: { datum: "2018-02-01", mindestens: true, quelle: "Gesellschafterliste vom 01.02.2018; in der Liste vom 01.01.2015 noch nicht genannt" } });
+  assert.deepEqual(kandidat(d, "Paul Prokur").seit, { geschaeftsfuehrer: null, gesellschafter: null });
+});
 await pruefe("Beteiligung über eine Firma: laut Liste nicht unmittelbar, Hinweis nennt es", () => {
   const d = bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01")], listenStand: [liste("LISTE")], beteiligungen: [anteil({ typ: "FIRMA", gesellschafterCompanyId: "DE_BIELEFELD_HRB_99", gesellschafterFirmaText: "Becker Holding GmbH", prozent: "100.0000" })] }), 2);
   const w = kandidat(d, "Anna Becker").werte;
@@ -366,7 +403,7 @@ await pruefe("außerhalb Deutschlands: nicht möglich; keine Liste hinterlegt: a
   const keine = bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01")], listenStand: [liste("KEINE", { listeDatum: null })], beteiligungen: [] }), 2);
   assert.equal(keine.stand[2], "da");
   assert.equal(keine.werte["firma.gesellschafterlisteSicher"].wert, null);
-  assert.match(keine.werte["firma.gesellschafterlisteSicher"].hinweis, /keine Gesellschafterliste hinterlegt/);
+  assert.match(keine.werte["firma.gesellschafterlisteSicher"].hinweis, /lag im Registerportal keine Gesellschafterliste/);
 });
 await pruefe("nie gelesen: Felder fehlen; Lesung gescheitert zählt wie nie gelesen; Besuch offen: „laeuft“", () => {
   const leer = bilde(mitListe({ personen: [person("Anna", "Becker", "1970-03-01")], listenStand: [], beteiligungen: [] }), 2);
@@ -793,6 +830,7 @@ await pruefe("alle Stufen für eine Firma, aus den Tabellen gelesen", async () =
   assert.equal(juergen.werte["person.istGesellschafter"].wert, false);
   assert.equal(juergen.werte["kontakt.emailStatus"].wert, "wahrscheinlich", "Kontakt „Juergen Mueller“ gehört zu „Jürgen Müller“; die inaktive Adresse zählt nicht");
   assert.equal(juergen.werte["kontakt.linkedin"].wert, false);
+  assert.equal(juergen.kontakt.name, "Juergen Mueller", "Name des Eintrags in den Kontakten, damit ein Nachtrag keinen zweiten anlegt");
   assert.match(juergen.werte["person.rolleSeitJahre"].hinweis, /kein Bestelldatum/);
 });
 await pruefe("Ansprechpartner aus den Kontakten, aus den Tabellen gelesen: alle aktuellen Personen mit Position", async () => {

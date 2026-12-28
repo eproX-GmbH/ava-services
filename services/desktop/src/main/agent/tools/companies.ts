@@ -177,6 +177,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Gesellschafter einer deutschen Firma aus der neuesten Gesellschafterliste des Handelsregisters (Personen mit Geburtsjahr und Wohnort, Firmen mit Registerangabe, Nennbetrag, Prozent; `prozentGerechnet` = die Liste nennt nur Nennbetraege, die Quote ist aus Nennbetrag und Stammkapital gerechnet) " +
       "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
       "Bei LISTE oder KEINE mit `fehler` ist nur ein spaeterer Leseversuch gescheitert, die Liste bleibt gueltig. Kein `stand` bei einer HRB-Firma = noch nicht gelesen, AVA holt es im Hintergrund nach. " +
+      "`seit` je Gesellschafter = Datum der aeltesten gelesenen Liste, seit der er ohne Luecke genannt ist; `mindestens: true` heisst, der wirkliche Beginn kann frueher liegen (so sagen: 'seit mindestens …', nie als Eintrittsdatum). `gelesenListen` nennt die Daten aller gelesenen Listen; " +
+      "ist es nur eine und will der Nutzer weiter zurueck, bietet company_network_deepen mit `fruehereListen` die aelteren an. " +
       "Nur fuer HRB-Firmen; HRA-Firmen haben keine Gesellschafterliste. Wer von den Geschaeftsfuehrern beteiligt ist (auch ueber eine Holding) und welches LinkedIn-Profil dazugehoert, liefert company_entscheider fertig zusammengefuehrt.",
     parameters: { type: "object", properties: { companyId: { type: "string" } }, required: ["companyId"] },
     schema: yup.object({ companyId: yup.string().trim().min(1).required() }).noUnknown(true),
@@ -198,6 +200,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Entscheider einer Firma in EINEM Ergebnis: jede Person des Registerblatts mit Rolle (`istOrgan` = Geschaeftsfuehrer, Vorstand, Inhaber; Prokuristen nicht), " +
       "Beteiligung laut Gesellschafterliste (`istGesellschafter` und `anteilProzent` = selbst eingetragen; `mittelbarBeteiligt` und `anteilMittelbarProzent` = ueber eine zwischengeschaltete Firma wie eine Holding, deren Liste AVA durchrechnet; `beteiligt` und `anteilGesamtProzent` = beides zusammen) " +
       "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt; `beherrschend` = haelt zusammen mehr als die Haelfte (Zusatzangabe, kein Teil des Urteils). " +
+      "`alter` = volle Jahre laut Register; `geschaeftsfuehrerSeit` und `gesellschafterSeit` = Beginn in DIESER Gesellschaft (`mindestens: true` = nur so weit zurueck belegt, 'seit mindestens' sagen). " +
+      "`abweichung` = die Gesellschafterliste nennt vermutlich dieselbe Person mit anderem Namen oder Geburtsdatum (`registerName`, `listenName`); dann sind Beteiligung und Quote null: beide Namen nennen und den Nutzer entscheiden lassen, nie selbst gleichsetzen. " +
       "Fehlt fuer das Urteil etwas (Registerblatt ohne Rollen, Gesellschafterliste der Firma oder einer Holding nie gelesen), holt das Werkzeug es SELBST nach und wartet auf das Ergebnis: im Chat kurz, im Workflow-Lauf bis zu 5 Minuten je Firma (`warteMinuten` aendert das, 0 = nicht warten; `nachholen: false` = nur lesen; im Trockenlauf eines Workflows wird nie etwas angestossen). " +
       "`nachgeholt` nennt, was angestossen und was ausgelassen wurde (mit Grund), `wartet` sagt, wenn der Abruf noch laeuft; dann spaeter erneut fragen. Mit `nur: 'ggf'` und ohne Treffer nennt `hinweis`, ob niemand geschaeftsfuehrender Gesellschafter ist oder ob das Urteil noch aussteht. Nur Firmen aus dem Bestand des Nutzers werden nachgeholt. " +
       "Jede Angabe ist true, false oder null; null heisst nicht entscheidbar, der Grund steht in `hinweise` der Person (z. B. Liste der Holding noch nicht gelesen, Geburtsdatum fehlt, Kontakte nicht verarbeitet). Nie aus null ein Nein machen. " +
@@ -361,7 +365,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Firmengeflecht ab einer deutschen HRB-Firma tiefer verfolgen: AVA liest die Gesellschafterliste der Firma und rekursiv die ihrer Firmen-Gesellschafter (Standard bis Tiefe 6, hoechstens 200 Firmen je Lauf). " +
       "Laeuft im Hintergrund auf diesem Rechner mit dem eigenen KI-Modell (Bild-Modell ab Stufe A noetig) und legt den Vorgang 'Verflechtungen <Firma>' an. " +
       "`ohneBremse` hebt Tiefen- und Firmengrenze auf (grosse Konstrukte) und wird vom Nutzer bestaetigt. Der Standardlauf ohne Aufruf liest automatisch eine Ebene. " +
-      "maxTiefe 1 = nur die Gesellschafterliste DIESER Firma jetzt neu lesen (z. B. 'lies die Gesellschafterliste jetzt' oder nach einem Fehler beim Lesen); das hebt die 30-Tage-Sperre einmalig auf. " +
+      "maxTiefe 1 = nur die Gesellschafterliste DIESER Firma jetzt neu lesen (z. B. 'lies die Gesellschafterliste jetzt' oder nach einem Fehler beim Lesen); das hebt die Wartezeit zwischen zwei Lesungen einmalig auf. " +
+      "`fruehereListen` (1 bis 8) liest zusaetzlich aeltere Gesellschafterlisten DIESER Firma, um zu belegen, seit wann jemand beteiligt ist; dafuer maxTiefe 1. Jede kostet mehrere Registerabfragen und eine Lesung, deshalb nur auf Wunsch des Nutzers. Das Ergebnis steht danach in `seit` von company_shareholders. " +
       "HRA-Firmen (KG, GmbH & Co. KG, OHG, e. K.) haben keine Gesellschafterliste, dafuer nicht aufrufen.",
     parameters: {
       type: "object",
@@ -370,6 +375,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         name: { type: "string", description: "Firmenname fuer den Vorgangsnamen" },
         maxTiefe: { type: "integer", minimum: 1, maximum: 12 },
         ohneBremse: { type: "boolean" },
+        fruehereListen: { type: "integer", minimum: 0, maximum: 8, description: "Zusaetzlich so viele aeltere Listen dieser Firma lesen. Standard 0." },
       },
       required: ["companyId"],
     },
@@ -379,19 +385,29 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         name: yup.string().trim().max(200).optional(),
         maxTiefe: yup.number().integer().min(1).max(12).optional(),
         ohneBremse: yup.boolean().optional(),
+        fruehereListen: yup.number().integer().min(0).max(8).optional(),
       })
       .noUnknown(true),
     run: async (args, c) => {
       if (!/^[A-Z0-9]+_HRB_/.test(args.companyId)) return { error: "Nur deutsche HRB-Firmen haben eine Gesellschafterliste." };
-      const tiefe = args.maxTiefe ?? 6;
+      const fruehere = args.fruehereListen ?? 0;
+      // Wer nur weiter zurueck will, meint diese eine Firma, nicht das ganze Geflecht.
+      const tiefe = args.maxTiefe ?? (fruehere > 0 ? 1 : 6);
+      const nurListe = tiefe === 1 && !args.ohneBremse;
       const value = await c.ui.confirmAction(
         {
           kind: "additive",
           prompt:
-            `Firmengeflecht ab ${args.name ?? args.companyId} tiefer verfolgen?\n\n` +
-            (args.ohneBremse
-              ? `OHNE Notbremse: unbegrenzte Tiefe und Firmenzahl. Bei grossen Konstrukten koennen hunderte Registerabrufe und Modellaufrufe entstehen.`
-              : `Bis Tiefe ${tiefe}, hoechstens 200 Firmen. Jede Firma kostet einen Registerabruf und zwei Modell-Lesungen.`),
+            (nurListe
+              ? `Gesellschafterliste von ${args.name ?? args.companyId} ${fruehere > 0 ? "und frühere Listen " : ""}jetzt lesen?\n\n`
+              : `Firmengeflecht ab ${args.name ?? args.companyId} tiefer verfolgen?\n\n`) +
+            (nurListe
+              ? fruehere > 0
+                ? `Bis zu ${fruehere} ältere Listen dieser Firma. Jede braucht mehrere Registerabfragen und eine Lesung mit deinem KI-Modell.`
+                : `Nur diese Firma: ein Registerabruf und zwei Modell-Lesungen.`
+              : args.ohneBremse
+                ? `OHNE Notbremse: unbegrenzte Tiefe und Firmenzahl. Bei großen Konstrukten können Hunderte Registerabrufe und Modellaufrufe entstehen.`
+                : `Bis Tiefe ${tiefe}, höchstens 200 Firmen. Jede Firma kostet einen Registerabruf und zwei Modell-Lesungen.${fruehere > 0 ? ` Dazu bis zu ${fruehere} ältere Listen der ersten Firma.` : ""}`),
           confirmValue: "start",
           options: [
             { value: "start", label: "Starten", description: "Vorgang 'Verflechtungen' anlegen" },
@@ -403,7 +419,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       if (value !== "start") return { abgebrochen: true };
       return gateway.request<Record<string, unknown>>("/v1/verflechtungen/kontexte", {
         method: "POST",
-        body: { companyId: args.companyId, name: args.name, maxTiefe: tiefe, ohneBremse: args.ohneBremse === true },
+        body: { companyId: args.companyId, name: args.name, maxTiefe: tiefe, ohneBremse: args.ohneBremse === true, ...(fruehere > 0 ? { fruehere } : {}) },
         signal: c.signal,
       });
     },

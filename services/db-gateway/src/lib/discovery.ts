@@ -829,6 +829,8 @@ export async function saveProfile(
     profileJson: Record<string, unknown>;
     profileText: string;
     embedding: number[] | null;
+    /** Wurde dabei das Impressum gelesen? Fehlt: nicht festgestellt (aeltere Desktop-Version, Einseiter). */
+    impressum?: ImpressumStand;
   },
 ): Promise<SaveProfileResult> {
   await ensureSchema(pool);
@@ -840,7 +842,7 @@ export async function saveProfile(
        embedding = $4,
        "profiledAt" = NOW(),
        "updatedAt" = NOW(),
-       "metaJson" = "metaJson" - 'profilFehler'
+       "metaJson" = NULLIF((COALESCE("metaJson", '{}'::jsonb) - 'profilFehler' - 'impressum') || $5::jsonb, '{}'::jsonb)
      WHERE "discoveryId" = $1
        AND ("profiledAt" IS NULL OR "profiledAt" < NOW() - INTERVAL '6 months')`,
     [
@@ -848,6 +850,7 @@ export async function saveProfile(
       JSON.stringify(args.profileJson).slice(0, 8000),
       args.profileText.slice(0, 20000),
       args.embedding,
+      JSON.stringify(args.impressum ? { impressum: impressumVermerk(args.impressum) } : {}),
     ],
   );
   if ((updated.rowCount ?? 0) > 0) return { saved: true };
@@ -901,6 +904,33 @@ export async function profilFehlerMerken(
   return (r.rowCount ?? 0) > 0;
 }
 
+/** Was die App ueber das Impressum eines Kandidaten herausgefunden hat. */
+export interface ImpressumStand {
+  gelesen: boolean;
+  /** Warum nicht („kein Impressum gefunden“). */
+  grund?: string | null;
+}
+const impressumVermerk = (i: ImpressumStand) => ({ gelesen: i.gelesen, ...(i.gelesen || !i.grund ? {} : { grund: i.grund.slice(0, 200) }), am: new Date().toISOString() });
+
+/**
+ * PM-2026-0085 (Patrick, 2026-12-26): „Rechtsform nicht erkennbar“ stand auch bei Firmen, deren Impressum
+ * nie gelesen wurde. Mini-Profile aus der Zeit vor B33 kennen den Namen aus dem Impressum nicht, und sechs
+ * Monate lang entsteht kein neues. Die App holt das ohne KI-Modell nach und meldet hier, was sie fand.
+ * profiledAt und updatedAt bleiben unberuehrt. false = unbekannter Kandidat oder noch kein Profil.
+ */
+export async function impressumMerken(pool: Pool, args: { discoveryId: string; firmenname?: string | null } & ImpressumStand): Promise<boolean> {
+  await ensureSchema(pool);
+  const firmenname = args.gelesen ? (args.firmenname ?? "").trim().slice(0, 200) : "";
+  const r = await pool.query(
+    `UPDATE "DiscoveredCompany"
+        SET "metaJson" = COALESCE("metaJson", '{}'::jsonb) || $2::jsonb,
+            "profileJson" = CASE WHEN $3::text = '' THEN "profileJson" ELSE COALESCE("profileJson", '{}'::jsonb) || jsonb_build_object('firmenname', $3::text) END
+      WHERE "discoveryId" = $1 AND "profiledAt" IS NOT NULL`,
+    [args.discoveryId, JSON.stringify({ impressum: impressumVermerk(args) }), firmenname],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
 export interface CandidateRow {
   discoveryId: string;
   name: string;
@@ -922,6 +952,9 @@ export interface CandidateRow {
   profileJson?: Record<string, unknown> | null;
   /** Firmenname laut Impressum (Mini-Profil); nur beim Seitenabruf. */
   impressumName?: string;
+  /** Impressum gelesen? null = noch nicht geprueft; nur beim Seitenabruf. */
+  impressumGelesen?: boolean | null;
+  impressumGrund?: string;
   profileText?: string | null;
   embedding?: number[] | null;
 }
@@ -950,6 +983,19 @@ export async function saveDecisions(
     saved += r.rowCount ?? 0;
   }
   return { saved };
+}
+
+/**
+ * „Ignorieren“ zuruecknehmen (PM-2026-0079): Die Firmen sind fuer diesen Nutzer wieder offen. Nur
+ * ignorierte; ein Import laesst sich so nicht ungeschehen machen.
+ */
+export async function ignorierteZurueckholen(pool: Pool, args: { userId: string; discoveryIds: string[] }): Promise<{ zurueckgeholt: number }> {
+  await ensureSchema(pool);
+  const r = await pool.query(
+    `DELETE FROM "DiscoveryDecision" WHERE "userId" = $1 AND decision = 'dismissed' AND "discoveryId" = ANY($2::text[])`,
+    [args.userId, args.discoveryIds],
+  );
+  return { zurueckgeholt: r.rowCount ?? 0 };
 }
 
 /** Kandidaten im Radius (oder alle neuesten), mit der Entscheidung des

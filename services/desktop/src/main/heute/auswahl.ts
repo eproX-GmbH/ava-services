@@ -5,6 +5,7 @@
 
 import type { Alert, AlertKind } from "../../shared/types";
 import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteKanal, type HeutePerson, type HeuteSignalArt, type HeuteVormerkQuelle, type HeuteZustand } from "../../shared/heute-types";
+import type { PersonAngaben } from "../../shared/person-dauer";
 
 /** Signalart der Eintraege, die ein Workflow oder der Chat vorgemerkt hat (Umsetzungskatalog B4). */
 export const VORGEMERKT = "vorgemerkt" as const;
@@ -62,6 +63,8 @@ export interface GespeicherterEintrag {
   bereit: boolean;
   angereichertAt: string | null;
   person: HeutePerson | null;
+  /** Alter, Beteiligung und Dauer der Rollen dieser Person (PM-2026-0090); null = nichts bekannt. */
+  angaben?: PersonAngaben | null;
   kanal: HeuteKanal;
   weitereKanaele: HeuteKanal[];
   /** RelevanzWert.rang der Firma (1 bis 10), null = unbekannt. */
@@ -84,6 +87,12 @@ export interface GespeicherterEintrag {
   ablaufAm?: string;
   /** Nur bei „vorgemerkt“: Ablauf in Tagen ab Faelligkeit (fuer „Spaeter“ und „nicht erreicht“). */
   ablaufTage?: number;
+  /**
+   * ISO: Die Firma wurde nach dem Vormerken aus dem Bestand genommen oder ruht (Abschluss eines
+   * Workflows, PM-2026-0093). Der Eintrag traegt seitdem alles selbst: Er entfaellt nicht, und
+   * die gespeicherten Wege und Angaben gehen nicht mehr verloren.
+   */
+  festgehaltenAm?: string;
   erstelltAt: string;
   geaendertAt: string;
 }

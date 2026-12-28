@@ -12,6 +12,8 @@ import { Link } from "react-router-dom";
 import { ArrowRight, Check, ChevronDown, Clock, Mail, Phone, Radar, UserPlus, Workflow, X } from "lucide-react";
 import { ExternalLinkIcon as ExternIcon, LinkedInIcon as Linkedin } from "../icons";
 import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteKanal, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
+import { morgenAb, naechsteWocheAb, naechsterWerktagAb, terminText } from "../../../../shared/heute-termine";
+import { angabenTeile } from "../../../../shared/person-dauer";
 import { FirmenLogoVon } from "../FirmenLogo";
 
 const TAG_MS = 86_400_000;
@@ -90,14 +92,8 @@ function alterText(iso: string): string {
   return `vor ${tage} Tagen`;
 }
 
-/** 09:00 Uhr am Zieltag; „naechste Woche“ ist der kommende Montag. */
-function spaeterBis(wahl: "morgen" | "woche"): string {
-  const d = new Date();
-  d.setHours(9, 0, 0, 0);
-  if (wahl === "morgen") d.setDate(d.getDate() + 1);
-  else d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
-  return d.toISOString();
-}
+/** Wann ein zurueckgestellter Eintrag wiederkommt; steht am Knopf, damit niemand raten muss (PM-2026-0094). */
+const Termin = ({ ab }: { ab: Date }): JSX.Element => <span className="heute__termin">{terminText(ab)}</span>;
 
 /** „Drei Anrufe und eine Entscheidung, die jetzt dran sind.“ */
 function zusammenfassung(eintraege: HeuteEintrag[]): string {
@@ -213,6 +209,8 @@ function Eintrag({
   // Fundstelle im Netz und, bei vorgemerkten Anrufen, der Workflow-Lauf als Link innerhalb von AVA.
   const quelle = e.quellen.find((q) => !q.url.startsWith("/")) ?? null;
   const lauf = e.quellen.find((q) => q.url.startsWith("/")) ?? null;
+  // Alter, Dauer als Gesellschafter und Geschaeftsfuehrer, Beteiligung (PM-2026-0090); Unbekanntes fehlt einzeln.
+  const angaben = e.person ? angabenTeile(e.angaben) : [];
   return (
     <li className={`heute__eintrag${neu ? " heute__eintrag--neu" : ""}`}>
       <FirmenLogoVon companyId={e.companyId} name={e.companyName} groesse={40} />
@@ -237,6 +235,15 @@ function Eintrag({
           <Link className="heute__firma" to={`/companies/${encodeURIComponent(e.companyId)}`}>
             {e.companyName}
           </Link>
+        )}
+        {angaben.length > 0 && (
+          <p className="heute__angaben">
+            {angaben.map((t) => (
+              <span key={t.art} title={t.beleg ?? undefined}>
+                {t.text}
+              </span>
+            ))}
+          </p>
         )}
         <div className="heute__wege">
           <Weg kanal={e.kanal} person={e.person?.name ?? null} />
@@ -273,8 +280,9 @@ function Eintrag({
             <button type="button" className="heute__knopf" onClick={() => abschliessen("termin")}>
               Termin vereinbart
             </button>
-            <button type="button" className="heute__knopf" onClick={() => abschliessen("nicht_erreicht")} title="Der Anruf steht morgen wieder auf der Liste">
+            <button type="button" className="heute__knopf" onClick={() => abschliessen("nicht_erreicht")} title="Der Anruf steht am nächsten Werktag (Montag bis Freitag) wieder auf der Liste">
               Nicht erreicht
+              <Termin ab={naechsterWerktagAb()} />
             </button>
             <button type="button" className="heute__knopf heute__knopf--leise" onClick={() => abschliessen()}>
               Überspringen
@@ -294,11 +302,13 @@ function Eintrag({
             </button>
             {menue === "spaeter" && (
               <span className="heute__menue" role="menu">
-                <button type="button" role="menuitem" onClick={() => melde(e.id, { art: "spaeter", bis: spaeterBis("morgen") })}>
+                <button type="button" role="menuitem" onClick={() => melde(e.id, { art: "spaeter", bis: morgenAb().toISOString() })}>
                   Morgen
+                  <Termin ab={morgenAb()} />
                 </button>
-                <button type="button" role="menuitem" onClick={() => melde(e.id, { art: "spaeter", bis: spaeterBis("woche") })}>
+                <button type="button" role="menuitem" onClick={() => melde(e.id, { art: "spaeter", bis: naechsteWocheAb().toISOString() })}>
                   Nächste Woche
+                  <Termin ab={naechsteWocheAb()} />
                 </button>
               </span>
             )}
@@ -351,9 +361,10 @@ function Entscheidung({ e, neu, melde }: { e: HeuteEintrag; neu: boolean; melde:
             {ENTSCHEIDUNG_KNOPF[e.art] ?? "Ansehen"}
             <ArrowRight size={14} />
           </Link>
-          <button type="button" className="heute__knopf" onClick={() => melde(e.id, { art: "spaeter", bis: spaeterBis("morgen") })} title="Bis morgen von der Liste nehmen">
+          <button type="button" className="heute__knopf" onClick={() => melde(e.id, { art: "spaeter", bis: morgenAb().toISOString() })} title={`Steht ${terminText(morgenAb())} wieder auf der Liste`}>
             <Clock size={14} />
             Morgen wieder
+            <Termin ab={morgenAb()} />
           </button>
         </div>
       </div>

@@ -5,6 +5,8 @@ fragen:
   - ist mein workflow gelaufen
   - warum ist der workflow fehlgeschlagen
   - workflow historie ansehen
+  - alle läufe der letzten 7 tage
+  - welche personen hat der workflow diese woche übergeben
   - lauf wiederholen
   - laufenden workflow abbrechen
   - workflow runs log
@@ -13,9 +15,11 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Wie sind meine Workflows zuletzt gelaufen?", label: "Letzte Läufe zeigen" }
   - { art: app_oeffnen, ziel: workflows, label: "Workflows öffnen" }
   - { art: app_oeffnen, ziel: workflow_laeufe, label: "Läufe öffnen" }
-stand: 2026-12-05
+stand: 2026-12-28
 ---
 Ich kann dir sagen, wann ein Workflow zuletzt lief, wie es ausging und an welchem Schritt es gehakt hat. Frag einfach. Ist ein Lauf ohne Fehler durchgelaufen, aber es kam zum Beispiel keine Mail, liegt das meist an einem Schritt, der alle Einträge aussortiert hat. Die Zusammenfassung des Laufs nennt diesen Schritt.
+
+Auch einen ganzen Zeitraum gehe ich mit dir durch, zum Beispiel „Zeig mir alle Läufe der letzten 7 Tage“ oder „Wen haben meine Workflows vom 1. bis 5. Dezember auf die Heute-Liste gesetzt?“. Zu jeder Person nenne ich Firma, Zeitpunkt und Lauf, ob sie neu, aufgefrischt oder übersprungen war, und wie es heute um sie steht. Aufbewahrt werden je Workflow die letzten 200 Läufe.
 
 Selbst nachsehen: Unter Vorgänge → Workflows → „Alle Läufe“ filterst du nach Status (erfolgreich, Fehler, läuft, wartet auf Vorgang, wartet auf Freigabe, abgebrochen), nach Workflow und Zeitraum. Im Editor zeigt der Reiter „Läufe“ jeden Lauf mit Firma, Dauer und dem Ergebnis je Schritt, inklusive Eingabe, Ausgabe und befüllter Platzhalter. Solange ein Lauf läuft, steht oben im Editor „Abbrechen“; einen Lauf abbrechen kann ich dir auch im Chat. Bei einem beendeten Lauf startet „Lauf wiederholen“ denselben Lauf mit denselben Eingaben neu. Wurde der Workflow inzwischen geändert, siehst du beim alten Lauf den damaligen Stand.
 

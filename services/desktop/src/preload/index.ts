@@ -390,19 +390,28 @@ const api = {
         matchBegruendung: string | null;
         ohnePunkte: import("../shared/radar-ziel").OhnePunkte | null;
         ohnePunkteGrund: string | null;
-        /** Das Idealkundenprofil verlangt eine Rechtsform, die hier nicht erkennbar ist. */
+        /** Das Idealkundenprofil verlangt eine Rechtsform, die hier nicht feststeht. */
         rechtsformOffen: boolean;
+        /** Wie weit ihre Pruefung ist und, wenn sie nicht ging, warum. */
+        rechtsformStand: import("../shared/radar-ziel").RechtsformStand;
+        rechtsformGrund: string | null;
       }>;
       /** Free-Plan: so viele weitere Treffer gibt es, ohne dass sie geliefert werden. */
       gesperrt?: { weitere: number };
       /** Passende (ab 70 Punkten) und alle offenen Firmen, ueber den ganzen Bestand gezaehlt. */
       passende?: number;
+      /** Dazu so viele passende, die schon in „Meine Firmen“ stehen. */
+      passendeBekannt?: number;
       /** Dazu so viele, die sonst passen, deren verlangte Rechtsform aber nicht feststeht. */
       passendeOhneRechtsform?: number;
+      /** Davon mit noch ausstehender Pruefung. */
+      passendeFormAusstehend?: number;
       gesamtOffen?: number;
       /** Offene Firmen ohne Punkte, gezaehlt nach Grund. */
       ohnePunkte?: Record<import("../shared/radar-ziel").OhnePunkte, number>;
     }> => ipcRenderer.invoke("discovery:candidates"),
+    /** Alle bewerteten offenen Firmen fuer die Sammelaktion (PM-2026-0079). */
+    auswahl: (): Promise<{ zeilen: import("../shared/radar-auswahl").AuswahlZeile[]; ohneScore: number } | { error: string }> => ipcRenderer.invoke("discovery:auswahl"),
     decide: (
       decisions: Array<{
         discoveryId: string;
@@ -438,6 +447,9 @@ const api = {
     warteschlangeHinzufuegen: (kandidaten: import("../shared/radar-warteschlange-types").RadarWarteKandidat[], entscheidung: "imported" | "dismissed"): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> =>
       ipcRenderer.invoke("discovery:warteschlange:hinzufuegen", kandidaten, entscheidung),
     warteschlangeRueckgaengig: (discoveryId: string): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> => ipcRenderer.invoke("discovery:warteschlange:rueckgaengig", discoveryId),
+    warteschlangeAlleRueckgaengig: (status: "wartet" | "fehler"): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> => ipcRenderer.invoke("discovery:warteschlange:alleRueckgaengig", status),
+    /** Die zuletzt Ignorierten wieder oeffnen, nachdem die Entscheidung gespeichert ist. */
+    warteschlangeIgnorierteZurueck: (): Promise<{ zurueckgeholt: number } | { error: string }> => ipcRenderer.invoke("discovery:warteschlange:ignorierteZurueck"),
     warteschlangeErneut: (discoveryId: string, entscheidung?: "imported" | "dismissed"): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> =>
       ipcRenderer.invoke("discovery:warteschlange:erneut", discoveryId, entscheidung),
     warteschlangeVerwerfen: (discoveryId: string): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> => ipcRenderer.invoke("discovery:warteschlange:verwerfen", discoveryId),

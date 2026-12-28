@@ -54,7 +54,13 @@ function aufbau(firmen: F[], o: { ruhend?: number; importFehler?: boolean; forme
         importe.push(opts.body);
         return { transactionId: `tx${importe.length}`, nichtGefunden: [], ruhend: o.ruhend ?? 0 };
       }
+      if (u.pathname === "/v1/discovery/decisions/zuruecknehmen") {
+        const zurueck = firmen.filter((f) => opts.body.discoveryIds.includes(f.id));
+        for (const f of zurueck) offen.set(f.id, f);
+        return { zurueckgeholt: zurueck.length };
+      }
       if (u.pathname === "/v1/discovery/decisions") {
+        if (opts.body.decisions.length > 200) throw new Error("gateway 400: zu viele");
         for (const d of opts.body.decisions) offen.delete(d.discoveryId);
         return { saved: opts.body.decisions.length };
       }
@@ -125,7 +131,7 @@ console.log("Rechtsformen");
   const g = aufbau(firmen());
   const r: any = await g.nimm({ anzahl: 5, rechtsformen: ["gmbh"] });
   check(namen(r) === "R_gmbh,R_gmbh.de" && g.web.length === 0, `nur GmbHs, auch wenn erst das Register die Form verrät (${namen(r)})`);
-  check(r.uebersprungen.some((u: any) => u.grund === "Rechtsform KG") && r.uebersprungen.some((u: any) => u.grund === "Rechtsform nicht erkennbar") && /\(GmbH\)/.test(r.hinweis), r.hinweis);
+  check(r.uebersprungen.some((u: any) => u.grund === "Rechtsform KG") && r.uebersprungen.some((u: any) => u.grund === "Rechtsformprüfung ausstehend") && /\(GmbH\)/.test(r.hinweis), r.hinweis);
   const vorher = g.zugeordnet();
   await g.nimm({ anzahl: 5, rechtsformen: ["GmbH"] });
   check(g.zugeordnet() === vorher, "bekannte Formen werden nicht erneut geprüft");
@@ -164,6 +170,43 @@ console.log("Chat-Werkzeug discovery_decide");
   const d: any = await decideCandidates(h.gateway, [{ discoveryId: "a.de", decision: "imported" }, { discoveryId: "a-shop.de", decision: "imported" }, { discoveryId: "weg.de", decision: "imported" }]);
   check(d.importiert === 1 && d.entschieden === 2 && d.unbekannt[0] === "weg.de", "einzelne Entscheidungen: gezählt werden Firmen, nicht Treffer");
   check(/1 nicht mehr im Radar/.test(tool.preview(d)), "die Vorschau nennt unbekannte Treffer");
+}
+
+console.log("Sammelaktion (PM-2026-0079)");
+{
+  const A = await load("../src/shared/radar-auswahl.ts");
+  const z = (discoveryId: string, matchScore: number | null, o: object = {}) => ({ discoveryId, name: discoveryId, ort: null, plz: null, website: discoveryId, matchScore, rechtsform: "GmbH", rechtsformStand: "bekannt", bereitsInAva: false, ...o });
+  const alle = [z("a", 49), z("b", 50), z("c", 79), z("d", 80), z("e", null), z("f", 90, { rechtsform: "AG", bereitsInAva: true }), z("g", 20, { rechtsform: null })];
+  const ids = (r: object) => A.auswahlTreffer(alle, r).map((x: any) => x.discoveryId).join("");
+  check(ids({ scoreBis: 49 }) === "ag" && ids({ scoreVon: 80 }) === "fd" && ids({ scoreVon: 50, scoreBis: 79 }) === "cb", "Grenzen einschließlich, beste zuerst");
+  check(!ids({}).includes("e") && !ids({ status: "neu" }).includes("e") && !ids({ scoreBis: 0 }).includes("e"), "ohne Score nie dabei");
+  check(ids({ rechtsformen: ["AG"] }) === "f" && ids({ scoreBis: 100, rechtsformen: ["GmbH"] }) === "dcba", "Rechtsform: nicht feststehende sind nicht dabei");
+  check(ids({ status: "bekannt" }) === "f" && ids({ scoreVon: 80, status: "neu" }) === "d", "schon bekannt oder nicht");
+  check(!A.hatEingrenzung({ status: "alle", rechtsformen: [] }) && A.hatEingrenzung({ scoreVon: 0 }), "ohne Eingrenzung keine Aktion");
+  check(A.auswahlText({ scoreVon: 50, scoreBis: 79, rechtsformen: ["GmbH", "UG"], status: "neu" }) === "Score 50 bis 79, Rechtsform GmbH, UG, noch nicht in „Meine Firmen“", "Auswahl in Worten");
+
+  const viele = Array.from({ length: 450 }, (_, i) => gut(`f${i}.de`, i % 100));
+  const g = aufbau([...viele, gut("bekannt.de", 95, { inMeinerListe: true })]);
+  let gefragt = "";
+  let antwort = "nein";
+  let angestossen = 0;
+  const bauen = (tier: string) => buildDiscoveryTools({ gateway: { request: async (p: string, o: any) => (p === "/v1/usage" ? { tier } : g.gateway.request(p, o)) }, matchStore: g.matchStore, getTier: () => tier, getRadar: () => ({ anstossen: () => angestossen++ }), icp: { rechtsformvorgabe: () => ({ formen: [], allein: false }), suchgebiet: () => ({ orte: [], radiusKm: 30 }) }, providers: {}, customerStore: {}, getRadarAlerts: () => null }).find((t: any) => t.name === "discovery_decide");
+  const tool = bauen("pro");
+  const c: any = { signal: new AbortController().signal, ui: { confirmAction: async (x: any) => ((gefragt = x.prompt), antwort) } };
+  const los = async (a: object, t = tool): Promise<any> => t.run(t.parseArgs(a), c);
+  const nein = await los({ auswahl: { aktion: "dismissed", scoreBis: 49 } });
+  check(nein.abgebrochen === true && nein.treffer === 250 && g.offen.size === 451 && /^250 Firmen ignorieren\? \(Score bis 49\)/.test(gefragt), `erst Zahl und Beispiele, dann fragen: ${gefragt.split("\n")[0]}`);
+  antwort = "ja";
+  const ja = await los({ auswahl: { aktion: "dismissed", scoreBis: 49 } });
+  check(ja.ignoriert === 250 && g.offen.size === 201 && angestossen === 1, "über alle Seiten und Blöcke hinweg ignoriert; der Radar darf weitersuchen");
+  check(tool.preview(await los({ zuruecknehmen: true })) === "250 ignorierte Firmen wieder offen" && g.offen.size === 451, "im Chat zurücknehmen");
+  check(/nichts ignoriert/.test((await los({ zuruecknehmen: true })).error), "nur einmal");
+  const imp = await los({ auswahl: { aktion: "imported", scoreVon: 0, rechtsformen: ["GmbH"] } });
+  check(imp.treffer === 0 && imp.hinweis.includes("Keine offene Firma"), "die Rechtsform steht bei diesen Treffern nicht fest: nichts importiert");
+  const teil = await los({ auswahl: { aktion: "imported", scoreVon: 10 } });
+  check(teil.importiert === 300 && teil.nichtDabei === teil.treffer - 300 && /299 Firmen sind neu und zählen gegen dein Kontingent, 1 steht schon/.test(gefragt), `Importe höchstens 300, die besten zuerst (${teil.importiert} von ${teil.treffer})`);
+  check(/Es fehlt, welche/.test((await los({ auswahl: { aktion: "dismissed" } })).error) && /Nur eines/.test((await los({ zuruecknehmen: true, beste: { anzahl: 1 } })).error), "ohne Eingrenzung oder doppelt: abgewiesen");
+  check(/ab dem Plan Pro/.test((await los({ auswahl: { aktion: "dismissed", scoreBis: 10 } }, bauen("free"))).error), "kostenloser Plan: nicht verfügbar");
 }
 
 console.log(fails ? `\n${fails} Fehler.` : "\nAlles grün.");

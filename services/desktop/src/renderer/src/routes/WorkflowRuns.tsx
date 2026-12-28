@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { WorkflowExecution, WorkflowListEntry, WorkflowProgressFrame } from "../../../shared/workflow-types";
+import type { WorkflowExecution, WorkflowListEntry, WorkflowProgressFrame, WorkflowWaiting } from "../../../shared/workflow-types";
 import { ausloeserText, statusPill } from "./Workflows";
 
 export function dauerText(ex: WorkflowExecution): string {
@@ -16,6 +16,11 @@ export function dauerText(ex: WorkflowExecution): string {
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min`;
   if (ms < 86_400_000) return `${(ms / 3_600_000).toFixed(1)} h`;
   return `${(ms / 86_400_000).toFixed(1)} Tage`;
+}
+
+/** „12 weitergegeben, 3 offen“; sind alle Schritte durch, räumt der Lauf am Ende nur noch auf. */
+export function wartetText(w: WorkflowWaiting): string {
+  return `${w.fertig ?? w.weitergegeben.length} ${w.aufraeumen ? "fertig verarbeitet" : "weitergegeben"}, ${w.offen ?? "?"} offen${w.aufraeumen ? ", danach räumt AVA auf" : ""}`;
 }
 
 export function firmaText(ex: WorkflowExecution): string {
@@ -154,7 +159,7 @@ export function WorkflowRuns(): JSX.Element {
                     </td>
                     <td>
                       {statusPill(ex.status)}
-                      {ex.waiting && <span className="muted small"> {ex.waiting.fertig ?? ex.waiting.weitergegeben.length} weitergegeben, {ex.waiting.offen ?? "?"} offen</span>}
+                      {ex.waiting && <span className="muted small"> {wartetText(ex.waiting)}</span>}
                     </td>
                     <td className="wf-runs__summary" title={ex.error ?? ex.summary ?? ""}>
                       {ex.error ?? ex.summary ?? ""}

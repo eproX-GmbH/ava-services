@@ -80,4 +80,16 @@ fall("Stellenwechsel steht beim Beginn der neuen Rolle, nicht am Lesetag (Befund
   assert.equal(t!.datum, "2026-11-27T13:07:00Z");
 });
 
+fall("Kontaktstrecke: mehrere Personen einer Firma stehen zusammen, mit Namen; ein einzelner Lead wie bisher", () => {
+  const lead = (id: string, personName: string) => ({
+    lead: { id, personName },
+    strecke: { name: "Akquise", stufen: [{ id: "opener", name: "Opener-Mail" }] },
+    aktivitaeten: [{ id: `ka_${id}`, kanal: "mail", ereignis: "gesendet", stufe: "opener", klasse: null, ergebnis: null, zeitpunkt: "2026-12-20T09:00:00Z", erfasstVon: "ava", verfasser: null, notiz: null }],
+  });
+  const zwei = Z.eintraegeStrecke({ ...lead("a", "Jan Jung"), weitere: [lead("b", "Eva Berg")] }, "Firma");
+  assert.deepEqual(zwei.map((e) => e.text), ["Jan Jung · Schritt „Opener-Mail“ · festgehalten von AVA", "Eva Berg · Schritt „Opener-Mail“ · festgehalten von AVA"]);
+  assert.match(zwei[1]!.frage!, /zu Eva Berg bei Firma steht/);
+  assert.equal(Z.eintraegeStrecke(lead("a", "Jan Jung"), "Firma")[0]!.text, "Schritt „Opener-Mail“ · festgehalten von AVA");
+});
+
 console.log("Zeitachse: alle Fälle ok");

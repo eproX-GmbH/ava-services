@@ -7,12 +7,16 @@ fragen:
   - vorstand der ag
   - geschäftsführung laut handelsregister
   - who is the ceo
-schlagworte: [geschäftsführer, geschäftsführung, vorstand, leitung, prokurist, handelsregister, officers, directors, rollen, management]
+  - wie alt ist der geschäftsführer
+  - seit wann ist er geschäftsführer
+schlagworte: [geschäftsführer, geschäftsführung, vorstand, leitung, prokurist, handelsregister, officers, directors, rollen, management, alter, dauer, seit wann]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wer ist Geschäftsführer dieser Firma laut Register?", label: "Geschäftsführung zeigen" }
-stand: 2026-12-23
+stand: 2026-12-28
 ---
 Frag mich „Wer führt die Firma?“. Ich nenne dir die Geschäftsführung aus dem Registerinhalt und ergänze, was ich auf der Website gefunden habe. In der App steht das auf der Firmenseite im Reiter Personen unter „Laut Handelsregister“.
+
+Auf der Karte jeder Person stehen, soweit belegt, Alter, „Geschäftsführer seit …“, „Gesellschafter seit …“ und der Anteil. Alter und Dauer rechne ich jeden Tag neu. Gemeint ist der Beginn der Rolle in genau dieser Gesellschaft laut Register, nicht der Eintritt ins Unternehmen. „Seit mindestens“ heißt: Der früheste Nachweis ist so alt, der wirkliche Beginn kann davor liegen. Was ich nicht belegen kann, lasse ich weg. Die Quelle je Angabe findest du an der Karte unter „Datenschutz & Herkunft“.
 
 Je Land unterschiedlich:
 - Deutschland: Geschäftsführer und Vorstand aus dem Handelsregister.

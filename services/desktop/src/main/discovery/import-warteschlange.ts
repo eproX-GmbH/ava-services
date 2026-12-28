@@ -14,13 +14,15 @@ import { join } from "node:path";
 import { paths } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
 import type { RadarWarteEintrag, RadarWarteErgebnis, RadarWarteKandidat, RadarWarteStand } from "../../shared/radar-warteschlange-types";
-import { decideCandidates, type DecideSummary } from "./decide";
+import { decideCandidates, ignorierteZurueckholen, type DecideSummary } from "./decide";
 
 const VERZOEGERUNG_MS = 3_000;
 
 export class RadarImportWarteschlange extends EventEmitter {
   private eintraege = new Map<string, RadarWarteEintrag>();
   private zuletzt: RadarWarteErgebnis | null = null;
+  /** Ignorierte des letzten Laufs, fuer „Rueckgaengig“ nach dem Speichern. */
+  private zuletztIgnoriert: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private laeuft = false;
   private readonly datei: string;
@@ -66,6 +68,29 @@ export class RadarImportWarteschlange extends EventEmitter {
       this.geaendert();
     }
     return this.stand();
+  }
+
+  /** Alles zurueck in die Liste, was noch wartet oder gescheitert ist (Sammelaktion mit vielen Firmen). */
+  alleRueckgaengig(status: "wartet" | "fehler" = "wartet"): RadarWarteStand {
+    for (const e of [...this.eintraege.values()]) if (e.status === status) this.eintraege.delete(e.discoveryId);
+    this.geaendert();
+    return this.stand();
+  }
+
+  /** Die im letzten Lauf Ignorierten wieder oeffnen. */
+  async ignorierteZurueck(): Promise<{ zurueckgeholt: number } | { error: string }> {
+    const ids = this.zuletztIgnoriert;
+    if (ids.length === 0) return { zurueckgeholt: 0 };
+    this.zuletztIgnoriert = [];
+    try {
+      const zurueckgeholt = await ignorierteZurueckholen(this.deps.gateway, ids);
+      if (this.zuletzt) this.zuletzt = { ...this.zuletzt, ignoriert: 0, ruecknehmbar: false };
+      this.geaendert();
+      return { zurueckgeholt };
+    } catch (err) {
+      this.zuletztIgnoriert = ids;
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /** Gescheiterten Eintrag erneut versuchen, wahlweise als Ignorieren. */
@@ -134,7 +159,8 @@ export class RadarImportWarteschlange extends EventEmitter {
           else if (ohneZuordnung.has(e.discoveryId)) this.fehler(e, "Keine passende Firma im Register und keine Website, über die AVA sie anlegen kann.");
           else this.eintraege.delete(e.discoveryId);
         }
-        this.zuletzt = { am: new Date().toISOString(), importiert: r.importiert, ignoriert: r.ignoriert, transactionId: r.transactionId, hinweise: r.hinweise };
+        this.zuletztIgnoriert = los.filter((e) => e.entscheidung === "dismissed").map((e) => e.discoveryId);
+        this.zuletzt = { am: new Date().toISOString(), importiert: r.importiert, ignoriert: r.ignoriert, transactionId: r.transactionId, hinweise: r.hinweise, ruecknehmbar: this.zuletztIgnoriert.length > 0 };
         this.deps.nachLauf?.(r);
       }
     } catch (err) {

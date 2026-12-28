@@ -16,7 +16,7 @@ import { ANRUF_ERGEBNISSE, type Kontaktstrecke, type StreckenStufe } from "../..
 import { ereignisName, ergebnisName, erledigtEreignisse, gross, kanalName, wirkungSatz, type StreckenFaelligEintrag, type StreckenMeldung } from "../../../../shared/kontaktstrecke-ansicht";
 import { bestaetigen } from "../Bestaetigung";
 import { Vorbereitet } from "./Vorbereitet";
-import { Fehler, FirmaLink, Laedt, Leer, Meldung, datumText, fehlerText, hole, inTagenIso, seitText, useAbruf, type MeldungZustand } from "./gemeinsam";
+import { Fehler, FirmaLink, Laedt, Leer, Meldung, datumText, fehlerText, hole, inTagenIso, leadName, seitText, useAbruf, type MeldungZustand } from "./gemeinsam";
 
 type Eingabe = { art: "spaeter"; datum: string } | { art: "auslassen"; grund: string } | null;
 type Frage = { titel: string; text: string };
@@ -25,7 +25,8 @@ type Frage = { titel: string; text: string };
 function freigabeAuftrag(f: StreckenFaelligEintrag): string {
   const name = (f.lead.companyName ?? "").replace(/[[\]]/g, "").trim();
   const firma = name ? `[${name}](company:${f.lead.companyId})` : "diese Firma";
-  return `Zeig mir die vorbereitete Fassung für ${firma} (${f.stufe.name}) und gib sie frei, wenn ich zustimme.`;
+  const person = (f.lead.personName ?? "").replace(/[[\]]/g, "").trim();
+  return `Zeig mir die vorbereitete Fassung für ${person ? `${person} bei ` : ""}${firma} (${f.stufe.name}) und gib sie frei, wenn ich zustimme.`;
 }
 
 function Zeile({
@@ -190,7 +191,7 @@ export function HeuteReiter({ strecke, version, onGeaendert }: { strecke: Kontak
     setMeldung(null);
     try {
       const r = await hole(window.api.kontaktstrecke.melden(f.lead.id, m));
-      const wer = f.lead.companyName ?? "Lead";
+      const wer = leadName(f.lead);
       const was = m.ereignis === "ergebnis" && m.ergebnis ? ergebnisName(m.ergebnis) : ereignisName(m.ereignis);
       const teile = [`${wer}: „${f.stufe.name}“ festgehalten (${was}).`, wirkungSatz(r.fortschritt.wirkung), r.fortschritt.hinweis].filter(Boolean);
       setMeldung({ text: teile.join(" ") });

@@ -24,6 +24,7 @@ import type {
   AntwortKlasse,
   Wirkung,
 } from "../../shared/kontaktstrecke-types";
+import type { StreckenLeadZuFirma } from "../../shared/kontaktstrecke-ansicht";
 
 type LeadKurz = NonNullable<SperrPruefung["lead"]>;
 
@@ -143,7 +144,7 @@ export class StreckenClient {
     return this.sende("POST", `/v1/kontaktstrecke/strecken/${encodeURIComponent(id)}/tagesfreigabe`, {}, signal);
   }
 
-  leadAnlegen(a: LeadAnlage, signal?: AbortSignal): Promise<{ neu: boolean; lead: KontaktLead | null; vorhanden: LeadKurz | null; gesperrt: KontaktSperre[] }> {
+  leadAnlegen(a: LeadAnlage, signal?: AbortSignal): Promise<{ neu: boolean; uebernommen?: boolean; lead: KontaktLead | null; vorhanden: LeadKurz | null; gesperrt: KontaktSperre[] }> {
     return this.sende("POST", "/v1/kontaktstrecke/leads", a, signal);
   }
   leads(f: { streckeId?: string; status?: LeadStatus[]; mitglied?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal): Promise<{ items: KontaktLead[]; gesamt: number }> {
@@ -155,7 +156,8 @@ export class StreckenClient {
       offset: f.offset ? String(f.offset) : undefined,
     }, signal);
   }
-  leadZuFirma(companyId: string, signal?: AbortSignal): Promise<{ lead: KontaktLead | null; vorhanden: LeadKurz | null; aktivitaeten: KontaktAktivitaet[]; strecke: Kontaktstrecke | null }> {
+  /** Hauptlead der Firma mit Verlauf; Leads weiterer Personen stehen unter `weitere` (siehe leadsDerFirma). */
+  leadZuFirma(companyId: string, signal?: AbortSignal): Promise<StreckenLeadZuFirma> {
     return this.get(`/v1/kontaktstrecke/leads/firma/${encodeURIComponent(companyId)}`, undefined, signal);
   }
   lead(id: string, signal?: AbortSignal): Promise<{ lead: KontaktLead; aktivitaeten: KontaktAktivitaet[]; strecke: Kontaktstrecke | null }> {
@@ -180,13 +182,6 @@ export class StreckenClient {
   pruefeLead(leadId: string, anstossen = true, signal?: AbortSignal): Promise<LeadPruefung> {
     return this.sende("POST", `/v1/kontaktstrecke/leads/${encodeURIComponent(leadId)}/pruefen`, { anstossen }, signal);
   }
-  /** Meldet zu einer Firma, wenn sie Lead des Mitglieds ist; sonst null (nichts zu tun). */
-  async meldeZuFirma(companyId: string, m: AktivitaetMeldung, signal?: AbortSignal): Promise<MeldeAntwort | null> {
-    const r = await this.leadZuFirma(companyId, signal);
-    if (!r.lead) return null;
-    return this.melde(r.lead.id, m, signal);
-  }
-
   async faellig(f: { streckeId?: string; stufe?: string; zustand?: "vorbereiten" | "warten"; limit?: number; mitEntwurf?: boolean } = {}, signal?: AbortSignal): Promise<{ heute: string; items: FaelligeStufe[] }> {
     return this.get("/v1/kontaktstrecke/faellig", { streckeId: f.streckeId, stufe: f.stufe, zustand: f.zustand, limit: String(f.limit ?? 100), ...(f.mitEntwurf ? { mitEntwurf: "true" } : {}) }, signal);
   }

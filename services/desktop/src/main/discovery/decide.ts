@@ -162,10 +162,13 @@ export async function decideCandidates(
     };
   }
 
+  const ignoriert = persist.filter((d) => d.decision === "dismissed").map((d) => d.discoveryId);
+  if (ignoriert.length > 0) zuletztIgnoriert = ignoriert;
+
   return {
     entschieden: saved,
     importiert: firmen ?? importiertIds.size,
-    ignoriert: valid.filter((d) => d.decision === "dismissed").length,
+    ignoriert: ignoriert.length,
     transactionId,
     ohneOrt,
     unbekannt,
@@ -191,6 +194,24 @@ async function kandidatenNachschlagen(gateway: GatewayClient, ids: string[]): Pr
     }
   }
   return out;
+}
+
+/** Zuletzt Ignorierte, egal ob auf der Radar-Seite oder im Chat; bis AVA beendet wird. */
+let zuletztIgnoriert: string[] = [];
+export const letzteIgnorierte = (): readonly string[] => zuletztIgnoriert;
+
+/** Grenze des Gateways fuer POST /v1/discovery/decisions/zuruecknehmen. */
+const ZURUECK_BATCH = 500;
+
+/** „Ignorieren“ zuruecknehmen (PM-2026-0079): Die Firmen sind wieder offen. Liefert, wie viele es waren. */
+export async function ignorierteZurueckholen(gateway: GatewayClient, ids: readonly string[]): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < ids.length; i += ZURUECK_BATCH) {
+    n += (await gateway.request<{ zurueckgeholt: number }>("/v1/discovery/decisions/zuruecknehmen", { method: "POST", body: { discoveryIds: ids.slice(i, i + ZURUECK_BATCH) } })).zurueckgeholt;
+  }
+  const weg = new Set(ids);
+  zuletztIgnoriert = zuletztIgnoriert.filter((id) => !weg.has(id));
+  return n;
 }
 
 /** Entscheidungen in Haeppchen speichern (Obergrenze des Gateways je Anfrage); liefert die Zahl der gespeicherten. */

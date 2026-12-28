@@ -942,6 +942,8 @@ model VerflechtungBesuch {
 model VerflechtungErzwungen {
   companyId String   @id
   bis       DateTime
+  /// So viele aeltere Listen liest der naechste Lauf zusaetzlich (PM-2026-0092).
+  fruehere  Int      @default(0)
 }
 
 // ---- Relevanz (docs/PLAN_RELEVANZ.md) --------------------------------------
@@ -1725,7 +1727,8 @@ model KontaktStrecke {
   @@index([tenantId], map: "KontaktStrecke_tenant_idx")
 }
 
-/// Stand einer Firma in einer Strecke; je Organisation eindeutig (Dubletten-Schutz).
+/// Stand einer Firma oder einer Person dieser Firma in einer Strecke; je Organisation eindeutig
+/// je Firma und Person (Dubletten-Schutz).
 model KontaktLead {
   id               String    @id
   tenantId         String
@@ -1734,6 +1737,8 @@ model KontaktLead {
   companyName      String?
   personId         String?
   personName       String?
+  /// Leer = Firmen-Lead (hoechstens einer je Firma); sonst "p:<personId>" oder "n:<gefalteter Name>".
+  personSchluessel String    @default("")
   zustaendig       String
   /// pruefung | pruefliste | ausgeschieden | bereit | aktiv | pausiert | gestoppt | abgeschlossen
   status           String    @default("pruefung")
@@ -1751,7 +1756,7 @@ model KontaktLead {
   strecke          KontaktStrecke      @relation(fields: [streckeId], references: [id], onDelete: Cascade)
   aktivitaeten     KontaktAktivitaet[]
 
-  @@unique([tenantId, companyId], map: "KontaktLead_tenant_company_key")
+  @@unique([tenantId, companyId, personSchluessel], map: "KontaktLead_tenant_company_person_key")
   @@index([streckeId, status], map: "KontaktLead_strecke_status_idx")
   @@index([tenantId, zustaendig, status], map: "KontaktLead_zustaendig_status_idx")
 }

@@ -239,6 +239,36 @@ await pruefe("unmittelbar und mittelbar zugleich: Gesamtquote addiert", () => {
   assert.equal(m["person.anteilGesamtProzent"].wert, 70);
 });
 
+console.log("Gesellschafter seit: eine Berechnung ueber alle gelesenen Listen");
+{
+  const S = await import("../src/lib/gesellschafter-seit.ts");
+  const z = (listeDatum, f) => ({ companyId: "X", listeDatum, typ: "PERSON", ...f });
+  const max = { personId: "p1", vorname: "Max", nachname: "Muster", personName: "Max Muster", geburtsdatum: "1970-05-05" };
+  await pruefe("Quotenaenderung setzt nicht zurueck, Wiedereintritt zaehlt neu, Firmen ueber Kennung oder Namen", () => {
+    const verlauf = [z("2024-01-01", { ...max, prozent: "40" }), z("2020-01-01", { ...max, prozent: "80" }), z("2016-01-01", { personId: "p2", vorname: "Eva", nachname: "Fremd", personName: "Eva Fremd", geburtsdatum: "1965-01-01" }), z("2010-01-01", max),
+      z("2024-01-01", { typ: "FIRMA", gesellschafterCompanyId: "A_HRB_1", gesellschafterFirmaText: "Alt GmbH" }), z("2020-01-01", { typ: "FIRMA", gesellschafterCompanyId: "A_HRB_1", gesellschafterFirmaText: "Früher anders GmbH" })];
+    assert.deepEqual(S.seitJeZeile([verlauf[0], verlauf[4]], verlauf, "2024-01-01").map((x) => x.datum), ["2020-01-01", "2020-01-01"]);
+    assert.ok(S.seitJeZeile([verlauf[0]], verlauf, "2024-01-01")[0].mindestens);
+  });
+  await pruefe("gleicher Name ohne Geburtsdatum (Vater?) verlaengert nicht; Tippfehler bei gleichem Geburtsdatum schon", () => {
+    const verlauf = [z("2024-01-01", max), z("2015-01-01", { personName: "Max Mustre", geburtsdatum: "1970-05-05" }), z("2009-01-01", { personName: "Max Muster" })];
+    assert.equal(S.seitJeZeile([verlauf[0]], verlauf, "2024-01-01")[0].datum, "2015-01-01");
+  });
+  await pruefe("Listen nach der gueltigen zaehlen nicht; ohne gueltige Liste kein Wert", () => {
+    const verlauf = [z("2025-01-01", max), z("2024-01-01", max)];
+    assert.equal(S.gesellschafterSeit(() => true, verlauf, "2024-01-01").datum, "2024-01-01");
+    assert.equal(S.gesellschafterSeit(() => true, verlauf, null), null);
+  });
+  await pruefe("Antwort der Verflechtungen: seit je Zeile und die gelesenen Listen", () => {
+    const verlauf = [z("2024-01-01", max), z("2018-01-01", max)];
+    const a = S.antwortMitSeit({ stand: { ergebnis: "LISTE", listeDatum: "2024-01-01" }, gesellschafter: [{ typ: "PERSON", personId: "p1", personName: "Max Muster", geburtsjahr: 1970 }, { typ: "PERSON", personId: null, personName: "Neu Hier" }] }, verlauf);
+    assert.equal(a.gesellschafter[0].seit.datum, "2018-01-01");
+    assert.equal(a.gesellschafter[1].seit, null);
+    assert.deepEqual(a.gelesenListen, ["2024-01-01", "2018-01-01"]);
+    assert.deepEqual(S.antwortMitSeit({ stand: { ergebnis: "KEINE", listeDatum: null }, gesellschafter: [] }, []).gelesenListen, []);
+  });
+}
+
 console.log("Entscheider: Hinweise zur Firma");
 await pruefe("Kontakte nicht verarbeitet und Profil fehlt: beides steht als Hinweis da", () => {
   const e = E.entscheiderAus({
@@ -253,6 +283,15 @@ await pruefe("Kontakte nicht verarbeitet und Profil fehlt: beides steht als Hinw
   assert.equal(e.personen[0].linkedinVorhanden, false);
   assert.ok(e.hinweise.some((h) => /Kontakte der Firma sind noch nicht verarbeitet/.test(h)));
   assert.ok(e.hinweise.some((h) => /Ohne LinkedIn-Profil.*Markus Hemmen/.test(h)));
+});
+await pruefe("PM-2026-0080: abweichende Schreibweise ist weder GGF noch sicheres Nein, die Firma nennt den Pruefhinweis", () => {
+  const abweichung = { was: "schreibweise", registerName: "Lars Wellerdiek", listenName: "Lars Wellendiek", anteilProzent: 50, ueberFirma: null };
+  const e = E.entscheiderAus({ companyId: ZIEL, name: "X", werte: {}, stand: { 0: "da", 1: "da", 2: "da", 3: "da", 4: "da" }, personen: [{ name: "Lars Wellerdiek", abweichung, seit: { geschaeftsfuehrer: { datum: "2015-01-01", mindestens: false }, gesellschafter: null }, werte: { "person.istOrgan": { wert: true }, "person.beteiligt": { wert: null }, "person.alter": { wert: 55 } } }] });
+  assert.equal(e.personen[0].geschaeftsfuehrenderGesellschafter, null);
+  assert.deepEqual(e.personen[0].abweichung, abweichung);
+  assert.equal(e.personen[0].alter, 55);
+  assert.equal(e.personen[0].geschaeftsfuehrerSeit.datum, "2015-01-01");
+  assert.ok(e.hinweise.some((h) => /Bitte prüfen: Lars Wellerdiek .* Lars Wellendiek/.test(h)));
 });
 await pruefe("Profil aus den Kontaktdaten wird mit Adresse geliefert", () => {
   const e = E.entscheiderAus({

@@ -221,6 +221,8 @@ export interface KontaktLead {
   companyName?: string | null;
   personId?: string | null;
   personName?: string | null;
+  /** true = der Lead gilt genau dieser Person; sonst waehlt die Pruefung den Ansprechpartner der Firma. */
+  personGebunden?: boolean;
   /** Mitglied, dem der Lead gehoert (actorId). */
   zustaendig: string;
   zustaendigName?: string | null;

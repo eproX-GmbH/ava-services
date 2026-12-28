@@ -17,7 +17,9 @@ import { useUsage } from "../api/usage";
 import type { OrgShareRow } from "../../../shared/types";
 import { RadarActivityIndicator } from "../components/RadarActivityIndicator";
 import type { RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
-import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, passtBisAufRechtsform, ohnePunkteZahlen, radarPausiert, radarStandText, type OhnePunkte, type RadarStand } from "../../../shared/radar-ziel";
+import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, passtBisAufRechtsform, passtUndBekannt, ohnePunkteZahlen, radarPausiert, radarStandText, rechtsformStandText, type OhnePunkte, type RadarStand, type RechtsformStand } from "../../../shared/radar-ziel";
+import type { AuswahlZeile } from "../../../shared/radar-auswahl";
+import { RadarSammelaktion } from "../components/RadarSammelaktion";
 
 interface RadarRow {
   discoveryId: string;
@@ -36,6 +38,8 @@ interface RadarRow {
   ohnePunkte: OhnePunkte | null;
   ohnePunkteGrund: string | null;
   rechtsformOffen: boolean;
+  rechtsformStand: RechtsformStand;
+  rechtsformGrund: string | null;
 }
 
 /** 2026-11-20 — Free-Plan: der Hauptprozess liefert nur die ersten beiden Treffer.
@@ -50,8 +54,11 @@ const PLATZHALTER: ReadonlyArray<{ name: string; website: string; ort: string; k
 
 /** Ergebnis eines Laufs bleibt so lange sichtbar. */
 const ERGEBNIS_SICHTBAR_MS = 15 * 60_000;
+/** So oft holt die offene Seite nach, was der Radar tut und ob er wartet (PM-2026-0084). */
+const STAND_NACHSEHEN_MS = 30_000;
 
-function alsKandidat(r: RadarRow): RadarWarteKandidat {
+type Waehlbar = Pick<RadarRow, "discoveryId" | "name" | "ort" | "plz" | "website" | "land">;
+function alsKandidat(r: Waehlbar): RadarWarteKandidat {
   return { discoveryId: r.discoveryId, name: r.name, city: r.ort, plz: r.plz, domain: r.website || null, ...(r.land ? { country: r.land } : {}) };
 }
 
@@ -88,7 +95,8 @@ export function DiscoveryRadar(): JSX.Element {
   // Free-Plan: so viele weitere Treffer gibt es (nur die Zahl, keine Daten).
   const [weitereGesperrt, setWeitereGesperrt] = useState(0);
   /** Passende und alle offenen Firmen, ueber den ganzen Bestand gezaehlt (nicht nur die Zeilen). */
-  const [zahlen, setZahlen] = useState<{ passende: number; formUnklar: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, formUnklar: 0, gesamtOffen: 0, ohnePunkte: [] });
+  const [zahlen, setZahlen] = useState<{ passende: number; bekannt: number; formUnklar: number; formAusstehend: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, bekannt: 0, formUnklar: 0, formAusstehend: 0, gesamtOffen: 0, ohnePunkte: [] });
+  const [sammeln, setSammeln] = useState(false);
   const [icpGesetzt, setIcpGesetzt] = useState<boolean>(true);
   // v0.1.574 — Radar-Lauf nur mit vollstaendigem ICP.
   const [icpVollstaendig, setIcpVollstaendig] = useState<boolean>(true);
@@ -97,7 +105,9 @@ export function DiscoveryRadar(): JSX.Element {
   // Eben entschiedene Firmen zaehlen sofort nicht mehr, auch wenn die Liste noch nicht neu geladen ist.
   const entschieden = useMemo(() => alleRows.filter((r) => ausblenden.has(r.discoveryId)), [alleRows, ausblenden]);
   const passendeOffen = Math.max(0, zahlen.passende - entschieden.filter(istPassend).length);
+  const passendeBekannt = Math.max(0, zahlen.bekannt - entschieden.filter(passtUndBekannt).length);
   const formUnklar = Math.max(0, zahlen.formUnklar - entschieden.filter(passtBisAufRechtsform).length);
+  const formAusstehend = Math.min(formUnklar, zahlen.formAusstehend);
   const gesamtOffen = Math.max(0, zahlen.gesamtOffen - entschieden.length);
   const [radarRunning, setRadarRunning] = useState(false);
   // O9 — Freigaben aus der Organisation (unabhaengig vom eigenen ICP).
@@ -177,7 +187,7 @@ export function DiscoveryRadar(): JSX.Element {
       } else {
         setRows(r.candidates);
         setWeitereGesperrt(r.gesperrt?.weitere ?? 0);
-        setZahlen({ passende: r.passende ?? 0, formUnklar: r.passendeOhneRechtsform ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
+        setZahlen({ passende: r.passende ?? 0, bekannt: r.passendeBekannt ?? 0, formUnklar: r.passendeOhneRechtsform ?? 0, formAusstehend: r.passendeFormAusstehend ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
         setWeg(new Set());
         setSelected((prev) => {
           const ids = new Set(r.candidates!.map((c) => c.discoveryId));
@@ -212,6 +222,14 @@ export function DiscoveryRadar(): JSX.Element {
     });
   }, [reload]);
 
+  // Eine Pause endet, ohne dass der Radar einen Schritt meldet: den Satz unter dem Schalter nachziehen.
+  useEffect(() => {
+    const uhr = setInterval(() => {
+      if (document.visibilityState === "visible") void window.api.discovery.getRadarConfig().then(setRadarConfig).catch(() => undefined);
+    }, STAND_NACHSEHEN_MS);
+    return () => clearInterval(uhr);
+  }, []);
+
   const toggle = (id: string): void => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -222,7 +240,7 @@ export function DiscoveryRadar(): JSX.Element {
   };
 
   // Bulk-Knoepfe und Knoepfe je Zeile gehen beide ueber die Warteschlange: sofort weg.
-  const entscheiden = (auswahl: RadarRow[], decision: "imported" | "dismissed"): void => {
+  const entscheiden = (auswahl: Waehlbar[], decision: "imported" | "dismissed"): void => {
     if (auswahl.length === 0) return;
     setNotice(null);
     setLastImportTx(null);
@@ -238,6 +256,23 @@ export function DiscoveryRadar(): JSX.Element {
     zurueckgeholt.current.add(id);
     const p = wie === "rueckgaengig" ? window.api.discovery.warteschlangeRueckgaengig(id) : window.api.discovery.warteschlangeVerwerfen(id);
     void p.then(warteUebernehmen);
+  };
+
+  const sammelAusfuehren = (firmen: AuswahlZeile[], aktion: "imported" | "dismissed"): void => {
+    setSammeln(false);
+    entscheiden(firmen, aktion);
+  };
+  const alleZurueckholen = (status: "wartet" | "fehler"): void => {
+    for (const e of warte?.eintraege ?? []) if (e.status === status) zurueckgeholt.current.add(e.discoveryId);
+    void window.api.discovery.warteschlangeAlleRueckgaengig(status).then(warteUebernehmen);
+  };
+  const ignorierteZurueck = async (): Promise<void> => {
+    const r = await window.api.discovery.warteschlangeIgnorierteZurueck();
+    if ("error" in r) setNotice(`Das Ignorieren ließ sich nicht zurücknehmen: ${r.error}`);
+    else {
+      setNotice(`${r.zurueckgeholt} ${r.zurueckgeholt === 1 ? "Firma ist" : "Firmen sind"} wieder in der Liste.`);
+      await reload(true);
+    }
   };
 
   const einstellen = (patch: { enabled?: boolean; ziel?: number }): void => {
@@ -359,6 +394,11 @@ export function DiscoveryRadar(): JSX.Element {
               <section className="radar-gescheitert">
                 <h3>Nicht importiert</h3>
                 <p className="muted small">Diese Firmen sind weiter offen. Versuch es erneut, ignoriere sie oder hol sie zurück in die Liste.</p>
+                {gescheitert.length > 1 && (
+                  <button type="button" className="btn" onClick={() => alleZurueckholen("fehler")}>
+                    Alle {gescheitert.length} zurück in die Liste
+                  </button>
+                )}
                 {gescheitert.map((e) => (
                   <div key={e.discoveryId} className="org-row">
                     <div className="org-row__main">
@@ -434,11 +474,25 @@ export function DiscoveryRadar(): JSX.Element {
         </div>
       ) : (
         <>
-          <div className="radar-meta">
-            {passendeOffen} passende {passendeOffen === 1 ? "Firma" : "Firmen"} (ab {RADAR_PASSEND_AB} Punkten) von {gesamtOffen.toLocaleString("de-DE")} offenen
-            {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}
-            {formUnklar > 0 ? `. Bei ${formUnklar} weiteren, die sonst passen, ist die Rechtsform nicht erkennbar` : ""}
-            {zahlen.ohnePunkte.length > 0 ? `. Ohne Punkte: ${zahlen.ohnePunkte.join(", ")}.` : ""}
+          <div className="radar-listenkopf">
+            <div>
+              <h2>
+                Passende Firmen (Score ab {RADAR_PASSEND_AB}): {passendeOffen.toLocaleString("de-DE")} neu, {passendeBekannt.toLocaleString("de-DE")} bereits bekannt
+              </h2>
+              <p className="radar-meta">
+                {gesamtOffen.toLocaleString("de-DE")} offene Firmen insgesamt
+                {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}.
+                {formUnklar > 0
+                  ? ` Bei ${formUnklar} weiteren, die sonst passen, steht die Rechtsform nicht fest${formAusstehend > 0 ? ` (${formAusstehend === formUnklar ? "die Prüfung steht noch aus" : `bei ${formAusstehend} steht die Prüfung noch aus`})` : ""}.`
+                  : ""}
+                {zahlen.ohnePunkte.length > 0 ? ` Ohne Punkte: ${zahlen.ohnePunkte.join(", ")}.` : ""}
+              </p>
+            </div>
+            {!kostenlos && usage.data !== undefined && (
+              <button type="button" className="proc-toggle" onClick={() => setSammeln(true)}>
+                Sammelaktion
+              </button>
+            )}
           </div>
           {weitereGesperrt > 0 && (
             <div className="radar-lockbanner">
@@ -517,9 +571,9 @@ export function DiscoveryRadar(): JSX.Element {
                         {r.rechtsformOffen && r.matchScore !== null && (
                           <span
                             className="radar-badge radar-known"
-                            title="Dein Idealkundenprofil verlangt eine bestimmte Rechtsform. Bei dieser Firma steht sie weder im Namen noch im Impressum oder Register."
+                            title={`Dein Idealkundenprofil verlangt eine bestimmte Rechtsform. ${r.rechtsformStand === "ausstehend" ? "Bei dieser Firma ist das Impressum noch nicht gelesen" : rechtsformStandText(r.rechtsformStand, r.rechtsformGrund)}.`}
                           >
-                            Rechtsform unklar
+                            {r.rechtsformStand === "ausstehend" ? "Rechtsform wird geprüft" : "Rechtsform unklar"}
                           </span>
                         )}
                       </div>
@@ -585,6 +639,7 @@ export function DiscoveryRadar(): JSX.Element {
           </div>
         </>
       )}
+      {sammeln && <RadarSammelaktion ausblenden={ausblenden} onSchliessen={() => setSammeln(false)} onAusfuehren={sammelAusfuehren} />}
       {/* 2026-11-12 — Dock unten im Fenster (Wunsch Joyce): Sammelknoepfe und Rückgängig
        *  bleiben sichtbar, auch tief in der Tabelle. */}
       {(() => {
@@ -606,6 +661,11 @@ export function DiscoveryRadar(): JSX.Element {
                   </span>
                 ))}
                 {wartend.length > 5 && <span className="radar-warte__eintrag">und {wartend.length - 5} weitere</span>}
+                {wartend.length > 1 && (
+                  <button type="button" className="btn" onClick={() => alleZurueckholen("wartet")}>
+                    Alle zurücknehmen
+                  </button>
+                )}
                 {unterwegs.length > 0 && (
                   <span className="radar-warte__eintrag">
                     {unterwegs.length === 1 ? `${unterwegs[0]!.name} wird verarbeitet …` : `${unterwegs.length} Firmen werden verarbeitet …`}
@@ -614,6 +674,11 @@ export function DiscoveryRadar(): JSX.Element {
                 {zeigeErgebnis && z && (
                   <span className="radar-warte__eintrag">
                     ✓ {[z.importiert > 0 ? `${z.importiert} importiert, Verarbeitung läuft` : null, z.ignoriert > 0 ? `${z.ignoriert} ignoriert` : null].filter(Boolean).join(" · ")}
+                    {z.ruecknehmbar && z.ignoriert > 0 && (
+                      <button type="button" className="btn" onClick={() => void ignorierteZurueck()}>
+                        Ignorieren zurücknehmen
+                      </button>
+                    )}
                     {z.transactionId && <Link to={`/transactions/${z.transactionId}`}>Zum Vorgang</Link>}
                   </span>
                 )}

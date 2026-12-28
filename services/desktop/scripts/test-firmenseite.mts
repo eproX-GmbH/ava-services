@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import * as F0 from "../src/renderer/src/lib/finanzen.ts";
 import * as P0 from "../src/renderer/src/lib/firma-personen.ts";
+import * as N0 from "../src/renderer/src/lib/firma-netz.ts";
 
 // Wie test-zeitachse.mts: unter tsx kommt das Modul je nach Umgebung als Namespace oder als default.
 const F = ((F0 as any).kopfKacheln ? F0 : (F0 as any).default) as typeof import("../src/renderer/src/lib/finanzen.ts");
 const P = ((P0 as any).firmenPersonen ? P0 : (P0 as any).default) as typeof import("../src/renderer/src/lib/firma-personen.ts");
+const N = ((N0 as any).netzProfile ? N0 : (N0 as any).default) as typeof import("../src/renderer/src/lib/firma-netz.ts");
 
 const fall = (name: string, f: () => void) => {
   f();
@@ -95,6 +97,60 @@ fall("Vorjahreswerte haengen an der Zeile des Berichtsjahres", () => {
   assert.deepEqual(k.map((x) => x.value), ["2 (Vorjahr: 1)", "3"]);
 });
 
+// PM-2026-0078 (Zimmer Group GmbH): Zahlen aus den echten Abschluessen.
+const zimmerKonzern = { year: 2025, art: "konzern" as const, kennzahlen: {}, konzernzahlen: { umsatz: kz(150_622_906.84, 158_617_377.5), mitarbeiter: kz(1123), jahresergebnis: kz(6_220_018.33, 5_173_422.06), betriebsergebnis: kz(7_372_000, 6_381_000), eigenkapitalquote: kz(86), bilanzsumme: kz(223_064_935.81, 218_457_803.95) } };
+const zimmer2023 = { year: 2023, art: "einzel" as const, kennzahlen: { jahresergebnis: kz(392_018.23), eigenkapitalquote: kz(44.9, 46.9), bilanzsumme: kz(70_180_081.75, 66_367_563.43) } };
+const zimmer2025 = { year: 2025, art: "einzel" as const, kennzahlen: { jahresergebnis: kz(6_248_541.71, -2_970_336.27), eigenkapitalquote: kz(37.4, 31.1), bilanzsumme: kz(93_010_604.25, 91_594_876.76) }, stateOfAffairs: { bullets: ["Eigenkapital stieg."] } };
+fall("Kopf: im selben Jahr die Gesellschaft, was sie nicht nennt aus dem Konzern, beides gekennzeichnet", () => {
+  const k = F.kopfKacheln([zimmerKonzern, zimmer2025, zimmer2023]);
+  assert.deepEqual(k.map((x) => [x.label, x.marke, x.wert, x.zusatz]), [
+    ["Umsatz 2025", "Konzern", "150,6 Mio. €", "−5 % zum Vorjahr"],
+    ["Mitarbeiter 2025", "Konzern", "1.123", null],
+    ["Jahresergebnis 2025", "Gesellschaft", "6,2 Mio. €", "Vorjahr -3,0 Mio. €"],
+    ["Eigenkapitalquote 2025", "Gesellschaft", "37,4 %", "Vorjahr 31,1 %"],
+  ]);
+  assert.equal(F.kopfHinweis([zimmerKonzern, zimmer2025, zimmer2023], k), null);
+});
+fall("Kopf: ein neuerer Konzernwert geht einem alten der Gesellschaft vor; Vorjahre werden nie gemischt", () => {
+  const anhang = { ...zimmer2025, kennzahlen: {} };
+  const k = F.kopfKacheln([zimmerKonzern, anhang, zimmer2023]);
+  assert.deepEqual(k.map((x) => [x.feld, x.jahr, x.ebene]), [["umsatz", 2025, "konzern"], ["mitarbeiter", 2025, "konzern"], ["jahresergebnis", 2025, "konzern"], ["eigenkapitalquote", 2025, "konzern"]]);
+  assert.equal(k[2]!.zusatz, "Vorjahr 5,2 Mio. €");
+  assert.equal(k[3]!.zusatz, null, "die Quote der Gesellschaft ist kein Vorjahr des Konzerns");
+});
+fall("Kopf: aeltere Zahlen neben einem neueren Abschluss werden erklaert, ohne „Vorjahr 0“", () => {
+  const pubs = [{ ...zimmer2025, kennzahlen: {} }, zimmer2023];
+  const k = F.kopfKacheln(pubs);
+  assert.deepEqual(k.map((x) => [x.label, x.marke, x.zusatz]), [["Jahresergebnis 2023", null, null], ["Eigenkapitalquote 2023", null, "Vorjahr 46,9 %"], ["Bilanzsumme 2023", null, "Vorjahr 66,4 Mio. €"]]);
+  assert.equal(F.kopfHinweis(pubs, k), "Zu Jahresergebnis, Eigenkapitalquote und Bilanzsumme hat AVA im Abschluss 2025 keine Angabe gefunden. Gezeigt ist das jüngste Jahr mit Angabe.");
+  assert.equal(F.kopfHinweis([denios], F.kopfKacheln([denios])), null);
+  assert.equal(F.kopfHinweis([], []), null);
+});
+fall("Finanzen: Konzernsummen getrennt, nie in der Jahresreihe der Gesellschaft", () => {
+  const pubs = [zimmerKonzern, zimmer2025];
+  assert.equal(F.konzernStand(pubs)?.konzernzahlen, zimmerKonzern.konzernzahlen);
+  assert.equal(F.konzernStand([zimmer2025]), null);
+  assert.equal(F.jahresreihe(pubs).get(2025)?.umsatz, undefined);
+  assert.equal(F.jahresreihe(pubs).get(2025)?.bilanzsumme, 93_010_604.25);
+  assert.equal(F.hatBeideArten(pubs), true);
+  assert.equal(F.hatBeideArten([zimmer2025]), false);
+});
+
+fall("Social Media: jedes Netzwerk einmal, berufliche zuerst, nur echte Adressen", () => {
+  const l = N.netzProfile([
+    { platform: "youtube", url: "https://www.youtube.com/@zimmer" },
+    { platform: "Facebook", url: "https://www.facebook.com/zimmer" },
+    { platform: "linkedin", url: "https://www.linkedin.com/company/zimmer" },
+    { platform: "linkedin", url: "https://www.linkedin.com/company/zweite" },
+    { platform: "twitter", url: "https://x.com/zimmer" },
+    { platform: "xing", url: "javascript:alert(1)" },
+    { platform: "Vimeo", url: "https://vimeo.com/zimmer" },
+  ]);
+  assert.deepEqual(l.map((x) => x.name), ["LinkedIn", "Facebook", "YouTube", "X", "Vimeo"]);
+  assert.equal(l[0]!.url, "https://www.linkedin.com/company/zimmer");
+  assert.deepEqual(N.netzProfile(null), []);
+});
+
 const reg = (firstName: string, lastName: string, rolle: string | null, rollenArt: "organ" | "prokura" | "sonstige" | null) => ({ firstName, lastName, rolle, rollenArt });
 fall("Personen: Register und Kontakt sind eine Person, Titel und Umlaute stoeren nicht", () => {
   const p = P.firmenPersonen([reg("Jürgen", "Müller", "Prokurist(in)", "prokura"), reg("Eva", "Kern", "Vorstand", "organ")], [
@@ -127,5 +183,49 @@ fall("Beschriftung nach Register und Rechtsform", () => {
   assert.equal(P.kapitalLabel("Gesellschaft mit beschränkter Haftung"), "Stammkapital");
   assert.equal(P.kapitalLabel("Kommanditgesellschaft (KG)"), "Kapital laut Register");
   assert.equal(P.kapitalLabel("Kommanditgesellschaft auf Aktien (KGaA)"), "Grundkapital");
+});
+
+// PM-2026-0082 und 0091
+const heute = new Date(2026, 11, 28);
+const texte = (a: ReturnType<typeof P.personenAngaben>, schluessel: string, rolle: string | null = "Geschäftsführer:in") => P.kartenTeile(a.get(schluessel), rolle, heute).map((t) => t.text);
+fall("Karte: Alter, Dauer und Anteil aus den Entscheidern, Unbekanntes fehlt einzeln", () => {
+  const p = P.firmenPersonen([{ ...reg("Michael", "Lutz", "Geschäftsführer(in)", "organ"), id: "1", birthDay: "1964-02-29T00:00:00.000Z" }], [{ id: "k", name: "Michael Lutz", titel: null }]);
+  const e = { name: "Lutz, Michael".split(", ").reverse().join(" "), geburtsjahr: 1964, alter: 62, geschaeftsfuehrerSeit: { datum: "2003-10-23", mindestens: false, quelle: "Handelsregister" }, gesellschafterSeit: { datum: "2003-10-23", mindestens: true }, anteilProzent: 50, anteilMittelbarProzent: null, anteilGesamtProzent: 50 };
+  const a = P.personenAngaben(p, [e], "Handelsregister", heute);
+  assert.deepEqual(texte(a, "r-1"), ["62 Jahre", "Gesellschafter seit mindestens 23 Jahren", "Geschäftsführer seit 23 Jahren", "50 % beteiligt"]);
+  assert.equal(P.kartenTeile(a.get("r-1"), "Geschäftsführer:in", heute)[2]!.beleg, "Beginn am 23.10.2003 (Handelsregister)");
+  assert.equal(a.get("k-k"), undefined);
+});
+fall("Karte: ein Gateway ohne die neuen Felder oder ohne Antwort stoert nicht; das Alter kommt aus dem Geburtstag", () => {
+  const p = P.firmenPersonen([{ ...reg("Michael", "Lutz", null, "organ"), id: "1", birthDay: "1964-12-29T00:00:00.000Z" }, { ...reg("Ohne", "Datum", null, "organ"), id: "2", birthDay: null }], []);
+  assert.deepEqual(texte(P.personenAngaben(p, [{ name: "Michael Lutz" }], "Handelsregister", heute), "r-1"), ["61 Jahre"], "Geburtstag erst morgen");
+  assert.deepEqual(texte(P.personenAngaben(p, [], "Handelsregister", heute), "r-1"), ["61 Jahre"]);
+  assert.deepEqual(texte(P.personenAngaben(p, [], "Handelsregister", heute), "r-2"), []);
+  // Companies House kennt nur Monat und Jahr: kein erfundener Geburtstag, kein Alter.
+  assert.deepEqual(texte(P.personenAngaben(p, [], P.registerName("UK"), heute), "r-1"), []);
+  assert.equal(P.geburtText("1932-06-01T00:00:00.000Z", P.registerName("UK")), "geboren 06/1932");
+  assert.equal(P.geburtText("1964-02-29T00:00:00.000Z", "Handelsregister"), "geboren am 29.02.1964");
+});
+fall("Karte: gleicher Name, anderes Geburtsjahr wird nicht zugeordnet; ohne Unterscheidung niemand", () => {
+  const zwei = [{ ...reg("Hans", "Maier", null, "organ"), id: "alt", birthDay: "1950-01-01" }, { ...reg("Hans", "Maier", null, "organ"), id: "jung", birthDay: "1985-01-01" }] as const;
+  const p = P.firmenPersonen([...zwei], []);
+  const a = P.personenAngaben(p, [{ name: "Hans Maier", geburtsjahr: 1985, anteilProzent: 100 }], "Handelsregister", heute);
+  assert.deepEqual([texte(a, "r-alt"), texte(a, "r-jung")], [["76 Jahre"], ["41 Jahre", "100 % beteiligt"]]);
+  assert.deepEqual(texte(P.personenAngaben(p, [{ name: "Hans Maier", anteilProzent: 100 }], "Handelsregister", heute), "r-jung"), ["41 Jahre"]);
+});
+fall("Karte: Beteiligung ueber eine Firma heisst mittelbar, beides zusammen nennt die Aufteilung", () => {
+  const p = P.firmenPersonen([{ ...reg("Eva", "Kern", null, "organ"), id: "1" }], []);
+  assert.deepEqual(texte(P.personenAngaben(p, [{ name: "Eva Kern", anteilProzent: null, anteilMittelbarProzent: 33.333, anteilGesamtProzent: 33.333 }], "Handelsregister", heute), "r-1"), ["33,33 % mittelbar beteiligt"]);
+  const t = P.kartenTeile(P.personenAngaben(p, [{ name: "Eva Kern", anteilProzent: 10, anteilMittelbarProzent: 40, anteilGesamtProzent: 50 }], "Handelsregister", heute).get("r-1"), null, heute)[0]!;
+  assert.deepEqual([t.text, t.beleg], ["50 % beteiligt", "Laut Gesellschafterlisten: 10 % unmittelbar, 40 % über eine andere Firma"]);
+});
+fall("Karte: ein Vorstand heisst nicht Geschaeftsfuehrer; Einordnung und Initialen auch ohne Kontakt", () => {
+  const a = { geschaeftsfuehrerSeit: { datum: "2020-01-01", mindestens: false } };
+  assert.equal(P.kartenTeile(a, "Vorstand", heute)[0]!.text, "Vorstand seit 6 Jahren");
+  assert.equal(P.kartenTeile(a, "Liquidator:in", heute)[0]!.text, "In dieser Rolle seit 6 Jahren");
+  assert.equal(P.personRang(null, { rollenArt: "organ" }), 3);
+  assert.equal(P.personRang(null, { rollenArt: "prokura" }), 2);
+  assert.equal(P.personRang("Einkäufer", null), 1);
+  assert.equal(P.initialen("Dr. Andreas Stefan Hermann"), "AS");
 });
 console.log("alles ok");

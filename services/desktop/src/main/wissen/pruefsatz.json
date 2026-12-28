@@ -1897,5 +1897,45 @@
       "radar-scan",
       "radar-automatik"
     ]
+  },
+  {
+    "frage": "kann ich im radar alle unter 50 punkten auf einmal wegklicken",
+    "erwartet": "radar-sammelaktion"
+  },
+  {
+    "frage": "ich hab aus versehen alle radar firmen ignoriert, geht das zurück",
+    "erwartet": "radar-sammelaktion"
+  },
+  {
+    "frage": "wer stand letzte woche auf der heute liste und was ist daraus geworden",
+    "erwartet": [
+      "heute-liste-rueckblick",
+      "heute-liste"
+    ]
+  },
+  {
+    "frage": "woher weiß ava wie alt der geschäftsführer auf der heute liste ist",
+    "erwartet": [
+      "heute-liste-angaben-person"
+    ]
+  },
+  {
+    "frage": "der workflow soll die importierten firmen danach wieder aus meine firmen nehmen",
+    "erwartet": "workflow-neue-firmen-aufraeumen"
+  },
+  {
+    "frage": "wie lange ist der inhaber schon an der gmbh beteiligt",
+    "erwartet": "gesellschafter-seit"
+  },
+  {
+    "frage": "was bedeutet seit mindestens 3 jahren bei den gesellschaftern",
+    "erwartet": "gesellschafter-seit"
+  },
+  {
+    "frage": "sucht ava automatisch das linkedin profil vom geschäftsführer",
+    "erwartet": [
+      "linkedin-profil-finden",
+      "geschaeftsfuehrende-gesellschafter"
+    ]
   }
 ]

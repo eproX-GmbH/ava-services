@@ -137,6 +137,13 @@ export interface StreckenLeadZuFirma {
   vorhanden: Pick<KontaktLead, "id" | "status" | "zustaendig" | "zustaendigName" | "streckeId" | "stoppGrund" | "pausiertBis"> | null;
   aktivitaeten: KontaktAktivitaet[];
   strecke: Kontaktstrecke | null;
+  /** Leads weiterer Personen derselben Firma, je mit eigenem Verlauf (fehlt bei aelterer Gegenstelle). */
+  weitere?: StreckenLeadMitVerlauf[];
+}
+
+/** Alle sichtbaren Leads einer Firma, der Hauptlead zuerst. */
+export function leadsDerFirma(r: Pick<StreckenLeadZuFirma, "lead" | "aktivitaeten" | "strecke" | "weitere">): StreckenLeadMitVerlauf[] {
+  return r.lead ? [{ lead: r.lead, aktivitaeten: r.aktivitaeten, strecke: r.strecke }, ...(r.weitere ?? [])] : [];
 }
 
 export interface StreckenFaelligFilter {

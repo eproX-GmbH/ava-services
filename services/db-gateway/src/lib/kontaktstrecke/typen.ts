@@ -180,6 +180,8 @@ export const LeadShape = z.object({
   companyName: z.string().nullable(),
   personId: z.string().nullable(),
   personName: z.string().nullable(),
+  /** true = der Lead gilt genau dieser Person; false = Firmen-Lead, den Ansprechpartner waehlt die Pruefung. */
+  personGebunden: z.boolean(),
   zustaendig: z.string(),
   zustaendigName: z.string().nullable(),
   status: z.enum(LEAD_STATUS),

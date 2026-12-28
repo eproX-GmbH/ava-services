@@ -2,6 +2,8 @@
 // als dieselbe Person erkennen, Beschriftungen nach Registerart.
 
 import { rangFuerTitel } from "../routes/kontakt-rang";
+import { fmtDate } from "./format";
+import { angabenTeile, anteilText, volleJahreSeit, type Beginn, type PersonAngaben } from "../../../shared/person-dauer";
 
 export interface Registerperson {
   id?: string;
@@ -67,6 +69,14 @@ export function kapitalLabel(rechtsform: string | null | undefined): string {
 const REGISTER_NAME: Record<string, string> = { AT: "Firmenbuch", UK: "Companies House", NO: "Enhetsregisteret", FI: "Kaupparekisteri" };
 export const registerName = (land: string | null | undefined): string => REGISTER_NAME[land ?? ""] ?? "Handelsregister";
 
+/** Companies House nennt nur Monat und Jahr; gespeichert ist dann der Monatserste, kein echter Geburtstag. */
+const ohneGeburtstag = (registerAls: string): boolean => registerAls === REGISTER_NAME["UK"];
+export function geburtText(birthDay: string | null | undefined, registerAls: string): string | null {
+  if (!birthDay) return null;
+  const m = ohneGeburtstag(registerAls) ? /^(\d{4})-(\d{2})/.exec(birthDay) : null;
+  return m ? `geboren ${m[2]}/${m[1]}` : `geboren am ${fmtDate(birthDay)}`;
+}
+
 // ---- Register und Kontakte zusammen ----------------------------------------
 
 export interface KontaktPerson {
@@ -130,4 +140,87 @@ export function wichtigstePersonen(personen: FirmenPerson[], max = 5): FirmenPer
     .sort((a, b) => b.g - a.g || a.i - b.i)
     .slice(0, max)
     .map((x) => x.p);
+}
+
+/** Anfangsbuchstaben fuer die Karte, ohne Titel („Dr. Eva Kern“ → „EK“). */
+export function initialen(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter((t) => t && !/^(dr|prof|dipl|ing)\.?$/i.test(t))
+    .slice(0, 2)
+    .map((t) => t.charAt(0).toUpperCase())
+    .join("");
+}
+
+/** Einordnung fuer Reihenfolge und Beschriftung: die hoehere aus Position und Register (Organ vor Prokura). */
+export const personRang = (titel: string | null | undefined, register: Pick<Registerperson, "rollenArt"> | null): number =>
+  Math.max(rangFuerTitel(titel), register?.rollenArt === "organ" ? 3 : register?.rollenArt === "prokura" ? 2 : 0);
+
+// ---- Alter, Dauer und Beteiligung ------------------------------------------
+
+/** Person aus GET /v1/companies/:id/entscheider; ein aelteres Gateway liefert die Zeitangaben noch nicht. */
+export interface EntscheiderPerson {
+  name: string;
+  geburtsjahr?: number | null;
+  alter?: number | null;
+  geschaeftsfuehrerSeit?: Beginn | null;
+  gesellschafterSeit?: Beginn | null;
+  anteilProzent?: number | null;
+  anteilMittelbarProzent?: number | null;
+  anteilGesamtProzent?: number | null;
+}
+export type KartenAngaben = PersonAngaben & {
+  /** Aufteilung, wenn jemand unmittelbar und ueber eine Firma beteiligt ist. */
+  anteilBeleg?: string | null;
+};
+
+const jahrAus = (datum: string | null | undefined): number | null => (/^\d{4}/.test(datum ?? "") ? Number(datum!.slice(0, 4)) : null);
+
+function anteile(e: EntscheiderPerson): Pick<KartenAngaben, "anteilProzent" | "anteilMittelbar" | "anteilBeleg"> {
+  const [direkt, ueber] = [e.anteilProzent ?? 0, e.anteilMittelbarProzent ?? 0];
+  if (direkt > 0 && ueber > 0) {
+    return { anteilProzent: e.anteilGesamtProzent ?? direkt + ueber, anteilBeleg: `Laut Gesellschafterlisten: ${anteilText(direkt)} unmittelbar, ${anteilText(ueber)} über eine andere Firma` };
+  }
+  if (direkt > 0) return { anteilProzent: direkt };
+  if (ueber > 0) return { anteilProzent: ueber, anteilMittelbar: true, anteilBeleg: "Über eine andere Firma, laut Gesellschafterlisten" };
+  return {};
+}
+
+/**
+ * Alter, Dauer und Anteil je Registerperson (Schluessel aus firmenPersonen), aus derselben Quelle
+ * wie die Heute-Liste. Zugeordnet wird ueber Vor- und Nachnamen, solange kein Geburtsjahr
+ * widerspricht und auf beiden Seiten genau eine Person gemeint sein kann. Das Alter kommt
+ * ersatzweise aus dem Geburtstag im Register, den die Karte ohnehin zeigt; ohne Tag kein Alter.
+ */
+export function personenAngaben(personen: FirmenPerson[], entscheider: EntscheiderPerson[], registerAls: string, heute: Date = new Date()): Map<string, KartenAngaben> {
+  const passt = (p: FirmenPerson, e: EntscheiderPerson): boolean => {
+    const s = p.register ? namensSchluessel(vollerName(p.register)) : null;
+    const jahr = jahrAus(p.register?.birthDay);
+    return s !== null && s === namensSchluessel(e.name) && (jahr === null || e.geburtsjahr == null || jahr === e.geburtsjahr);
+  };
+  const out = new Map<string, KartenAngaben>();
+  for (const p of personen) {
+    if (!p.register) continue;
+    const treffer = entscheider.filter((e) => passt(p, e));
+    const e = treffer.length === 1 && personen.filter((x) => passt(x, treffer[0]!)).length === 1 ? treffer[0]! : null;
+    out.set(p.schluessel, {
+      alter: e?.alter ?? (ohneGeburtstag(registerAls) ? null : volleJahreSeit(p.register.birthDay, heute)),
+      geschaeftsfuehrerSeit: e?.geschaeftsfuehrerSeit ?? null,
+      gesellschafterSeit: e?.gesellschafterSeit ?? null,
+      ...(e ? anteile(e) : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Die Angaben als kurze Teile mit Beleg. Die Schreibweise kommt aus shared/person-dauer; nur wer
+ * kein Geschaeftsfuehrer ist (Vorstand, Liquidator), wird hier nicht so genannt.
+ */
+export function kartenTeile(a: KartenAngaben | null | undefined, rolle: string | null | undefined, heute: Date = new Date()): Array<{ art: string; text: string; beleg: string | null }> {
+  return angabenTeile(a, heute).map((t) => {
+    if (t.art === "anteil") return { ...t, beleg: a?.anteilBeleg ?? t.beleg };
+    if (t.art !== "geschaeftsfuehrer" || !rolle || /gesch(ä|ae)ftsf/i.test(rolle)) return t;
+    return { ...t, text: t.text.replace(/^Geschäftsführer/, /vorstand/i.test(rolle) ? "Vorstand" : "In dieser Rolle") };
+  });
 }

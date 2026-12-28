@@ -9,14 +9,17 @@ fragen:
   - lead aus der strecke nehmen
   - lead an kollegin übergeben
   - firma ist schon bei einem kollegen in bearbeitung
-schlagworte: [lead, stand, verlauf, kontaktpunkte, historie, pausieren, wiedervorlage, stoppen, übergeben, zuständig, doppelt, kollege, dublette]
+  - zwei geschäftsführer derselben firma getrennt ansprechen
+schlagworte: [lead, stand, verlauf, kontaktpunkte, historie, pausieren, wiedervorlage, stoppen, übergeben, zuständig, doppelt, kollege, dublette, mehrere personen, ansprechpartner]
 aktionen:
   - { art: app_oeffnen, ziel: strecken, label: "Strecken öffnen" }
 gilt_fuer: [alle]
-stand: 2026-12-12
+stand: 2026-12-28
 ---
 Zu jedem Lead halte ich fest, was passiert ist: was ich vorbereitet habe, was du gesendet hast, Antworten mit Einordnung, LinkedIn-Schritte, Briefe, Anrufe mit Ergebnis, Termine. Frag mich „wo steht die Meier GmbH“ und du bekommst den Stand je Schritt und den ganzen Verlauf. Auf der Seite „Strecken“ siehst du dasselbe im Reiter „Leads“.
 
+Sprichst du mehrere Personen derselben Firma an, ist jede ein eigener Lead: mit eigenem Verlauf, eigenen Aufgaben, eigener Antwort und eigener Wiedervorlage. Nenn mir dann den Namen, zum Beispiel „Frau Berg von der Meier GmbH hat angenommen“. Fragst du nur nach der Firma, zeige ich dir alle Personen mit ihrem Stand.
+
 Du kannst einen Lead pausieren (mit Datum der Wiedervorlage, dann kommt er von selbst zurück), stoppen (mit Grund), wieder aufnehmen oder einem anderen Mitglied übergeben.
 
-Eine Firma ist in deiner Organisation immer nur bei einem Mitglied Lead. Will jemand anderes dieselbe Firma aufnehmen, sage ich, bei wem sie liegt, statt sie doppelt anzusprechen.
+Eine Firma ist in deiner Organisation immer nur bei einem Mitglied Lead. Will jemand anderes dieselbe Firma aufnehmen, sage ich, bei wem sie liegt, statt sie doppelt anzusprechen. Das gilt für alle Personen der Firma: Übergibst du einen Lead, gehen die übrigen Leads dieser Firma mit. Dieselbe Person nehme ich nie zweimal auf.

@@ -44,6 +44,10 @@ export interface WorkflowServiceDeps {
   featureEnabled: () => boolean;
   /** Gateway-Lesezugriff fuer dynamische Firmenquellen (Matrix, Vorgaenge). */
   gatewayRequest: <T>(path: string, opts?: { method?: string; body?: unknown }) => Promise<T>;
+  /** Heute-Eintraege so sichern, dass sie ohne ihre Firma auskommen (vor dem Ruhen oder Entfernen). */
+  heuteFesthalten?: (companyIds: string[]) => Promise<Map<string, { eintraege: number; gesichert: boolean }>>;
+  /** Lokale Ablagen einer entfernten Firma loeschen (Screenshots der Recherche). */
+  firmaEntfernt?: (companyId: string) => Promise<unknown>;
   /** Eigene actorId (fuer „von mir geteilt“). */
   getActorId: () => string | null;
 }
@@ -77,6 +81,18 @@ export class WorkflowService {
       getDefinition: (id) => this.store.get(id),
       notify: deps.notify,
       gatewayRequest: (path) => deps.gatewayRequest(path),
+      aufraeumen: {
+        ausfuehren: async (companyId, aktion, grund) => {
+          const id = encodeURIComponent(companyId);
+          if (aktion === "aussetzen") await deps.gatewayRequest(`/v1/companies/${id}/hold`, { method: "PUT", body: { reason: grund.slice(0, 300) } });
+          else if (aktion === "ruhen") await deps.gatewayRequest(`/v1/firmen/${id}/zustand`, { method: "PUT", body: { zustand: "ruhend", ab: "sofort", quelle: "workflow" } });
+          else {
+            await deps.gatewayRequest(`/v1/companies/${id}`, { method: "DELETE" });
+            await deps.firmaEntfernt?.(companyId).catch(() => undefined);
+          }
+        },
+        ...(deps.heuteFesthalten ? { festhalten: deps.heuteFesthalten } : {}),
+      },
     });
   }
 
@@ -594,6 +610,20 @@ export class WorkflowService {
     }
     out.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
     return out.slice(0, limit);
+  }
+
+  /** Laeufe, die in einem Zeitraum gestartet sind, neueste zuerst (alle Workflows oder einer), ohne Obergrenze. */
+  executionsZwischen(vonMs: number, bisMs: number, workflowId?: string): WorkflowExecution[] {
+    const running = this.runner.runningExecutions();
+    const laeuft = new Set(running.map((r) => r.id));
+    return [...running, ...this.store.list().flatMap((w) => (workflowId && w.id !== workflowId ? [] : this.store.executionsSince(w.id, vonMs))).filter((e) => !laeuft.has(e.id))]
+      .filter((e) => (!workflowId || e.workflowId === workflowId) && Date.parse(e.startedAt) >= vonMs && Date.parse(e.startedAt) <= bisMs)
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  }
+
+  /** Alle Laeufe, die seit einem Zeitpunkt geschrieben haben (auch aeltere, die da noch liefen); fuer den Verlauf der Heute-Liste. */
+  laeufeSeit(seitMs: number): WorkflowExecution[] {
+    return this.store.list().flatMap((w) => this.store.executionsSince(w.id, seitMs));
   }
 
   /** v0.1.612 — Lauf mit denselben Eingaben (Firma, Start-Items) erneut starten. */

@@ -10,7 +10,7 @@
 //     nicht nachgeholt werden verworfene Lesungen (UNSICHER, gleiche Liste, gleiches Urteil)
 //     und Fehler, die sich ohne Zutun des Nutzers wiederholen (Modell nicht freigegeben,
 //     Gericht nicht im Portal, kein Download-Format);
-//   * Ausnahme (G6): Eine Verwerfung, die aelter ist als der Stand des Lesers (LESER_STAND),
+//   * Ausnahme (G6): Eine Verwerfung oder ein KEINE von vor dem Stand des Lesers (LESER_STAND)
 //     wird einmal neu gelesen, aber nur bei Nutzern, deren App den neuen Leser hat;
 //   * hoechstens NACHHOL_JE_NUTZER Firmen je Nutzer und Takt (Portalgrenze 60 Abfragen je
 //     Stunde, eine Liste kostet rund 8 samt Registerinhalt) und NACHHOL_JE_LAUF insgesamt;
@@ -26,7 +26,7 @@ import type pg from "pg";
 import { versionVergleich } from "./kanal";
 import { logger } from "./logger";
 import { masterData } from "./register-jobs";
-import { kurzwegAnstossen, type Anstoss } from "./verflechtungen";
+import { KEINE_GILT_AB, kurzwegAnstossen, type Anstoss } from "./verflechtungen";
 
 export const NACHHOL_FEHLER_STUNDEN = 6;
 export const NACHHOL_JE_NUTZER = 2;
@@ -67,8 +67,13 @@ const VERWORFEN = /^UNSICHER:/i;
  * deshalb verworfen wurden, werden damit einmal neu gelesen. `seit` liegt bewusst zwei Tage
  * nach dem Tag des Kandidaten: Verwerfungen aus der Zeit bis zur Freigabe stammen noch vom
  * alten Leser.
+ *
+ * 2026-12-28 angehoben (B34, PM-2026-0081, 0086 bis 0088): Ab v0.1.1026 findet der Leser Listen in
+ * Datumsordnern, nimmt eine abweichende Registernummer hin, wenn der Firmenname stimmt, behaelt
+ * sicher gelesene Namen ohne Betrag und trennt Beruf und Name. Erstmals gilt der Stand auch fuer
+ * KEINE: "keine Liste im Registerordner" von davor wird ebenfalls einmal neu gelesen.
  */
-export const LESER_STAND = { version: "0.1.1016", seit: "2026-12-18T00:00:00+01:00" } as const;
+export const LESER_STAND = { version: "0.1.1026", seit: KEINE_GILT_AB } as const;
 
 export type ListenStand = { ergebnis: string; fehler: string | null; geprueftAt: string } | null;
 export type Gedaechtnis = Map<string, { am: number; mal: number }>;
@@ -78,8 +83,8 @@ export interface NachholAbhaengigkeiten {
   aktiveNutzer: () => Promise<Array<{ actorId: string; tenantId: string; version?: string | null }>>;
   verflechtungenErlaubt: (tenantId: string) => Promise<boolean>;
   bestand: (actorId: string) => Promise<string[]>;
-  /** null = master-data kennt den Stand-Endpunkt noch nicht (aelterer Stand). */
-  offeneListen: (companyIds: string[]) => Promise<Array<{ companyId: string; stand: ListenStand }> | null>;
+  /** null = master-data kennt den Stand-Endpunkt noch nicht (aelterer Stand). `neuerLeser`: auch ueberholte KEINE. */
+  offeneListen: (companyIds: string[], neuerLeser: boolean) => Promise<Array<{ companyId: string; stand: ListenStand }> | null>;
   anstossen: (p: Parameters<typeof kurzwegAnstossen>[0]) => Promise<Anstoss>;
   jetzt?: () => Date;
   log?: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void };
@@ -139,7 +144,7 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
       bericht.nutzer++;
       const kandidaten: Array<{ companyId: string; stand: ListenStand }> = [];
       for (let i = 0; i < ids.length && kandidaten.length < NACHHOL_JE_NUTZER; i += BUENDEL) {
-        const r = await d.offeneListen(ids.slice(i, i + BUENDEL));
+        const r = await d.offeneListen(ids.slice(i, i + BUENDEL), neuerLeser);
         if (r === null) {
           bericht.masterDataAlt = true;
           return bericht;
@@ -201,12 +206,13 @@ export async function bestandDesNutzers(q: Q, actorId: string, vorgangsFirmen: (
 }
 
 /** master-data: offene Listen (ohne Stand, FEHLER aelter als N Stunden); null bei aelterem Stand ohne Endpunkt. */
-export async function offeneListenAusMasterData(companyIds: string[]): Promise<Array<{ companyId: string; stand: ListenStand }> | null> {
+export async function offeneListenAusMasterData(companyIds: string[], neuerLeser = false): Promise<Array<{ companyId: string; stand: ListenStand }> | null> {
   try {
     const r = await masterData<{ firmen?: Array<{ companyId: string; stand: ListenStand }> }>("POST", "/internal/companies/shareholders/staende", {
       companyIds,
       nurOffen: true,
       fehlerAelterAlsStunden: NACHHOL_FEHLER_STUNDEN,
+      ...(neuerLeser ? { keineVor: LESER_STAND.seit } : {}),
     });
     return r.firmen ?? [];
   } catch (err) {

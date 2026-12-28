@@ -11,6 +11,9 @@ import { requireFeature } from "../../lib/policy-guard";
 import { ErrorShape, CompanyIdParam } from "./schemas";
 import { listeKonzernAngaben } from "../../lib/konzern-angaben";
 import { antwortMitAnteilen } from "../../lib/gesellschafter-anteil";
+import { antwortMitSeit, VERLAUF_SQL, type VerlaufZeile } from "../../lib/gesellschafter-seit";
+import { getMasterDataPool } from "../../lib/discovery";
+import { logger } from "../../lib/logger";
 import { angestossenOffen, entscheiderAus, LAUF_FRISCH_MINUTEN, lueckenNachLaufStand, type EntscheiderErgebnis } from "../../lib/entscheider";
 import { ladeFelder } from "../../lib/kontaktstrecke/felder-lader";
 
@@ -35,8 +38,15 @@ companiesVerflechtungenRouter.openapi(shareholdersRoute, async (c) => {
   await requireFeature(getGatewayPool(), c.get("auth"), "verflechtungen");
   const { companyId } = c.req.valid("param");
   const u = await callUpstream<Record<string, unknown>>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}/shareholders`);
-  // Quote ausrechnen, wenn die Liste nur Nennbetraege nennt (prozentGerechnet).
-  return c.json(antwortMitAnteilen(u), 200);
+  // Quote ausrechnen, wenn die Liste nur Nennbetraege nennt (prozentGerechnet); dazu je Gesellschafter
+  // der Beginn der Beteiligung aus allen gelesenen Listen (B34). Ohne Verlauf bleibt die Antwort nutzbar.
+  let verlauf: VerlaufZeile[] = [];
+  try {
+    verlauf = (await getMasterDataPool().query<VerlaufZeile>(VERLAUF_SQL, [[companyId]])).rows;
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : String(e), companyId }, "verflechtungen: Verlauf der Gesellschafterlisten nicht lesbar");
+  }
+  return c.json(antwortMitSeit(antwortMitAnteilen(u), verlauf), 200);
 });
 
 const networkRoute = createRoute({
@@ -160,7 +170,7 @@ companiesVerflechtungenRouter.openapi(entscheiderNachholenRoute, async (c) => {
   const r = await entscheiderNachholen(a, companyId, (await mitLaufStand(entscheiderAus(vorher), a.actorId)).luecken, {
     bestand: async () =>
       new Set(await bestandDesNutzers(pool, a.actorId, async (userIds) => (await masterData<{ rows?: Array<{ userId: string; companyId: string }> }>("POST", "/internal/transactions/companies-by-users", { userIds })).rows ?? [])),
-    offeneListen: offeneListenAusMasterData,
+    offeneListen: (ids) => offeneListenAusMasterData(ids, true),
     anstossen: (e) => registerKurzabrufAnstossen(e),
     gedaechtnis: gedaechtnisNachholen,
   });

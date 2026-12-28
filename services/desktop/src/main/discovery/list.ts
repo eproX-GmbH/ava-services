@@ -8,7 +8,7 @@ import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { sanitizeCategory } from "./category";
 import { rechtsformenAbgleich, rechtsformUrteil, type Rechtsformvorgabe } from "../../shared/rechtsform";
-import { keineOhnePunkte, type OhnePunkte } from "../../shared/radar-ziel";
+import { keineOhnePunkte, rechtsformStandText, type OhnePunkte, type RechtsformStand } from "../../shared/radar-ziel";
 import { imSuchgebiet, type Suchgebiet } from "./suchgebiet";
 
 export interface CandidateListRow {
@@ -45,8 +45,12 @@ export interface CandidateListRow {
    * (kein Registereintrag zugeordnet und keine Rechtsform im Namen) oder aelterer Gateway.
    */
   rechtsform: string | null;
-  /** Das Idealkundenprofil verlangt eine Rechtsform, die dieser Firma ist nicht erkennbar (B33). */
+  /** Das Idealkundenprofil verlangt eine Rechtsform, die dieser Firma steht nicht fest (B33). */
   rechtsformOffen: boolean;
+  /** Wie weit ihre Pruefung ist (PM-2026-0085); unabhaengig davon, ob das Profil eine verlangt. */
+  rechtsformStand: RechtsformStand;
+  /** Nur bei nicht_pruefbar: warum. */
+  rechtsformGrund: string | null;
   /** HRB, HRA … der zugeordneten Registerfirma; null ohne Zuordnung. */
   registerart: string | null;
   /** Name der zugeordneten Registerfirma, wenn der Gateway ihn mitliefert. */
@@ -121,6 +125,9 @@ export interface GatewayKandidat {
   rechtsform?: string | null;
   registerart?: string | null;
   registerName?: string;
+  /** Impressum gelesen? null = noch nicht geprueft; fehlt bei aelteren Gateways. */
+  impressumGelesen?: boolean | null;
+  impressumGrund?: string;
 }
 
 /**
@@ -148,13 +155,28 @@ export function nachRechtsform(rows: CandidateListRow[], rechtsformen: readonly 
 
 type FormUrteil = ReturnType<typeof rechtsformUrteil>;
 
+/** Ein Aussetzer des KI-Modells sagt nichts ueber die Website: Sie kommt von selbst wieder dran. */
+const websiteFehler = (c: GatewayKandidat): string | null => (!c.profiledAt && c.profilFehler && !/^KI\b/.test(c.profilFehler) ? c.profilFehler : null);
+
+/** „nicht erkennbar“ nur mit gelesenem Impressum; sonst steht die Pruefung aus oder sie ging nicht. */
+function formPruefung(c: GatewayKandidat): Pick<CandidateListRow, "rechtsformStand" | "rechtsformGrund"> {
+  if (c.rechtsform) return { rechtsformStand: "bekannt", rechtsformGrund: null };
+  const fehler = websiteFehler(c) ?? (c.profiledAt && c.impressumGelesen === false ? (c.impressumGrund ?? "das Impressum ist nicht lesbar") : null);
+  if (fehler) return { rechtsformStand: "nicht_pruefbar", rechtsformGrund: fehler };
+  return { rechtsformStand: c.profiledAt && c.impressumGelesen ? "nicht_erkennbar" : "ausstehend", rechtsformGrund: null };
+}
+
 function grundOhnePunkte(c: GatewayKandidat, bewertet: boolean, gebiete: readonly Suchgebiet[], form: FormUrteil, vorgabe: Rechtsformvorgabe | null): Pick<CandidateListRow, "ohnePunkte" | "ohnePunkteGrund"> {
   if (form === "andere") return { ohnePunkte: "andere_rechtsform", ohnePunkteGrund: c.rechtsform ?? null };
   if (bewertet) return { ohnePunkte: null, ohnePunkteGrund: null };
   if (!imSuchgebiet(c, gebiete)) return { ohnePunkte: "ausserhalb", ohnePunkteGrund: null };
-  if (c.profiledAt) return { ohnePunkte: vorgabe?.allein && form === "offen" ? "rechtsform_offen" : "wird_bewertet", ohnePunkteGrund: null };
-  // Ein Aussetzer des KI-Modells sagt nichts ueber die Website: Sie kommt von selbst wieder dran.
-  return c.profilFehler && !/^KI\b/.test(c.profilFehler) ? { ohnePunkte: "nicht_lesbar", ohnePunkteGrund: c.profilFehler } : { ohnePunkte: "wird_gelesen", ohnePunkteGrund: null };
+  if (vorgabe?.allein && form === "offen") {
+    const p = formPruefung(c);
+    return p.rechtsformStand === "ausstehend" ? { ohnePunkte: "rechtsform_ausstehend", ohnePunkteGrund: null } : { ohnePunkte: "rechtsform_offen", ohnePunkteGrund: rechtsformStandText(p.rechtsformStand, p.rechtsformGrund) };
+  }
+  if (c.profiledAt) return { ohnePunkte: "wird_bewertet", ohnePunkteGrund: null };
+  const fehler = websiteFehler(c);
+  return fehler ? { ohnePunkte: "nicht_lesbar", ohnePunkteGrund: fehler } : { ohnePunkte: "wird_gelesen", ohnePunkteGrund: null };
 }
 
 /** Gateway-Zeile und lokaler Score zu einer Zeile der Rangliste. Reine Funktion (Test). */
@@ -192,6 +214,7 @@ export function zeileAusKandidat(
     ...grundOhnePunkte(c, punkte !== undefined, gebiete, form, vorgabe),
     rechtsform: c.rechtsform ?? null,
     rechtsformOffen: form === "offen",
+    ...formPruefung(c),
     registerart: c.registerart ?? null,
     ...(c.registerName ? { registerName: c.registerName } : {}),
   };

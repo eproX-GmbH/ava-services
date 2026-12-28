@@ -157,6 +157,8 @@ export function koepfeAus(wert: string): number | null {
 
 const norm = (s: string) => s.toLowerCase().replace(/ß/g, "ss").replace(/\s+/g, " ").trim();
 const istKonzernKpi = (name: string) => /^\s*konzern/i.test(name);
+/** „Konzern: Umsatzerlöse“, „Konzernjahresüberschuss“, „Konzern-EBIT“ → Name ohne den Vorsatz. */
+const ohneKonzern = (name: string) => name.replace(/^(\s*konzern\s*[:–-]?\s*)+/i, "");
 
 /**
  * Die Gesamtbelegschaft erkennt ein Name nur, wenn JEDES Wort erlaubt ist. „Gewerbliche
@@ -164,11 +166,13 @@ const istKonzernKpi = (name: string) => /^\s*konzern/i.test(name);
  * Maschinenbau“ und „Mitarbeiter im Bereich R&D“ sind Teile oder etwas anderes.
  */
 const PERSONEN_WORT = /^(mitarbeiter(innen)?|mitarbeitende[nr]?|mitarbeiterzahl|mitarbeiteranzahl|besch(ä|ae)ftigte[nr]?|besch(ä|ae)ftigtenzahl|arbeitnehmer(n|innen)?|arbeitnehmerzahl|belegschaft|gesamtbelegschaft|gesamtbesch(ä|ae)ftigte)$/;
-const FUELL_WORT = /^(durchschnittliche?[nr]?|durchschnitt|jahresdurchschnitt|jahresdurchschnittliche?|im|in|der|die|des|zum|am|an|gesamt|insgesamt|gesamtzahl|zahl|anzahl|summe|jahresende|stichtag|bilanzstichtag|abschlussstichtag|gesch(ä|ae)ftsjahr|berichtsjahr|unternehmen|gesellschaft|personen|besch(ä|ae)ftigte[rn]?)$/;
+const FUELL_WORT = /^(durchschnittliche?[nr]?|durchschnitt|jahresdurchschnitt|jahresdurchschnittliche?|im|in|der|die|des|zum|am|an|gesamt|insgesamt|gesamtzahl|zahl|anzahl|summe|jahresende|stichtag|bilanzstichtag|abschlussstichtag|gesch(ä|ae)ftsjahr|berichtsjahr|unternehmen|gesellschaft|personen|aktive[rn]?|besch(ä|ae)ftigte[rn]?)$/;
+/** Uebliche Abgrenzung der Gesamtzahl: „Arbeitnehmer (ohne Geschäftsführer)“ bleibt die ganze Belegschaft. */
+const OHNE_ORGANE = /\(?\bohne (gesch(ä|ae)ftsf(ü|ue)hr[a-z]*|vorst(a|ä|ae)nd[a-z]*|organmitglieder|auszubildenden?|azubis?)\)?/g;
 
 export function istBelegschaft(name: string): boolean {
   if (istKonzernKpi(name)) return false;
-  const worte = norm(name).replace(/[(),.:;/-]/g, " ").split(" ").filter(Boolean);
+  const worte = norm(name).replace(OHNE_ORGANE, " ").replace(/[(),.:;/-]/g, " ").split(" ").filter(Boolean);
   return worte.some((w) => PERSONEN_WORT.test(w)) && worte.every((w) => PERSONEN_WORT.test(w) || FUELL_WORT.test(w));
 }
 const istDurchschnitt = (k: KpiZeile) => /durchschnitt/i.test(`${k.name} ${k.period ?? ""}`);
@@ -190,7 +194,11 @@ const NAMEN = {
 
 // ── Zusammenstellen ──────────────────────────────────────────────────────────
 
-/** Erster passender Wert des Berichtsjahres, das Vorjahr aus dem Zusatz oder aus der Vorjahreszeile. */
+/**
+ * Erster passender Wert des Berichtsjahres, das Vorjahr aus dem Zusatz oder aus der Vorjahreszeile.
+ * Eine 0 gilt nur, solange keine andere Zeile einen Betrag nennt: Bilanz und GuV fuehren denselben
+ * Posten, und in einer der beiden ist die Spalte haeufig leer.
+ */
 function suche(a: AbschlussEingabe, passt: (n: string) => boolean, lies: (wert: string, name: string) => number | null): Kopfzahl | null {
   const ende = endJahr(a);
   const vj = ende === null ? null : ende - 1;
@@ -204,16 +212,33 @@ function suche(a: AbschlussEingabe, passt: (n: string) => boolean, lies: (wert: 
     const n = lies(k.value, k.name);
     if (n === null) continue;
     if (z === "vorjahr") {
-      alsZeile ??= n;
+      alsZeile = alsZeile || n;
       continue;
     }
-    if (wert !== null) continue;
+    if (wert) continue;
+    if (wert === 0 && n === 0) continue;
     wert = n;
     const teil = vorjahrTeil(k.value, vj);
-    if (teil) imZusatz = lies(teil, k.name);
+    imZusatz = teil ? lies(teil, k.name) : null;
   }
-  return wert === null ? null : { wert, vorjahr: alsZeile ?? imZusatz };
+  return wert === null ? null : { wert, vorjahr: alsZeile || (imZusatz ?? alsZeile) };
 }
+
+/**
+ * Eine 0 steht in Abschluessen fast immer fuer „hier nicht ausgewiesen“ (Zimmer Group 2023: Der
+ * Jahresueberschuss des Vorjahres ist 0,00, weil die Bilanz damals nur den Bilanzgewinn nannte).
+ * Als Zahl angezeigt waere sie falsch. Sie bleibt nur, wo der Abschluss sie belegt.
+ */
+function ohneScheinNull(z: Kopfzahl | null, belegt = false): Kopfzahl | null {
+  if (!z || belegt) return z;
+  if (z.wert === 0) return null;
+  return z.vorjahr === 0 ? { wert: z.wert, vorjahr: null } : z;
+}
+const nennt = (a: AbschlussEingabe, muster: RegExp) => a.kpis.some((k) => !istKonzernKpi(k.name) && muster.test(k.name));
+/** Gewinne abgefuehrt oder Verluste uebernommen: Dann schliesst die Gesellschaft wirklich mit 0 ab. */
+const ERGEBNIS_ABGEFUEHRT = /abgef(ü|ue)hrte?r? gewinn|gewinnabf(ü|ue)hrung an|ertr(ä|ae)ge aus (der )?verlust(ü|ue)bernahme/i;
+/** Ueberschuldete Gesellschaften weisen das Eigenkapital mit 0 aus und den Rest als eigenen Posten. */
+const NICHT_GEDECKT = /nicht durch (eigenkapital|verm(ö|oe)genseinlagen) gedeckt/i;
 
 const geld = (wert: string, name: string): number | null => {
   const n = betragAus(wert);
@@ -295,10 +320,15 @@ export function kopfzahlen(a: AbschlussEingabe, mitarbeiter: number | null, mita
     const mutter = (n: number | null | undefined): Kopfzahl | null => (n !== null && n !== undefined && Math.abs(n) >= 1000 ? { wert: n, vorjahr: null } : null);
     return { ...OHNE_BILANZ, umsatz: mutter(a.umsatz), jahresergebnis: mutter(a.jahresergebnis), mitarbeiter: mitarbeiter === null ? null : { wert: mitarbeiter, vorjahr: mitarbeiterVorjahr } };
   }
-  const posten = (feld: keyof typeof NAMEN, lies = geld) => suche(a, (n) => NAMEN[feld].test(n), lies);
+  const lese = (feld: keyof typeof NAMEN, lies = geld) => suche(a, (n) => NAMEN[feld].test(n), lies);
+  const posten = (feld: keyof typeof NAMEN, lies = geld) => ohneScheinNull(lese(feld, lies));
   const bilanzsumme = posten("bilanzsumme", bestand);
-  const ek = posten("eigenkapital");
-  let eigenkapitalquote = suche(a, (n) => NAMEN.eigenkapitalquote.test(n), prozentAus);
+  const ungedeckt = nennt(a, NICHT_GEDECKT);
+  const ek = ohneScheinNull(lese("eigenkapital"), ungedeckt);
+  // Zweimal 0 ist der Normalfall einer Gesellschaft mit Ergebnisabfuehrung.
+  const ergebnis = lese("jahresergebnis");
+  const abgefuehrt = nennt(a, ERGEBNIS_ABGEFUEHRT) || (ergebnis?.wert === 0 && ergebnis.vorjahr === 0);
+  let eigenkapitalquote = ohneScheinNull(lese("eigenkapitalquote", prozentAus), ungedeckt);
   if (!eigenkapitalquote && bilanzsumme && bilanzsumme.wert > 0) {
     const quote = (e: number, b: number) => Math.round((e / b) * 1000) / 10;
     if (ek && Math.abs(ek.wert) <= bilanzsumme.wert) {
@@ -309,7 +339,7 @@ export function kopfzahlen(a: AbschlussEingabe, mitarbeiter: number | null, mita
   const eigen = belegschaftAusKpis(a);
   return {
     umsatz: posten("umsatz"),
-    jahresergebnis: posten("jahresergebnis"),
+    jahresergebnis: ohneScheinNull(ergebnis, abgefuehrt),
     betriebsergebnis: posten("betriebsergebnis"),
     eigenkapitalquote,
     bilanzsumme,
@@ -323,6 +353,19 @@ export function kopfzahlen(a: AbschlussEingabe, mitarbeiter: number | null, mita
   };
 }
 
+/**
+ * Summen des gesamten Konzerns aus einem Konzernabschluss, mit Vorjahr aus demselben Abschluss.
+ * Eigenes Ergebnis neben kopfzahlen(): Dort stehen nur Angaben zur Gesellschaft selbst, und beides
+ * darf nie ineinanderlaufen. Null, wenn es kein Konzernabschluss ist oder nichts gelesen wurde.
+ */
+export function konzernzahlen(a: AbschlussEingabe): Kopfzahlen | null {
+  if (a.art !== "konzern") return null;
+  const kpis = a.kpis.filter((k) => istKonzernKpi(k.name)).map((k) => ({ ...k, name: ohneKonzern(k.name) }));
+  const alsEinzel: AbschlussEingabe = { year: a.year, end: a.end, art: "einzel", kpis };
+  const z = kopfzahlen(alsEinzel, belegschaftAusKpis(alsEinzel)?.wert ?? null);
+  return Object.values(z).some((x) => x !== null) ? z : null;
+}
+
 // ── Laden fuer Listen, Chat und Meldungen ────────────────────────────────────
 
 type Abfrage = <R>(sql: string, werte: unknown[]) => Promise<{ rows: R[] }>;
@@ -334,7 +377,7 @@ const sqlKpis = (muster: string) => `(SELECT json_agg(json_build_object('name', 
                 WHERE soa_k."companyPublicationId" = cp.id AND k.name ~* '${muster}')`;
 const MUSTER_BELEGSCHAFT = "mitarbeit|besch(ä|ae)ftigt|belegschaft|arbeitnehmer";
 export const SQL_BELEGSCHAFT_KPIS = sqlKpis(MUSTER_BELEGSCHAFT);
-const SQL_KOPF_KPIS = sqlKpis(`${MUSTER_BELEGSCHAFT}|umsatz|jahres(ü|ue)berschuss|jahresfehlbetrag|jahresergebnis|betriebsergebnis|operatives|ebit|eigenkapital|bilanzsumme|aktiva|passiva`);
+const SQL_KOPF_KPIS = sqlKpis(`${MUSTER_BELEGSCHAFT}|umsatz|jahres(ü|ue)berschuss|jahresfehlbetrag|jahresergebnis|betriebsergebnis|operatives|ebit|eigenkapital|bilanzsumme|aktiva|passiva|abgef(ü|ue)hrt|gewinnabf(ü|ue)hrung an|verlust(ü|ue)bernahme`);
 
 export interface AbschlussZahlen {
   companyId: string;

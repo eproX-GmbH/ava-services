@@ -244,6 +244,14 @@ export function hashText(text: string): string {
   return (h >>> 0).toString(36);
 }
 
+/**
+ * Zu welchem Idealkundenprofil gehoeren die gespeicherten Punkte? Entscheidet allein die Rechtsform,
+ * haengen sie nur am Suchgebiet, sonst am Text, ueber den das KI-Modell urteilt.
+ */
+export function punkteKennung(icp: Pick<IcpStore, "rechtsformvorgabe" | "suchgebiet" | "bewertungsText">): string {
+  return hashText(icp.rechtsformvorgabe().allein ? JSON.stringify(icp.suchgebiet()) : icp.bewertungsText());
+}
+
 let laufend: Promise<MatchSummary | { error: string }> | null = null;
 
 /**
@@ -318,11 +326,11 @@ async function bewerten(
 
   // v0.1.474 — ICP-Drift erkennen: Scores gehoeren immer zu GENAU
   // einem ICP-Stand. Weicht der Hash ab, sind alle alten Scores
-  // wertlos → verwerfen und voll neu bewerten. Entscheidet allein die
-  // Rechtsform, haengen sie nur am Suchgebiet.
-  const icpHash = hashText(vorgabe.allein ? JSON.stringify(suchgebiet) : icpText);
+  // wertlos → verwerfen und voll neu bewerten.
+  const icpHash = punkteKennung(icp);
   if (matchStore.getIcpHash() !== icpHash) {
     matchStore.clear();
+    matchStore.setIcpHash(icpHash);
     ausgelassen.clear();
     hinweise.push("ICP hat sich geaendert — alle Kandidaten werden neu bewertet.");
   }
@@ -432,6 +440,11 @@ async function bewerten(
   const judged = new Map<string, { score: number; begruendung: string }>();
   let ausfaelle = 0;
   for (let i = 0; i < topK.length; i += JUDGE_BATCH) {
+    // Inzwischen gilt ein anderes Idealkundenprofil: Diese Punkte braucht niemand mehr.
+    if (punkteKennung(icp) !== icpHash) {
+      radarActivity.matchEnde("ICP-Match: Idealkundenprofil geändert, es wird neu bewertet");
+      return { kandidatenMitProfil: gesamtMitProfil, bewertet: 0, wartend: offen.length, ergebnisse: [], hinweise };
+    }
     const charge = topK.slice(i, i + JUDGE_BATCH);
     radarActivity.matchBatch(charge.map((c) => c.name));
     const vorher = ausfaelle;

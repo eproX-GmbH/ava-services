@@ -67,7 +67,7 @@ const auslassen = (stufe: StreckenStufe, grund: string): Knoten => ({
   name: "Auslassen",
   type: "tool",
   mode: "perItem",
-  parameters: { tool: "strecke_stufe_auslassen", args: { companyId: "{{ $company.companyId }}", stufe: stufe.id, grund } },
+  parameters: { tool: "strecke_stufe_auslassen", args: { companyId: "{{ $company.companyId }}", leadId: `{{ ${beginn("leadId")} }}`, stufe: stufe.id, grund } },
 });
 
 export interface AblaufPlan {
@@ -97,13 +97,13 @@ function ablaufFuerStufe(s: Kontaktstrecke, stufe: StreckenStufe, takt: number, 
   const trigger: WorkflowDefinition["trigger"] = { kind: "schedule", intervalMinutes: takt, companySource: { kind: "strecke", streckeId: s.id, stufe: stufe.id, limit: 100 } };
   const name = `${s.name}: ${stufe.name} vorbereiten`;
   const start: Knoten = { name: "Start", type: "trigger", parameters: {} };
-  const beginnen: Knoten = { name: BEGINN, type: "tool", mode: "allItems", parameters: { tool: "strecke_stufe_beginnen", args: { companyId: "{{ $company.companyId }}", stufe: stufe.id } } };
+  const beginnen: Knoten = { name: BEGINN, type: "tool", mode: "allItems", parameters: { tool: "strecke_stufe_beginnen", args: { companyId: "{{ $company.companyId }}", stufe: stufe.id, streckeId: s.id } } };
   const dran: Knoten = { name: "Nur wenn dran", type: "filter", parameters: { condition: "{{ $json.weiter === true }}" } };
   const vorbereiten = (a: string): Knoten => ({
     name: VORB,
     type: "tool",
     mode: "perItem",
-    parameters: { tool: "ansprache_vorbereiten", args: { companyId: `{{ ${beginn("companyId")} }}`, art: a, empfaenger: `{{ ${beginn("person")} ?? undefined }}` } },
+    parameters: { tool: "ansprache_vorbereiten", args: { companyId: `{{ ${beginn("companyId")} }}`, art: a, empfaenger: `{{ ${beginn("person")} ?? undefined }}`, personId: `{{ ${beginn("personId")} ?? undefined }}` } },
   });
   const wer = stufe.ausfuehrung === "ava" ? "Ausgeführt wird erst nach deiner Freigabe dieser einen Fassung." : "Ausführen und bestätigen bleibt bei dir.";
   const beschreibung = (was: string): string => `Bereitet für jeden Lead der Strecke „${s.name}“, bei dem „${stufe.name}“ dran ist, ${was} vor und hält das fest. ${wer} Versendet wird hier nichts.`;

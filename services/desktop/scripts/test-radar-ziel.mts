@@ -16,6 +16,7 @@ setPlatform(createNodePlatform());
 const Z = await load("../src/shared/radar-ziel.ts");
 const { RadarSupervisor } = await load("../src/main/discovery/radar-supervisor.ts");
 const { hashText } = await load("../src/main/discovery/matcher.ts");
+const { IcpStore } = await load("../src/main/agent/icp-store.ts");
 const { buildDiscoveryTools } = await load("../src/main/agent/tools/discovery.ts");
 
 let fails = 0;
@@ -26,6 +27,8 @@ const vor = (stunden: number) => new Date(Date.now() - stunden * STUNDE).toISOSt
 console.log("Regeln");
 check(Z.radarPausiert(50, 50) && !Z.radarPausiert(50, 49) && !Z.radarPausiert(0, 9999), "Pause ab dem Ziel, ohne Ende nie");
 check(Z.istPassend({ matchScore: 70 }) && !Z.istPassend({ matchScore: 69 }) && !Z.istPassend({ matchScore: null }) && !Z.istPassend({ matchScore: 90, bereitsInAva: true }), "passend: ab 70 Punkten, nicht schon in Meine Firmen");
+const zaehlung = [{ matchScore: 90 }, { matchScore: 70, bereitsInAva: true }, { matchScore: 69, bereitsInAva: true }, { matchScore: 95, bereitsInAva: true, rechtsformOffen: true }, { matchScore: null, bereitsInAva: true }];
+check(zaehlung.filter(Z.istPassend).length === 1 && zaehlung.filter(Z.passtUndBekannt).length === 1, "neue und bereits bekannte passende getrennt gezählt (PM-2026-0077)");
 check(Z.radarZiel(-1) === 50 && Z.radarZiel("x") === 50 && Z.radarZiel(1e9) === Z.RADAR_ZIEL_MAX && Z.radarZiel(12.7) === 12, "unsinnige Werte werden begrenzt");
 const HEUTE = Z.radarTag(new Date());
 const tag = (o: object) => ({ tag: HEUTE, suchen: 1, leer: 0, profil: "x", ...o });
@@ -38,9 +41,10 @@ check(pause({ heute: tag({ tag: "2026-01-01", suchen: 10, leer: 5 }) }) === null
 check(pause({ letzteFehlgeschlagen: true })?.grund === "fehler" && pause({ letzteFehlgeschlagen: true, lastRunAt: vor(1.1) }) === null, "nach einem Fehler eine Stunde warten");
 const morgen = new Date(pause({ heute: tag({ suchen: 10 }) })!.bis);
 check(morgen.getHours() === 0 && morgen.getTime() > Date.now() && morgen.getTime() - Date.now() <= 25 * 3600_000, "Pause bis Mitternacht Ortszeit");
-const stand = (o: object) => Z.radarStandText({ enabled: true, ziel: 50, passende: 12, lastRunAt: null, lastOutcome: null, letzteFehlgeschlagen: false, laeuft: false, pause: null, hindernis: null, ...o });
+const stand = (o: object) => Z.radarStandText({ enabled: true, ziel: 50, passende: 12, lastRunAt: null, lastOutcome: null, letzteFehlgeschlagen: false, laeuft: false, bewertet: false, pause: null, hindernis: null, ...o });
 check(/sucht gerade, bis 50 .*\(jetzt 12\)/.test(stand({ laeuft: true })), `Stand: ${stand({ laeuft: true })}`);
 check(stand({ laeuft: true, passende: 173 }) === "Der Radar sucht gerade neue Firmen (jetzt 173 passende Firmen).", `Stand, Ziel schon erreicht: ${stand({ laeuft: true, passende: 173 })}`);
+check(stand({ laeuft: true, bewertet: true }) === "Der Radar bewertet gerade Firmen, die schon da sind (jetzt 12 passende Firmen). Reicht das nicht, sucht er danach neue.", `Stand beim Bewerten: ${stand({ laeuft: true, bewertet: true })}`);
 check(/startet gleich/.test(stand({})) && /ohne Ende/.test(stand({ ziel: 0 })) && /ist aus/.test(stand({ enabled: false })), "zwischen zwei Suchen, ohne Ende, aus");
 check(/Ziel erreicht: 50 passende Firmen warten/.test(stand({ passende: 50 })), `Stand: ${stand({ passende: 50 })}`);
 check(/morgen weiter/.test(stand({ pause: { grund: "nichts_neues", bis: "" } })) && /10 Mal gesucht/.test(stand({ pause: { grund: "tagesgrenze", bis: "" } })), "Pause nennt den Grund");
@@ -65,8 +69,8 @@ const aufbau = (datei: object | null, firmen: Firma[], opt: { tier?: string; ent
   };
   const scores = Object.fromEntries(firmen.filter((f) => f.score !== null).map((f) => [f.id, { score: f.score, begruendung: "b", matchedAt: "x" }]));
   const sup: any = new RadarSupervisor({
-    gateway, providers: { getStatus: () => ({ ready: opt.kiBereit !== false }) }, icp: { fehlendeFelder: () => [], sitzKlaeren: async () => {}, suchOrte: () => ["Bielefeld"], rechtsformvorgabe: () => ({ formen: [], allein: false }), renderText: () => profil.text },
-    matchStore: { getAll: () => scores }, customerStore: {}, radarAlerts: {}, profileWorker: {}, isSignedIn: () => true, getTier: () => opt.tier ?? "pro", onAudit: () => {},
+    gateway, providers: { getStatus: () => ({ ready: opt.kiBereit !== false }) }, icp: { fehlendeFelder: () => [], sitzKlaeren: async () => {}, suchOrte: () => ["Bielefeld"], rechtsformvorgabe: () => ({ formen: [], allein: false }), suchgebiet: () => ({ orte: ["Bielefeld"], radiusKm: 50 }), bewertungsText: () => profil.text, suchKennung: () => profil.text },
+    matchStore: { getAll: () => scores, getIcpHash: () => hashText("ICP") }, customerStore: {}, radarAlerts: {}, profileWorker: {}, isSignedIn: () => true, getTier: () => opt.tier ?? "pro", onAudit: () => {},
   }, dir);
   let laeufe = 0;
   const vorrat = [...(opt.vorrat ?? [])];
@@ -149,6 +153,54 @@ console.log("Wann gesucht wird");
   check(frei.laeufe() === 0, "kostenloser Plan: keine Suche von selbst");
 }
 
+console.log("Idealkundenprofil geändert (PM-2026-0084)");
+{
+  const profilId = hashText("ICP");
+  // Der gemeldete Ablauf: Ziel mit dem alten Profil erreicht, zehnmal gesucht, dann neuer Ort.
+  const a = aufbau({ ...NEU, lastRunAt: vor(12), heute: tag({ suchen: 10, profil: profilId }) }, passende(54));
+  await a.sup.tick();
+  check(a.laeufe() === 0, "altes Profil: Ziel erreicht, keine Suche");
+  a.sup.vorratLeerSeit = Date.now();
+  a.profil.text = "Stuttgart, 100 km";
+  a.sup.start();
+  a.sup.profilGeaendert();
+  a.sup.profilGeaendert();
+  await new Promise((r) => setTimeout(r, 1_300));
+  a.sup.stop();
+  check(a.laeufe() === 1, "neuer Ort: die Suche startet in Sekunden, trotz Tagesgrenze und Punkten aus dem alten Profil, und nur einmal");
+  check(a.sup.stand().pause === null && a.sup.heute().suchen === 0, "der Tageszähler fängt für das neue Profil bei null an");
+
+  const f = aufbau({ ...NEU, lastRunAt: vor(0.1), letzteFehlgeschlagen: true }, []);
+  check(f.sup.stand().pause?.grund === "fehler", "nach einem Fehler: Pause");
+  f.sup.profilGeaendert();
+  check(f.sup.stand().pause === null, "neues Profil hebt die Pause nach einem Fehler auf");
+
+  const aus = aufbau({ ...NEU, enabled: false }, []);
+  aus.sup.start();
+  aus.sup.profilGeaendert();
+  await new Promise((r) => setTimeout(r, 1_100));
+  aus.sup.stop();
+  check(aus.laeufe() === 0, "ausgeschaltet bleibt ausgeschaltet");
+
+  const kaputt = aufbau({ ...NEU, lastRunAt: vor(5) }, []);
+  kaputt.sup.vorratBewerten = async () => { throw new Error("Liste nicht lesbar"); };
+  await kaputt.sup.tick();
+  check(kaputt.sup.stand().pause?.grund === "fehler" && /Liste nicht lesbar/.test(kaputt.sup.stand().lastOutcome) && kaputt.gespeichert().letzteFehlgeschlagen, "ein unerwarteter Fehler steht im Stand, statt still zu verschwinden");
+}
+{
+  const icp = new IcpStore(mkdtempSync(join(tmpdir(), "ava-radar-ziel-icp-")));
+  let n = 0;
+  icp.onChange(() => n++);
+  icp.set({ rechtsformen: ["GmbH"], orte: ["Bielefeld"], radiusKm: 50 });
+  const alt = icp.suchKennung();
+  icp.set({ rechtsformen: ["GmbH"], quelle: "manuell" });
+  check(n === 1, "Speichern ohne Änderung stößt nichts an");
+  icp.set({ orte: ["Stuttgart"] });
+  check(n === 2 && icp.suchKennung() !== alt && !icp.renderText().includes("Stuttgart"), "nur die Rechtsform verlangt: Ein neuer Ort wird trotzdem bemerkt");
+  icp.set({ radiusKm: 100 });
+  check(n === 3, "ein neuer Umkreis auch");
+}
+
 console.log("Einschalten");
 {
   const a = aufbau({ enabled: false, ziel: 50, lastRunAt: vor(3) }, []);
@@ -163,7 +215,7 @@ console.log("Chat-Werkzeug radar_config");
 {
   let config = { enabled: false, ziel: 50, lastRunAt: null as string | null, lastOutcome: null, letzteFehlgeschlagen: false, serpHistory: ["x"] };
   const fragen: string[] = [];
-  const radar = { getConfig: () => config, setConfig: (p: object) => (config = { ...config, ...p }), stand: () => ({ ...config, laeuft: false, pause: null, hindernis: null }), profileStatus: () => null };
+  const radar = { getConfig: () => config, setConfig: (p: object) => (config = { ...config, ...p }), stand: () => ({ ...config, laeuft: false, bewertet: false, pause: null, hindernis: null }), profileStatus: () => null };
   const tool: any = buildDiscoveryTools({ getRadar: () => radar } as any).find((t: any) => t.name === "radar_config");
   const ctx: any = { signal: new AbortController().signal, ui: { confirmAction: async (a: any) => { fragen.push(a.prompt); return "ja"; } } };
   check(JSON.stringify(Object.keys(tool.parameters.properties)) === JSON.stringify(["enabled", "ziel"]), "nur noch zwei Angaben: an/aus und Ziel");

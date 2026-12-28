@@ -243,8 +243,9 @@ export interface Abschluss {
 
 // Kontaktstrecke: Lead der Firma mit Verlauf. `lead` ist null, wenn die Firma kein Lead
 // ist oder der Lead einem anderen Mitglied gehört (dann gibt es hier keine Einträge).
-const streckeSchema = yup.object({
-  lead: yup.object({ id: yup.string().required() }).nullable().default(null),
+// `weitere`: Leads weiterer Personen derselben Firma, je mit eigenem Verlauf.
+const streckeFelder = {
+  lead: yup.object({ id: yup.string().required(), personName: text }).nullable().default(null),
   aktivitaeten: yup
     .array()
     .of(
@@ -266,11 +267,13 @@ const streckeSchema = yup.object({
     .object({ name: yup.string().default(""), stufen: yup.array().of(yup.object({ id: yup.string().required(), name: yup.string().default("") })).default([]) })
     .nullable()
     .default(null),
-});
+};
+const streckeSchema = yup.object({ ...streckeFelder, weitere: yup.array().of(yup.object(streckeFelder)).default([]) });
 export interface StreckenVerlauf {
-  lead: { id: string } | null;
+  lead: { id: string; personName?: string | null } | null;
   aktivitaeten: Array<{ id: string; kanal: string; ereignis: string; stufe: string | null; klasse: string | null; ergebnis: string | null; zeitpunkt: string; erfasstVon: string; verfasser: string | null; notiz: string | null }>;
   strecke: { name: string; stufen: Array<{ id: string; name: string }> } | null;
+  weitere?: Array<Omit<StreckenVerlauf, "weitere">>;
 }
 
 /** Aktueller Registerstand (structured-content), für das „nachher“ des jüngsten Snapshots. */
@@ -924,6 +927,12 @@ export function eintraegeNotizen(items: Notiz[], firmaLink: string): Eintrag[] {
 /** Aktivitäten der Kontaktstrecke: Kanal und Ereignis als Titel, die Einordnung einer Antwort als Marke. */
 export function eintraegeStrecke(v: StreckenVerlauf | null | undefined, firmaLink: string): Eintrag[] {
   if (!v?.lead) return [];
+  // Bei mehreren Personen einer Firma steht dabei, um wen es geht.
+  if (v.weitere?.length) return [v, ...v.weitere].flatMap((x) => streckeEintraege(x, firmaLink, x.lead?.personName ?? null));
+  return streckeEintraege(v, firmaLink, null);
+}
+
+function streckeEintraege(v: Omit<StreckenVerlauf, "weitere">, firmaLink: string, person: string | null): Eintrag[] {
   const schritt = (stufe: string | null): string | null => (stufe ? (v.strecke?.stufen.find((x) => x.id === stufe)?.name ?? null) : null);
   const quelle = v.strecke?.name ? `Kontaktstrecke „${v.strecke.name}“` : "Kontaktstrecke";
   return v.aktivitaeten.map((a) => {
@@ -936,10 +945,10 @@ export function eintraegeStrecke(v: StreckenVerlauf | null | undefined, firmaLin
       datum: a.zeitpunkt,
       titel: was,
       pille: a.klasse ? klasseName(a.klasse) : null,
-      text: [name ? `Schritt „${name}“` : null, wer].filter(Boolean).join(" · "),
+      text: [person, name ? `Schritt „${name}“` : null, wer].filter(Boolean).join(" · "),
       langtext: a.notiz || null,
       quelle: { text: quelle, url: null },
-      frage: `In der Kontaktstrecke zu ${firmaLink} steht am ${datumKurz(a.zeitpunkt)}: ${was}${a.klasse ? `, Einordnung „${klasseName(a.klasse)}“` : ""}. Wo steht der Lead, und was ist der nächste Schritt?`,
+      frage: `In der Kontaktstrecke zu ${person ? `${person} bei ` : ""}${firmaLink} steht am ${datumKurz(a.zeitpunkt)}: ${was}${a.klasse ? `, Einordnung „${klasseName(a.klasse)}“` : ""}. Wo steht der Lead, und was ist der nächste Schritt?`,
     };
   });
 }

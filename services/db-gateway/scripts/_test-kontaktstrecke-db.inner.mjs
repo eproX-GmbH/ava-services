@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import S from "../src/lib/kontaktstrecke/store.ts";
+import F from "../src/lib/kontaktstrecke/firmenschluessel.ts";
 
 let fehler = 0;
 async function pruefe(name, fn) {
@@ -16,7 +17,14 @@ async function pruefe(name, fn) {
 const db = new PGlite();
 await db.exec(`CREATE TABLE "TenantMember" ("tenantId" TEXT NOT NULL, "actorId" TEXT NOT NULL UNIQUE, "role" TEXT NOT NULL DEFAULT 'member', "name" TEXT);
 INSERT INTO "TenantMember" VALUES ('t1','anna','owner','Anna'), ('t1','ben','member','Ben'), ('t1','cleo','member','Cleo'), ('t2','dora','owner','Dora');`);
-await db.exec(readFileSync(new URL("../prisma/migrations/20261212_kontaktstrecke/migration.sql", import.meta.url), "utf8"));
+const migration = (name) => readFileSync(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");
+await db.exec(migration("20261212_kontaktstrecke"));
+// Bestand vor der Umstellung auf Leads je Person: ein Lead ohne und einer mit Ansprechpartner.
+await db.exec(`INSERT INTO "KontaktStrecke" ("id", "tenantId", "name", "createdBy") VALUES ('ks_alt', 't9', 'Alt', 'anna');
+INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "personId", "personName", "zustaendig", "status") VALUES
+  ('kl_alt1', 't9', 'ks_alt', 'DE_ALT1', NULL, NULL, 'anna', 'pruefung'), ('kl_alt2', 't9', 'ks_alt', 'DE_ALT2', 'p_alt', 'Alt, Adam', 'anna', 'aktiv');`);
+await db.exec(migration("20261228_kontaktstrecke_personen"));
+await db.exec(migration("20261228_kontaktstrecke_personen")); // ein zweiter Lauf schadet nicht
 const query = async (text, params) => { const r = await db.query(text, params); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; };
 const pool = { query, connect: async () => ({ query, release() {} }) };
 
@@ -59,6 +67,24 @@ await pruefe("dieselbe Firma durch ein anderes Mitglied: kein zweiter Lead, der 
 await pruefe("andere Organisation darf dieselbe Firma fuehren", async () => {
   const s2 = await S.speichereStrecke(pool, "t2", "dora", null, eingabe);
   assert.equal((await S.legeLeadAn(pool, "t2", "dora", s2, { streckeId: s2.id, companyId: "DE_A" }, MO)).neu, true);
+});
+
+await pruefe("Zwischen Kandidat und Freigabe: der alte Code kann weiter anlegen, eine zweite Person kommt als vorhanden zurueck", async () => {
+  // So legt das Prod-Gateway bis v0.1.1025 Leads an.
+  await db.query(`INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "zustaendig") VALUES ('kl_x', 't9', 'ks_alt', 'DE_ALT1', 'anna') ON CONFLICT ("tenantId", "companyId") DO NOTHING`);
+  assert.equal((await S.listeLeads(pool, "t9", { limit: 10, offset: 0 })).gesamt, 2);
+  const alt = await S.leseStrecke(pool, "t9", "ks_alt");
+  const r = await S.legeLeadAn(pool, "t9", "anna", alt, { streckeId: "ks_alt", companyId: "DE_ALT2", personId: "p_neu", personName: "Neu, Nils" }, MO);
+  assert.deepEqual([r.neu, r.uebernommen, r.lead.id], [false, false, "kl_alt2"]);
+  assert.equal(await F.alterFirmenschluesselWeg(pool), true);
+  assert.equal(await F.alterFirmenschluesselWeg(pool), true, "zweiter Start schadet nicht");
+});
+await pruefe("Umstellung auf Leads je Person: Bestand unveraendert, Firma ohne Person bleibt eindeutig", async () => {
+  const alt = (await S.listeLeads(pool, "t9", { limit: 10, offset: 0 })).items.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(alt.map((l) => [l.id, l.personId, l.personName, l.personGebunden, l.status]), [["kl_alt1", null, null, false, "pruefung"], ["kl_alt2", "p_alt", "Alt, Adam", false, "aktiv"]]);
+  await assert.rejects(() => db.query(`INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "zustaendig") VALUES ('kl_doppelt', 't9', 'ks_alt', 'DE_ALT1', 'anna')`), /KontaktLead_tenant_company_person_key/);
+  const idx = await db.query(`SELECT conname FROM pg_constraint WHERE conname = 'KontaktLead_tenant_company_key'`);
+  assert.equal(idx.rows.length, 0, "der alte Schluessel je Firma ist weg");
 });
 
 console.log("Tagesfreigabe und Faelligkeit");
@@ -335,6 +361,137 @@ await pruefe("Strecke entfernen: Leads bleiben, nichts wird mehr faellig", async
   assert.equal(await S.loescheStrecke(pool, "t1", strecke.id), true);
   assert.equal((await S.listeStrecken(pool, "t1")).some((x) => x.id === strecke.id), false);
   assert.equal((await S.listeLeads(pool, "t1", { streckeId: strecke.id, limit: 50, offset: 0 })).gesamt, 3);
+});
+
+console.log("Mehrere Personen einer Firma");
+const MP = "DE_MP";
+const auf = (person, extra = {}, wer = "ben", st = pruefStrecke) => S.legeLeadAn(pool, "t1", wer, st, { streckeId: st.id, companyId: MP, companyName: "MP GmbH", ...person, ...extra }, MO);
+const zahlMp = async (firma = MP) => (await S.leseLeadsZuFirma(pool, "t1", firma)).length;
+let pa, pb;
+await pruefe("zwei Personen derselben Firma: zwei Leads; dieselbe Person noch einmal (Kennung oder Schreibweise): der vorhandene", async () => {
+  const a = await auf({ personId: "p_jan", personName: "Jung, Jan" });
+  const b = await auf({ personName: "Dr. Mia Jung" });
+  pa = a.lead; pb = b.lead;
+  assert.deepEqual([a.neu, b.neu, pa.personGebunden, pb.personGebunden], [true, true, true, true]);
+  assert.notEqual(pa.id, pb.id);
+  for (const [p, soll] of [[{ personId: "p_jan" }, pa.id], [{ personName: "Jan Jung" }, pa.id], [{ personId: "k_77", personName: "Jan Jung" }, pa.id], [{ personName: "Jung, Mia" }, pb.id], [{ personId: "p_mia", personName: "Mia Jung" }, pb.id]]) {
+    const r = await auf(p);
+    assert.deepEqual([r.neu, r.uebernommen, r.lead.id], [false, false, soll], JSON.stringify(p));
+  }
+  assert.equal(await zahlMp(), 2);
+});
+await pruefe("gleichzeitige Aufnahme derselben Person entsteht nur einmal", async () => {
+  // PGlite hat eine Verbindung: zwei Transaktionen laufen nacheinander, der Index ist die letzte Sicherung.
+  const r = [await auf({ personId: "p_zwei", personName: "Zwei, Zoe" }, { companyId: "DE_MP2" }), await auf({ personName: "Zoe Zwei" }, { companyId: "DE_MP2" })];
+  assert.deepEqual(r.map((x) => x.neu), [true, false]);
+  await assert.rejects(() => db.query(`INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "zustaendig", "personSchluessel") VALUES ('kl_d2', 't1', $1, 'DE_MP2', 'ben', 'p:p_zwei')`, [pruefStrecke.id]), /KontaktLead_tenant_company_person_key/);
+});
+await pruefe("die Firma bleibt bei einem Mitglied: eine andere Person derselben Firma bekommt ein anderes Mitglied nicht", async () => {
+  const r = await auf({ personId: "p_neu", personName: "Neu, Nina" }, {}, "cleo");
+  assert.equal(r.neu, false); assert.equal(r.lead.zustaendig, "ben"); assert.equal(await zahlMp(), 2);
+});
+await pruefe("ohne genannte Person wie bisher: die Firma ist schon Lead, nichts Neues entsteht", async () => {
+  const r = await auf({});
+  assert.equal(r.neu, false); assert.ok([pa.id, pb.id].includes(r.lead.id)); assert.equal(await zahlMp(), 2);
+});
+await pruefe("wartender Firmen-Lead ohne Ansprechpartner gilt ab jetzt der genannten Person, die zweite bekommt einen eigenen", async () => {
+  const f = (await S.legeLeadAn(pool, "t1", "ben", pruefStrecke, { streckeId: pruefStrecke.id, companyId: "DE_MP3", companyName: "MP3 GmbH" }, MO)).lead;
+  await S.speicherePruefung(pool, "t1", f.id, { pruefung: [], score: 12, pruefStand: { angestossen: { 1: { am: "2026-12-14T08:00:00.000Z", versuche: 1 } }, urteil: "offen" } });
+  const a = await auf({ personName: "Anna Eins" }, { companyId: "DE_MP3" });
+  assert.deepEqual([a.neu, a.uebernommen, a.lead.id, a.lead.personName, a.lead.personGebunden, a.lead.score], [false, true, f.id, "Anna Eins", true, null]);
+  assert.deepEqual(a.lead.pruefStand, { angestossen: { 1: { am: "2026-12-14T08:00:00.000Z", versuche: 1 } } }, "der schon ausgeloeste Abruf zaehlt weiter");
+  const b = await auf({ personName: "Ben Zwei" }, { companyId: "DE_MP3" });
+  assert.equal(b.neu, true); assert.equal(await zahlMp("DE_MP3"), 2);
+});
+await pruefe("gestarteter Firmen-Lead bleibt, wie er ist; dieselbe Person wird erkannt, eine andere kommt dazu", async () => {
+  const f = (await S.legeLeadAn(pool, "t1", "ben", pruefStrecke, { streckeId: pruefStrecke.id, companyId: "DE_MP4", status: "aktiv" }, MO)).lead;
+  await S.speicherePruefung(pool, "t1", f.id, { pruefung: [], score: null, pruefStand: null, personId: "p_gf", personName: "Gross, Gerd" });
+  const gleich = await auf({ personName: "Gerd Gross" }, { companyId: "DE_MP4" });
+  assert.deepEqual([gleich.neu, gleich.lead.id, gleich.lead.status, gleich.lead.personGebunden], [false, f.id, "aktiv", true]);
+  const neu = await auf({ personName: "Klein, Karl" }, { companyId: "DE_MP4" });
+  assert.equal(neu.neu, true); assert.equal((await S.leseLead(pool, "t1", f.id)).personName, "Gross, Gerd");
+});
+await pruefe("Pruefung gilt genau der Person des Leads, auch wenn eine andere besser passt; der Registerabruf laeuft nur einmal je Firma", async () => {
+  const abhM = { ...abh, geschwister: async (t, firma, leadId) => (await S.leseLeadsZuFirma(pool, t, firma)).filter((l) => l.id !== leadId) };
+  jetzt = new Date("2026-12-28T08:00:00Z");
+  felderDaten = { companyId: MP, name: "MP GmbH", werte: { "firma.rechtsform": w("GmbH") }, personen: [], stand: stand(0) };
+  const vorher = abrufe.length;
+  const lauf = async (l) => P.pruefeLead(pool, { tenantId: "t1", actorId: "ben" }, pruefStrecke, l, { anstossen: true }, abhM);
+  let ra = await lauf(pa);
+  let rb = await lauf(pb);
+  assert.equal(abrufe.length - vorher, 1); assert.equal(ra.angestossen, "register"); assert.equal(rb.angestossen, null); assert.equal(rb.wartet, true);
+  const voll = { "person.rolleSeitJahre": w(8), "person.istGesellschafter": w(true) };
+  felderDaten = {
+    companyId: MP, name: "MP GmbH", werte: { "firma.rechtsform": w("GmbH"), "finanzen.ergebnisPositivJahre": w(3) }, stand: stand(4),
+    personen: [{ personId: "p_jan", name: "Jung, Jan", werte: { "person.alter": w(45), ...voll } }, { personId: "p_mia", name: "Jung, Mia", werte: { "person.alter": w(66), ...voll } }],
+  };
+  ra = await lauf(ra.lead); rb = await lauf(rb.lead);
+  assert.deepEqual([ra.urteil, ra.person.name, ra.lead.status], ["erfuellt", "Jung, Jan", "bereit"]);
+  assert.deepEqual([rb.urteil, rb.person.name, rb.lead.status, rb.lead.personId], ["ausgeschieden", "Jung, Mia", "ausgeschieden", "p_mia"], "66 Jahre: nicht still auf Jan ausgewichen");
+  const fremde = (await auf({ personName: "Unbekannt, Udo" })).lead;
+  const ru = await lauf(fremde);
+  assert.equal(ru.urteil, "pruefliste"); assert.equal(ru.person, null); assert.equal(ru.lead.personName, "Unbekannt, Udo");
+  assert.match(ru.lead.pruefung.find((x) => x.feld === "person.alter").hinweis, /Unbekannt, Udo steht nicht in der Geschäftsführung laut Register/);
+  pa = ra.lead;
+});
+await pruefe("Firmen-Lead waehlt niemanden, der schon einen eigenen Lead hat", async () => {
+  await auf({ personId: "p_1", personName: "Erst, Eva" }, { companyId: "DE_MP5" });
+  await db.query(`INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "zustaendig") VALUES ('kl_firma5', 't1', $1, 'DE_MP5', 'ben')`, [pruefStrecke.id]);
+  const voll = { "person.alter": w(40), "person.rolleSeitJahre": w(8), "person.istGesellschafter": w(true) };
+  felderDaten = { companyId: "DE_MP5", name: "MP5", werte: { "firma.rechtsform": w("GmbH"), "finanzen.ergebnisPositivJahre": w(3) }, stand: stand(4), personen: [{ personId: "p_1", name: "Erst, Eva", werte: voll }, { personId: "p_2", name: "Zweit, Zara", werte: { ...voll, "person.alter": w(50) } }] };
+  const abhM = { ...abh, geschwister: async (t, firma, leadId) => (await S.leseLeadsZuFirma(pool, t, firma)).filter((l) => l.id !== leadId) };
+  const r = await P.pruefeLead(pool, { tenantId: "t1", actorId: "ben" }, pruefStrecke, await S.leseLead(pool, "t1", "kl_firma5"), { anstossen: false }, abhM);
+  assert.equal(r.person.name, "Zweit, Zara"); assert.equal(r.lead.personGebunden, false);
+});
+const personenStrecke = await S.speichereStrecke(pool, "t1", "anna", null, { ...eingabe, name: "Personen", tagesziel: 2, kriterien: [] });
+let e1, e2, e3;
+await pruefe("Tagesziel zaehlt Personen: zwei Personen einer Firma fuellen zwei Plaetze, die dritte wartet", async () => {
+  const neu = async (personName, score) => (await S.legeLeadAn(pool, "t1", "ben", personenStrecke, { streckeId: personenStrecke.id, companyId: "DE_TZ", companyName: "TZ GmbH", personName, status: "bereit", score }, MO)).lead;
+  e1 = await neu("Eins, Ella", 90); e2 = await neu("Zwei, Zeno", 80); e3 = await neu("Drei, Dana", 70);
+  const r = await S.tagesfreigabe(pool, "t1", "ben", personenStrecke, MO);
+  assert.deepEqual([r.freigegeben, r.heuteGesamt, r.vorrat], [2, 2, 1]);
+  [e1, e2, e3] = await Promise.all([e1, e2, e3].map((l) => S.leseLead(pool, "t1", l.id)));
+  assert.deepEqual([e1.status, e2.status, e3.status], ["aktiv", "aktiv", "bereit"]);
+  assert.equal((await S.faellig(pool, "t1", "ben", [personenStrecke], { limit: 50 }, MO)).length, 2, "je Person eine eigene Aufgabe");
+});
+await pruefe("Verlauf, Antwort und Wiedervorlage je Person getrennt", async () => {
+  e1 = (await S.meldeAktivitaet(pool, "t1", "ben", personenStrecke, e1, { kanal: "mail", ereignis: "gesendet", beleg: "m-e1", erfasstVon: "mitglied" }, MO)).lead;
+  e1 = (await S.meldeAktivitaet(pool, "t1", "ben", personenStrecke, e1, { kanal: "mail", ereignis: "antwort", klasse: "spaeter", wiedervorlage: "2027-03-01" }, "2026-12-16")).lead;
+  e2 = await S.leseLead(pool, "t1", e2.id);
+  assert.deepEqual([e1.status, e1.pausiertBis, e2.status, e2.pausiertBis], ["pausiert", "2027-03-01", "aktiv", null]);
+  assert.equal(e2.stand.mail.erledigtAm, undefined);
+  assert.equal((await S.listeAktivitaeten(pool, "t1", e1.id)).length, 2); assert.equal((await S.listeAktivitaeten(pool, "t1", e2.id)).length, 0);
+  assert.deepEqual((await S.leseLeadsZuFirma(pool, "t1", "DE_TZ")).map((l) => l.id), [e2.id, e1.id, e3.id], "vorn steht, was laeuft");
+  assert.equal(S.leadDerPerson(await S.leseLeadsZuFirma(pool, "t1", "DE_TZ"), { personName: "Ella Eins" }).id, e1.id);
+});
+await pruefe("Zustaendigkeit gilt fuer die ganze Firma: alle Leads gehen gemeinsam ueber", async () => {
+  await S.aendereLead(pool, "t1", personenStrecke, e2, { zustaendig: "cleo" }, MO);
+  assert.deepEqual((await S.leseLeadsZuFirma(pool, "t1", "DE_TZ")).map((l) => l.zustaendig), ["cleo", "cleo", "cleo"]);
+  await S.aendereLead(pool, "t1", personenStrecke, await S.leseLead(pool, "t1", e2.id), { zustaendig: "ben" }, MO);
+});
+await pruefe("Person von Hand setzen: bindet, setzt bei einem Wechsel die Pruefung zurueck, nimmt keine vergebene Person", async () => {
+  e3 = await S.leseLead(pool, "t1", e3.id);
+  await assert.rejects(() => S.aendereLead(pool, "t1", personenStrecke, e3, { personName: "Zeno Zwei" }, MO), (e) => e instanceof S.PersonVergebenFehler && e.lead.id === e2.id);
+  e3 = await S.aendereLead(pool, "t1", personenStrecke, e3, { personId: "p_drei" }, MO);
+  assert.deepEqual([e3.personId, e3.personName, e3.score], ["p_drei", "Drei, Dana", 70], "nur die Kennung ergaenzt: dieselbe Person");
+  e3 = await S.aendereLead(pool, "t1", personenStrecke, e3, { personName: "Vier, Vera" }, MO);
+  assert.deepEqual([e3.personId, e3.personName, e3.score, e3.personGebunden], [null, "Vier, Vera", null, true]);
+});
+await pruefe("Widerspruch einer Person sperrt die Firma und haelt die Leads aller ihrer Personen an", async () => {
+  const r = await S.meldeAktivitaet(pool, "t1", "ben", personenStrecke, await S.leseLead(pool, "t1", e2.id), { kanal: "linkedin", ereignis: "antwort", klasse: "widerspruch" }, "2026-12-17");
+  assert.equal(r.fortschritt.gesperrt, true);
+  const alle = await S.leseLeadsZuFirma(pool, "t1", "DE_TZ");
+  assert.deepEqual([...new Set(alle.map((l) => l.status))], ["gestoppt"]);
+  assert.equal(alle.find((l) => l.id === e1.id).stoppGrund, "Kontaktsperre: widerspruch");
+  assert.equal((await S.aktiveSperren(pool, "t1", { companyId: "DE_TZ", personId: "p_noch_jemand" })).length, 1, "auch eine weitere Person dieser Firma ist gesperrt");
+});
+await pruefe("Absage einer Person beendet nur ihren Lead; Firmen-Sperre von Hand haelt alle an", async () => {
+  const neu = async (personName) => (await S.legeLeadAn(pool, "t1", "ben", personenStrecke, { streckeId: personenStrecke.id, companyId: "DE_AB", personName, status: "aktiv" }, MO)).lead;
+  const x = await neu("Ab, Anton"); const y = await neu("Bleibt, Bela");
+  await S.meldeAktivitaet(pool, "t1", "ben", personenStrecke, x, { kanal: "mail", ereignis: "antwort", klasse: "absage" }, MO);
+  assert.deepEqual([(await S.leseLead(pool, "t1", x.id)).status, (await S.leseLead(pool, "t1", y.id)).status], ["gestoppt", "aktiv"]);
+  await S.legeSperreAn(pool, "t1", "ben", { companyId: "DE_AB", art: "kunde", grund: "Bestandskunde" });
+  assert.equal((await S.leseLead(pool, "t1", y.id)).status, "gestoppt");
 });
 
 console.log("Zufuhr neuer Kandidaten");

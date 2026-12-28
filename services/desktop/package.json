@@ -114,6 +114,8 @@
     "test:browser-sweep": "node scripts/test-browser-sweep.mjs",
     "test:kontakt-quellen": "node scripts/test-kontakt-quellen.mjs",
     "test:kontakt-rang": "node scripts/test-kontakt-rang.mjs",
+    "test:person-recherche": "node scripts/test-person-recherche.mjs",
+    "test:person-dauer": "../../node_modules/.bin/tsx scripts/test-person-dauer.mts",
     "test:firmenseite": "../../node_modules/.bin/tsx scripts/test-firmenseite.mts",
     "test:kontakt-suche": "node scripts/test-kontakt-suche.mjs",
     "test:externe-links": "node scripts/test-externe-links.mjs",

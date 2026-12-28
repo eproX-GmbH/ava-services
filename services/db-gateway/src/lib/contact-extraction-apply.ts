@@ -525,6 +525,8 @@ export async function applySingleEmployeeCandidate(args: {
   source: string;
   evidenceUrl?: string | null;
   runId: string;
+  /** Wer erhoben hat (C1). Fehlt es, bleibt die Beobachtung ohne Herkunftsstempel. */
+  herkunft?: { tenantId: string | null; actorId: string | null };
 }): Promise<{ personId: string; created: boolean }> {
   const prisma = getContactPrismaClient();
   const candidate: EmployeeCandidate = {
@@ -556,7 +558,10 @@ export async function applySingleEmployeeCandidate(args: {
     source: args.source,
     evidenceUrl: args.evidenceUrl ?? undefined,
   });
-  await persistObservations(prisma, { runId: args.runId, observations: obs });
+  const obsIds = await persistObservations(prisma, { runId: args.runId, observations: obs });
+  if (args.herkunft) {
+    await stampObservations(getProducerPool("company-contact"), obsIds, args.herkunft.tenantId, args.herkunft.actorId).catch(() => undefined);
+  }
   await reconcilePerson(prisma, { runId: args.runId, personId: up.personId });
   await reconcilePersonAndProjectEmployment(prisma, {
     runId: args.runId,

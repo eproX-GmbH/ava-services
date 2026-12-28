@@ -12,6 +12,7 @@
 
 import { felderIn, rechne, type Wert } from "./ausdruck";
 import { feld, type FeldStufe, type FeldWert, type FirmenDaten, type PersonKandidat } from "./felder";
+import { findePerson, gleichePerson, type PersonAngabe } from "./lead-person";
 import type { Kriterium, KriteriumErgebnis, Strecke } from "./typen";
 
 export type Status = KriteriumErgebnis["status"];
@@ -175,7 +176,27 @@ function quelleKlar(daten: FirmenDaten, stufe: FeldStufe): boolean {
   return s === "da" || s === "nicht_moeglich";
 }
 
-export function pruefe(strecke: Pick<Strecke, "kriterien" | "scoring">, daten: FirmenDaten, opts: { personId?: string | null; heute: string }): PruefErgebnis {
+/** Warum die Personen-Kriterien trotz vorliegender Quelle offen sind. */
+function keinePersonText(ausKontakten: boolean, gemeint: string | null, andereDa: boolean): string {
+  if (gemeint) return ausKontakten ? `${gemeint} steht nicht in den aktuellen Kontaktdaten der Firma.` : `${gemeint} steht nicht in der Geschäftsführung laut Register.`;
+  if (andereDa) return ausKontakten ? "Alle aktuellen Kontakte der Firma haben schon einen eigenen Lead." : "Alle Personen der Geschäftsführung haben schon einen eigenen Lead.";
+  return ausKontakten ? "In den Kontaktdaten der Firma steht keine aktuelle Person mit Position." : "Im Register ist keine Geschäftsführung eingetragen, die sich zuordnen lässt.";
+}
+
+export interface PruefOptionen {
+  personId?: string | null;
+  personName?: string | null;
+  /**
+   * true = der Lead gilt genau dieser Person: geprueft wird nur sie. Steht sie nicht in der Quelle,
+   * bleiben die Personen-Kriterien unbekannt, statt still auf jemand anderen auszuweichen.
+   */
+  nurDiesePerson?: boolean;
+  /** Personen mit eigenem Lead bei dieser Firma; ein Firmen-Lead waehlt sie nicht. */
+  ohnePersonen?: PersonAngabe[];
+  heute: string;
+}
+
+export function pruefe(strecke: Pick<Strecke, "kriterien" | "scoring">, daten: FirmenDaten, opts: PruefOptionen): PruefErgebnis {
   const heute = opts.heute;
   const firmenK = strecke.kriterien.filter((k) => !istPersonenFeld(k.feld));
   const personenK = strecke.kriterien.filter((k) => istPersonenFeld(k.feld));
@@ -205,21 +226,25 @@ export function pruefe(strecke: Pick<Strecke, "kriterien" | "scoring">, daten: F
     merke(k, status, ergebnis(k, w, status, heute));
   }
 
-  // Ansprechpartner: die genannte Person, sonst wer die Personen-Kriterien am besten erfuellt.
+  // Ansprechpartner: die Person des Leads, sonst wer die Personen-Kriterien am besten erfuellt.
   let person: PersonKandidat | null = null;
   const ausKontakten = daten.personenAus === "kontakte";
   /** Stufe, deren Quelle die moeglichen Ansprechpartner liefert. */
   const personenStufe: FeldStufe = ausKontakten ? 4 : 1;
+  const gebunden = opts.nurDiesePerson === true;
+  const moeglich = gebunden || !opts.ohnePersonen?.length ? daten.personen : daten.personen.filter((p) => !opts.ohnePersonen!.some((o) => gleichePerson(o, { personId: p.personId, personName: p.name })));
+  const genannt = gebunden ? findePerson(daten.personen, opts) : undefined;
+  if (gebunden) person = genannt ?? null;
   if (personenK.length > 0) {
-    const kandidaten = daten.personen.map((p) => bewertePerson(p, personenK));
-    const fest = opts.personId ? kandidaten.find((x) => x.person.personId === opts.personId) : undefined;
+    const kandidaten = (gebunden ? (genannt ? [genannt] : []) : moeglich).map((p) => bewertePerson(p, personenK));
+    const fest = gebunden ? kandidaten[0] : opts.personId ? kandidaten.find((x) => x.person.personId === opts.personId) : undefined;
     const beste = fest ?? [...kandidaten].sort((a, b) => a.mussVerfehlt - b.mussVerfehlt || a.mussUnbekannt - b.mussUnbekannt || b.kannErfuellt - a.kannErfuellt)[0];
     if (!beste) {
       // Keine Person bekannt: liegt die Quelle der Personen vor (Registerabruf oder Kontaktdaten),
       // ist das ein echter Befund, sonst fehlt nur die Quelle.
       for (const k of personenK) {
         const st = feld(k.feld)?.stufe ?? personenStufe;
-        const hinweis = quelleKlar(daten, personenStufe) ? (ausKontakten ? "In den Kontaktdaten der Firma steht keine aktuelle Person mit Position." : "Im Register ist keine Geschäftsführung eingetragen, die sich zuordnen lässt.") : undefined;
+        const hinweis = quelleKlar(daten, personenStufe) ? keinePersonText(ausKontakten, gebunden ? (opts.personName?.trim() || "Die Person dieses Leads") : null, daten.personen.length > 0) : undefined;
         const e = ergebnis(k, undefined, "unbekannt", heute, hinweis);
         ergebnisse.push(e);
         if (!quelleKlar(daten, personenStufe)) fehlendeStufen.add(personenStufe);

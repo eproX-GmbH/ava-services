@@ -105,6 +105,46 @@ function aufbau(o: { tot: number; frisch: number; plan: string | null; cache?: s
   check((await crawlSite("47", undefined, (g: string) => gruende.push(g))) !== undefined, "unbrauchbare Adresse wirft keinen Fehler");
 }
 {
+  // PM-2026-0085: Der Link zum Impressum steht ganz unten; vorher zaehlten nur die ersten vier Links der Seite.
+  const alt = globalThis.fetch;
+  const seiten: Record<string, string> = {
+    "/": `<body>${"Wir bauen Sondermaschinen. ".repeat(20)}${["leistungen", "produkte", "referenzen", "karriere", "unternehmen"].map((x) => `<a href="/${x}">${x}</a>`).join("")}<footer><a href="/rechtliches">Impressum</a></footer></body>`,
+    "/rechtliches": `<body><h1>Impressum</h1><p>Angaben gemäß § 5 DDG</p><p>Sondermaschinen Muster GmbH</p>${"<p>Haftung für Inhalte und Links.</p>".repeat(5)}</body>`,
+  };
+  const geladen: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    const p = new URL(String(url)).pathname;
+    geladen.push(p);
+    return p === "/robots.txt" ? new Response("", { status: 404 }) : new Response(seiten[p] ?? `<body>${"Seite. ".repeat(60)}</body>`, { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  let befund: any = null;
+  const text = await crawlSite("muster.example", undefined, () => {}, (b: any) => (befund = b));
+  check(befund?.gelesen === true && geladen.includes("/rechtliches") && text!.indexOf("Sondermaschinen Muster GmbH") > 0 && text!.indexOf("Sondermaschinen Muster GmbH") < 3_000, "Impressum wird immer gelesen und steht weit vorn im Text für die KI");
+  check(geladen.filter((p) => !["/", "/robots.txt", "/rechtliches"].includes(p)).length === 4, "die vier anderen Unterseiten bleiben");
+  seiten["/"] = seiten["/"]!.replace(/<footer>.*<\/footer>/, "");
+  befund = undefined;
+  await crawlSite("muster.example", undefined, () => {}, (b: any) => (befund = b));
+  check(befund === undefined, "unter der üblichen Adresse steht eine Seite ohne Angaben: nicht festgestellt, wird nachgeholt");
+  globalThis.fetch = alt;
+}
+{
+  // PM-2026-0084: Neues Idealkundenprofil mitten in einem langen Durchgang.
+  const alt = globalThis.fetch;
+  globalThis.fetch = (async (...x: any[]) => { await new Promise((r) => setTimeout(r, 2)); return (alt as any)(...x); }) as typeof fetch;
+  const abfragen: string[] = [];
+  const formen = ["GmbH"];
+  const a = aufbau({ tot: 0, frisch: 250, plan: "pro", formen, abfragen });
+  const erster = a.worker.drain();
+  while (a.gelesen() < 5) await new Promise((r) => setTimeout(r, 5));
+  formen[0] = "AG";
+  const zweiter = a.worker.neuAnsetzen();
+  await erster;
+  const beiAbbruch = a.gelesen();
+  await zweiter;
+  check(beiAbbruch < 100 && a.gelesen() === 250 && abfragen.at(-1)!.includes("rechtsformen=AG"), `der alte Durchgang hört auf (${beiAbbruch} gelesen), der neue liest mit dem neuen Profil weiter (${a.gelesen()})`);
+  globalThis.fetch = alt;
+}
+{
   const { fensterSkript } = await load("../src/main/fenster-skript.ts");
   const fenster = (f: () => Promise<unknown>) => ({ webContents: { executeJavaScript: f } });
   const start = Date.now();

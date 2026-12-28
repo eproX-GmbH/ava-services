@@ -29,6 +29,8 @@ type Ereignis = { transaction?: unknown; data?: unknown };
 type Ergebnis = {
   companyId: string;
   ergebnis?: unknown;
+  /** Fruehere Liste (B34, PM-2026-0092): nur Zeilen unter ihrem Datum, der gueltige Stand bleibt. */
+  historisch?: unknown;
   fehler?: unknown;
   listeDatum?: string;
   format?: string;
@@ -38,6 +40,11 @@ type Ergebnis = {
 };
 
 const PFAD = "/internal/companies/shareholders";
+
+/** Ereignis einer frueheren Liste: ohne Vorgang, ohne Rekursion, ohne Einfluss auf Stufen und Stand. */
+export function istFruehereListe(event: unknown): boolean {
+  return (event as { data?: { result?: { historisch?: unknown } } } | undefined)?.data?.result?.historisch === true;
+}
 
 /** "master-data POST /internal/… → 400 {…}" in einen lesbaren Grund fuer den Stand fassen. */
 export function speicherFehlerText(err: unknown): string {
@@ -70,6 +77,20 @@ export async function gesellschafterlisteUebernehmen(event: Ereignis, d: ListenP
       format: r.format,
       gesehenAt,
     });
+
+  if (istFruehereListe(event)) {
+    if (r.ergebnis !== "LISTE" || !r.liste) return d.log.warn({ companyId: r.companyId, listeDatum: r.listeDatum, ergebnis: r.ergebnis }, "[verflechtungen] fruehere Liste ohne Inhalt, verworfen");
+    try {
+      const { liste } = loeseFirmenAuf(r.liste as { gesellschafter?: Array<Record<string, unknown>> });
+      const a = await d.masterData<{ gespeichert?: boolean; zeilen?: number; grund?: string }>("POST", `${PFAD}/historisch`, { liste: { ...liste, companyId: r.companyId } });
+      d.log.info({ companyId: r.companyId, listeDatum: r.listeDatum, ...a }, "[verflechtungen] fruehere Liste");
+    } catch (err) {
+      // Aelterer Stammdatendienst ohne diesen Weg: Die Liste entfaellt, sonst nichts. Alles andere an den Bus.
+      if (!/→\s*404\b/.test((err as Error).message)) throw err;
+      d.log.warn({ companyId: r.companyId, listeDatum: r.listeDatum }, "[verflechtungen] master-data kennt fruehere Listen noch nicht");
+    }
+    return;
+  }
 
   if (r.ergebnis === "KEINE") {
     await d.masterData("POST", PFAD, { companyId: r.companyId, ergebnis: "KEINE", gesehenAt });

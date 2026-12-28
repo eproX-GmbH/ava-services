@@ -11,9 +11,11 @@ import { ZeitachseTab } from "../components/ZeitachseTab";
 import { Uebersicht } from "../components/firma/Uebersicht";
 import { Finanzen } from "../components/firma/Finanzen";
 import { KopfzahlenZeile } from "../components/firma/Kopfzahlen";
+import { Netzprofile } from "../components/firma/Netzprofile";
+import { AngabenBelege, AngabenZeile, Initialen, RangMarke, RegisterKarte, RegisterZeile } from "../components/firma/Personenkarte";
 import { RechercheTab, type DeepResearch, type FokusBefund, type JobPosting, type Karriere } from "../components/firma/Recherche";
 import type { Publikation } from "../lib/finanzen";
-import { firmenPersonen, positionText, registerName, rolleText, type FirmenPerson, type KontaktPerson, type Registerperson } from "../lib/firma-personen";
+import { firmenPersonen, personenAngaben, personRang, registerName, rolleText, type EntscheiderPerson, type FirmenPerson, type KartenAngaben, type KontaktPerson, type Registerperson } from "../lib/firma-personen";
 import { Globe, MessageCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFeature } from "../store/policy";
@@ -40,7 +42,7 @@ import { FirmenLogo, LogoZeile, logoFuerFlaeche, type FirmenLogos } from "../com
 /** Logo im Kopf der Firmenansicht: so hoch wie Name und Registerzeile zusammen. */
 const KOPF_LOGO = 40;
 import { quellenDerFakten, quellenMitBelegen } from "./kontakt-quellen";
-import { rangFuerTitel, RANG_TITEL } from "./kontakt-rang";
+import { RANG_TITEL } from "./kontakt-rang";
 import { bewerte } from "./kontakt-suche";
 import { FirmaUebernehmen, useIstUebernommen } from "./firma-uebernehmen";
 import { Waermeanzeige, ThemaHinweis } from "./waermeanzeige";
@@ -699,6 +701,7 @@ export function CompanyDetail() {
           />
         </div>
         {mitLogo && <ThemaHinweis companyId={id} />}
+        {!ruhend && <Netzprofile links={website.data?.website?.socialLinks} />}
 
         {!ruhend && <KopfzahlenZeile pubs={istAt ? [] : pubs} standort={publications.isLoading ? null : (adresse?.zeilen.at(-1) ?? null)} />}
       </header>
@@ -761,7 +764,6 @@ export function CompanyDetail() {
             gruendungsjahr={structured.data?.foundingYear ?? null}
             adresse={adresse}
             websiteUrl={websiteUrl}
-            social={website.data?.website?.socialLinks ?? []}
             telefon={telefon}
             bewertung={bewertung != null ? { note: Number(bewertung).toLocaleString("de-DE"), anzahl: website.data?.companySerp?.reviewCount ?? null } : null}
             pubs={istAt ? [] : pubs}
@@ -781,6 +783,7 @@ export function CompanyDetail() {
             laedt={!tabsBereit}
             fehler={contactFallback.error instanceof GatewayError && contactFallback.error.status === 404 ? null : (contactFallback.error?.message ?? null)}
             country={summary.data?.country ?? null}
+            kontakteErlaubt={kontakteErlaubt}
           />
         )}
         {tab === "finanzen" && <Finanzen pubs={pubs} />}
@@ -886,25 +889,10 @@ function kontaktPersonen(contact: CompanyContact | undefined, companyId: string 
   });
 }
 
-/** Person aus dem Register ohne Kontaktdaten: kurz, weil es nicht mehr zu sagen gibt. */
-function RegisterKarte({ p }: { p: FirmenPerson }) {
-  const angaben = registerAngaben(p.register);
-  return (
-    <article className="fk-person">
-      <strong>{p.name}</strong>
-      {positionText(p) && <span>{positionText(p)}</span>}
-      {angaben && <span className="muted small">{angaben}</span>}
-    </article>
-  );
-}
-function registerAngaben(r: Registerperson | null): string {
-  return [r?.city, r?.birthDay ? `geboren am ${fmtDate(r.birthDay)}` : null].filter(Boolean).join(" · ");
-}
-
 /**
  * Reiter „Personen“: oben, wer im Register steht (Vertretungsorgan zuerst, mit Kontaktdaten, wenn
  * AVA sie kennt), darunter alle weiteren Ansprechpartner nach Rolle, am Ende die zentralen
- * Kontaktdaten der Firma.
+ * Kontaktdaten der Firma. Alle Personen haben dieselbe Karte, auch die ohne Kontaktdaten.
  */
 function PersonenTab({
   id,
@@ -913,6 +901,7 @@ function PersonenTab({
   laedt,
   fehler,
   country,
+  kontakteErlaubt,
 }: {
   id: string;
   personen: FirmenPerson[];
@@ -920,8 +909,19 @@ function PersonenTab({
   laedt: boolean;
   fehler: string | null;
   country: string | null;
+  kontakteErlaubt: boolean;
 }) {
   const [suche, setSuche] = useState("");
+  // Alter, Dauer und Beteiligung aus derselben Quelle wie die Heute-Liste. Die Abfrage liest nur;
+  // fehlende Registerdaten holt sie nicht nach. Scheitert sie, fehlen die Angaben auf den Karten.
+  const entscheider = useQuery<{ personen?: EntscheiderPerson[] }>({
+    queryKey: ["company", id, "entscheider"],
+    queryFn: () => gatewayFetch(`/v1/companies/${encodeURIComponent(id)}/entscheider`),
+    enabled: /^[A-Z0-9]+_HR[AB]_/.test(id) && personen.some((p) => p.register),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const angaben = useMemo(() => personenAngaben(personen, entscheider.data?.personen ?? [], registerName(country)), [personen, entscheider.data, country]);
   const facts = useMemo(() => nurRollenDieserFirma(data?.companyFacts ?? [], id), [data, id]);
   const jePerson = useMemo(() => groupBy(facts.filter((f) => f.entityType === "PERSON"), (f) => f.entityId ?? "?"), [facts]);
   // v0.1.508 — Belegseiten je Fakt (Telefon/E-Mail/Adresse). Kommt aus
@@ -940,7 +940,7 @@ function PersonenTab({
   const gefunden = useMemo(() => {
     const bewertet = personen.map((p) => {
       const pf = p.kontaktId ? (jePerson[p.kontaktId] ?? []) : [];
-      const rang = rangFuerTitel(p.titel);
+      const rang = personRang(p.titel, p.register);
       return {
         p,
         rang,
@@ -1006,6 +1006,7 @@ function PersonenTab({
       leads={(data?.personLeads ?? []).filter((l) => l.personId === p.kontaktId)}
       register={p.register}
       registerAls={registerName(country)}
+      angaben={angaben.get(p.schluessel) ?? null}
     />
   );
 
@@ -1042,14 +1043,15 @@ function PersonenTab({
           <h3>
             Laut {registerName(country)} ({anzahl(ausRegister.length, alleRegister)})
           </h3>
-          {ausRegister.some((p) => p.kontaktId) && <div className="grid-2">{ausRegister.filter((p) => p.kontaktId).map(karte)}</div>}
-          {ausRegister.some((p) => !p.kontaktId) && (
-            <div className="fk-personenliste">
-              {ausRegister.filter((p) => !p.kontaktId).map((p) => (
-                <RegisterKarte key={p.schluessel} p={p} />
-              ))}
-            </div>
-          )}
+          <div className="grid-2">
+            {ausRegister.map((p) =>
+              p.kontaktId ? (
+                karte(p)
+              ) : (
+                <RegisterKarte key={p.schluessel} p={p} registerAls={registerName(country)} angaben={angaben.get(p.schluessel)} kontakteGesucht={kontakteErlaubt && !fehler} />
+              ),
+            )}
+          </div>
         </section>
       )}
 
@@ -1065,7 +1067,7 @@ function PersonenTab({
       {phones.length + emails.length + addresses.length > 0 && !suche.trim() && (
         <section>
           <h3>Zentrale Kontaktdaten</h3>
-          <div className="fk-personenliste fk-personenliste--breit">
+          <div className="fk-personenliste">
             <FactGroup title="Telefon" kind="phone" facts={phones} belege={belege} />
             <FactGroup title="E-Mail" kind="email" facts={emails} belege={belege} />
             <FactGroup title="Adressen" kind="address" facts={addresses} belege={belege} />
@@ -1295,6 +1297,7 @@ function PersonCard({
   leads = [],
   register = null,
   registerAls = "Handelsregister",
+  angaben = null,
 }: {
   facts: Fact[];
   companyId?: string;
@@ -1312,6 +1315,8 @@ function PersonCard({
   /** Dieselbe Person im Register: Rolle, Wohnort und Geburtstag. */
   register?: Registerperson | null;
   registerAls?: string;
+  /** Alter, Dauer und Beteiligung laut Register und Gesellschafterliste. */
+  angaben?: KartenAngaben | null;
 }) {
   // C1 — Herkunft, Art.-14-Hinweis, Informiert am, Loeschen.
   const qc = useQueryClient();
@@ -1424,7 +1429,10 @@ function PersonCard({
   };
   // Der Rang erklaert die Reihenfolge der Karten. Bei "Weitere" bleibt er
   // weg — ein Abzeichen an jeder zweiten Karte sagt nichts.
-  const rang = rangFuerTitel(job?.value);
+  const rang = personRang(job?.value, register);
+  const registerRolle = register ? rolleText(register) : null;
+  // Ohne bekannte Position steht die Rolle aus dem Register an ihrer Stelle, wie bei jeder Karte.
+  const rolleOben = !job && !dept ? registerRolle : null;
 
   // The producer emits one "Fact" row per observation, so a person
   // typically has 3-6 ACTIVE rows + a tail of INACTIVE history. Dumping
@@ -1500,12 +1508,6 @@ function PersonCard({
     }
   };
 
-  const initialen = name
-    .split(/\s+/)
-    .filter((t) => t && !/^(dr|prof|dipl|ing)\.?$/i.test(t))
-    .slice(0, 2)
-    .map((t) => t.charAt(0).toUpperCase())
-    .join("");
   const email = activeGroups.find(([f]) => f === "email")?.[1][0];
   const phone = activeGroups.find(
     ([f]) => f === "phone" || f === "mobilePhone"
@@ -1551,9 +1553,7 @@ function PersonCard({
   return (
     <article className="panel pc">
       <header className="pc__head">
-        <div className="pc__avatar" aria-hidden="true">
-          {initialen || "?"}
-        </div>
+        <Initialen name={name} />
         <div className="pc__ident">
           <h4 className="pc__name">{name}</h4>
           {leads.length > 0 && (
@@ -1561,20 +1561,16 @@ function PersonCard({
               LinkedIn-Lead
             </span>
           )}
-          {rang > 0 && (
-            <span className="pc__rang" title="Nach Rolle eingeordnet — bestimmt die Reihenfolge der Karten">
-              {RANG_TITEL[rang]}
-            </span>
-          )}
-          {(job || dept || herkunftsGruppen.length > 0) && (
+          <RangMarke rang={rang} />
+          {(job || dept || rolleOben || herkunftsGruppen.length > 0) && (
             <p className="pc__role">
-              {job?.value}
+              {job?.value ?? rolleOben}
               {/* Abteilung nur, wenn sie nicht bloss die Position wiederholt
                   („Consultant · Consultant“, Befund 2026-10-06). */}
               {job && dept && dept.value?.trim().toLowerCase() !== job.value?.trim().toLowerCase() ? ` · ${dept.value}` : !job ? dept?.value : ""}
               {herkunftsGruppen.length > 0 && (
                 <>
-                  {job || dept ? " · " : ""}
+                  {job || dept || rolleOben ? " · " : ""}
                   <span
                     className="pc__quelle"
                     title={`Gefunden über: ${herkunftsGruppen.join(", ")}`}
@@ -1596,11 +1592,8 @@ function PersonCard({
               )}
             </p>
           )}
-          {register && (
-            <p className="pc__role pc__register">
-              {registerAls}: {[rolleText(register) ?? "eingetragen", registerAngaben(register)].filter(Boolean).join(" · ")}
-            </p>
-          )}
+          {register && <RegisterZeile register={register} registerAls={registerAls} ohneRolle={rolleOben !== null} />}
+          <AngabenZeile angaben={angaben} rolle={registerRolle} />
           {informiertAm && (
             <span
               className="pc__informed"
@@ -1704,7 +1697,8 @@ function PersonCard({
                 <span className="pc__fact-value">
                   {primary.value ? (
                     field === "employmentSince" ? (
-                      <span title={fieldLabel(field)}>{seitText(primary.value)}</span>
+                      // Eintritt ins Unternehmen, nicht der Beginn als Geschaeftsfuehrer (der steht oben).
+                      <span>Im Unternehmen {seitText(primary.value)}</span>
                     ) : (
                       <FactValue value={primary.value} kind={kindFor(field)} />
                     )
@@ -1767,6 +1761,7 @@ function PersonCard({
       <footer className="pc__foot">
         <details className="pc__more">
           <summary>Datenschutz &amp; Herkunft</summary>
+          <AngabenBelege angaben={angaben} rolle={registerRolle} />
           <div className="pc__more-actions">
             <button
               type="button"

@@ -129,6 +129,7 @@ export class IcpStore {
   readonly path: string;
   private readonly dir: string;
   private cache: IcpProfile | null = null;
+  private readonly beiAenderung = new Set<() => void>();
 
   constructor(
     dir?: string,
@@ -197,12 +198,28 @@ export class IcpStore {
     ];
   }
 
+  /**
+   * Wird gerufen, wenn sich aendert, wonach oder wo gesucht wird, egal auf welchem Weg (Formular, Chat,
+   * Start-Analyse). PM-2026-0084: Nur das Formular stiess bisher etwas an, und auch das nicht den Radar.
+   */
+  onChange(fn: () => void): () => void {
+    this.beiAenderung.add(fn);
+    return () => void this.beiAenderung.delete(fn);
+  }
+
+  /** Alles, wovon Suche und Bewertung abhaengen. Das Suchgebiet eigens: In renderText() fehlt es, wenn
+   *  nur eine Rechtsform verlangt ist, und dort steht auch kein Firmensitz. */
+  suchKennung(): string {
+    return JSON.stringify([this.renderText(), this.suchgebiet()]);
+  }
+
   isComplete(): boolean {
     return this.fehlendeFelder().length === 0;
   }
 
   set(patch: Partial<IcpProfile>): IcpProfile {
     const current = this.get();
+    const vorher = this.suchKennung();
     const merged = normalise({
       beschreibung: patch.beschreibung ?? current.beschreibung,
       angebot: patch.angebot ?? current.angebot,
@@ -224,6 +241,15 @@ export class IcpStore {
       writeFileSync(this.path, JSON.stringify(merged, null, 2), "utf8");
     } catch (err) {
       console.warn("[icp] persist failed:", err);
+    }
+    if (this.suchKennung() !== vorher) {
+      for (const fn of this.beiAenderung) {
+        try {
+          fn();
+        } catch (err) {
+          console.warn("[icp] Folge der Aenderung fehlgeschlagen:", err);
+        }
+      }
     }
     return merged;
   }

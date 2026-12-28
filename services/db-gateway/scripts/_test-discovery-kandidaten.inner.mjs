@@ -108,7 +108,7 @@ await pruefe("Entscheidungen gelten je Nutzer; includeDecided liefert auch entsc
 });
 await pruefe("Zeilen haben die Form der bisherigen Route", async () => {
   const s = await K.kandidatenSeite(pool, { userId: "u1", limit: 1, nach: "" });
-  assert.deepEqual(Object.keys(s.candidates[0]).sort(), ["category", "city", "country", "decision", "discoveryId", "domain", "lat", "lon", "masterCompanyId", "name", "plz", "profilFehler", "profiledAt", "source"]);
+  assert.deepEqual(Object.keys(s.candidates[0]).sort(), ["category", "city", "country", "decision", "discoveryId", "domain", "impressumGelesen", "lat", "lon", "masterCompanyId", "name", "plz", "profilFehler", "profiledAt", "source"]);
   assert.equal(s.candidates[0].masterCompanyId, "DE_C1");
   assert.equal(s.candidates[0].country, "DE");
 });
@@ -360,6 +360,45 @@ await pruefe("Zahl oder IP-Adresse ist keine Firmen-Domain", async () => {
   for (const x of ["47", "0.47", "http://192.168.1.10/", "https://10.0.0.1:8080"]) assert.equal(D.normalizeDomain(x), null, x);
   assert.equal(D.normalizeDomain("https://www.shop.muster.co.uk/x"), "muster.co.uk");
   assert.equal(D.normalizeDomain("www.3m.de"), "3m.de");
+});
+
+console.log("\nImpressum geprueft oder nicht (PM-2026-0085)");
+const stand = async (id) => (await K.kandidatenSeite(pool, { userId: "u9", limit: 1, nach: id.slice(0, -1), excludeSource: "personen-radar" })).candidates[0];
+await pruefe("altes Mini-Profil: noch nicht geprueft; nach dem Nachlesen traegt der Name aus dem Impressum die Rechtsform", async () => {
+  assert.equal((await stand("z02.de")).impressumGelesen, null);
+  const vorher = (await pool.query(`SELECT "profiledAt", "updatedAt" FROM "DiscoveredCompany" WHERE "discoveryId" = 'z02.de'`)).rows[0];
+  assert.equal(await D.impressumMerken(pool, { discoveryId: "z02.de", gelesen: true, firmenname: "Beispiel Handel GmbH" }), true);
+  const s = await stand("z02.de");
+  assert.equal(s.impressumGelesen, true);
+  assert.equal((await K.mitRechtsform([s], namen({})))[0].rechtsform, "GmbH");
+  const r = (await pool.query(`SELECT "profileJson", "profiledAt", "updatedAt" FROM "DiscoveredCompany" WHERE "discoveryId" = 'z02.de'`)).rows[0];
+  assert.equal(r.profileJson.branche, "Handel");
+  assert.deepEqual([r.profiledAt, r.updatedAt], [vorher.profiledAt, vorher.updatedAt]);
+});
+await pruefe("nicht lesbar: Grund bleibt 30 Tage stehen, dann wird neu geprueft", async () => {
+  await D.impressumMerken(pool, { discoveryId: "z01.de", gelesen: false, firmenname: "Darf nicht zaehlen AG", grund: "kein Impressum gefunden" });
+  const s = await stand("z01.de");
+  assert.deepEqual([s.impressumGelesen, s.impressumGrund, s.impressumName], [false, "kein Impressum gefunden", "Muster Anlagenbau GmbH & Co. KG"]);
+  await db.exec(`UPDATE "DiscoveredCompany" SET "metaJson" = jsonb_set("metaJson", '{impressum,am}', to_jsonb((now() - interval '31 days')::text)) WHERE "discoveryId" = 'z01.de'`);
+  const alt = await stand("z01.de");
+  assert.deepEqual([alt.impressumGelesen, alt.impressumGrund], [null, undefined]);
+});
+await pruefe("ohne Mini-Profil wird nichts gemerkt; ein neues Profil bringt seinen Stand mit", async () => {
+  await pool.query(`INSERT INTO "DiscoveredCompany" ("discoveryId", name, "nameNormalized", domain, source, country, "metaJson") VALUES ('z03.de', 'Neu', 'neu', 'z03.de', 'places', 'DE', '{"profilFehler":{"grund":"x"},"q":1}')`);
+  assert.equal(await D.impressumMerken(pool, { discoveryId: "z03.de", gelesen: true, firmenname: "Neu GmbH" }), false);
+  assert.deepEqual(await D.saveProfile(pool, { discoveryId: "z03.de", profileJson: { branche: "Bau", firmenname: "" }, profileText: "Neu baut", embedding: null, impressum: { gelesen: true } }), { saved: true });
+  const s = await stand("z03.de");
+  assert.deepEqual([s.impressumGelesen, s.impressumName, s.profilFehler], [true, undefined, null]);
+  assert.equal((await pool.query(`SELECT "metaJson" FROM "DiscoveredCompany" WHERE "discoveryId" = 'z03.de'`)).rows[0].metaJson.q, 1);
+});
+
+console.log("\nIgnorieren zuruecknehmen (PM-2026-0079)");
+await pruefe("nur eigene ignorierte werden wieder offen, Importe und andere Nutzer nicht", async () => {
+  await D.saveDecisions(pool, { userId: "u8", decisions: [{ discoveryId: "k01.de", decision: "dismissed" }, { discoveryId: "k02.de", decision: "imported" }, { discoveryId: "k04.de", decision: "dismissed" }] });
+  await D.saveDecisions(pool, { userId: "u7", decisions: [{ discoveryId: "k01.de", decision: "dismissed" }] });
+  assert.deepEqual(await D.ignorierteZurueckholen(pool, { userId: "u8", discoveryIds: ["k01.de", "k02.de", "gibt-es-nicht.de"] }), { zurueckgeholt: 1 });
+  const rest = (await pool.query(`SELECT "userId", "discoveryId" FROM "DiscoveryDecision" WHERE "userId" = ANY($1::text[]) ORDER BY 1, 2`, [["u7", "u8"]])).rows.map((r) => `${r.userId} ${r.discoveryId}`);
+  assert.deepEqual(rest, ["u7 k01.de", "u8 k02.de", "u8 k04.de"]);
 });
 
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");

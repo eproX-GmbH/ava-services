@@ -6,7 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { dauerText, firmaText } from "./WorkflowRuns";
+import { dauerText, firmaText, wartetText } from "./WorkflowRuns";
 import {
   Background,
   Controls,
@@ -48,7 +48,7 @@ type WfNodeData = {
   /** v0.1.624 — Summe ueber alle Durchgaenge (passives Warten) + Anzahl Durchgaenge. */
   gesamt?: { items: number; durchgaenge: number };
   /** Gesetzt am Warten-Node, solange der Lauf auf den Vorgang wartet. */
-  warten?: { weitergegeben: number; offen: number | null };
+  warten?: { weitergegeben: number; offen: number | null; aufraeumen?: boolean };
   /**
    * Hinter einem wartenden Warten-Schritt und bisher ohne Eingabe: Der Schritt lief nur leer
    * mit („übersprungen“) und kommt dran, sobald Firmen fertig sind. Kein grüner Haken.
@@ -128,7 +128,7 @@ function WfNode({ data, selected }: NodeProps<WfFlowNode>): JSX.Element {
         {n.mode === "allItems" && <span className="wf-badge">alle Items</span>}
         {data.warten ? (
           <span className="wf-badge wf-badge--wait" title="Lauf wartet passiv auf den Vorgang; fertige Firmen gehen sofort an die Folge-Schritte">
-            wartet · {data.warten.weitergegeben} weitergegeben · {data.warten.offen ?? "?"} offen
+            wartet · {data.warten.weitergegeben} {data.warten.aufraeumen ? "fertig" : "weitergegeben"} · {data.warten.offen ?? "?"} offen
           </span>
         ) : data.nochNichtDran ? (
           <span className="wf-badge wf-badge--wait" title="Der Schritt läuft, sobald Firmen fertig verarbeitet sind">
@@ -496,8 +496,9 @@ function RunDetail({ def, execution, nodeName }: { def: WorkflowDefinition; exec
       {tab === "details" && execution.waiting?.node === nodeName && (
         <div className="wf-rundetail__facts">
           <div>
-            <span className="muted">Warten</span> {execution.waiting.fertig ?? execution.waiting.weitergegeben.length} Firmen weitergegeben, {execution.waiting.offen ?? "?"} offen · seit{" "}
-            {new Date(execution.waiting.seit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · Stufen: {execution.waiting.stufen.join(", ")}
+            <span className="muted">Warten</span> Firmen: {wartetText(execution.waiting)} · seit{" "}
+            {new Date(execution.waiting.seit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+            {execution.waiting.stufen.length > 0 && <> · Stufen: {execution.waiting.stufen.join(", ")}</>}
           </div>
           {execution.waiting.weitergegeben.length > 0 && (
             <div>
@@ -689,7 +690,7 @@ export function WorkflowEditor(): JSX.Element {
             ...n.data,
             run: runs.at(-1),
             gesamt: runs.length > 0 ? { items: runs.reduce((a, r) => a + r.outputItems.reduce((x, y) => x + y, 0), 0), durchgaenge: runs.length } : undefined,
-            warten: w && w.node === n.id && shownExecution?.status === "waiting" ? { weitergegeben: w.fertig ?? w.weitergegeben.length, offen: w.offen ?? null } : undefined,
+            warten: w && w.node === n.id && shownExecution?.status === "waiting" ? { weitergegeben: w.fertig ?? w.weitergegeben.length, offen: w.offen ?? null, ...(w.aufraeumen ? { aufraeumen: true } : {}) } : undefined,
             nochNichtDran: dahinter.has(n.id) && leer(n.id),
           },
         };
@@ -989,7 +990,7 @@ export function WorkflowEditor(): JSX.Element {
           </span>
           {shownExecution.waiting && (
             <span className="wf-fakt">
-              <span>Wartet</span> {shownExecution.waiting.fertig ?? shownExecution.waiting.weitergegeben.length} Firmen weitergegeben, {shownExecution.waiting.offen ?? "?"} offen · seit{" "}
+              <span>Wartet</span> Firmen: {wartetText(shownExecution.waiting)} · seit{" "}
               {zeitpunktText(shownExecution.waiting.seit)}
             </span>
           )}

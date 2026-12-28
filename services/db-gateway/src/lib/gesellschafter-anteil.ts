@@ -8,7 +8,7 @@
 //
 // Regel: Fehlt `prozent` und gibt es einen Nennbetrag, dann Nennbetrag / Basis. Basis ist das
 // Stammkapital am Stand der Liste, sonst die Summe der Nennbetraege, wenn JEDE Zeile einen hat
-// (dann ist die Summe das Stammkapital; die Summenpruefung beim Lesen hat das belegt). Der
+// (dann ist die Summe das Stammkapital; geprueft ist sie beim Lesen, wenn es bekannt war). Der
 // gerechnete Wert traegt `prozentGerechnet: true`. Reine Rechnung, keine Schaetzung.
 
 export interface AnteilZeile {

@@ -50,6 +50,8 @@ export interface PruefAbhaengigkeiten {
   kurzabruf: (a: KurzabrufAuftrag) => Promise<KurzabrufAntwort>;
   speichere: typeof speicherePruefung;
   jetzt: () => Date;
+  /** Weitere Leads derselben Firma (andere Personen); ohne Angabe wird keiner beruecksichtigt. */
+  geschwister?: (tenantId: string, companyId: string, leadId: string) => Promise<Lead[]>;
   /** Portal-Abfragen, die die Pruefung dieses Mitglieds in der letzten Stunde ausgeloest hat. */
   portalLast?: (tenantId: string, actorId: string, jetzt: Date) => Promise<number>;
 }
@@ -108,6 +110,17 @@ function neuerStatus(alt: LeadStatus, urteil: PruefErgebnis["urteil"]): LeadStat
   return alt === "pruefliste" ? "pruefung" : undefined;
 }
 
+/**
+ * Wann die Quelle einer Stufe fuer diese Firma zuletzt angestossen wurde. Registerblatt und
+ * Gesellschafterliste gehoeren der Firma: Haben mehrere Personen einen eigenen Lead, holt der erste
+ * sie fuer alle, statt je Person noch einmal abzufragen.
+ */
+function letzterAnstoss(leads: Lead[], stufe: FeldStufe): { am: string; versuche: number } | undefined {
+  const alle = leads.flatMap((l) => l.pruefStand?.angestossen?.[String(stufe)] ?? []);
+  if (alle.length === 0) return undefined;
+  return { am: alle.map((x) => x.am).sort((a, b) => Date.parse(b) - Date.parse(a))[0]!, versuche: Math.max(...alle.map((x) => x.versuche)) };
+}
+
 export async function pruefeLead(
   pool: pg.Pool,
   auth: { tenantId: string; actorId: string },
@@ -125,7 +138,14 @@ export async function pruefeLead(
   const bisStufe: FeldStufe = ausKontakten ? 4 : hoechsteStufe(felder);
   const daten = (await abh.ladeFelder([lead.companyId], { bisStufe, actorId: auth.actorId, tenantId: auth.tenantId, heute, ...(ausKontakten ? { personenAus: "kontakte" as const } : {}), ...(rolleNachholen ? { rolleNachholen: true } : {}) })).get(lead.companyId);
   const leer: FirmenDaten = { companyId: lead.companyId, name: lead.companyName, werte: {}, personen: [], stand: { 0: "fehlt", 1: "fehlt", 2: "fehlt", 3: "fehlt", 4: "fehlt" }, ...(ausKontakten ? { personenAus: "kontakte" as const } : {}) };
-  const r = pruefe(strecke, daten ?? leer, { personId: lead.personId, heute });
+  const geschwister = abh.geschwister ? await abh.geschwister(auth.tenantId, lead.companyId, lead.id) : [];
+  const r = pruefe(strecke, daten ?? leer, {
+    personId: lead.personId,
+    personName: lead.personName,
+    nurDiesePerson: lead.personGebunden,
+    ohnePersonen: geschwister.filter((g) => g.personGebunden),
+    heute,
+  });
 
   let urteil = r.urteil;
   let begruendung = r.begruendung;
@@ -138,7 +158,7 @@ export async function pruefeLead(
 
   if (r.urteil === "offen" && r.naechsteStufe !== null) {
     const stufe = r.naechsteStufe;
-    const frueher = stand.angestossen[String(stufe)];
+    const frueher = letzterAnstoss([lead, ...geschwister], stufe);
     const frisch = frueher ? jetzt.getTime() - Date.parse(frueher.am) < MIN_ABSTAND_MS : false;
     if (r.wartet || frisch) {
       wartet = true;

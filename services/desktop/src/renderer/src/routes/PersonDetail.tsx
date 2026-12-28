@@ -82,7 +82,8 @@ export function PersonDetail() {
               <tr>
                 <th>Firma</th>
                 <th>Rolle</th>
-                <th>Seit</th>
+                {/* von ist der frueheste gelesene Stand (Registerblatt oder Liste), nicht der Tag der Bestellung. */}
+                <th title="Frühester Stand, den AVA im Register oder in einer Gesellschafterliste gelesen hat. Der tatsächliche Beginn kann früher liegen; ist er bekannt, steht er bei der Firma unter „Personen“.">Nachgewiesen seit</th>
                 <th>Quelle</th>
               </tr>
             </thead>
@@ -107,7 +108,7 @@ export function PersonDetail() {
             <ul className="muted small">
               {fruehereRollen.map((r, i) => (
                 <li key={`${r.companyId}-${r.rolle}-alt-${i}`}>
-                  <FirmaLink {...r} />: {ROLLE[r.rolle] ?? r.rolle}, {datum(r.von)} bis {datum(r.bis)}
+                  <FirmaLink {...r} />: {ROLLE[r.rolle] ?? r.rolle}, nachgewiesen {datum(r.von)} bis {datum(r.bis)}
                 </li>
               ))}
             </ul>

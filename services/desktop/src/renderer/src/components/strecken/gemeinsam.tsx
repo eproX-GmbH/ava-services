@@ -168,6 +168,11 @@ export const wertText = (n: number | null | undefined): string => (n == null || 
 
 // ---- Bausteine -----------------------------------------------------------------
 
+/** Wen ein Lead meint, für Rückmeldungen: „Max Muster (Muster GmbH)“ oder nur die Firma. */
+export function leadName(l: { companyName?: string | null; personName?: string | null }, sonst = "Lead"): string {
+  return l.personName ? (l.companyName ? `${l.personName} (${l.companyName})` : l.personName) : l.companyName || sonst;
+}
+
 export function FirmaLink({ companyId, name, className }: { companyId: string; name?: string | null; className?: string }): JSX.Element {
   return (
     <Link to={`/companies/${encodeURIComponent(companyId)}`} className={className ?? "strecken-firma"} onClick={(e) => e.stopPropagation()}>

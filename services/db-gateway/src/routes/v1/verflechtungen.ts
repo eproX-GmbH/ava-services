@@ -7,7 +7,7 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { requireScope } from "../../middleware/auth";
 import { getGatewayPool } from "../../lib/producer-pools";
-import { kontextAnlegen, kontextStand, kontexteVon, listeFaellig, MAX_TIEFE } from "../../lib/verflechtungen";
+import { FRUEHERE_HOECHSTENS, kontextAnlegen, kontextStand, kontexteVon, listeFaellig, MAX_TIEFE } from "../../lib/verflechtungen";
 import { ErrorShape } from "./schemas";
 
 export const verflechtungenRouter = new OpenAPIHono();
@@ -47,6 +47,8 @@ const anlegenRoute = createRoute({
             maxTiefe: z.number().int().min(1).max(12).default(MAX_TIEFE),
             /** Notbremsen (Tiefe, 200 Firmen) aufheben; nur nach ausdruecklicher Bestaetigung. */
             ohneBremse: z.boolean().default(false),
+            /** Zusaetzlich so viele aeltere Listen der Firma lesen ("Gesellschafter seit"). */
+            fruehere: z.number().int().min(0).max(FRUEHERE_HOECHSTENS).default(0),
           }),
         },
       },
@@ -68,6 +70,7 @@ verflechtungenRouter.openapi(anlegenRoute, async (c) => {
     ursprungName: body.name ?? null,
     maxTiefe: body.maxTiefe,
     ohneBremse: body.ohneBremse,
+    fruehere: body.fruehere,
   });
   return c.json(r, 200);
 });
@@ -128,7 +131,7 @@ const faelligRoute = createRoute({
   tags: [tag],
   summary: "Darf die Gesellschafterliste dieser Firma jetzt gelesen werden? (30-Tage-Sperre, manuell erzwungen)",
   request: { params: z.object({ companyId: z.string().min(3) }) },
-  responses: { 200: { content: { "application/json": { schema: z.object({ faellig: z.boolean(), grund: z.string() }) } }, description: "Stand" }, ...err },
+  responses: { 200: { content: { "application/json": { schema: z.object({ faellig: z.boolean(), grund: z.string(), fruehere: z.number().optional(), gelesen: z.array(z.string()).optional() }) } }, description: "Stand" }, ...err },
 });
 verflechtungenRouter.openapi(faelligRoute, async (c) => {
   auth(c);

@@ -2,6 +2,7 @@
 // nach Rang (Joyce 2026-12-04: keine Obergrenze, die Liste scrollt). Typen, die Hauptprozess, Vorschau und Oberflaeche teilen.
 
 import type { AlertKind } from "./types";
+import type { PersonAngaben } from "./person-dauer";
 
 /** Wie ein Eintrag gerade steht. "entfallen" = Firma nicht mehr im Bestand. */
 export type HeuteZustand = "offen" | "erledigt" | "spaeter" | "verworfen" | "entfallen";
@@ -25,7 +26,7 @@ export interface HeutePerson {
 /** Warum der Nutzer einen Eintrag ablehnt; steuert, was danach passiert. */
 export type HeuteAblehnGrund = "person" | "firma" | "anlass" | "kontakt";
 
-/** Wie ein Anruf ausging; „nicht erreicht“ legt den Eintrag auf morgen. */
+/** Wie ein Anruf ausging; „nicht erreicht“ legt den Eintrag auf den naechsten Werktag (shared/heute-termine.ts). */
 export type HeuteErgebnis = "erreicht" | "nicht_erreicht" | "termin";
 
 export type HeuteRueckmeldung =
@@ -72,6 +73,8 @@ export interface HeuteEintrag {
   companyId: string;
   companyName: string;
   person: HeutePerson | null;
+  /** Alter, Beteiligung und Dauer der Rollen (PM-2026-0090); fehlt oder null = nichts bekannt. */
+  angaben?: PersonAngaben | null;
   kanal: HeuteKanal;
   /** Zusaetzliche Wege (Mail, LinkedIn) fuer kleine Symbole neben dem Hauptweg. */
   weitereKanaele: HeuteKanal[];
@@ -153,6 +156,44 @@ export interface HeuteVormerkErgebnis {
   kanal?: HeuteKanal;
   faelligAb?: string | null;
   ablaufAm?: string;
+}
+
+// ---- Verlauf der Uebergaben (PM-2026-0097) ----------------------------------
+// Was wurde wann auf die Liste gesetzt, von wem, und wie steht es heute darum?
+
+/** Eine Uebergabe an die Liste, wie sie geschah (auch „uebersprungen“). */
+export interface HeuteUebergabe {
+  /** ISO: Zeitpunkt der Uebergabe. */
+  am: string;
+  quelle: HeuteVormerkQuelle;
+  companyId: string;
+  companyName: string;
+  person: string | null;
+  status: HeuteVormerkErgebnis["status"];
+  /** Bei „uebersprungen“: warum. */
+  grund?: string;
+  /** Id des Eintrags auf der Liste; fehlt bei „uebersprungen“. */
+  eintragId?: string;
+}
+
+/**
+ * Wie es heute um den Eintrag steht:
+ * offen = steht auf der Liste; spaeter = zurueckgestellt; erledigt; verworfen = als unpassend abgelehnt;
+ * abgelaufen = unbearbeitet von der Liste gefallen; entfallen = Firma nicht mehr im Bestand;
+ * ausgeblendet = gespeichert, aber gerade nicht sichtbar; unbekannt = nicht mehr gespeichert.
+ */
+export type HeuteVerlaufZustand = "offen" | "spaeter" | "erledigt" | "verworfen" | "abgelaufen" | "entfallen" | "ausgeblendet" | "unbekannt" | "keiner";
+
+export interface HeuteVerlaufZeile extends HeuteUebergabe {
+  heute: HeuteVerlaufZustand;
+  /** Derselbe Stand als Satz, z. B. „erledigt am 21.12.2026 (Termin vereinbart)“. */
+  heuteText: string;
+}
+
+export interface HeuteVerlauf {
+  von: string;
+  bis: string;
+  zeilen: HeuteVerlaufZeile[];
 }
 
 // ---- Ablaeufe (Workflows) rund um jetzt -------------------------------------

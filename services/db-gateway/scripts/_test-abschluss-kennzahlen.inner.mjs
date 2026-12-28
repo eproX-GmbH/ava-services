@@ -2,7 +2,7 @@
 // Die Schreibweisen von Name, Wert und Periode stammen aus echten Abschluessen.
 import assert from "node:assert/strict";
 import A from "../src/lib/abschluss-kennzahlen.ts";
-const { betragAus, prozentAus, koepfeAus, istBelegschaft, periodeVon, mitarbeiterJeAbschluss, kopfzahlen, kopfzahlenJeAbschluss, ladeKopfzahlen } = A;
+const { betragAus, prozentAus, koepfeAus, istBelegschaft, periodeVon, mitarbeiterJeAbschluss, kopfzahlen, konzernzahlen, kopfzahlenJeAbschluss, ladeKopfzahlen } = A;
 
 let fehler = 0;
 async function pruefe(name, fn) {
@@ -36,7 +36,7 @@ await pruefe("Kopfzahlen mit Vorjahr; der Prozentzusatz stoert den Umsatz nicht"
   assert.equal(z.betriebsergebnis, null);
 });
 await pruefe("Belegschaft: nur Namen, bei denen jedes Wort zur Gesamtzahl passt", () => {
-  for (const n of ["Durchschnittliche Mitarbeiterzahl", "Beschäftigte", "Mitarbeitende gesamt", "Durchschnittliche Zahl der beschäftigten Arbeitnehmer", "Arbeitnehmer (Jahresdurchschnitt)", "Gesamtbelegschaft", "Mitarbeitende zum Jahresende"]) assert.equal(istBelegschaft(n), true, n);
+  for (const n of ["Durchschnittliche Mitarbeiterzahl", "Beschäftigte", "Mitarbeitende gesamt", "Durchschnittliche Zahl der beschäftigten Arbeitnehmer", "Arbeitnehmer (Jahresdurchschnitt)", "Gesamtbelegschaft", "Mitarbeitende zum Jahresende", "Durchschnittlich beschäftigte Arbeitnehmer (ohne Geschäftsführer)", "Mitarbeiter ohne Auszubildende", "Aktive Mitarbeiter zum Jahresende"]) assert.equal(istBelegschaft(n), true, n);
   for (const n of ["Innovationsmitarbeiter durchschnittlich", "Gewerbliche Arbeitnehmer", "Vollzeitbeschäftigte", "Beschäftigte dt. Maschinenbau", "Mitarbeiter im Bereich R&D", "Konzern: Beschäftigte weltweit", "Leistung pro Mitarbeiter (ohne Auszubildende)", "Mitarbeiterveränderung", "Mitarbeiter Nexus d.o.o.", "Beschäftigte in der Ernährungsindustrie"]) assert.equal(istBelegschaft(n), false, n);
 });
 await pruefe("Branchenzahl „1.018 Tsd.“ und fremde Periode zaehlen nicht", () => {
@@ -131,6 +131,61 @@ await pruefe("Laden: je Firma getrennt, Zeilen ohne Kennzahlen bleiben lesbar", 
   assert.equal(m.get(1).zahlen.mitarbeiter.wert, 486);
   assert.equal(m.get(2).zahlen.mitarbeiter.wert, 12, "der Vorjahreswert der Firma A gilt nicht fuer Firma B");
   assert.equal((await ladeKopfzahlen([], async () => { throw new Error("keine Abfrage erwartet"); })).size, 0);
+});
+
+// PM-2026-0078 (Zimmer Group GmbH): Schreibweisen aus den echten Abschluessen 2023 und 2025.
+await pruefe("0 im Vorjahr heisst nicht ausgewiesen: kein Vorjahreswert statt „0 €“", () => {
+  const z = kopfzahlen(ab(2023, [k("Jahresüberschuss", "392.018,23 EUR", "31.12.2023"), k("Jahresüberschuss", "0,00 EUR", "31.12.2022"), k("Summe Aktiva", "70.180.081,75 EUR", "31.12.2023"), k("Summe Aktiva", "0,00 EUR", "31.12.2022"), k("Eigenkapital", "31.498.495,07 EUR", "31.12.2023"), k("Eigenkapital", "31.106.476,84 EUR", "31.12.2022")]), null);
+  assert.deepEqual(z.jahresergebnis, { wert: 392_018.23, vorjahr: null });
+  assert.deepEqual(z.bilanzsumme, { wert: 70_180_081.75, vorjahr: null });
+  assert.deepEqual(z.eigenkapitalquote, { wert: 44.9, vorjahr: null });
+});
+await pruefe("0 im Berichtsjahr ist kein Wert, ausser der Abschluss belegt sie", () => {
+  const z = kopfzahlen(ab(2024, [k("Umsatzerlöse", "0,00 EUR", "2024"), k("Umsatzerlöse", "5.000.000 EUR", "2023"), k("Jahresüberschuss", "0,00 EUR", "2024"), k("Jahresüberschuss", "80.000 EUR", "2023"), k("Bilanzsumme", "0 EUR", "2024")]), null);
+  assert.deepEqual([z.umsatz, z.jahresergebnis, z.bilanzsumme], [null, null, null]);
+  const ev = [k("Jahresüberschuss", "0,00 EUR", "2024"), k("Jahresüberschuss", "80.000 EUR", "2023")];
+  assert.deepEqual(kopfzahlen(ab(2024, [...ev, k("Aufgrund eines Gewinnabführungsvertrags abgeführte Gewinne", "900.000 EUR", "2024")]), null).jahresergebnis, { wert: 0, vorjahr: 80_000 });
+  assert.equal(kopfzahlen(ab(2024, [...ev, k("Gewinnabführung Tochter GmbH", "284.959 EUR", "2024")]), null).jahresergebnis, null, "der Gewinn einer Tochter belegt keine eigene Abfuehrung");
+  assert.deepEqual(kopfzahlen(ab(2024, [k("Jahresüberschuss", "0,00 EUR", "2024"), k("Jahresüberschuss", "0,00 EUR", "2023")]), null).jahresergebnis, { wert: 0, vorjahr: 0 });
+  const u = kopfzahlen(ab(2024, [k("Eigenkapital", "0,00 EUR", "2024"), k("Bilanzsumme", "100.000 EUR", "2024"), k("Nicht durch Eigenkapital gedeckter Fehlbetrag", "20.000 EUR", "2024")]), null);
+  assert.deepEqual([u.eigenkapital, u.eigenkapitalquote], [{ wert: 0, vorjahr: null }, { wert: 0, vorjahr: null }]);
+});
+await pruefe("Leere Spalte in der Bilanz, Betrag in der GuV: der Betrag zaehlt, in beiden Jahren", () => {
+  const z = kopfzahlen(ab(2024, [k("Jahresüberschuss", "0,00 EUR", "31.12.2024"), k("Jahresüberschuss", "0,00 EUR", "31.12.2023"), k("Jahresüberschuss", "7.000 EUR", "2024"), k("Jahresüberschuss", "5.000 EUR", "2023")]), null);
+  assert.deepEqual(z.jahresergebnis, { wert: 7_000, vorjahr: 5_000 });
+});
+const KONZERN = ab(2025, [
+  k("Konzern: Bilanzsumme", "223.064.935,81 EUR (Vorjahr: 218.457.803,95 EUR)", "Geschäftsjahr / Vorjahr"),
+  k("Konzern: Eigenkapital", "191.313.293,67 EUR; Vorjahr: 185.098.840,80 EUR", "Geschäftsjahr / Vorjahr"),
+  k("Konzern: Jahresüberschuss", "6.220.018,33 EUR (Vorjahr: 5.173.422,06 EUR)", "Geschäftsjahr / Vorjahr"),
+  k("Konzern: Umsatzerlöse", "150.622.906,84 EUR (Vorjahr: 158.617.377,50 EUR)", "Geschäftsjahr / Vorjahr"),
+  k("Konzern: Umsatzerlöse", "150.623.000 EUR", "2025"),
+  k("Konzern: EBIT", "7.372.000 EUR", "2025"),
+  k("Konzern: EBIT", "6.381.000 EUR", "2024"),
+  k("Konzern: Eigenkapitalquote", "86 %", "2025"),
+  k("Konzern: Aktive Mitarbeiter zum Jahresende", "1.171", "2025"),
+  k("Konzern: Aktive Mitarbeiter zum Jahresende", "1.187", "2024"),
+  k("Konzern: Umsatz", "> 160.000.000 EUR", "2026"),
+  k("Konzern: durchschnittlich beschäftigte Arbeitnehmer (ohne Geschäftsführer)", "1.123", "2025"),
+], { art: "konzern" });
+await pruefe("Konzernzahlen getrennt von der Gesellschaft, Vorjahr aus demselben Konzernabschluss", () => {
+  const z = konzernzahlen(KONZERN);
+  assert.deepEqual(z.umsatz, { wert: 150_622_906.84, vorjahr: 158_617_377.5 });
+  assert.deepEqual(z.jahresergebnis, { wert: 6_220_018.33, vorjahr: 5_173_422.06 });
+  assert.deepEqual(z.betriebsergebnis, { wert: 7_372_000, vorjahr: 6_381_000 });
+  assert.deepEqual(z.bilanzsumme, { wert: 223_064_935.81, vorjahr: 218_457_803.95 });
+  assert.equal(z.eigenkapitalquote.wert, 86);
+  assert.equal(z.mitarbeiter.wert, 1123, "der Jahresdurchschnitt geht vor");
+  const g = kopfzahlen(KONZERN, null);
+  assert.ok(Object.values(g).every((x) => x === null), "nichts davon wird Zahl der Gesellschaft");
+});
+await pruefe("Konzernzahlen: zusammengesetzte Namen ja; ohne Vorsatz, ohne Zahlen oder beim Einzelabschluss keine", () => {
+  assert.equal(konzernzahlen(ab(2024, [k("Konzernjahresfehlbetrag", "1.000.000 EUR", "2024")], { art: "konzern" })).jahresergebnis.wert, -1_000_000);
+  const z = konzernzahlen(ab(2024, [k("Konzernumsatz", "50 Mio. EUR", "2024"), k("Konzern-EBIT", "5 Mio. EUR", "2024")], { art: "konzern" }));
+  assert.deepEqual([z.umsatz.wert, z.betriebsergebnis.wert], [50_000_000, 5_000_000]);
+  assert.equal(konzernzahlen(ab(2024, [k("Umsatzerlöse", "900 Mio. EUR", "2024")], { art: "konzern" })), null);
+  assert.equal(konzernzahlen(ab(2024, [], { art: "konzern" })), null);
+  assert.equal(konzernzahlen({ ...KONZERN, art: "einzel" }), null);
 });
 
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles ok");

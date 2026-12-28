@@ -95,6 +95,57 @@ export function personenVergleich(register: NamensTraeger & { hauptNach: string 
   return "moeglich";
 }
 
+/** Schreibabstand zweier kurzer Woerter (Levenshtein; zwei vertauschte Nachbarbuchstaben zaehlen eins). */
+function abstand(a: string, b: string): number {
+  const d: number[][] = [Array.from({ length: b.length + 1 }, (_, i) => i)];
+  for (let i = 1; i <= a.length; i++) {
+    d[i] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      let w = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) w = Math.min(w, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = w;
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+/** Zwei Namensteile, die sich nur um Lese- oder Schreibfehler unterscheiden ("wellerdiek", "wellendiek"). */
+function fastGleich(a: string, b: string): boolean {
+  const lang = Math.max(a.length, b.length);
+  return lang >= 4 && a !== b && abstand(a, b) / lang <= 0.25;
+}
+
+/** Worin sich Registerblatt und Gesellschafterliste widersprechen, obwohl vieles auf dieselbe Person deutet. */
+export type Widerspruch = "schreibweise" | "nachname" | "geburtsdatum";
+
+/**
+ * Deutet vieles auf dieselbe Person, ohne dass der Abgleich sicher ist (B34, PM-2026-0080:
+ * Register "Lars Wellerdiek", Liste "Lars Wellendiek", gleiches Geburtsdatum)? Das ist weder ein
+ * Treffer noch ein sicheres Nein; der Aufrufer behandelt es als "nicht entscheidbar" mit Hinweis:
+ *   schreibweise  gleiches Geburtsdatum, die abweichenden Namensteile sind sich sehr aehnlich
+ *   nachname      gleiches Geburtsdatum und gleicher Vorname, anderer Nachname (z. B. Heirat)
+ *   geburtsdatum  gleicher Name, das Geburtsdatum weicht nur in EINEM Teil ab (Tag, Monat oder Jahr)
+ * Nicht darunter: gleicher Nachname und gleiches Geburtsdatum bei anderem Vornamen (Zwillinge).
+ */
+export function personenWiderspruch(register: NamensTraeger & { hauptNach: string }, anderer: NamensTraeger): Widerspruch | null {
+  const a = register.teile;
+  const b = anderer.teile;
+  if (a.length === 0 || b.length === 0 || !register.geburtsdatum || !anderer.geburtsdatum) return null;
+  if (personenVergleich({ ...register, geburtsdatum: null }, { ...anderer, geburtsdatum: null }) !== "nein") {
+    if (register.geburtsdatum === anderer.geburtsdatum) return null; // sicherer Treffer, kein Widerspruch
+    const [x, y] = [register.geburtsdatum.split("-"), anderer.geburtsdatum.split("-")];
+    return x.filter((t, i) => t !== y[i]).length === 1 ? "geburtsdatum" : null;
+  }
+  if (register.geburtsdatum !== anderer.geburtsdatum) return null;
+  const nurA = a.filter((t) => !b.includes(t));
+  const nurB = b.filter((t) => !a.includes(t));
+  const gemeinsam = a.filter((t) => b.includes(t));
+  if (gemeinsam.length === 0) return null;
+  if (nurA.length > 0 && nurB.length > 0 && (nurA.every((t) => nurB.some((u) => fastGleich(t, u))) || nurB.every((t) => nurA.some((u) => fastGleich(t, u))))) return "schreibweise";
+  // Ein Vorname ist gleich (nicht nur der Nachname): der Nachname hat sich geaendert.
+  return gemeinsam.some((t) => t !== register.hauptNach) && !b.includes(register.hauptNach) ? "nachname" : null;
+}
+
 /**
  * Zwei volle Namen ohne Geburtsdatum: gleich, in anderer Reihenfolge ("Rafflenbeul Joyce"), oder
  * mit Zweitnamen ("Michael Erwin Basler" im Register, "Michael Basler" bei LinkedIn). Beim

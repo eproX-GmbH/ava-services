@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { paths } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
-import { RADAR_PASSEND_AB } from "../../shared/radar-ziel";
+import { RADAR_PASSEND_AB, rechtsformStandText } from "../../shared/radar-ziel";
 import { rechtsformenAbgleich, type Rechtsformvorgabe } from "../../shared/rechtsform";
 import { entscheidungenSpeichern, firmaBestimmen, firmenImportieren, imRegisterSuchen, ZUORDNEN_BATCH, type CandidateLookupRow, type Zugeordnet } from "./decide";
 import { freePlanAusschnitt, istVollzugriff, kandidatenRangliste, RANGLISTE_ABRUF_MAX, type CandidateListRow } from "./list";
@@ -22,7 +22,8 @@ export const BESTE_MAX = 200;
 const PRUEFEN_MAX = 300;
 /** Uebersprungene mit Grund, die im Ergebnis stehen; der Rest wird gezaehlt. */
 const UEBERSPRUNGEN_MAX = 30;
-const FORM_UNBEKANNT = "Rechtsform nicht erkennbar";
+/** Auch das Register half nicht weiter: sagen, wie weit die Pruefung ist, nicht pauschal „nicht erkennbar“. */
+const formUnbekannt = (r: CandidateListRow): string => rechtsformStandText(r.rechtsformStand === "bekannt" ? "nicht_erkennbar" : r.rechtsformStand, r.rechtsformGrund);
 
 /** Neue Registereintraege koennen einen Treffer spaeter doch noch zuordenbar machen. */
 const NEU_PRUEFEN_NACH_MS = 30 * 24 * 3600_000;
@@ -137,7 +138,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
     const form = r.rechtsform ?? alt?.form;
     if (erlaubt.size > 0 && form && !erlaubt.has(form)) continue;
     if (alt?.grund) uebersprungen.push({ name: r.name, grund: alt.grund });
-    else if (erlaubt.size > 0 && form === null && alt) uebersprungen.push({ name: r.name, grund: FORM_UNBEKANNT });
+    else if (erlaubt.size > 0 && form === null && alt) uebersprungen.push({ name: r.name, grund: formUnbekannt(r) });
     else if (!(r.ort ?? "").trim()) uebersprungen.push({ name: r.name, grund: "kein Ort bekannt" });
     else zuPruefen.push(r);
   }
@@ -167,7 +168,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
           const z = register[i + k];
           if (z?.companyId && z.inMeinerListe) return { offen: "steht schon in „Meine Firmen“", vermerk: { grund: "steht schon in „Meine Firmen“" } };
           const form = z?.rechtsform ?? r.rechtsform;
-          if (erlaubt.size > 0 && z && !z.fehler && !z.mehrdeutig.length && !(form && erlaubt.has(form))) return { offen: form ? `Rechtsform ${form}` : FORM_UNBEKANNT, vermerk: { form: form ?? null } };
+          if (erlaubt.size > 0 && z && !z.fehler && !z.mehrdeutig.length && !(form && erlaubt.has(form))) return { offen: form ? `Rechtsform ${form}` : formUnbekannt(r), vermerk: { form: form ?? null } };
           const b = await firmaBestimmen(gateway, zeileFuerZuordnung(r), z);
           return b.companyId === null ? { offen: b.offen, vermerk: b.dauerhaft ? { grund: b.offen } : null } : { firma: b };
         }),

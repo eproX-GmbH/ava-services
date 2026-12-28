@@ -32,6 +32,7 @@ import { radarActivity } from "../main/discovery/activity";
 import { NutzerstandService } from "../main/suggestions/nutzerstand";
 import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
+import { angabenAusEntscheider } from "../main/heute/angaben";
 import { StreckenClient, beiAktivitaet } from "../main/kontaktstrecke/client";
 import { verfolgungZuStrecke } from "../main/kontaktstrecke/verfolgung-anbindung";
 import { MailVerfolgung } from "../main/mail-entwurf/verfolgung/dienst";
@@ -96,7 +97,7 @@ import {
   producerLogBuffer,
   type ProducerLogEvent,
 } from "../main/producer-log-buffer";
-import { pruneOldScreenshots } from "../main/producer-screenshots";
+import { deleteScreenshotsForCompany, pruneOldScreenshots } from "../main/producer-screenshots";
 import {
   getDb as getLinkedInDb,
   heartbeatCandidates as listLinkedInHeartbeatCandidates,
@@ -178,6 +179,8 @@ import { CustomerProfileStore } from "../main/discovery/customer-profiles";
 import { RadarSupervisor } from "../main/discovery/radar-supervisor";
 import { RadarAlertEmitter, policyForTier } from "../main/discovery/radar-alerts";
 import { runMatch } from "../main/discovery/matcher";
+import { impressumNachlesen } from "../main/discovery/impressum-nachlesen";
+import { suchgebiete } from "../main/discovery/suchgebiet";
 import { ProfileWorker } from "../main/discovery/profile-worker";
 import { WatchlistKeyStore } from "../main/linkedin/watchlist/key-store";
 import { WatchlistStore } from "../main/linkedin/watchlist/store";
@@ -1873,6 +1876,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
             getConfig: () => radarSupervisor!.getConfig(),
             setConfig: (patch: { enabled?: boolean; ziel?: number }) => radarSupervisor!.setConfig(patch),
             stand: () => radarSupervisor!.stand(),
+            anstossen: () => radarSupervisor!.anstossen(),
             profileStatus: () => profileWorker?.getStatus() ?? null,
           }
         : null,
@@ -2956,6 +2960,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       else {
         radarAlertEmitter.emit(result.ergebnisse);
         broadcastAlertsChanged();
+        radarSupervisor?.anstossen();
       }
     } catch (err) {
       console.warn("[discovery] Bewertung fehlgeschlagen:", err);
@@ -2970,6 +2975,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     isLlmBusy: () => agent.getStatus().inFlightRequestId !== null,
     onDrained: () => void runIncrementalMatch(),
     zwischenBewerten: () => runIncrementalMatch(true),
+    nachlesen: async (halt) =>
+      impressumNachlesen({ gateway: gatewayClient, rechtsformen: icpStore.get().rechtsformen, gebiete: await suchgebiete(gatewayClient, icpStore.suchgebiet()), punkte: discoveryMatches.getAll(), ...halt }),
     getTier: () => getTenantTierCached(),
     onAudit: (entry) =>
       audit({
@@ -3226,6 +3233,12 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     },
   });
   radarSupervisor.start();
+  // PM-2026-0084: Neues Idealkundenprofil, gleich danach lesen, bewerten und suchen, egal ob es im
+  // Formular, im Chat oder von der Start-Analyse geaendert wurde.
+  icpStore.onChange(() => {
+    void profileWorker?.neuAnsetzen();
+    radarSupervisor?.profilGeaendert();
+  });
   workerModus.anmelden({ name: "Radar", anhalten: () => radarSupervisor?.stop(), anlaufen: () => radarSupervisor?.start() });
   {
     const rc = radarSupervisor.getConfig();
@@ -3278,6 +3291,12 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       }
     },
     gatewayRequest: (path, opts) => gatewayClient.request(path, opts ? { method: opts.method as "GET" | "POST" | "PUT" | "DELETE" | undefined, body: opts.body } : undefined),
+    // Vor dem Ruhen oder Entfernen neu importierter Firmen (PM-2026-0093): Heute-Eintraege sichern.
+    heuteFesthalten: async (ids) => {
+      if (!heuteDienst) throw new Error("Heute-Liste noch nicht bereit.");
+      return heuteDienst.festhalten(ids);
+    },
+    firmaEntfernt: (companyId) => deleteScreenshotsForCompany(companyId),
     getActorId: () => auth.getStatus().actorId ?? null,
   });
   workflowService.start();
@@ -3398,6 +3417,15 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         return /Nicht gefunden|\b404\b/.test(text) ? "nicht_im_bestand" : null;
       }
     },
+    // Alter, Beteiligung und Rollendauer (PM-2026-0090): nur lesen, fehlende Listen holt die Heute-Liste nicht nach.
+    angaben: async (companyId) => {
+      try {
+        return angabenAusEntscheider(await gatewayClient.request<unknown>(`/v1/companies/${encodeURIComponent(companyId)}/entscheider`));
+      } catch (err) {
+        return /Nicht gefunden|\b404\b/.test(err instanceof Error ? err.message : String(err)) ? [] : null;
+      }
+    },
+    laeufe: (seitMs) => workflowService?.laeufeSeit(seitMs) ?? [],
     relevanz: async (ids) => new Map([...(await relevanz.werte("firma", ids)).entries()].map(([id, w]) => [id, w.rang])),
     angemeldet: () => auth.getStatus().signedIn === true,
     // Was AVA gerade selbst tut; ist der Bereich in der Organisation abgeschaltet, bleibt der Block leer.
@@ -3488,6 +3516,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   });
   // Im Minutentakt pruefen, ob der Morgentext faellig ist; der Dienst sendet hoechstens einmal je Werktag.
   setInterval(() => void heuteDienst?.morgentextPruefen().catch(() => undefined), 60_000).unref();
+  // Ebenso, ob ein zurueckgestellter Eintrag wieder dran ist (PM-2026-0094: ab 00:00 Uhr des Tages).
+  setInterval(() => heuteDienst?.faelligPruefen(), 60_000).unref();
   // Firmenstatus-Waechter: Insolvenz, Loeschung, Loeschungsankuendigung, Liquidation bei "Meine Firmen".
   const statusWatcher = new StatusWatcher({
     gatewayRequest: (path) => gatewayClient.request(path),

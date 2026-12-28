@@ -168,11 +168,9 @@ export function Strecken(): JSX.Element {
           ))}
         </span>
         {strecke.tagesziel != null && <span className="strecken-leise">bis zu {strecke.tagesziel} neue Leads je Arbeitstag</span>}
-        {strecke.zufuhr && (
-          <span className="strecken-leise">
-            neue Kandidaten: {strecke.zufuhr.radiusKm} km um {strecke.zufuhr.near}
-          </span>
-        )}
+        <span className="strecken-leise">
+          {strecke.zufuhr ? `neue Kandidaten: ${strecke.zufuhr.radiusKm} km um ${strecke.zufuhr.near}` : "neue Leads nur aus einem Workflow oder von Hand"}
+        </span>
         <button type="button" className="link strecken-klein strecken-streifen__neu" onClick={() => imChat(AUFTRAG_NEU)}>
           Neue Strecke einrichten
         </button>

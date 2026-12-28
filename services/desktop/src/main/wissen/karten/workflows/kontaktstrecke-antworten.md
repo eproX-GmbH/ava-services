@@ -10,7 +10,7 @@ fragen:
   - stoppt die strecke wenn jemand antwortet
 schlagworte: [antwort, interesse, absage, einwand, später, abwesenheit, stopp, pause, wiedervorlage, strecke endet]
 gilt_fuer: [alle]
-stand: 2026-12-12
+stand: 2026-12-28
 ---
 Eine Antwort ordne ich ein und handle danach:
 
@@ -21,5 +21,7 @@ Eine Antwort ordne ich ein und handle danach:
 - Einwand oder unklar: Der Lead kommt in deine Prüfliste, du entscheidest.
 - Widerspruch gegen Werbung: Ich setze sofort eine Kontaktsperre für Firma und Person.
 - Termin vereinbart: Der Lead ist abgeschlossen.
+
+Laufen mehrere Personen derselben Firma, gilt die Antwort nur für die Person, die geantwortet hat; die anderen laufen weiter. Der Widerspruch ist die Ausnahme: Er hält alle Leads der Firma an. Kann ich eine Antwort keiner Person sicher zuordnen, melde ich mich bei dir, statt zu raten.
 
 Je Strecke lässt sich ändern, was Interesse, Absage, später, Abwesenheit, Einwand und unklar bewirken. Nur der Widerspruch sperrt immer. Antworten erkenne ich selbst, wenn du die Verfolgung im Entwurfs-Postfach eingeschaltet hast; sonst sag mir, was geantwortet wurde.
