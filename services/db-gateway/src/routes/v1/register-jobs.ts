@@ -110,7 +110,9 @@ const TrefferShape = z.object({
   // Ergebnismeldung ungueltig machen. Sonst verliert der Job auch seine
   // Registertreffer und wird endlos wiederholt (Befund 2026-09-17: Job 1725
   // scheiterte in Schleife mit 400 und verbrannte je Lauf 14 Abfragen).
-  si: SiShape.optional().catch(undefined),
+  // `.openapi` nur fuer die Beschreibung: ZodCatch kennt der Generator nicht, ohne `type`
+  // antwortet /openapi.json mit 500 (test:openapi). Am Pruefen der Eingabe aendert es nichts.
+  si: SiShape.optional().catch(undefined).openapi({ type: "object", description: "Strukturierter Registerinhalt (SI); passt er nicht ins Schema, wird nur er verworfen." }),
 });
 
 const BekanntmachungShape = z.object({
@@ -272,14 +274,16 @@ export const ErgebnisShape = z.object({
   trefferFi: z.array(TrefferFiShape).max(5000).optional(),
   fiBulk: z.object({ von: z.string().max(10), bis: z.string().max(10), gesamt: z.number().int().nonnegative(), zeilen: z.number().int().nonnegative(), teilergebnisse: z.number().int().nonnegative() }).optional(),
   chBulk: z.object({ offset: z.number().int().nonnegative(), limit: z.number().int().positive(), zeilen: z.number().int().nonnegative(), teilergebnisse: z.number().int().nonnegative(), letzteSeite: z.boolean() }).optional(),
-  si: z.object({ geladen: z.number().int().nonnegative(), ohneLink: z.number().int().nonnegative(), fehler: z.number().int().nonnegative() }).optional().catch(undefined),
+  si: z.object({ geladen: z.number().int().nonnegative(), ohneLink: z.number().int().nonnegative(), fehler: z.number().int().nonnegative() }).optional().catch(undefined)
+    .openapi({ type: "object", description: "Zähler der SI-Abrufe: geladen, ohneLink, fehler." }),
   // Wie bei `si`: Diese Angabe ist Komfort (Folgejob fuer den Rest). Sie darf
   // die Ergebnismeldung nie ungueltig machen.
   unbearbeitet: z
     .array(z.object({ gericht: z.string().min(1), art: z.string().min(2).max(4), nummer: z.number().int().nonnegative(), zusatz: z.string().max(3).optional(), hinweis: z.string().max(60).optional() }))
     .max(500)
     .optional()
-    .catch(undefined),
+    .catch(undefined)
+    .openapi({ type: "array", items: { type: "object" }, description: "Nicht abgefragte Blätter: gericht, art, nummer, zusatz, hinweis." }),
 });
 
 function auth(c: { get: (k: "auth") => { tenantId: string; actorId: string } | undefined }) {

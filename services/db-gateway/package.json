@@ -45,7 +45,8 @@
     "test:staging": "node scripts/test-staging.mjs",
     "test:firma-nach-website": "node scripts/test-firma-nach-website.mjs",
     "test:firmen-logos": "node scripts/test-firmen-logos.mjs",
-    "test:stammdaten-vergleich": "node scripts/test-stammdaten-vergleich.mjs"
+    "test:stammdaten-vergleich": "node scripts/test-stammdaten-vergleich.mjs",
+    "test:openapi": "node scripts/test-openapi.mjs"
   },
   "dependencies": {
     "@ava/event": "^1.1.40",
