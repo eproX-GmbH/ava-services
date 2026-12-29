@@ -2,6 +2,8 @@
 // Registerportals: 60), gleichmaessig verteilt mit etwas Streuung, damit die
 // Abfragen nicht im Sekundentakt kommen. Zaehlt ueber ein gleitendes Fenster.
 
+import { PFLEGE_JE_STUNDE, PORTAL_JE_STUNDE, PORTAL_STUNDE_MS, type PortalBuch } from "./portal-buch";
+
 export class Taktgeber {
   private readonly zeiten: number[] = [];
   private readonly mindestAbstandMs: number;
@@ -43,5 +45,125 @@ export class Taktgeber {
       this.zeiten.push(this.jetzt());
       return;
     }
+  }
+}
+
+/** Zwei Waechter fuer das Warten: Importe brauchen das Portal, oder der Worker soll enden. */
+export type GemeinsamerTaktOptionen = {
+  /** Obergrenze fuer die Pflege, gemessen an ALLEN Abfragen dieses Rechners in der letzten Stunde. */
+  jeStunde?: number;
+  /** Der Worker soll enden (App schliesst): jedes Warten hoert auf. */
+  beenden?: () => boolean;
+  jetzt?: () => number;
+  schlafen?: (ms: number) => Promise<void>;
+};
+
+/** Abstand zweier Abfragen der Pflege, wie im Taktgeber mit 60 je Stunde. */
+const PFLEGE_ABSTAND_MS = PORTAL_STUNDE_MS / PORTAL_JE_STUNDE;
+/** Laenger wartet ein angefangenes Blatt nicht; der Auftrag muss in die Lease (20 Min.) passen. */
+const ZU_ENDE_HOECHSTENS_MS = 5 * 60_000;
+/** So lange darf das Buch das Eintragen verweigern, bevor der Auftrag scheitert. */
+const EINTRAGEN_HOECHSTENS_MS = 2 * 60_000;
+/** So oft schaut das Warten nach, ob inzwischen ein Import laeuft. */
+const BLICK_MS = 2_000;
+
+/**
+ * Takt der Stammdatenpflege, wenn auf demselben Rechner Importe laufen koennen (PM-2026-0101).
+ * Er zaehlt ueber das gemeinsame Abfragebuch: Die Pflege nimmt hoechstens `jeStunde` der 60
+ * erlaubten Abfragen, gemessen an allen, und tritt zurueck, sobald Importe das Portal brauchen.
+ *
+ * `warten()` liefert false, wenn sie zuruecktreten soll; dann wird NICHT abgefragt.
+ */
+export class GemeinsamerTakt {
+  private readonly jeStunde: number;
+  private readonly beenden: () => boolean;
+  private readonly jetzt: () => number;
+  private readonly schlafen: (ms: number) => Promise<void>;
+
+  constructor(
+    private readonly buch: PortalBuch,
+    o: GemeinsamerTaktOptionen = {},
+  ) {
+    this.jeStunde = Math.max(1, Math.min(o.jeStunde ?? PFLEGE_JE_STUNDE, PFLEGE_JE_STUNDE));
+    this.beenden = o.beenden ?? (() => false);
+    this.jetzt = o.jetzt ?? Date.now;
+    this.schlafen = o.schlafen ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  /** Buch lesbar und beschreibbar? Sonst nimmt der Worker seinen eigenen Takt. */
+  nutzbar(): boolean {
+    return this.buch.nutzbar();
+  }
+
+  /** Brauchen Importe das Portal gerade? */
+  importAktiv(): boolean {
+    return this.buch.anspruch() !== null;
+  }
+
+  /** Eigene Abfragen der Pflege in der letzten Stunde. */
+  verbraucht(): number {
+    return (this.buch.eintraege() ?? []).filter((e) => e.zweck === "pflege").length;
+  }
+
+  /** Was die Pflege jetzt noch darf, gemessen an allen Abfragen des Rechners. */
+  frei(): number {
+    const e = this.buch.eintraege();
+    return e === null ? 0 : Math.max(0, this.jeStunde - e.length);
+  }
+
+  /** Wie lange dauern `anzahl` Abfragen im Takt, wenn nichts dazwischenkommt? */
+  dauerFuer(anzahl: number): number {
+    const e = this.buch.eintraege();
+    if (e === null) return Infinity;
+    const start = this.jetzt();
+    const zeiten = e.map((x) => x.at);
+    let letzte = this.letztePflege(e);
+    let t = start;
+    for (let i = 0; i < anzahl; i++) {
+      t = Math.max(t, letzte + PFLEGE_ABSTAND_MS);
+      const fenster = zeiten.filter((z) => z > t - PORTAL_STUNDE_MS);
+      if (fenster.length >= this.jeStunde) t = fenster[fenster.length - this.jeStunde] + PORTAL_STUNDE_MS;
+      zeiten.push(t);
+      letzte = t;
+    }
+    return t - start;
+  }
+
+  /**
+   * Wartet auf die naechste erlaubte Abfrage und bucht sie. false: zuruecktreten, nicht abfragen.
+   * `zuEnde`: Ein angefangenes Blatt darf fertig werden. Dann zaehlt nur noch die Grenze des
+   * Portals, und der Import wartet die eine Abfrage ab.
+   */
+  async warten(o: { zuEnde?: boolean } = {}): Promise<boolean> {
+    const beginn = this.jetzt();
+    const grenze = o.zuEnde ? PORTAL_JE_STUNDE : this.jeStunde;
+    let verweigertSeit: number | null = null;
+    for (;;) {
+      if (this.beenden()) return false;
+      if (!o.zuEnde && this.importAktiv()) return false;
+      const e = this.buch.eintraege();
+      const now = this.jetzt();
+      if (o.zuEnde && now - beginn > ZU_ENDE_HOECHSTENS_MS) return false;
+      let rest = 1_000;
+      let frei = e === null;
+      if (e !== null) {
+        rest = this.letztePflege(e) + PFLEGE_ABSTAND_MS - now;
+        if (e.length >= grenze) rest = Math.max(rest, e[e.length - grenze].at + PORTAL_STUNDE_MS - now);
+        if (rest <= 0) {
+          if (this.buch.reserviere("pflege", grenze)) return true;
+          rest = 250; // Sperre belegt oder Platz gerade vergeben
+          frei = true;
+        }
+      }
+      verweigertSeit = frei ? (verweigertSeit ?? now) : null;
+      if (verweigertSeit !== null && now - verweigertSeit > EINTRAGEN_HOECHSTENS_MS) throw new Error("Abfragebuch nicht beschreibbar");
+      await this.schlafen(Math.min(BLICK_MS, Math.max(50, rest)));
+    }
+  }
+
+  private letztePflege(e: Array<{ at: number; zweck: string }>): number {
+    let letzte = -Infinity;
+    for (const x of e) if (x.zweck === "pflege" && x.at > letzte) letzte = x.at;
+    return letzte;
   }
 }

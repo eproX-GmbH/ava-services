@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import type { MithelfenBeitrag } from "../shared/register-delta-types";
 import { SuchblockEmbedder } from "../main/suchblock-embedder";
-import { DienstEreignisseWaechter } from "../main/dienst-ereignisse-waechter";
+import { DienstEreignisseWaechter, dienstName } from "../main/dienst-ereignisse-waechter";
 import { ProblemAbholer } from "../main/problem/abholen";
 import { problemMelden } from "../main/problem/melden";
 import { PersonenAbgleich } from "../main/contacts/personen-abgleich";
@@ -34,7 +34,8 @@ import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
 import { angabenAusEntscheider } from "../main/heute/angaben";
 import { StreckenClient, beiAktivitaet } from "../main/kontaktstrecke/client";
-import { verfolgungZuStrecke } from "../main/kontaktstrecke/verfolgung-anbindung";
+import { verfolgungZuStrecke, type StreckenMeldung } from "../main/kontaktstrecke/verfolgung-anbindung";
+import { dienstZuStrecke } from "../main/kontaktstrecke/dienst-anbindung";
 import { MailVerfolgung } from "../main/mail-entwurf/verfolgung/dienst";
 import { DokumentAblage } from "../main/dokument/ablage";
 import { verfolgungModell } from "../main/mail-entwurf/verfolgung/modell";
@@ -617,7 +618,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
               handelsregister:
                 snap.services.handelsregister.state === "reachable",
             });
-            return { AVA_STRUCTURED_CONTENT_SOURCE: source };
+            // Gemeinsames Abfragebuch mit Stammdatenpflege und Live-Suche (PM-2026-0101).
+            return { AVA_STRUCTURED_CONTENT_SOURCE: source, AVA_PORTAL_BUCH: getSharedDir("register-portal") };
           }
         : name === "website"
           ? // Stellen/Ausschreibungen (2026-11-02, Vorgabe Joyce): keine Nutzer-
@@ -1711,8 +1713,11 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // Bestandssuche S3: Vektoren der Belegtabelle lokal rechnen (docs/PLAN_BESTANDSSUCHE.md).
   const suchblockEmbedder = new SuchblockEmbedder({ gateway: gatewayClient, ollamaStatus: () => ollama.getStatus(), signedIn: () => Boolean(auth.getStatus().signedIn) });
   // C4 (docs/PLAN_CLOSE_MCP.md): Ereignisse fremder Dienste (Rueckkanal) als Benachrichtigung.
+  // Gehoert ein Ereignis zu einem Lead der Kontaktstrecke, schreibt es dessen Stand fort (unten verdrahtet).
+  let ereignisZuStrecke: ReturnType<typeof dienstZuStrecke> | null = null;
   const dienstEreignisse = new DienstEreignisseWaechter({
     gateway: gatewayClient,
+    strecke: async (e) => (ereignisZuStrecke ? ereignisZuStrecke(e) : false),
     signedIn: () => Boolean(auth.getStatus().signedIn),
     log: (m) => console.info(m),
     workflowEreignis: (payload) => void workflowService?.emitEvent("dienst.ereignis", payload),
@@ -2501,32 +2506,35 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // Kontaktstrecke KS4 (docs/PLAN_KONTAKTSTRECKE.md): Was die Verfolgung im Entwurfs-Postfach
   // erkennt (gesendet, Antwort, unzustellbar, LinkedIn-Benachrichtigung), wird Aktivitaet am
   // Lead. Gemeldet wird nur, was den Nutzer braucht; dringend = Interesse oder unklare Antwort.
+  const meldeStrecke = (m: StreckenMeldung): void => {
+    const alert = alerts.add({
+      tenantId: auth.getStatus().tenantId ?? null,
+      companyId: m.companyId,
+      companyName: m.companyName,
+      kind: "workflow",
+      severity: m.dringend ? "warn" : "info",
+      headline: m.titel,
+      rationale: m.text,
+      sourceRef: m.schluessel,
+      ...(m.url ? { url: m.url, quellen: [{ url: m.url, titel: m.urlTitel ?? "Beitrag auf LinkedIn" }] } : {}),
+    });
+    if (alert) {
+      broadcastAlertsChanged();
+      notifications.notifyForAlert(alert);
+    }
+  };
+  const antwortModell = verfolgungModell(providers, providerConfigStore);
+  ereignisZuStrecke = dienstZuStrecke({ client: new StreckenClient(gatewayClient), modell: antwortModell, melde: meldeStrecke, dienstName, log: (z) => console.info(z) });
   mailVerfolgung = new MailVerfolgung({
     onEreignis: verfolgungZuStrecke({
       client: new StreckenClient(gatewayClient),
       adressRueckmeldung: async (r) => {
         await gatewayClient.request("/v1/email-patterns/feedback", { method: "POST", body: r });
       },
-      melde: (m) => {
-        const alert = alerts.add({
-          tenantId: auth.getStatus().tenantId ?? null,
-          companyId: m.companyId,
-          companyName: m.companyName,
-          kind: "workflow",
-          severity: m.dringend ? "warn" : "info",
-          headline: m.titel,
-          rationale: m.text,
-          sourceRef: m.schluessel,
-          ...(m.url ? { url: m.url, quellen: [{ url: m.url, titel: "Beitrag auf LinkedIn" }] } : {}),
-        });
-        if (alert) {
-          broadcastAlertsChanged();
-          notifications.notifyForAlert(alert);
-        }
-      },
+      melde: meldeStrecke,
       log: (z) => console.info(z),
     }),
-    modell: verfolgungModell(providers, providerConfigStore),
+    modell: antwortModell,
     aktiv: () => Boolean(auth.getStatus().signedIn) && !workerModus.aktiv(),
     log: (z) => console.info(z),
   });
@@ -4626,6 +4634,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     userDataDir: paths().get("userData"),
     resourcesRoot: paths().isPackaged ? (paths().resources() ?? "") : join(paths().appPath(), "resources"),
     gatewayUrl: APP_CONFIG.gatewayUrl,
+    portalBuchOrdner: getSharedDir("register-portal"),
     getAccessToken: () => auth.getAccessToken(),
     getActorId: () => auth.getStatus().actorId ?? null,
     settings: new MithelfenSettingsStore(join(paths().get("userData"), "register-delta"), () => {
@@ -4649,7 +4658,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         severity: "info",
         headline: "Dein Rechner hilft jetzt bei den Stammdaten mit",
         rationale:
-          "Mit deinem Sitz fragt AVA das Handelsregister im Hintergrund mit ab: höchstens 60 Mal je Stunde, nur am Netz, ohne Downloads. Davon haben alle Nutzer etwas, und du siehst deinen Beitrag in den Einstellungen. Ausschalten: Einstellungen → Recherche → Stammdaten mitpflegen, oder sag es mir im Chat.",
+          "Mit deinem Sitz fragt AVA das Handelsregister im Hintergrund mit ab: höchstens 45 Mal je Stunde, nur am Netz, ohne Downloads. Deine eigenen Importe gehen immer vor. Davon haben alle Nutzer etwas, und du siehst deinen Beitrag in den Einstellungen. Ausschalten: Einstellungen → Recherche → Stammdaten mitpflegen, oder sag es mir im Chat.",
         sourceRef: "mithelfen:standard",
       });
       if (a) { try { notifications.notifyForAlert(a); } catch { /* best-effort */ } }

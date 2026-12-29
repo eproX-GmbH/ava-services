@@ -4,7 +4,7 @@
 // an den Hauptprozess (verschluesselt im Schluesselbund), nie an das Modell.
 import { useEffect, useState } from "react";
 import type { McpDienstAnzeige } from "../../../shared/types";
-import { DIENST_VORLAGEN, type DienstZugangArt, type ZugangAnfrage } from "../../../shared/dienst-vorlagen";
+import { DIENST_VORLAGEN, adresseEinheitlich, type DienstZugangArt, type ZugangAnfrage } from "../../../shared/dienst-vorlagen";
 
 type Art = "mcp" | "a2a";
 
@@ -94,7 +94,8 @@ export function ZugangFormular(props: {
     (zugang === "client" && clientId.trim().length > 0 && clientSecret.trim().length > 0 && /^https?:\/\//.test(tokenAdresse.trim()));
   const kannVerbinden = !busy && name.trim().length >= 2 && /^https?:\/\//.test(url.trim()) && zugangOk;
   const vorlageInfo = DIENST_VORLAGEN.find((x) => x.id === vorlage);
-  const ausVorlage = Boolean(props.kompakt && vorlageInfo);
+  // Weicht die Adresse von der Vorlage ab, muss sie sichtbar sein: Dorthin geht der Schlüssel.
+  const ausVorlage = Boolean(props.kompakt && vorlageInfo && adresseEinheitlich(url) === adresseEinheitlich(vorlageInfo.url));
 
   return (
     <div className="crm-card dienste-form">

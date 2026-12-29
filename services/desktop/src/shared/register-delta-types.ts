@@ -1,6 +1,8 @@
 // Register-Delta S6 (docs/PLAN_STAMMDATEN_DELTA.md) — "Mithelfen": der Rechner
 // des Nutzers arbeitet Register-Jobs der geteilten Queue ab.
 
+import type { PortalVerbrauch } from "./portal-verbrauch";
+
 export interface MithelfenSettings {
   /** An/aus. Ohne Entscheidung des Nutzers gilt der Standard des Sitzes: bezahlt = an, Free = aus. */
   aktiv: boolean;
@@ -28,11 +30,17 @@ export interface MithelfenStatus {
   orgErlaubt: boolean;
   /** Kindprozess laeuft. */
   laeuft: boolean;
-  /** Warum gerade nicht gearbeitet wird (null = arbeitet oder wartet auf Jobs). */
-  pausenGrund: "aus" | "organisation" | "abgemeldet" | "akku" | "nicht_installiert" | "gesperrt" | null;
+  /**
+   * Warum gerade nicht gearbeitet wird (null = arbeitet oder wartet auf Jobs). import = eigene Importe
+   * brauchen das Registerportal, platz = der Anteil der Pflege an dieser Stunde ist aufgebraucht.
+   */
+  pausenGrund: "aus" | "organisation" | "abgemeldet" | "akku" | "nicht_installiert" | "gesperrt" | "import" | "platz" | null;
   aktuellerJob: { id: string; art: string; schluessel: string } | null;
   jobsErledigt: number;
+  /** Abfragen des Mithelfens (Registerportal und Insolvenzportal). */
   abfragenLetzteStunde: number;
+  /** Alle Abfragen dieses Rechners an handelsregister.de; null, wenn das Abfragebuch nicht lesbar ist. */
+  portal: PortalVerbrauch | null;
   gesperrtBis: string | null;
   letzterFehler: string | null;
   workerId: string | null;

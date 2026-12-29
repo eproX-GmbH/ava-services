@@ -52,4 +52,12 @@ pruefe("verschiedene Profile: Namensvettern werden nicht vermischt", () => {
 pruefe("nur moeglich: zum Pruefen", () => {
   assert.deepEqual(ids(N.ordneZu([{ id: "a", name: "Florian Scheurle" }], "T. Florian Scheurle", von)), ["", "a"]);
 });
+pruefe("Vor- und Nachname trennen", () => {
+  const f = (n: string) => { const r = N.namenTrennen(n); return `${r.vorname}|${r.nachname}`; };
+  for (const [n, soll] of [
+    ["Erika Mustermann", "Erika|Mustermann"], ["Dr. Max von der Heide", "Max|von der Heide"], ["Prof. Dr. h. c. Anna-Lena Groß", "Anna-Lena|Groß"],
+    ["Muster, Max Emil", "Max Emil|Muster"], ["Max Müller, MBA", "Max|Müller"], ["Dipl.-Ing. Jörg Ma", "Jörg|Ma"], ["Frau Berg", "|Berg"], ["Berg", "|Berg"],
+    ["Ludwig van Beethoven", "Ludwig|van Beethoven"], ["Karl Heinz Schmidt (Vertrieb)", "Karl Heinz|Schmidt"], ["Uwe Stein M.Sc.", "Uwe|Stein"], ["", "|"],
+  ] as const) assert.equal(f(n), soll, n);
+});
 console.log(`${ok} Prüfungen bestanden`);

@@ -1,15 +1,25 @@
 // Wächter für den Rückkanal fremder Dienste (docs/PLAN_CLOSE_MCP.md, C4):
-// fragt alle drei Minuten neue, ungelesene Ereignisse ab und meldet sie als
-// Benachrichtigung ("CompLeadly: Lead hat geantwortet · Max Muster, Firma").
+// fragt alle drei Minuten neue, ungelesene Ereignisse ab. Gehoert eines zu einem Lead
+// der Kontaktstrecke, schreibt es dessen Stand fort (kontaktstrecke/dienst-anbindung.ts);
+// alles uebrige kommt als Benachrichtigung ("CompLeadly: Lead hat geantwortet · Max Muster, Firma").
 // Markiert sie danach als gelesen; im Chat bleiben sie über dienst_ereignisse
 // abrufbar.
 
 import type { GatewayClient } from "./agent/gateway-client";
 import { ereignisKurz, type Ereignis } from "./agent/tools/dienste";
+import { dienstArt } from "./kontaktstrecke/dienst-anbindung";
 import { notifier, windows } from "../core/platform";
 
 const TAKT_MS = 3 * 60_000;
 const ERSTER_TAKT_MS = 90_000;
+/** So oft wird ein Ereignis fuer die Strecke versucht; danach kommt es als gewoehnliche Meldung, statt alle spaeteren aufzuhalten. */
+const MAX_VERSUCHE = 5;
+
+/** Lohnt ein neuer Versuch? Eine Ablehnung (4xx) oder ein Fehler im Programm aendert sich nicht von selbst. */
+function voruebergehend(err: unknown): boolean {
+  const m = err instanceof Error ? err.message : String(err);
+  return /gateway (401|408|425|429|5\d\d)|nicht erreichbar|not signed in/i.test(m);
+}
 
 const TYP_TEXT: Record<string, string> = {
   connection_request_sent: "Kontaktanfrage gesendet",
@@ -18,6 +28,7 @@ const TYP_TEXT: Record<string, string> = {
   lead_replied: "Lead hat geantwortet",
   inmail_sent: "InMail gesendet",
   profile_visited: "Profil besucht",
+  profile_viewed: "Profil angesehen",
   lead_exported: "Lead exportiert",
 };
 
@@ -30,6 +41,7 @@ function typText(typ: string | null): string {
 export class DienstEreignisseWaechter {
   private timer: NodeJS.Timeout | null = null;
   private laeuft = false;
+  private readonly versuche = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -38,6 +50,8 @@ export class DienstEreignisseWaechter {
       log?: (m: string) => void;
       /** Workflow-Ausloeser "dienst.ereignis" (ein Ereignis = ein Lauf). */
       workflowEreignis?: (payload: Record<string, unknown>) => void;
+      /** true = einem Lead der Kontaktstrecke zugeordnet und dort festgehalten. Wirft, wenn es spaeter erneut versucht werden soll. */
+      strecke?: (e: Ereignis) => Promise<boolean>;
     },
   ) {}
 
@@ -63,21 +77,46 @@ export class DienstEreignisseWaechter {
     try {
       const r = await this.deps.gateway.request<{ ereignisse: Ereignis[] }>(
         "/v1/dienste/ereignisse",
-        { query: { ungelesen: "1", limit: "20" } },
+        { query: { ungelesen: "1", limit: "200" } },
       );
-      const liste = r.ereignisse ?? [];
-      if (liste.length === 0) return;
-      const jeDienst = new Map<string, typeof liste>();
-      for (const e of liste) jeDienst.set(e.dienst, [...(jeDienst.get(e.dienst) ?? []), e]);
-      for (const [dienst, es] of jeDienst) {
-        const erstes = ereignisKurz(es[0]!);
-        const wer = [erstes.name, erstes.firma].filter(Boolean).join(", ");
-        const titel = `${dienstName(dienst)}: ${typText(es[0]!.typ)}${es.length > 1 ? ` (+${es.length - 1})` : ""}`;
-        notifier().show({ title: titel, body: wer || "Neues Ereignis über den Rückkanal", silent: true, onClick: () => windows().focusMain() });
+      // Aelteste zuerst, damit Folgen in der richtigen Reihenfolge laufen (angefragt, angenommen, geantwortet).
+      const alle = [...(r.ereignisse ?? [])].reverse();
+      const liste: Ereignis[] = [];
+      const uebrig: Ereignis[] = [];
+      for (const e of alle) {
+        try {
+          if (!(await this.deps.strecke?.(e))) uebrig.push(e);
+          liste.push(e);
+          this.versuche.delete(e.id);
+        } catch (err) {
+          const grund = err instanceof Error ? err.message : String(err);
+          const n = (this.versuche.get(e.id) ?? 0) + 1;
+          if (voruebergehend(err) && n < MAX_VERSUCHE) {
+            // Gateway gerade gestoert: dieses und alle spaeteren bleiben ungelesen und kommen erneut.
+            this.versuche.set(e.id, n);
+            this.deps.log?.(`[dienst-ereignisse] ${e.id} später erneut: ${grund}`);
+            break;
+          }
+          this.versuche.delete(e.id);
+          this.deps.log?.(`[dienst-ereignisse] ${e.id} nicht in der Strecke festgehalten, nur gemeldet: ${grund}`);
+          uebrig.push(e);
+          liste.push(e);
+        }
       }
-      // Workflows: aelteste zuerst, damit Folgen in der richtigen Reihenfolge laufen.
+      if (liste.length === 0) return;
+      const jeDienst = new Map<string, Ereignis[]>();
+      for (const e of uebrig) jeDienst.set(e.dienst, [...(jeDienst.get(e.dienst) ?? []), e]);
+      for (const [dienst, es] of jeDienst) {
+        // Eine Antwort ist wichtiger als „Nachricht gesendet“; sonst das neueste.
+        const vorn = es.filter((e) => dienstArt(e.typ) === "antwort").at(-1) ?? es.at(-1)!;
+        const k = ereignisKurz(vorn) as { name?: string; firma?: string; text?: string };
+        const wer = [k.name, k.firma].filter(Boolean).join(", ");
+        const text = k.text ? `„${k.text.length > 160 ? `${k.text.slice(0, 159)}…` : k.text}“` : "";
+        const titel = `${dienstName(dienst)}: ${typText(vorn.typ)}${es.length > 1 ? ` (+${es.length - 1})` : ""}`;
+        notifier().show({ title: titel, body: [wer, text].filter(Boolean).join(": ") || "Neues Ereignis über den Rückkanal", silent: true, onClick: () => windows().focusMain() });
+      }
       if (this.deps.workflowEreignis) {
-        for (const e of [...liste].reverse()) {
+        for (const e of liste) {
           const k = ereignisKurz(e);
           try {
             this.deps.workflowEreignis({ ...k, ereignisId: e.id, ...(k.firma ? { companyName: k.firma } : {}), nutzlast: e.nutzlast });
@@ -96,7 +135,7 @@ export class DienstEreignisseWaechter {
   }
 }
 
-function dienstName(slug: string): string {
+export function dienstName(slug: string): string {
   if (slug === "compleadly") return "CompLeadly";
   if (slug === "close") return "Close";
   return slug.charAt(0).toUpperCase() + slug.slice(1);

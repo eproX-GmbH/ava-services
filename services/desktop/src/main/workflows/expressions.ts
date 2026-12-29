@@ -13,6 +13,7 @@ import jsep from "jsep";
 import jsepArrow from "@jsep-plugin/arrow";
 import jsepObject from "@jsep-plugin/object";
 import jsepTemplate from "@jsep-plugin/template";
+import { namenTrennen } from "../../shared/personen-name";
 
 // Pfeilfunktionen (map/filter), Objekt-Literale, Template-Strings, ??, in.
 jsep.plugins.register(jsepArrow, jsepObject, jsepTemplate);
@@ -374,6 +375,11 @@ function callGlobal(name: string, args: unknown[]): unknown {
       return parseFloat(String(args[0]));
     case "isNaN":
       return Number.isNaN(Number(args[0]));
+    // Dienste verlangen Vor- und Nachname oft getrennt; Titel und „von“ gehoeren nicht zum Vornamen.
+    case "vorname":
+      return namenTrennen(String(args[0] ?? "")).vorname;
+    case "nachname":
+      return namenTrennen(String(args[0] ?? "")).nachname;
     default:
       throw new Error(`Funktion nicht erlaubt: ${name}`);
   }

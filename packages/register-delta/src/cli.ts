@@ -9,6 +9,8 @@
 //   KEYCLOAK_TOKEN_URL + KEYCLOAK_CLIENT_ID + WORKER_REFRESH_TOKEN_FILE (lokaler Lauf mit Nutzer-Sitzung;
 //                          die Datei enthaelt den Refresh-Token und wird bei Rotation ueberschrieben)
 //   ABFRAGEN_JE_STUNDE     Default 60
+//   AVA_PORTAL_BUCH        Ordner des gemeinsamen Abfragebuchs (nur Desktop): Importe dieses Rechners gehen vor,
+//                          siehe portal-buch.ts. Ohne Angabe zaehlt der Worker fuer sich.
 //   CHROME_BIN             optional
 //   REGISTER_DELTA_EINMAL=1  nur einen Job ausfuehren (Smoke-Test)
 //   REGISTER_DELTA_ARTEN     z. B. "refresh,front" (Default alle)
@@ -38,6 +40,13 @@ import { LindasClient, ZefixClient, ZEFIX_ABFRAGEN_JE_STUNDE } from "./ch-zefix"
 import { BrregClient, NO_ABFRAGEN_JE_STUNDE } from "./no-brreg";
 import { PrhClient, FI_ABFRAGEN_JE_STUNDE } from "./fi-prh";
 import { Taktgeber } from "./takt";
+import { PortalBuch } from "./portal-buch";
+
+/** Gemeinsames Abfragebuch dieses Rechners, wenn die Desktop-App eines vorgibt. */
+function portalBuch(): PortalBuch | undefined {
+  const ordner = process.env.AVA_PORTAL_BUCH?.trim();
+  return ordner ? new PortalBuch(ordner) : undefined;
+}
 
 function tokenQuelle(): () => Promise<string> {
   if (process.env.WORKER_TOKEN) return async () => process.env.WORKER_TOKEN as string;
@@ -87,6 +96,8 @@ async function sucheAdHoc(argv: string[]): Promise<void> {
   }, 120_000);
   try {
     await portal.oeffnen();
+    // Die Suche fragt der Nutzer selbst an: sie zaehlt mit, wartet aber nie.
+    portalBuch()?.buche("suche");
     const e = await portal.sucheName(name, exakt);
     const treffer = e.treffer.map((x) => ({ ...x, ortTreffer: ort ? x.sitz.toLowerCase().includes(ort) : null }));
     antwort({ gesperrt: e.gesperrt, trefferRoh: e.trefferRoh, dauerMs: e.dauerMs, treffer });
@@ -148,6 +159,7 @@ async function main() {
     no: process.env.REGISTER_DELTA_NO === "0" ? undefined : { brreg: new BrregClient({ log }), takt: new Taktgeber(NO_ABFRAGEN_JE_STUNDE) },
     fi: process.env.REGISTER_DELTA_FI === "0" ? undefined : { prh: new PrhClient({ log }), takt: new Taktgeber(FI_ABFRAGEN_JE_STUNDE) },
     abfragenJeStunde: Number(process.env.ABFRAGEN_JE_STUNDE ?? 60),
+    portalBuch: portalBuch(),
     arten: process.env.REGISTER_DELTA_ARTEN ? (process.env.REGISTER_DELTA_ARTEN.split(",").map((a) => a.trim()) as JobArt[]) : undefined,
     log,
     onZustand: (z) => {

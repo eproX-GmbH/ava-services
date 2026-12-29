@@ -50,7 +50,11 @@ function groesseText(bytes: number): string {
 
 function parameterSchema(a: RestAufruf): Record<string, unknown> {
   const properties: Record<string, unknown> = {};
-  for (const [name, p] of Object.entries(a.parameter.properties)) properties[name] = { ...p };
+  for (const [name, p] of Object.entries(a.parameter.properties)) {
+    // `titel` ist nur fuer die Rueckfrage an den Nutzer.
+    const { titel: _titel, ...schema } = p;
+    properties[name] = schema;
+  }
   const required = [...(a.parameter.required ?? [])];
   if (a.wirkung === "versand") {
     properties["vorgangsSchluessel"] = {
@@ -82,7 +86,7 @@ function weitereAngaben(a: RestAufruf, anfrage: RestAnfrage, args: Record<string
   const gezeigt = new Set((a.versand?.empfaenger ?? []).flat());
   return Object.entries(anfrage.abbildung)
     .filter(([param, ziel]) => ziel.nach !== "datei" && !gezeigt.has(param) && args[param] !== undefined && args[param] !== null)
-    .map(([param]) => `${param}: ${typeof args[param] === "boolean" ? (args[param] ? "ja" : "nein") : kurz(String(args[param]), 200)}`);
+    .map(([param]) => `${a.parameter.properties[param]?.titel ?? param}: ${typeof args[param] === "boolean" ? (args[param] ? "ja" : "nein") : kurz(String(args[param]), 200)}`);
 }
 
 /** Rueckfrage vor einem Versand: Empfaenger, was verschickt wird, Kosten, kein Zurueck. */
@@ -95,6 +99,7 @@ function versandFrage(dienst: McpDienst, a: RestAufruf, empfaenger: string, date
     `Empfänger: ${empfaenger}`,
     `Verschickt wird: ${gegenstand}${datei ? ` „${datei.name}“ (${groesseText(datei.groesse)})` : ""}`,
     ...(weitere.length > 0 ? [`Weitere Angaben: ${weitere.join(", ")}`] : []),
+    ...(a.versand?.hinweis ? [a.versand.hinweis] : []),
     "Das kann Geld kosten und lässt sich nach dem Absenden nicht zurückholen.",
   ].join("\n");
 }
@@ -147,7 +152,7 @@ export function baueRestWerkzeuge(u: RestWerkzeugUmfeld): WerkzeugBau[] {
           if (ziel.nach !== "datei" || args[param] === undefined) continue;
           dateien[param] = await ladeDatei(String(args[param]), { quelle: u.dateiQuelle() });
         }
-        const gebaut = baueAnfrage(u.basis, anfrage, args, dateien);
+        const gebaut = baueAnfrage(u.basis, anfrage, args, dateien, schluessel);
         const ablehnung = (): RestWerkzeugErgebnis => userDeclined(`${dienst.name}: ${a.titel}`) as unknown as RestWerkzeugErgebnis;
 
         if (!versand) {

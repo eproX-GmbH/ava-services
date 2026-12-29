@@ -78,7 +78,7 @@ const ZIELE: Record<string, Ziel> = {
 };
 
 /** Vorlagen der Dienste-Seite (DiensteSection.tsx); andere Namen fuellen nur das Namensfeld. */
-const DIENST_VORLAGEN = new Set(["close", "compleadly"]);
+const DIENST_VORLAGEN = new Set(["close", "compleadly", "versendio"]);
 
 /** Ziel → Pfad in der App (auch fuer Knoepfe der Loesungskarten, L4). */
 export function zielAufloesen(

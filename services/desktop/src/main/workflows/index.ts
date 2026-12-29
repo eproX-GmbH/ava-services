@@ -285,7 +285,7 @@ export class WorkflowService {
     const alle = this.deps.registry.list();
     return WORKFLOW_TEMPLATES.map((t) => {
       const fehlende = t.tools.filter((n) => !this.toolExists(n));
-      const fehlendeDienste = [...new Set(Object.entries(t.rollen ?? {}).filter(([name, r]) => !rolleAufloesen(name, r, alle).tool).map(([, r]) => r.dienstName))];
+      const fehlendeDienste = [...new Set(Object.entries(t.rollen ?? {}).filter(([name, r]) => { const a = rolleAufloesen(name, r, alle); return !a.tool && a.kandidaten.length === 0; }).map(([, r]) => r.dienstName))];
       return { id: t.id, name: t.name, description: t.description, scope: t.scope, trigger: t.trigger.kind, verfuegbar: fehlende.length === 0 && fehlendeDienste.length === 0, fehlendeTools: fehlende, fehlendeDienste, requires: t.requires };
     });
   }
@@ -295,7 +295,8 @@ export class WorkflowService {
     const t = WORKFLOW_TEMPLATES.find((x) => x.id === templateId);
     if (!t?.rollen) return [];
     const alle = this.deps.registry.list();
-    return Object.entries(t.rollen).map(([name, r]) => rolleAufloesen(name, r, alle, vorgaben[name]));
+    const angaben = (rolle: string) => t.nodes.find((n) => n.parameters?.tool === `@rolle:${rolle}`)?.parameters?.args as Record<string, unknown> | undefined;
+    return Object.entries(t.rollen).map(([name, r]) => rolleAufloesen(name, r, alle, vorgaben[name], angaben(name)));
   }
 
   /** Vorlage anlegen; benoetigte Sub-Vorlage wird mit angelegt (oder wiederverwendet). */
@@ -303,7 +304,7 @@ export class WorkflowService {
     const t0 = WORKFLOW_TEMPLATES.find((x) => x.id === templateId);
     if (!t0) throw new Error("Vorlage nicht gefunden.");
     const fehlende = t0.tools.filter((n) => !this.toolExists(n));
-    if (fehlende.length > 0) throw new Error(`Vorlage braucht Tools, die nicht verfuegbar sind: ${fehlende.join(", ")}`);
+    if (fehlende.length > 0) throw new Error(`Vorlage braucht Werkzeuge, die nicht verfügbar sind: ${fehlende.join(", ")}`);
     // C5: Rollen gegen die verbundenen Dienste aufloesen, Argumente abbilden.
     const hinweise: string[] = [];
     let t = t0;
@@ -316,7 +317,7 @@ export class WorkflowService {
             const def = t0.rollen![r.rolle]!;
             return r.kandidaten.length === 0
               ? `${def.dienstName} ist nicht verbunden (Einstellungen → Verbindungen → Weitere Dienste)`
-              : `${def.dienstName}: kein Werkzeug fuer „${def.zweck}“ erkannt — bitte eines waehlen (werkzeuge.${r.rolle}): ${r.kandidaten.slice(0, 15).map((k) => k.name).join(", ")}`;
+              : `${def.dienstName}: kein Werkzeug für „${def.zweck}“ erkannt — bitte eines wählen (werkzeuge.${r.rolle}): ${r.kandidaten.slice(0, 15).map((k) => k.name).join(", ")}`;
           })
           .join("; ");
         throw new Error(`Vorlage braucht Werkzeuge verbundener Dienste: ${text}`);
@@ -331,7 +332,7 @@ export class WorkflowService {
           const werkzeug = echt ? this.deps.registry.get(echt) : undefined;
           if (!echt || !werkzeug) return n;
           const abgebildet = argumenteAbbilden((n.parameters.args ?? {}) as Record<string, unknown>, werkzeug);
-          if (abgebildet.offenePflichtfelder.length > 0) hinweise.push(`Schritt „${n.name}“ (${echt}): Pflichtfelder ohne Wert — ${abgebildet.offenePflichtfelder.join(", ")}; bitte im Editor ergaenzen.`);
+          if (abgebildet.offenePflichtfelder.length > 0) hinweise.push(`Schritt „${n.name}“ (${echt}): Pflichtfelder ohne Wert — ${abgebildet.offenePflichtfelder.join(", ")}; bitte im Editor ergänzen.`);
           return { ...n, parameters: { ...n.parameters, tool: echt, args: abgebildet.args } };
         }),
       };

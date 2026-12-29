@@ -17,7 +17,7 @@ export function buildZugangTools(): Tool[] {
     category: "dienste verbinden zugang token schluessel passwort client secret oauth mcp a2a sicher",
     description:
       "Erfasst den Zugang zu einem Dienst sicher im Chat und verbindet ihn: Der Nutzer sieht eine Eingabekarte, die Werte gehen direkt in den verschlüsselten Speicher, du bekommst nur zurück, ob die Verbindung steht und wie viele Funktionen der Dienst bietet. " +
-      "Nutze es, wenn der Nutzer einen Dienst verbinden will („verbinde dich mit CompLeadly“) oder einen Zugang erneuern muss. Für Close und CompLeadly ist alles vorbelegt (`dienst`), für andere Dienste gib `url` und, falls bekannt, `zugang` an: " +
+      "Nutze es, wenn der Nutzer einen Dienst verbinden will („verbinde dich mit CompLeadly“) oder einen Zugang erneuern muss. Für Close, CompLeadly und Versendio ist alles vorbelegt (`dienst`; `url` nur, wenn der Nutzer ausdrücklich eine andere Adresse nennt), für andere Dienste gib `url` und, falls bekannt, `zugang` an: " +
       "zugangscode = Schlüssel/Token, kopfzeilen = eigene Kopfzeilen, anmeldung = Benutzername und Passwort, client = OAuth Client-ID/Secret mit Token-Adresse, keine = ohne Zugang. " +
       "Frage Zugangsdaten NIE im Chat ab und wiederhole sie nie. Nur in der Desktop-App; sonst kommt ein Hinweis zurück, dann `app_oeffnen` bzw. den Weg nennen.",
     parameters: {

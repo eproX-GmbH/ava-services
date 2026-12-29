@@ -179,7 +179,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       "Für eine Firma: AVA holt die Kontakte mit LinkedIn-Profil, du gibst frei, welche an CompLeadly gehen, und AVA legt sie dort in deine Zielgruppe. Die Ansprache selbst (Kontaktanfrage, Nachfassen) läuft in CompLeadly und wird dort freigegeben. Braucht CompLeadly unter Einstellungen → Verbindungen → Weitere Dienste.",
     tools: ["company_contacts"],
     rollen: {
-      outreachProfil: { dienstName: "CompLeadly", dienst: /complead/i, muster: /(import|add|insert|create|upsert).*(profile|lead|contact)|(profile|lead|contact).*(import|add|insert|create|upsert)/i, zweck: "LinkedIn-Profil in eine Zielgruppe übernehmen" },
+      outreachProfil: { dienstName: "CompLeadly", dienst: /complead/i, muster: /(import|add|insert|create|upsert).*(profile|lead|contact)|(profile|lead|contact).*(import|add|insert|create|upsert)/i, braucht: ["linkedinUrl", "zielgruppe"], zweck: "LinkedIn-Profil in eine Zielgruppe übernehmen" },
     },
     variables: { zielgruppe: { label: "Zielgruppe in CompLeadly", type: "string", value: "AVA" } },
     scope: "company",
@@ -198,6 +198,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           args: {
             "@linkedinUrl": "{{ [$json.linkedin].flat()[0] }}",
             "@name": "{{ $json.name }}",
+            "@vorname": "{{ vorname($json.name) }}",
+            "@nachname": "{{ nachname($json.name) }}",
             "@firma": "{{ $company.name }}",
             "@position": "{{ $json.rolle ?? '' }}",
             "@zielgruppe": "{{ $vars.zielgruppe }}",

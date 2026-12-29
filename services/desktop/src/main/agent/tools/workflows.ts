@@ -201,7 +201,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     description:
       "Liefert den Katalog aller Node-Typen fuer Workflows: Logik-Nodes (trigger, filter, if, switch, transform, loop, merge, ai, wait, human, stop, subworkflow) " +
       "und Tool-Nodes ('tool:<name>') mit Parametern, Wirkungsklasse (read/additive/mutating/destructive) und Kostenklasse. Vor workflow_save aufrufen. " +
-      "Expressions: {{ $json.feld }}, {{ $('Node-Name').item.json.feld }}, {{ $input.all() }}, {{ $vars.name }}, {{ $now }}. " +
+      "Expressions: {{ $json.feld }}, {{ $('Node-Name').item.json.feld }}, {{ $input.all() }}, {{ $vars.name }}, {{ $now }}, {{ vorname($json.name) }}, {{ nachname($json.name) }} (trennt einen Namen, ohne Titel). " +
       "Tool-Node: parameters = { tool: '<name>', args: {...}, itemKey?: 'discoveryId' }; Listen im Ergebnis (items, rows, candidates, contacts, …) werden AUTOMATISCH zu Items — outputPath NUR setzen, wenn die Liste unter einem anderen Pfad liegt (falscher outputPath = 0 Items). mode perItem (Default) oder allItems. " +
       "FIRMENBEZUG: Jeder Lauf gilt fuer GENAU EINE Firma; ihr vollstaendiger Kontext (Stammdaten, Profil, Finanzen/Kennzahlen, Handelsregister inkl. Geschaeftsfuehrung, Kontakte, CRM) liegt dem Lauf vor. " +
       "MODELLSTUFE: workflow_save, workflow_update und workflow_from_conversation funktionieren NUR mit einem Chat-Modell der Stufe S (Claude Opus/Fable, GPT-5.6 Sol/Terra, GPT-5.5 …). Kommt {blockiert:'modellstufe'} zurueck, sag dem Nutzer klar, dass das Anlegen blockiert ist, weil es ein staerkeres Modell braucht (Modell wechseln oder im Editor anlegen). " +

@@ -31,6 +31,8 @@ export const WERKZEUG_ROLLEN_ARTEN: readonly WerkzeugRollenArt[] = ["brief_verse
 export interface RestParameter {
   type: "string" | "number" | "integer" | "boolean";
   description: string;
+  /** Kurzer Name fuer die Rueckfrage vor dem Aufruf ("Brief in Versendio"); ohne = Name des Parameters. */
+  titel?: string;
   enum?: string[];
   maxLength?: number;
 }
@@ -67,6 +69,11 @@ export interface RestAnfrage {
    * einfachen Felder der obersten Ebene der Antwort.
    */
   ergebnis?: Record<string, string>;
+  /**
+   * Nur Versand: Feld im JSON-Rumpf, an dem der Dienst eine Wiederholung erkennt. AVA sendet dort eine
+   * aus dem Vorgangsschluessel abgeleitete UUID, damit auch der Dienst denselben Versand nur einmal bucht.
+   */
+  wiederholungsschutz?: string;
 }
 
 /** Zusatzangaben fuer Aufrufe der Wirkungsklasse `versand`. */
@@ -80,6 +87,8 @@ export interface RestVersand {
    * Gruppe, die zusammen angezeigt wird ([["vorname", "nachname"], ["plz", "ort"]]).
    */
   empfaenger: string[][];
+  /** Ein Satz fuer die Rueckfrage, wenn mehr zu wissen ist als Empfaenger und Datei. */
+  hinweis?: string;
   /** Feld des Ergebnisses mit der Kennung des Vorgangs beim Dienst (wird als Beleg festgehalten). */
   beleg?: string;
 }
@@ -133,6 +142,11 @@ export interface DienstVorlage {
   /** Adresse des Dienstes; bei REST-Vorlagen die Basisadresse, unter der alle Aufrufe liegen. */
   url: string;
   /**
+   * Nur REST-Vorlagen: weitere Basisadressen mit derselben Schnittstelle, zum Testen ohne echten
+   * Versand. Fest im Code wie `url`; andere Adressen werden nie zu einem REST-Dienst.
+   */
+  testadressen?: string[];
+  /**
    * mcp = Werkzeugdienst, a2a = Agent. REST-Vorlagen tragen hier ebenfalls "mcp"
    * (fuer die Eingabemaske ein Werkzeugdienst) und zusaetzlich `rest`; massgeblich
    * fuer die Anbindung ist `rest`.
@@ -153,61 +167,49 @@ export interface DienstVorlage {
 
 // ---- Versendio (Briefversand) ----------------------------------------------------
 //
-// Oeffentlich belegt (Website des Anbieters, Stand 2026-12-12): Basisadresse,
-// Schluessel als Bearer und `POST /contacts` mit den unten abgebildeten Feldern
-// (Antwort 201). Alles Weitere steht nur in der Dokumentation in der Versendio-App.
-//
-// EINZIGE STELLE ZUM NACHTRAGEN: Sobald die Angaben des Anbieters vorliegen, hier
-// Methode, Pfad, Felder und Antwort eintragen. Solange ein Eintrag `null` ist, ist
-// der Aufruf nicht freigeschaltet (kein Werkzeug, nicht aufrufbar). Nichts raten.
-//
-// Form eines Eintrags (Platzhalter, KEINE Angabe des Anbieters):
-//   briefVersenden: {
-//     methode: "POST",
-//     pfad: "/<Pfad laut Anbieter>",
-//     abbildung: {
-//       datei: { nach: "datei", feld: "<Feldname der PDF-Datei>" },
-//       nachname: { nach: "formular", feld: "<Feldname>" },   // bei JSON-Rumpf: nach: "rumpf"
-//       …
-//     },
-//     ergebnis: { kennung: "<Feld mit der Kennung des Briefs>", status: "<Feld mit dem Stand>" },
-//   },
-//   statusAbfragen: { methode: "GET", pfad: "/<Pfad laut Anbieter>/{kennung}", abbildung: { kennung: { nach: "pfad" } }, ergebnis: { status: "<Feld>" } },
-//   verbindungstest: { methode: "GET", pfad: "/<harmloser Lesezugriff laut Anbieter>" },
-// Weichen die Felder des Anbieters von den vorbereiteten Parametern ab (etwa Kennung
-// eines Kontakts statt Anschrift), die Parameter des Aufrufs weiter unten mit anpassen.
-const VERSENDIO_ANBIETERANGABEN: {
-  verbindungstest: RestTest | null;
-  briefVersenden: RestAnfrage | null;
-  statusAbfragen: RestAnfrage | null;
-} = {
-  verbindungstest: null,
-  briefVersenden: null,
-  statusAbfragen: null,
-};
+// Belegt durch den veroeffentlichten Quelltext der Schnittstelle
+// (https://github.com/novax-digital/versendio, Stand 2026-12-29): Schluessel als Bearer,
+// `POST /contacts` und `POST /letters/send`. Verschickt wird immer ein Brief, der in
+// Versendio angelegt und versandbereit ist (letterId), mit Platzhaltern fuer den
+// Empfaenger. Ein PDF nimmt die Schnittstelle nicht an, und sie nennt weder die
+// angelegten Briefe noch den Stand eines Versands; dafuer gibt es hier deshalb keinen Aufruf.
 
 const VERSENDIO_ANSCHRIFT: Record<string, RestParameter> = {
   anrede: { type: "string", description: "Anrede des Empfängers, z. B. Herr oder Frau", maxLength: 40 },
-  vorname: { type: "string", description: "Vorname des Empfängers", maxLength: 120 },
-  nachname: { type: "string", description: "Nachname des Empfängers", maxLength: 120 },
-  firma: { type: "string", description: "Firma des Empfängers", maxLength: 200 },
+  vorname: { type: "string", description: "Vorname des Empfängers", maxLength: 80 },
+  nachname: { type: "string", description: "Nachname des Empfängers", maxLength: 80 },
+  firma: { type: "string", description: "Firma des Empfängers", maxLength: 160 },
   strasse: { type: "string", description: "Straße und Hausnummer", maxLength: 200 },
-  plz: { type: "string", description: "Postleitzahl", maxLength: 20 },
+  plz: { type: "string", description: "Postleitzahl", maxLength: 10 },
   ort: { type: "string", description: "Ort", maxLength: 120 },
-  land: { type: "string", description: "Land in der Schreibweise, die Versendio erwartet (nicht belegt; im Zweifel weglassen)", maxLength: 80 },
+  land: { type: "string", description: "Land als zweistelliger Code, z. B. DE (Standard)", maxLength: 2 },
 };
+
+/** Anschrift im JSON-Rumpf; `unter` = Objekt, in dem sie steht ("recipient."). */
+const versendioAnschrift = (unter = ""): Record<string, RestZiel> => ({
+  anrede: { nach: "rumpf", feld: `${unter}salutation` },
+  vorname: { nach: "rumpf", feld: `${unter}firstName` },
+  nachname: { nach: "rumpf", feld: `${unter}lastName` },
+  firma: { nach: "rumpf", feld: `${unter}company` },
+  strasse: { nach: "rumpf", feld: `${unter}street` },
+  plz: { nach: "rumpf", feld: `${unter}zip` },
+  ort: { nach: "rumpf", feld: `${unter}city` },
+  land: { nach: "rumpf", feld: `${unter}country` },
+});
 
 const VERSENDIO: DienstVorlage = {
   id: "versendio",
   art: "mcp",
   name: "Versendio",
   url: "https://app.versendio.de/api/v1",
+  // Eigener Nachbau der beiden Aufrufe zum Testen von Kontaktstrecken: druckt und verschickt nichts.
+  testadressen: ["https://ava-dienste-simulator.vercel.app/api/v1"],
   zugang: "zugangscode",
   hinweis:
     "Briefversand über dein Versendio-Konto: Druck, Kuvertierung und Zustellung. Den Schlüssel (beginnt mit vk_live_) erzeugst du in Versendio unter Einstellungen → Integrationen und trägst ihn hier ein. " +
-    "Im Moment kann AVA dort Kontakte anlegen. Briefe verschicken und den Stand abfragen folgt, sobald die Angaben des Anbieters vorliegen.",
+    "Den Brief legst du einmal in Versendio an, mit Platzhaltern für den Empfänger; AVA verschickt ihn nach deiner Freigabe an einzelne Empfänger. Ein eigenes PDF nimmt Versendio darüber nicht an.",
   rest: {
-    test: VERSENDIO_ANBIETERANGABEN.verbindungstest,
+    test: null,
     aufrufe: [
       {
         name: "kontakt_anlegen",
@@ -216,50 +218,47 @@ const VERSENDIO: DienstVorlage = {
           "Legt in Versendio einen Kontakt mit Postanschrift an (Empfänger für Briefe). Braucht Straße, Postleitzahl und Ort sowie Nachname oder Firma. Das ist kein Briefversand.",
         wirkung: "anlegen",
         parameter: { type: "object", properties: VERSENDIO_ANSCHRIFT, required: ["strasse", "plz", "ort"] },
-        anfrage: {
-          methode: "POST",
-          pfad: "/contacts",
-          abbildung: {
-            anrede: { nach: "rumpf", feld: "salutation" },
-            vorname: { nach: "rumpf", feld: "firstName" },
-            nachname: { nach: "rumpf", feld: "lastName" },
-            firma: { nach: "rumpf", feld: "company" },
-            strasse: { nach: "rumpf", feld: "street" },
-            plz: { nach: "rumpf", feld: "zip" },
-            ort: { nach: "rumpf", feld: "city" },
-            land: { nach: "rumpf", feld: "country" },
-          },
-          // Die Felder der Antwort sind nicht belegt: ohne `ergebnis` liefert das
-          // Werkzeug die einfachen Felder der Antwort, wie der Dienst sie nennt.
-        },
+        anfrage: { methode: "POST", pfad: "/contacts", abbildung: versendioAnschrift(), ergebnis: { kennung: "contact.id" } },
       },
       {
         name: "brief_versenden",
         titel: "Brief versenden",
         beschreibung:
-          "Übergibt einen fertigen Brief als PDF an Versendio zum Drucken, Kuvertieren und Zustellen. Kostet Geld und lässt sich nicht zurückholen; AVA fragt vor jedem Versand einzeln nach.",
+          "Verschickt einen in Versendio angelegten, versandbereiten Brief an einen Empfänger: Versendio setzt die Anschrift ein, druckt, kuvertiert und stellt zu. Braucht die Kennung des Briefs aus Versendio (UUID); ein PDF oder einen Text aus AVA nimmt Versendio nicht an. " +
+          "Kostet Geld und lässt sich nicht zurückholen; AVA fragt vor jedem Versand einzeln nach.",
         wirkung: "versand",
         rolle: "brief_versenden",
         parameter: {
           type: "object",
           properties: {
-            datei: { type: "string", description: "Der freigegebene Brief als PDF: Pfad der Datei auf diesem Rechner oder ihre Kennung in der Dokumenten-Ablage", maxLength: 1000 },
+            briefId: { type: "string", titel: "Brief in Versendio", description: "Kennung des in Versendio angelegten Briefs (UUID, steht dort in der Adresszeile des Briefs). Vom Nutzer erfragen, nie raten.", maxLength: 60 },
             ...VERSENDIO_ANSCHRIFT,
+            farbe: { type: "boolean", titel: "Farbdruck", description: "Farbig drucken (Standard: schwarz-weiß)" },
+            beidseitig: { type: "boolean", titel: "beidseitig", description: "Beidseitig drucken (Standard: einseitig)" },
+            einschreiben: { type: "string", titel: "Einschreiben", description: "none = normaler Brief (Standard), einwurf = Einwurf-Einschreiben, einschreiben = Einschreiben, rueckschein = Einschreiben mit Rückschein", enum: ["none", "einwurf", "einschreiben", "rueckschein"] },
           },
-          required: ["datei", "strasse", "plz", "ort"],
+          required: ["briefId", "strasse", "plz", "ort"],
         },
-        versand: { kanal: "brief", gegenstand: "Brief", empfaenger: [["anrede", "vorname", "nachname"], ["firma"], ["strasse"], ["plz", "ort"], ["land"]], beleg: "kennung" },
-        anfrage: VERSENDIO_ANBIETERANGABEN.briefVersenden,
-        gesperrtWeil: REST_NICHT_FREIGESCHALTET,
-      },
-      {
-        name: "status_abfragen",
-        titel: "Status abfragen",
-        beschreibung: "Fragt bei Versendio den Stand eines übergebenen Briefs ab (Kennung aus dem Versand).",
-        wirkung: "lesen",
-        parameter: { type: "object", properties: { kennung: { type: "string", description: "Kennung des Briefs bei Versendio (aus dem Ergebnis von Brief versenden)", maxLength: 200 } }, required: ["kennung"] },
-        anfrage: VERSENDIO_ANBIETERANGABEN.statusAbfragen,
-        gesperrtWeil: REST_NICHT_FREIGESCHALTET,
+        versand: {
+          kanal: "brief",
+          gegenstand: "Brief",
+          empfaenger: [["anrede", "vorname", "nachname"], ["firma"], ["strasse"], ["plz", "ort"], ["land"]],
+          hinweis: "Es geht der Brief raus, der in Versendio unter dieser Kennung angelegt ist. Ein in AVA vorbereiteter Text wird nicht mitgeschickt.",
+          beleg: "kennung",
+        },
+        anfrage: {
+          methode: "POST",
+          pfad: "/letters/send",
+          abbildung: {
+            briefId: { nach: "rumpf", feld: "letterId" },
+            ...versendioAnschrift("recipient."),
+            farbe: { nach: "rumpf", feld: "options.color" },
+            beidseitig: { nach: "rumpf", feld: "options.duplex" },
+            einschreiben: { nach: "rumpf", feld: "options.registered" },
+          },
+          ergebnis: { kennung: "jobId", status: "status", preisCent: "priceCents" },
+          wiederholungsschutz: "idempotencyKey",
+        },
       },
     ],
   },
@@ -305,11 +304,16 @@ export function adresseEinheitlich(adresse: string | undefined | null): string {
   }
 }
 
-/** REST-Vorlage, deren Basisadresse genau diese Adresse ist. */
+/** Alle Basisadressen, unter denen AVA die Aufrufe dieser Vorlage ausfuehrt. */
+export function vorlagenAdressen(v: DienstVorlage): string[] {
+  return [v.url, ...(v.testadressen ?? [])];
+}
+
+/** REST-Vorlage, zu deren Basisadressen genau diese Adresse gehoert. */
 export function restVorlageFuerAdresse(adresse: string | undefined | null, vorlagen: readonly DienstVorlage[] = DIENST_VORLAGEN): DienstVorlage | null {
   const a = adresseEinheitlich(adresse);
   if (!a) return null;
-  return vorlagen.find((v) => v.rest && adresseEinheitlich(v.url) === a) ?? null;
+  return vorlagen.find((v) => v.rest && vorlagenAdressen(v).some((x) => adresseEinheitlich(x) === a)) ?? null;
 }
 
 /** Vorbereitete, aber noch nicht freigeschaltete Aufrufe einer Vorlage (Anzeige als Hinweis). */

@@ -2,11 +2,14 @@
 //
 // Startet das vendierte Paket @ava/register-delta (resources/p/rd/dist/cli.js)
 // als Kindprozess, so wie die Producer: eigener Chrome per Selenium, eigene IP
-// des Nutzers, Budget 60 Abfragen je Stunde. Bearer-Token kommt aus einer
+// des Nutzers, hoechstens 45 Abfragen je Stunde (portal-buch.ts). Bearer-Token kommt aus einer
 // Datei (0600) im userData-Verzeichnis, die bei jeder Erneuerung neu
 // geschrieben wird; der Kindprozess liest sie vor jedem Gateway-Aufruf.
 // Pausen: Einstellung aus, Organisation sperrt, abgemeldet, Akku (wenn
 // gewuenscht). Logs landen im Producer-Log-Puffer unter "register-delta".
+// Vorrang der Importe (PM-2026-0101): Producer, Mithelfen und Live-Suche zaehlen ihre Abfragen in
+// einem gemeinsamen Abfragebuch je Rechner. Brauchen Importe das Portal, pausiert der Kindprozess
+// von selbst (pausenGrund "import"); er wird dafuer nicht beendet.
 
 import { EventEmitter } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -18,6 +21,8 @@ import { producerLogBuffer } from "../producer-log-buffer";
 import { featureEnabled, onOrgPolicyChange } from "../org-policy";
 import { resolveProducerDirUnder } from "../producer-dirs";
 import { power, spawner } from "../../core/platform";
+import type { PortalVerbrauch } from "../../shared/portal-verbrauch";
+import { PORTAL_JE_STUNDE, PortalBuch } from "./portal-buch";
 import { MithelfenSettingsStore, type MithelfenQuelle } from "./settings-store";
 
 export { MithelfenSettingsStore };
@@ -54,11 +59,17 @@ function beschreibeJob(art: string, payload: Record<string, unknown>): string {
   return `${firmen} ${art.startsWith("at_") || art.startsWith("uk_") || art === "insolvenz" ? "Firmen" : "Blätter"}${payload.grund ? ` (${String(payload.grund)})` : ""}`;
 }
 const TOKEN_INTERVAL_MS = 5 * 60_000;
+/** So oft wird der Verbrauch am Registerportal fuer die Anzeige nachgesehen. */
+const VERBRAUCH_BLICK_MS = 20_000;
+/** Gruende, aus denen der Kindprozess von selbst wartet; er bleibt dabei am Leben. */
+const WARTET_SELBST: ReadonlySet<MithelfenStatus["pausenGrund"]> = new Set(["gesperrt", "import", "platz"] as const);
 
 export interface MithelfenSupervisorOptions {
   userDataDir: string;
   resourcesRoot: string;
   gatewayUrl: string;
+  /** Ordner des gemeinsamen Abfragebuchs; ohne Angabe zaehlt jeder Prozess fuer sich. */
+  portalBuchOrdner?: string;
   getAccessToken: () => Promise<string | null>;
   getActorId: () => string | null;
   settings: MithelfenSettingsStore;
@@ -77,18 +88,20 @@ type KindZustand = {
   abfragenLetzteStunde: number;
   gesperrtBis: string | null;
   letzterFehler: string | null;
+  wartetAuf: "import" | "platz" | null;
 };
 
 export class MithelfenSupervisor extends EventEmitter {
   private child: ChildProcess | null = null;
   private tokenTimer: NodeJS.Timeout | null = null;
   private signedIn = false;
-  private zustand: KindZustand = { laeuft: false, aktuellerJob: null, jobsErledigt: 0, abfragenLetzteStunde: 0, gesperrtBis: null, letzterFehler: null };
+  private zustand: KindZustand = { laeuft: false, aktuellerJob: null, jobsErledigt: 0, abfragenLetzteStunde: 0, gesperrtBis: null, letzterFehler: null, wartetAuf: null };
   private readonly tokenFile: string;
   private readonly verlaufFile: string;
   private verlaufCache: MithelfenVerlauf | null = null;
   private stopping = false;
   private standGemeldet: string | null = null;
+  private readonly buch: PortalBuch | null;
 
   constructor(private readonly o: MithelfenSupervisorOptions) {
     super();
@@ -96,6 +109,17 @@ export class MithelfenSupervisor extends EventEmitter {
     mkdirSync(dir, { recursive: true });
     this.tokenFile = join(dir, "worker.token");
     this.verlaufFile = join(dir, "verlauf.json");
+    this.buch = o.portalBuchOrdner ? new PortalBuch(o.portalBuchOrdner) : null;
+    if (this.buch) {
+      let zuletzt = JSON.stringify(this.portal());
+      const t = setInterval(() => {
+        const jetzt = JSON.stringify(this.portal());
+        if (jetzt === zuletzt) return;
+        zuletzt = jetzt;
+        this.emit("status", this.status());
+      }, VERBRAUCH_BLICK_MS);
+      t.unref?.();
+    }
     onOrgPolicyChange(() => void this.abgleichen("policy"));
     power().on("on-battery", () => void this.abgleichen("akku"));
     power().on("on-ac", () => void this.abgleichen("netz"));
@@ -127,7 +151,19 @@ export class MithelfenSupervisor extends EventEmitter {
     if (!this.entry()) return "nicht_installiert";
     if (s.nurNetzbetrieb && power().isOnBatteryPower()) return "akku";
     if (this.zustand.gesperrtBis && Date.parse(this.zustand.gesperrtBis) > Date.now()) return "gesperrt";
+    // "platz" betrifft nur das Registerportal; an anderen Quellen arbeitet der Worker weiter.
+    if (this.zustand.wartetAuf && !this.zustand.aktuellerJob) return this.zustand.wartetAuf;
     return null;
+  }
+
+  /** Verbrauch dieses Rechners am Registerportal, aus dem gemeinsamen Abfragebuch. */
+  private portal(): PortalVerbrauch | null {
+    const eintraege = this.buch?.eintraege() ?? null;
+    if (!eintraege) return null;
+    const jeZweck: PortalVerbrauch["jeZweck"] = { register: 0, liste: 0, suche: 0, pflege: 0 };
+    for (const e of eintraege) jeZweck[e.zweck]++;
+    const anspruch = this.buch?.anspruch() ?? null;
+    return { gesamt: eintraege.length, grenze: PORTAL_JE_STUNDE, jeZweck, listenWarten: anspruch?.listen ?? 0, importAktiv: anspruch !== null };
   }
 
   verlauf(): MithelfenVerlauf {
@@ -193,6 +229,7 @@ export class MithelfenSupervisor extends EventEmitter {
       aktuellerJob: this.zustand.aktuellerJob,
       jobsErledigt: this.zustand.jobsErledigt,
       abfragenLetzteStunde: this.zustand.abfragenLetzteStunde,
+      portal: this.portal(),
       gesperrtBis: this.zustand.gesperrtBis,
       letzterFehler: this.zustand.letzterFehler,
       workerId: this.workerId(),
@@ -220,7 +257,7 @@ export class MithelfenSupervisor extends EventEmitter {
     if (pause === null && !this.child) {
       this.log(`start (${grund})`);
       await this.start();
-    } else if (pause !== null && pause !== "gesperrt" && this.child) {
+    } else if (pause !== null && !WARTET_SELBST.has(pause) && this.child) {
       this.log(`stop (${grund}: ${pause})`);
       await this.stop();
     }
@@ -257,6 +294,10 @@ export class MithelfenSupervisor extends EventEmitter {
     return true;
   }
 
+  private buchEnv(): Record<string, string> {
+    return this.o.portalBuchOrdner ? { AVA_PORTAL_BUCH: this.o.portalBuchOrdner } : {};
+  }
+
   private async start(): Promise<void> {
     const entry = this.entry();
     const workerId = this.workerId();
@@ -274,6 +315,7 @@ export class MithelfenSupervisor extends EventEmitter {
         WORKER_ART: "desktop",
         WORKER_TOKEN_FILE: this.tokenFile,
         ABFRAGEN_JE_STUNDE: "60",
+        ...this.buchEnv(),
         // Eigener Browser statt der Chrome-Installation der Person; der Worker
         // bevorzugt CHROME_BIN (findeChrome in portal.ts).
         ...(this.o.browserPfad?.() ? { CHROME_BIN: this.o.browserPfad()! } : {}),
@@ -315,6 +357,7 @@ export class MithelfenSupervisor extends EventEmitter {
       this.log(`beendet (code ${code ?? "-"}, signal ${signal ?? "-"})`);
       this.child = null;
       this.zustand.aktuellerJob = null;
+      this.zustand.wartetAuf = null;
       if (this.tokenTimer) clearInterval(this.tokenTimer);
       this.tokenTimer = null;
       if (!this.stopping) {
@@ -345,6 +388,7 @@ export class MithelfenSupervisor extends EventEmitter {
         env: {
           ...process.env,
           ...nodeCmd.env,
+          ...this.buchEnv(),
           ...(this.o.browserPfad?.() ? { CHROME_BIN: this.o.browserPfad()! } : {}),
           ...(this.o.treiberVerzeichnis?.() ? { PATH: `${this.o.treiberVerzeichnis()}${pathDelimiter}${process.env.PATH ?? ""}` } : {}),
         },

@@ -35,6 +35,7 @@
     "lint:jargon": "node scripts/check-jargon.mjs",
     "test:buying-center": "node scripts/test-buying-center.mjs",
     "test:mithelfen": "node scripts/test-mithelfen.mjs",
+    "test:portal-buch": "../../node_modules/.bin/tsx scripts/test-portal-buch.mts",
     "test:telegram-text": "node scripts/test-telegram-text.mjs",
     "test:mail-entwurf": "node scripts/test-mail-entwurf.mjs",
     "test:mail-verfolgung": "../../node_modules/.bin/tsx scripts/test-mail-verfolgung.mts",

@@ -15,7 +15,7 @@ import { versandWerkzeugMelden, versandWerkzeugVergessen } from "../agent/versan
 import { featureEnabled, onOrgPolicyChange } from "../org-policy";
 import { setzeWerkzeugArt } from "../workflows/catalog";
 import { rolleMelden, rolleVergessen } from "../workflows/rollen";
-import { DIENST_VORLAGEN, adresseEinheitlich, nichtFreigeschaltet, restVorlageFuerAdresse, type DienstVorlage } from "../../shared/dienst-vorlagen";
+import { DIENST_VORLAGEN, adresseEinheitlich, nichtFreigeschaltet, restVorlageFuerAdresse, vorlagenAdressen, type DienstVorlage } from "../../shared/dienst-vorlagen";
 import { McpVerbindung, fehlerText, zugangsKopfzeilen } from "./client";
 import { agentenkarteLaden, auftragSenden, auftragStatus } from "./a2a";
 import { REST_MAX_ANTWORT_BYTES, REST_ZEITLIMIT_MS, RestFehler, baueTestAnfrage, basisadresse, geheimnisWerte, ohneGeheimnisse, pruefeRestVorlage, restZugangsKopfzeilen, sende, type DateiQuelle } from "./rest";
@@ -306,7 +306,7 @@ export class McpDienste extends EventEmitter {
   /**
    * REST-Vorlage: Vorlage pruefen, Zugang testen (wenn der Anbieter dafuer einen
    * harmlosen Lesezugriff nennt), freigeschaltete Aufrufe als Werkzeuge anmelden.
-   * Adresse und Aufrufe kommen aus der Vorlage im Code, nie aus dem Speicher.
+   * Adressen und Aufrufe kommen aus der Vorlage im Code, nie aus dem Speicher.
    */
   private async verbindeRest(l: Laufend, opts: { werfen?: boolean } = {}): Promise<void> {
     const lokalErlaubt = this.deps.test?.lokalErlaubt === true;
@@ -317,8 +317,10 @@ export class McpDienste extends EventEmitter {
       if (!vorlage || !rest) throw new Error("Für diesen Dienst gibt es in dieser Version von AVA keine Vorlage mehr. Bitte den Dienst entfernen.");
       const probleme = pruefeRestVorlage(vorlage, { lokalErlaubt });
       if (probleme.length > 0) throw new Error(`Die Vorlage für ${vorlage.name} ist fehlerhaft (${probleme[0]}).`);
-      const basis = basisadresse(vorlage, lokalErlaubt);
-      if (adresseEinheitlich(l.dienst.url) !== adresseEinheitlich(vorlage.url)) throw new Error("Die gespeicherte Adresse passt nicht zur Vorlage. Bitte den Dienst entfernen und neu verbinden.");
+      // Die Aufrufe gehen an die gespeicherte Adresse, aber nur, wenn die Vorlage sie nennt (echt oder zum Testen).
+      const adresse = vorlagenAdressen(vorlage).find((x) => adresseEinheitlich(x) === adresseEinheitlich(l.dienst.url));
+      const basis = basisadresse(vorlage, lokalErlaubt, adresse);
+      if (!adresse) throw new Error("Die gespeicherte Adresse passt nicht zur Vorlage. Bitte den Dienst entfernen und neu verbinden.");
       const grenzen = { zeitlimitMs: rest.zeitlimitMs ?? REST_ZEITLIMIT_MS, maxBytes: rest.maxAntwortBytes ?? REST_MAX_ANTWORT_BYTES, geheim };
       // Wirft, wenn der Zugang fehlt oder unzulaessige Zeichen enthaelt.
       restZugangsKopfzeilen(vorlage, l.geheimnisse);

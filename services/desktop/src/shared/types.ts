@@ -70,7 +70,7 @@ export const ORG_FEATURES = [
   { key: "workflows", label: "Workflows", hinweis: "Gespeicherte Ablaeufe (Tool-Ketten) mit Zeitplan, Ereignis-Trigger und Freigaben" },
   { key: "heute", label: "Heute-Liste", hinweis: "Startansicht im Chat mit den Handlungen, die jetzt dran sind (Anrufe mit Person und Nummer, wartende Entscheidungen), dazu der Eintrag in der Chat-Seitenleiste und die Chat-Werkzeuge" },
   { key: "vorschlaege", label: "Vorschlaege im Chat", hinweis: "KI-erzeugte naechste Schritte auf der Chat-Startseite und im Gespraech (aus = nur feste Liste, keine KI-Aufrufe)" },
-  { key: "stammdaten.mithelfen", label: "Stammdaten mitpflegen", hinweis: "Rechner der Mitglieder duerfen Register-Jobs abarbeiten (Handelsregister-Abfragen mit eigener IP, 60 je Stunde)" },
+  { key: "stammdaten.mithelfen", label: "Stammdaten mitpflegen", hinweis: "Rechner der Mitglieder duerfen Register-Jobs abarbeiten (Handelsregister-Abfragen mit eigener IP, hoechstens 45 je Stunde, eigene Importe gehen vor)" },
   { key: "relevanz", label: "Relevanz", hinweis: "Naehe-Wert je Firma und Person aus dem eigenen Verhalten des Mitglieds (Ansichten, Chat, Uebernahmen). Aus = keine Erfassung, keine Anzeige, keine Chat-Tools" },
   { key: "verflechtungen", label: "Firmen-Verflechtungen", hinweis: "Gesellschafterlisten aus dem Handelsregister laden und mit dem eigenen KI-Modell auswerten (Gesellschafter, Beteiligungen, Personen)" },
   { key: "sprachmodus", label: "Sprachmodus", hinweis: "Mit AVA sprechen (OpenAI Realtime, Speech-to-Speech). Braucht einen OpenAI-Schluessel; Gespraechsminuten kosten mehr als Chat. Aus = kein Knopf, keine Einstellung, kein Werkzeug" },

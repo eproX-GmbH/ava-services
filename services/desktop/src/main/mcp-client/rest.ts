@@ -14,7 +14,7 @@ import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import * as yup from "yup";
-import { REST_WIRKUNGEN, WERKZEUG_ROLLEN_ARTEN, type DienstVorlage, type RestAnfrage, type RestAufruf, type RestParameter, type RestTest } from "../../shared/dienst-vorlagen";
+import { REST_WIRKUNGEN, WERKZEUG_ROLLEN_ARTEN, type DienstVorlage, type RestAnfrage, type RestAufruf, type RestParameter, type RestTest, vorlagenAdressen } from "../../shared/dienst-vorlagen";
 import type { McpGeheimnisse } from "./store";
 
 export const REST_ZEITLIMIT_MS = 30_000;
@@ -64,10 +64,10 @@ const GESPERRTE_SCHLUESSEL = new Set(["__proto__", "prototype", "constructor"]);
  * Basisadresse der Vorlage. Nur https; http auf dem eigenen Rechner nur mit dem
  * Testschalter (scripts/test-dienst-rest.mts).
  */
-export function basisadresse(v: DienstVorlage, lokalErlaubt = false): URL {
+export function basisadresse(v: DienstVorlage, lokalErlaubt = false, adresse = v.url): URL {
   let u: URL;
   try {
-    u = new URL(v.url);
+    u = new URL(adresse);
   } catch {
     throw new RestFehler(`Vorlage ${v.name}: Die Basisadresse ist keine gültige Internetadresse.`, "eingabe");
   }
@@ -95,7 +95,7 @@ export function pruefeRestVorlage(v: DienstVorlage, opts: { lokalErlaubt?: boole
   const rest = v.rest;
   if (!rest) return [`${v.name}: keine REST-Beschreibung`];
   try {
-    basisadresse(v, opts.lokalErlaubt === true);
+    for (const adresse of vorlagenAdressen(v)) basisadresse(v, opts.lokalErlaubt === true, adresse);
   } catch (err) {
     p.push(err instanceof Error ? err.message : String(err));
   }
@@ -160,6 +160,10 @@ export function pruefeRestVorlage(v: DienstVorlage, opts: { lokalErlaubt?: boole
     if ((q.methode === "GET" || q.methode === "DELETE") && (mitRumpf || mitUpload)) p.push(`${wo}: ${q.methode} ohne Rumpf`);
     for (const [feld, stelle] of Object.entries(q.ergebnis ?? {})) {
       if (GESPERRTE_SCHLUESSEL.has(feld) || !FELD_RE.test(stelle)) p.push(`${wo}: Ergebnisfeld „${feld}“ ist nicht erlaubt`);
+    }
+    if (q.wiederholungsschutz !== undefined) {
+      if (a.wirkung !== "versand" || !mitRumpf) p.push(`${wo}: Wiederholungsschutz nur bei Versand mit JSON-Rumpf`);
+      if (!FELD_RE.test(q.wiederholungsschutz) || q.wiederholungsschutz.split(".").some((s) => GESPERRTE_SCHLUESSEL.has(s))) p.push(`${wo}: Feldname „${q.wiederholungsschutz}“ ist nicht erlaubt`);
     }
     if (a.versand?.beleg && q.ergebnis && !(a.versand.beleg in q.ergebnis)) p.push(`${wo}: Beleg „${a.versand.beleg}“ fehlt in der Abbildung der Antwort`);
     // Die Rueckfrage zeigt den Empfaenger: was dort steht, muss auch an den Dienst gehen.
@@ -329,6 +333,12 @@ export interface GebauteAnfrage {
   dateien: Array<{ feld: string; datei: GeladeneDatei }>;
 }
 
+/** Aus einem Vorgangsschluessel immer dieselbe UUID (Version 5 der Form nach), als Wiederholungsschutz beim Dienst. */
+export function schluesselUuid(schluessel: string): string {
+  const h = createHash("sha1").update(`ava-vorgang:${schluessel}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 function setze(ziel: Record<string, unknown>, feld: string, wert: unknown): void {
   const teile = feld.split(".");
   let o = ziel;
@@ -351,7 +361,7 @@ function innerhalb(basis: URL, url: URL): boolean {
  * Parameter auf Pfad, Abfrage, JSON-Rumpf oder Datei-Upload abbilden. Das
  * Ergebnis liegt immer unterhalb der Basisadresse; sonst wird nichts gesendet.
  */
-export function baueAnfrage(basis: URL, anfrage: RestAnfrage, args: Record<string, unknown>, dateien: Record<string, GeladeneDatei> = {}): GebauteAnfrage {
+export function baueAnfrage(basis: URL, anfrage: RestAnfrage, args: Record<string, unknown>, dateien: Record<string, GeladeneDatei> = {}, vorgangsSchluessel?: string): GebauteAnfrage {
   const ziele = Object.entries(anfrage.abbildung);
   const pfad = anfrage.pfad.replace(PLATZHALTER_RE, (_ganz, ph: string) => {
     const param = ziele.find(([name, z]) => z.nach === "pfad" && (z.feld ?? name) === ph)?.[0];
@@ -388,6 +398,7 @@ export function baueAnfrage(basis: URL, anfrage: RestAnfrage, args: Record<strin
       upload.push({ feld, datei: d });
     }
   }
+  if (anfrage.wiederholungsschutz && vorgangsSchluessel) setze((json ??= {}), anfrage.wiederholungsschutz, schluesselUuid(vorgangsSchluessel));
   if (!innerhalb(basis, url)) throw new RestFehler("Der Aufruf läge außerhalb der Adresse des Dienstes und wurde nicht gesendet.", "eingabe");
   if (upload.length > 0) formular ??= [];
   return { methode: anfrage.methode, url, json, formular, dateien: upload };
@@ -419,6 +430,21 @@ const SICHER_NICHT_GESENDET_RE = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREAC
 function ursache(err: unknown): string {
   const c = (err as { cause?: { code?: unknown } } | null)?.cause;
   return typeof c?.code === "string" ? c.code : "";
+}
+
+/** Aus einer JSON-Fehlerantwort nur den Satz fuer Menschen (`message`, `error`, `detail`), sonst den Text wie er ist. */
+export function fehlerKlartext(text: string): string {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown> | null;
+    const innen = j && typeof j.error === "object" && j.error !== null ? (j.error as Record<string, unknown>) : j;
+    for (const feld of ["message", "detail", "error", "title"]) {
+      const v = innen?.[feld] ?? j?.[feld];
+      if (typeof v === "string" && v.trim()) return v;
+    }
+  } catch {
+    // kein JSON: Text so weitergeben
+  }
+  return text;
 }
 
 /**
@@ -490,7 +516,7 @@ export async function sende(a: GebauteAnfrage, zugang: Record<string, string>, o
     } catch {
       abgerissen = true;
     }
-    const kurz = ohneGeheimnisse(text.replace(/\s+/g, " ").trim().slice(0, 300), opts.geheim);
+    const kurz = ohneGeheimnisse(fehlerKlartext(text).replace(/\s+/g, " ").trim().slice(0, 300), opts.geheim);
     if (status >= 300 && status < 400) throw new RestFehler(`Der Dienst leitet auf eine andere Adresse um (Status ${status}). AVA folgt dem nicht.`, "ungewiss", status);
     if (status === 401 || status === 403) throw new RestFehler(`Status ${status}: Der Dienst lehnt den Zugang ab.`, "abgelehnt", status);
     if (status >= 400 && status < 500) throw new RestFehler(`Der Dienst lehnt den Aufruf ab (Status ${status})${kurz ? `: ${kurz}` : ""}`, "abgelehnt", status);

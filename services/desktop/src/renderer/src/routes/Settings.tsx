@@ -703,6 +703,8 @@ function MithelfenZeile() {
     akku: "pausiert im Akkubetrieb",
     nicht_installiert: "nicht installiert",
     gesperrt: "Registerportal hat vorübergehend gesperrt",
+    import: "pausiert, eigene Importe gehen vor",
+    platz: "pausiert, Anteil dieser Stunde aufgebraucht",
   };
   const art: Record<string, string> = {
     front: "Nummernfront",
@@ -739,7 +741,7 @@ function MithelfenZeile() {
       {s.aktiv && (
         <>
           {" · Abfragen letzte Stunde: "}
-          <code>{s.abfragenLetzteStunde}/60</code>
+          <code>{s.portal ? `${s.portal.gesamt}/${s.portal.grenze}` : `${s.abfragenLetzteStunde}/60`}</code>
           {" · erledigt: "}
           <code>{s.jobsErledigt}</code>
         </>

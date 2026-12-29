@@ -51,6 +51,8 @@ export const StufeShape = z.object({
   optional: z.boolean().optional(),
   grundlagePflicht: z.boolean().optional(),
   workflowId: z.string().trim().max(80).optional(),
+  /** Kennung der Vorlage, die beim ausfuehrenden Dienst angelegt ist (z. B. ein Brief in Versendio). */
+  dienstVorlageId: z.string().trim().min(1).max(120).optional(),
   /** Wie oft eine Stufe nach „nicht erreicht“ erneut faellig wird (Standard 2). */
   wiederholungen: z.number().int().min(0).max(10).optional(),
   /** Arbeitstage bis zum naechsten Versuch (Standard 2). */

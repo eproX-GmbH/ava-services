@@ -157,6 +157,12 @@ Pfade: `D/` = `services/desktop/src/main/`, `G/` = `services/db-gateway/src/`.
 - AVV nach Art. 28 DSGVO für Geschäftskunden „auf Anfrage bzw. im Kundenkonto“;
   Druckstandort und Unterauftragnehmer nicht veröffentlicht.
 
+**Nachtrag 2026-12-29** (Quelltext des Anbieters, https://github.com/novax-digital/versendio): Der Brief geht
+über `POST /letters/send` mit `letterId` (Kennung eines in Versendio angelegten, versandbereiten Briefs, sie
+steht dort in der Adresszeile), Empfänger, Optionen und `idempotencyKey` (UUID). **Ein PDF nimmt die
+Schnittstelle nicht an,** einen Statusabruf und eine Liste der Briefe gibt es nicht. Ein von AVA je Lead
+geschriebener Brief lässt sich darüber also nicht verschicken, nur ein dort angelegter mit Platzhaltern.
+
 ### 2.6 Was für diesen Kunden schon gebaut ist und was davon nicht mehr passt
 
 - Close (C1), MCP-Client (C2), Rückkanal mit Zuordnung über die LinkedIn-Adresse (C4),
@@ -563,8 +569,9 @@ Registerportal ist noch nichts gelaufen. Kürzel: `G` = `services/db-gateway/src
 - **Entscheidung von Joyce** (siehe unten): E2 in der geänderten Form.
 - Register-Delta-Worker (Fly) neu ausrollen, damit auch er die Rolle der Personen mitliefert.
 - KS0: Trichter-Messung (braucht laufende AVA und Joyces Start), Klärungstermin, Versendio-Angaben aus der App, CompLeadly mit echtem Zugang.
-- KS6/KS7: Aufruf des Anbieters für den Briefversand (eine Stelle in `VERSENDIO_ANBIETERANGABEN`), Status-Abruf und Meldung bei leerem Guthaben.
+- KS6/KS7: Briefversand über Versendio ist seit 2026-12-29 gebaut (angelegter Brief, Kennung `dienstVorlageId` an der Stufe) und gegen den Dienste-Simulator erprobt, nicht gegen den echten Dienst. Einen Status-Abruf bietet der Anbieter nicht. Für je Lead geschriebene Briefe (PDF) braucht es einen anderen Dienst.
 - Web-App: Die Änderungen liegen uncommittet in einem eigenen Arbeitsbaum (`/Users/mac/Desktop/Repos/ava-app-strecken-wt`, abgezweigt von `origin/staging`), weil der Hauptcheckout auf einem alten `main` ohne Heute-Liste steht. `next build` lief nicht; ein echtes Handy und der echte Weg Web-App → Gateway → AVA sind ungeprüft.
+- KS5: Ereignisse aus CompLeadly schreiben die Strecke seit 2026-12-29 fort (`D/kontaktstrecke/dienst-anbindung.ts`, `D/dienst-ereignisse-waechter.ts`); erprobt gegen den Dienste-Simulator, nicht gegen den echten Dienst.
 - KS5: Antwortvorschlag direkt an der LinkedIn-Meldung (heute: Meldung der Watchlist, Vorschlag über den Chat).
 - Microsoft 365 (eigener Plan), Adressprüfung von der Server-Instanz (E6).
 - Bilanz-Leser an echten gespeicherten Abschlussblöcken prüfen (bisher nur nachgebaute Beispiele).

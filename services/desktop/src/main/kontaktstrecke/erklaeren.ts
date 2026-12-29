@@ -74,6 +74,7 @@ export function streckeErklaeren(s: Kontaktstrecke): string {
     const wer = st.ausfuehrung === "mensch" ? "Ich bereite vor, du führst aus und bestätigst es mir" : "Ich bereite vor und führe aus, sobald du diese eine Fassung freigegeben hast";
     const extras = [
       st.braucht && st.braucht.length > 0 ? `braucht ${st.braucht.map((b) => ({ email: "eine geprüfte Mail-Adresse", linkedin: "ein LinkedIn-Profil", telefon: "eine Telefonnummer", anschrift: "eine Anschrift" })[b]).join(" und ")}` : "",
+      st.dienstVorlageId ? `verschickt wird der beim Dienst angelegte Brief (Kennung ${st.dienstVorlageId}), kein Text aus AVA` : "",
       st.grundlagePflicht ? "nur mit dokumentierter Kontaktgrundlage" : "",
       st.optional ? "wird ausgelassen, wenn etwas davon fehlt" : "",
     ].filter(Boolean);

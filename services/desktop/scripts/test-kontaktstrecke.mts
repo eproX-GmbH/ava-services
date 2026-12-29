@@ -201,6 +201,24 @@ check(r.userDeclined === true && gemeldet.length === 0, "abgelehnt: nichts verse
 dienstAntwort = { gesendet: false, bereitsVorhanden: true, vorgang: { id: "kv_1", zustand: "uebergeben", beleg: "V-77" } };
 r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
 check(r.versendet === false && /nicht noch einmal versendet/.test(r.hinweis) && gemeldet.length === 2, "schon übergebene Fassung: kein zweiter Versand, Protokoll wird nachgezogen");
+dienstAntwort = { gesendet: false, bereitsVorhanden: true, vorgang: { id: "kv_1", zustand: "freigegeben", beleg: null } }; gemeldet.length = 0;
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(/offen/.test(r.error) && r.vorgangId === "kv_1" && gemeldet.length === 0, "früherer Versuch mit offenem Ausgang gilt nicht als übergeben");
+// Ein Dienst, der statt eines PDFs einen dort angelegten Brief verschickt.
+const vorlagenDienst: any = { ...briefWerkzeug, name: "mcp_versendio_brief_versenden", category: "mcp:versendio", parameters: { type: "object", properties: { briefId: {}, nachname: {}, vorname: {}, firma: {}, strasse: {}, plz: {}, ort: {}, vorgangsSchluessel: {}, leadId: {} }, required: ["briefId", "strasse", "plz", "ort", "vorgangsSchluessel"] } };
+rolleMelden(vorlagenDienst.name, "brief_versenden");
+verbunden = [vorlagenDienst]; dienstAufrufe = [];
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(/dort angelegt/.test(r.error) && /dienstVorlageId/.test(r.error) && dienstAufrufe.length === 0, "Dienst ohne PDF-Annahme und keine Kennung: klare Meldung, nichts versendet");
+dienstAntwort = { gesendet: true, bereitsVorhanden: false, ergebnis: { preisCent: 125 }, vorgang: { id: "kv_2", zustand: "uebergeben", beleg: "job_1" } };
+const stufeBrief = lang.stufen.find((s: any) => s.id === "brief") as any;
+stufeBrief.dienstVorlageId = "5a1f";
+const standVorher = leadBrief.stand;
+(leadBrief as any).stand = { opener: standVorher.opener, brief: { faelligAb: "2026-12-21" } };
+r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
+check(r.versendet === true && r.kosten === "1,25 €" && dienstAufrufe[0].briefId === "5a1f" && dienstAufrufe[0].nachname === "Berg" && !("datei" in dienstAufrufe[0]) && dienstAufrufe[0].vorgangsSchluessel === "kl_b:brief:5a1f", "Kennung an der Stufe: der angelegte Brief geht raus, auch ohne vorbereiteten Text");
+check(gemeldet.length === 2 && gemeldet[1].daten.vorlageId === "5a1f" && !("dokumentId" in gemeldet[1].daten), "festgehalten ist, welcher Brief rausging");
+delete stufeBrief.dienstVorlageId; (leadBrief as any).stand = standVorher;
 verbunden = []; gemeldet.length = 0;
 r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigeben"));
 check(/kein Dienst verbunden/.test(r.error) && r.dokumentId === dok.id && gemeldet.length === 0, "ohne Briefdienst: klare Meldung, nichts festgehalten");
@@ -251,6 +269,15 @@ const ohneDok: any[] = ablaeufeFuerStrecke(lang, { takt: 30, werkzeugDa: (n: str
 check(ohneDok.length === 6 && /als Text vorbereitet/.test(ohneDok.find((x) => x.stufe === "brief").hinweis) && !ohneDok.find((x) => x.stufe === "brief").def.nodes.some((n: any) => n.parameters.tool === "dokument_erzeugen"), "ohne Dokument-Werkzeug: Brief als Text, mit Hinweis; ohne Prüf-Werkzeug kein Prüf-Ablauf");
 const fremd: any[] = ablaeufeFuerStrecke({ ...lang, kriterien: [], stufen: [{ id: "messe", name: "Messe-Einladung", kanal: "messe", ausfuehrung: "mensch", nach: null, warteTage: 0 }] }, { takt: 60, werkzeugDa: () => true });
 check(fremd.length === 2 && fremd[1].def.nodes.length === 4 && /Messe-Einladung/.test(String(fremd[1].def.nodes[3].parameters.args.entwurf)), "unbekannter Kanal: Ablauf meldet den Schritt als dran, ohne Text zu schreiben");
+
+{
+  const mitVorlage: any = { ...lang, stufen: lang.stufen.map((s: any) => (s.id === "brief" ? { ...s, dienstVorlageId: "5a1f" } : s)) };
+  const p = ablaeufeFuerStrecke(mitVorlage, { takt: 60, werkzeugDa: () => true }).find((x: any) => x.stufe === "brief")!;
+  const { ausdrucksProbleme, resolveValue } = await load("../src/main/workflows/expressions.ts");
+  const fest = p.def.nodes.at(-1)!;
+  const text = resolveValue((fest.parameters as any).args.entwurf, { json: { anschrift: ["B GmbH", "Hauptstraße 5"] }, itemIndex: 0, inputItems: [], nodeOutput: () => [{ json: {} }], pairedIndex: () => 0, vars: {}, run: { index: 0, executionId: "x", workflowName: "x", dryRun: false } });
+  check(!p.def.nodes.some((n: any) => n.type === "ai") && ausdrucksProbleme(p.def.nodes).length === 0 && String(text).endsWith("geht er an:\n\nB GmbH\nHauptstraße 5"), "Brief beim Dienst angelegt: kein eigener Text, nur zur Freigabe mit Anschrift");
+}
 
 console.log("Workflows und Titel");
 check(toolActionKind("strecke_schritt_melden") === "additive" && toolActionKind("strecke_lead_aufnehmen") === "additive" && toolActionKind("strecke_lead_aendern") === "mutating" && toolActionKind("kontakt_sperren") === "mutating" && toolActionKind("strecke_faellig") === "read", "Wirkungsklassen im Workflow-Katalog");
@@ -471,6 +498,90 @@ console.log("Mehrere Personen einer Firma");
   firma = [person("kl_jan", "Jan Jung")];
   await verfolge(ereignis({ email: "info@muster.de" }));
   check(gemeldetM.length === 4 && gemeldetM[3].leadId === "kl_jan", "nur ein Lead bei der Firma: wie bisher");
+
+  console.log("Rückkanal verbundener Dienste schreibt die Strecke fort");
+  const { dienstZuStrecke, dienstArt, gleicheFirma } = await load("../src/main/kontaktstrecke/dienst-anbindung.ts");
+  const { ereignisKurz } = await load("../src/main/agent/tools/dienste.ts");
+  check(["connection_request_sent", "connection_request_accepted", "message_sent", "inmail_sent", "lead_replied", "Lead replied"].map(dienstArt).join() === "angefragt,angenommen,gesendet,gesendet,antwort,antwort" && ["profile_viewed", "lead_exported", "connection_request_withdrawn", null].every((t) => dienstArt(t) === null), "Art des Ereignisses, unabhängig vom Dienst");
+  check(gleicheFirma("Berg Maschinenbau GmbH & Co. KG", "Berg Maschinenbau") === true && gleicheFirma("Berg GmbH", "Tal AG") === false && gleicheFirma("Berg GmbH", "") === null, "Firmenname: Rechtsform zählt nicht, fehlende Angabe widerspricht nicht");
+  const roh = (typ: string, lead: any, mehr: any = {}): any => ({ id: `de_${Math.random()}`, dienst: "compleadly", typ, personId: null, companyId: null, empfangenAt: "2026-12-29T08:05:00.000Z", gelesenAt: null, ...mehr, nutzlast: { eventType: typ, timestamp: mehr.zeit ?? "2026-12-29T08:00:00.000Z", leadData: { linkedinUrl: "https://www.linkedin.com/in/eva-berg", ...lead }, ...(mehr.text ? { metadata: { message: mehr.text } } : {}) } });
+  const eva = { firstName: "Eva", lastName: "Berg", name: "Eva Berg", company: "Muster" };
+  const kk = ereignisKurz(roh("lead_replied", { firstName: "Eva", lastName: "Berg", company: "Muster" }, { text: "Klingt gut" }));
+  check(kk.text === "Klingt gut" && kk.name === "Eva Berg", "Text der Antwort und Name werden auch verschachtelt gelesen");
+  const modellAntworten: string[] = [];
+  let modellKlasse = "interesse";
+  const modell = async (x: any) => { modellAntworten.push(x.prompt); return JSON.stringify({ klasse: modellKlasse, begruendung: "Möchte mehr wissen.", wiedervorlage: null }); };
+  let alleLeads: any[] = [];
+  const { client: gwD, gemeldet: gemeldetD } = ((): any => {
+    const gemeldet: any[] = [];
+    const belege = new Set<string>();
+    return { gemeldet, client: { request: async (pfad: string, o: any = {}) => {
+      if (pfad.includes("/leads/firma/")) { const l = alleLeads.filter((x) => decodeURIComponent(pfad).endsWith(x.companyId)); return { lead: l[0] ?? null, vorhanden: null, aktivitaeten: [], strecke: null, weitere: l.slice(1).map((lead) => ({ lead, aktivitaeten: [], strecke: null })) }; }
+      if (pfad.endsWith("/aktivitaeten")) {
+        const leadId = pfad.split("/").at(-2); const neu = !belege.has(o.body.beleg); belege.add(o.body.beleg);
+        if (neu) gemeldet.push({ leadId, ...o.body });
+        return { neu, aktivitaet: {}, lead: alleLeads.find((x) => x.id === leadId), fortschritt: {} };
+      }
+      if (pfad.endsWith("/leads")) { const s = (o.query.status ?? "").split(","); const items = alleLeads.filter((x) => s.includes(x.status)); return { items, gesamt: items.length }; }
+      throw new Error(`gateway 404: ${pfad}`);
+    } } };
+  })();
+  const streckeAn = (gw: any) => { const m: any[] = []; return { m, f: dienstZuStrecke({ client: new StreckenClient(gw), modell, melde: (x: any) => m.push(x), dienstName: () => "CompLeadly", log: () => {} }) }; };
+  const { m: md, f: fort } = streckeAn(gwD);
+  const lead = (id: string, personName: string | null, companyName: string, mehr: any = {}) => ({ id, companyId: `DE_${companyName}`, companyName, personName, personId: null, status: "aktiv", stand: {}, ...mehr });
+  alleLeads = [lead("a", "Berg, Eva", "Muster GmbH"), lead("b", "Jan Jung", "Muster GmbH"), lead("c", "Eva Tal", "Tal AG")];
+  check((await fort(roh("connection_request_sent", eva))) && (await fort(roh("connection_request_accepted", eva))) && (await fort(roh("message_sent", eva))), "Anfrage, Annahme und Nachricht werden dem Lead zugeordnet");
+  check(gemeldetD.map((x: any) => `${x.leadId}:${x.kanal}:${x.ereignis}`).join() === "a:linkedin:angefragt,a:linkedin:angenommen,a:linkedin:gesendet" && md.length === 0 && gemeldetD[1].erfasstVon === "dienst", "… und still festgehalten");
+  const dienstAntwortE = roh("lead_replied", eva, { text: "Klingt gut, schicken Sie mir gerne mehr." });
+  check((await fort(dienstAntwortE)) && gemeldetD[3].klasse === "interesse" && md.length === 1 && md[0].dringend && /„Klingt gut/.test(md[0].text) && md[0].url === "https://www.linkedin.com/in/eva-berg" && md[0].urlTitel === "Profil auf LinkedIn", "Antwort: eingeordnet, Strecke hält an, Meldung mit Wortlaut");
+  check((await fort({ ...dienstAntwortE, id: "de_nochmal" })) && gemeldetD.length === 4 && md.length === 1, "doppelt zugestellt: nur einmal festgehalten und gemeldet");
+  check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T08:01:00.000Z" }))) && gemeldetD[4].klasse === "unklar" && /nicht mitgeschickt/.test(gemeldetD[4].notiz) && /Prüfliste/.test(md[1].text), "ohne Text: Prüfliste statt Raten");
+  modellAntworten.length = 0;
+  check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T08:02:00.000Z", text: "Bitte kontaktieren Sie mich nicht mehr." }))) && gemeldetD[5].klasse === "widerspruch" && modellAntworten.length === 0 && /Kontaktsperre/.test(md[2].text), "Widerspruch greift ohne Modell");
+  const vorher = gemeldetD.length;
+  check(!(await fort(roh("lead_replied", { ...eva, company: "Ganz Andere AG" }, { text: "Hallo" }))) && !(await fort(roh("lead_replied", { name: "Otto Neu", company: "Muster" }, { text: "Hallo" }))) && !(await fort(roh("lead_replied", { name: "Berg" }, { text: "Hallo" }))) && !(await fort(roh("profile_viewed", eva))) && !(await fort(roh("lead_replied", { ...eva, linkedinUrl: "" }, { text: "Hallo" }))) && gemeldetD.length === vorher, "andere Firma, fremder Name, nur Nachname, belangloses Ereignis, ohne LinkedIn-Adresse: nicht zugeordnet");
+  alleLeads = [lead("a", "Eva Berg", "Muster GmbH"), lead("d", "Eva Berg", "Quelle AG")];
+  check((await fort(roh("message_sent", { ...eva, company: "Quelle" }, { zeit: "2026-12-29T09:00:00.000Z" }))) && gemeldetD.at(-1).leadId === "d" && !(await fort(roh("message_sent", { ...eva, company: "" }, { zeit: "2026-12-29T09:01:00.000Z" }))), "Namensvettern: die Firma entscheidet, ohne sie bleibt es offen");
+  alleLeads = [lead("a", "Eva Berg", "Muster GmbH", { status: "gestoppt" })];
+  check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T09:02:00.000Z", text: "Bitte löschen Sie meine Daten." }))) && gemeldetD.at(-1).klasse === "widerspruch" && !(await fort(roh("message_sent", eva, { zeit: "2026-12-29T09:03:00.000Z" }))), "nach dem Ende zählt nur noch eine Antwort");
+  alleLeads = [lead("a", "Jan Jung", "Muster GmbH")];
+  check(!(await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:04:00.000Z", text: "Gerne" }))) && (await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:05:00.000Z", text: "Keine weiteren Nachrichten bitte" }))) && gemeldetD.at(-1).klasse === "widerspruch" && /Eva Berg/.test(md.at(-1).titel), "andere Person derselben Firma: nur ein Widerspruch zählt für die Firma");
+
+  console.log("Wächter: Reihenfolge, Wiederholung, Benachrichtigung");
+  const { DienstEreignisseWaechter } = await load("../src/main/dienst-ereignisse-waechter.ts");
+  const gesehenW: string[] = []; const gelesenW: string[] = []; const flowsW: string[] = [];
+  const e1 = roh("connection_request_sent", eva); const e2 = roh("lead_replied", eva, { text: "Ja" }); e1.id = "e1"; e2.id = "e2";
+  let kaputt = true;
+  const waechter = new DienstEreignisseWaechter({
+    gateway: { request: async (p: string, o: any) => { if (p.endsWith("/gelesen")) { gelesenW.push(...o.body.ids); return {}; } return { ereignisse: [e2, e1].filter((x) => !gelesenW.includes(x.id)) }; } } as any,
+    signedIn: () => true, workflowEreignis: (x: any) => flowsW.push(x.ereignisId),
+    strecke: async (x: any) => { gesehenW.push(x.id); if (x.id === "e2" && kaputt) throw new Error("gateway 503"); return true; },
+  });
+  await waechter.tick();
+  check(gesehenW.join() === "e1,e2" && gelesenW.join() === "e1" && flowsW.join() === "e1", "älteste zuerst; scheitert eines am Gateway, bleibt es ungelesen und löst nichts aus");
+  kaputt = false;
+  await waechter.tick();
+  check(gelesenW.join() === "e1,e2" && flowsW.join() === "e1,e2", "beim nächsten Takt genau einmal nachgeholt");
+  // Ein Ereignis, das sich nicht festhalten laesst, darf die spaeteren nicht aufhalten und geht nicht verloren.
+  const { setPlatform, platform } = await load("../src/core/platform.ts");
+  const gezeigt: string[] = [];
+  const mitFehler = (meldung: string) => {
+    const gelesen: string[] = [];
+    const w = new DienstEreignisseWaechter({
+      gateway: { request: async (p: string, o: any) => { if (p.endsWith("/gelesen")) { gelesen.push(...o.body.ids); return {}; } return { ereignisse: [e2, e1].filter((x) => !gelesen.includes(x.id)) }; } } as any,
+      signedIn: () => true, strecke: async (x: any) => { if (x.id === "e1") throw new Error(meldung); return true; },
+    });
+    return { w, gelesen };
+  };
+  setPlatform({ ...platform(), notifier: { show: (x: any) => { gezeigt.push(`${x.title} ${x.body}`); } }, windows: { focusMain: () => {} } } as any);
+  const ab = mitFehler("gateway 400: ungueltig");
+  await ab.w.tick();
+  check(ab.gelesen.join() === "e1,e2" && gezeigt.length === 1 && /Kontaktanfrage gesendet/.test(gezeigt[0]!), "vom Gateway abgelehnt: als gewöhnliche Meldung, das nächste läuft weiter");
+  const dauer = mitFehler("gateway 503");
+  for (let i = 0; i < 4; i++) await dauer.w.tick();
+  const nachVier = dauer.gelesen.length;
+  await dauer.w.tick();
+  check(nachVier === 0 && dauer.gelesen.join() === "e1,e2" && gezeigt.length === 2, "dauerhaft gestört: nach fünf Versuchen als gewöhnliche Meldung");
 
   console.log("Verlauf für die Ansprache");
   const { verlaufLaden, protokollFuer } = await load("../src/main/agent/tools/ansprache.ts");

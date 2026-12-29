@@ -2619,7 +2619,7 @@ PM-2026-0068/0069 (je ein Zip in der Konsole) für Patricks Firmen.
 - **Noch nicht erprobt:** eine echte Radar-Suche mit gesetzter Rechtsform. In Joyces Radar hätten mit „nur GmbH“
   119 der 253 passenden Firmen die richtige Form, bei 79 ist sie nicht erkennbar, 55 haben eine andere.
 
-## Befunde vom 28./29.12. (PM-2026-0098 bis 0105, Patrick, App 0.1.1026) – B35, gebaut und lokal geprüft, noch nicht ausgeliefert
+## Befunde vom 28./29.12. (PM-2026-0098 bis 0105, Patrick, App 0.1.1026) – B35, in Produktion seit 29.12. (v0.1.1027)
 
 Acht Meldungen („Neue Themen“, Joyce 29.12.), alle mit Protokoll. Sechs sind gebaut, zwei sind Auskünfte
 (0100, 0101). Keine Migration. Betroffen: Desktop, Gateway und Web-App (ava-app).
@@ -2660,3 +2660,41 @@ Beispieldaten angesehen, hell und dunkel, in der Web-App auch in Handybreite.
 - Echte Daten: weder Scheurle, Konzelmann noch die Strecke „GGF aus Heute“ sind mit der neuen Version angesehen.
 - LinkedIn-Einzelabruf: nur mit nachgestellten Antworten, kein bezahlter Apify-Lauf.
 - Die Strecke bleibt angehalten, es wurde niemand angesprochen.
+
+## Vorrang der Importe bei Registerabfragen (PM-2026-0101, Joyce 29.12.: „Ja, bauen“) – B36, mit v0.1.1028
+
+- **Ein Abfragebuch je Rechner** (`portal-buch.ts`, zeichengleich in `packages/register-delta`, `structured-content` und
+  `services/desktop`): Registerstufe, Gesellschafterlisten, Live-Suche und Stammdatenpflege zählen zusammen gegen die
+  60 Abfragen je Stunde des Portals. Es stehen nur Zeitpunkte und Zwecke darin, nie Firmen.
+- **Importe gehen vor:** Laufen eigene Importe oder warten Listen, pausiert die Pflege und gibt ihren Browser frei. Ein
+  angefangenes Blatt darf fertig werden.
+- **Anteil der Pflege:** höchstens 45 der 60 Abfragen, gemessen an allen. Aufträge an anderen Quellen laufen weiter.
+- **Anzeige:** Verbrauch je Zweck und Pausengrund in den Einstellungen und im Chat (`register_delta_status`).
+- Ohne Abfragebuch (Server) oder wenn es nicht beschreibbar ist, zählt jeder Prozess wie bisher für sich.
+- Tests: `test:portal-buch`, `test:mithelfen`, register-delta, structured-content (`portal-takt`).
+- **Noch nicht erprobt:** ein echter Import neben laufender Pflege, Windows. Importe selbst warten nicht an der Grenze.
+
+## Kontaktstrecken mit dem Dienste-Simulator (Joyce, 29.12.) – B37, mit v0.1.1028
+
+Der Dienste-Simulator (`ava-dienste-simulator.vercel.app`) spielt CompLeadly und Versendio. Beim ersten Durchlauf
+fielen vier Lücken in AVA auf; Joyce: „Ja, beheben“. Betroffen: Desktop und ein neues Feld im Gateway
+(`dienstVorlageId` an der Stufe). Keine Migration.
+
+| Lücke | Ursache | Umsetzung |
+|---|---|---|
+| CompLeadly-Vorlage traf die Sperrliste statt der Zielgruppe | Das Suchmuster fand „lead“ im Dienstnamen; Pflichtfelder zählten bei der Wahl nicht | Der Dienstname zählt nicht mit, die Zielgruppe ist Bedingung, bei mehreren Treffern entscheidet, welches Werkzeug mit den Angaben vollständig belegt ist; Vor- und Nachname getrennt (`vorname()`, `nachname()` in Workflows) |
+| Antworttext fehlte in der Kurzmeldung | nur oberste Ebene der Nutzlast gelesen | Text auch aus `metadata`, `data`, `payload`; dazu Wortlaut in der Benachrichtigung |
+| Antwort brachte die Strecke nicht weiter | Ereignisse lösten nur eine Benachrichtigung aus | `kontaktstrecke/dienst-anbindung.ts`: Zuordnung über Bestand oder eindeutigen Namen, Einordnung wie bei Mail-Antworten, doppelte Zustellung wirkt einmal, bei Fehlern kommt das Ereignis erneut dran |
+| Brief-Schritt nicht testbar | Aufrufe von Versendio waren unbekannt, nur die echte Adresse zugelassen | Aufrufe nach dem Quelltext des Anbieters; Testadresse des Simulators steht im Code, jede andere bleibt ausgeschlossen; Kennung des Briefs an der Stufe |
+
+**Beim Prüfen gefunden und behoben:** Blieb ein früherer Versandversuch offen oder scheiterte er, hielt
+`strecke_freigeben` den Brief beim zweiten Mal trotzdem als übergeben fest. Jetzt sagt AVA, dass der Ausgang offen
+ist, und verweist auf `strecke_vorgaenge`. Ein Ereignis, das sich an der Strecke nicht festhalten lässt, hält die späteren nicht
+auf: Es kommt als gewöhnliche Benachrichtigung (bei Störungen nach fünf Versuchen).
+
+**Geprüft:** Typprüfungen Desktop und Gateway; `test:kontaktstrecke` (beide), `test:dienst-rest`, `test:workflows`,
+`test:mail-verfolgung`, `test:heute`, `test:versand`; ganzer Durchlauf Vorlage → Zielgruppe → Rückmeldung → Strecke →
+Brief gegen den Simulator auf dem Rechner, der Brief auch gegen den Simulator im Netz.
+
+**Noch nicht erprobt:** Joyces echte AVA mit Simulator und echtem Gateway; das echte CompLeadly (Werkzeugnamen und
+Aufbau der Rückmeldung sind dort nur teilweise belegt) und das echte Versendio.

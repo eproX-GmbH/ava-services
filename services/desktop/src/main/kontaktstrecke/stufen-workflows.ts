@@ -178,6 +178,17 @@ function ablaufFuerStufe(s: Kontaktstrecke, stufe: StreckenStufe, takt: number, 
     };
   }
 
+  // Der Dienst verschickt einen dort angelegten Brief: nichts zu schreiben, nur zur Freigabe stellen.
+  if (art === "brief" && stufe.dienstVorlageId) {
+    const knoten: Knoten[] = [
+      start,
+      beginnen,
+      dran,
+      festhalten(stufe, { entwurf: `Der Brief ist beim Versanddienst angelegt (Kennung ${stufe.dienstVorlageId}). Nach deiner Freigabe geht er an:\n\n{{ ($json.anschrift ?? []).join('\\n') }}` }),
+    ];
+    return { stufe: stufe.id, def: definition(name, `Stellt für jeden Lead der Strecke „${s.name}“, bei dem „${stufe.name}“ dran ist, den beim Versanddienst angelegten Brief zur Freigabe. Versendet wird hier nichts.`, knoten, kette(knoten.map((k) => k.name)), trigger, "company") };
+  }
+
   if (art === "brief") {
     const dokument = werkzeugDa("dokument_erzeugen");
     const knoten: Knoten[] = [

@@ -34,6 +34,11 @@ export interface WerkzeugRolle {
   namen?: string[];
   /** Rueckfall-Muster auf den Original-Werkzeugnamen. */
   muster?: RegExp;
+  /**
+   * Semantische Angaben ("linkedinUrl", "zielgruppe"), fuer die das Werkzeug ein Feld haben muss.
+   * Der Name allein genuegt oft nicht: „Lead anlegen“ kennt keine Zielgruppe.
+   */
+  braucht?: string[];
   /** Wofuer die Rolle steht (Anzeige, Rueckfrage). */
   zweck: string;
 }
@@ -98,12 +103,12 @@ export function allgemeineRolle(art: WerkzeugRollenArt, zweck?: string): Werkzeu
 const SYNONYME: Record<string, string[]> = {
   leadId: ["lead_id", "leadId", "lead", "leadID"],
   text: ["note", "text", "body", "content", "description", "message", "note_text"],
-  linkedinUrl: ["linkedin_url", "linkedinUrl", "linkedInUrl", "profile_url", "profileUrl", "linkedin", "profile", "url"],
+  linkedinUrl: ["linkedin_url", "linkedinUrl", "linkedInUrl", "profile_url", "profileUrl", "linkedinProfile", "linkedin_profile", "linkedinProfileUrl", "linkedin_profile_url", "profile_link_linkedin", "linkedin", "profile", "url"],
   name: ["name", "full_name", "fullName", "display_name"],
   vorname: ["first_name", "firstName", "vorname"],
   nachname: ["last_name", "lastName", "nachname"],
   firma: ["company", "company_name", "companyName", "organization"],
-  position: ["position", "job_title", "jobTitle", "title", "headline"],
+  position: ["position", "job_position", "jobPosition", "job_title", "jobTitle", "title", "headline"],
   zielgruppe: ["searchListName", "search_list_name", "target_audience", "targetAudience", "audience", "list_name", "listName", "list"],
   email: ["email", "email_address", "emailAddress"],
   // Anschrift und Dokument (Brief versenden, Kontakt anlegen).
@@ -113,6 +118,8 @@ const SYNONYME: Record<string, string[]> = {
   ort: ["city", "town", "ort"],
   land: ["country", "country_code", "countryCode", "land"],
   datei: ["file", "pdf", "document", "datei"],
+  // Beim Dienst angelegter Brief, den er statt einer Datei verschickt.
+  briefvorlage: ["briefId", "letterId", "letter_id", "templateId", "template_id"],
   kennung: ["id", "letter_id", "letterId", "kennung"],
 };
 
@@ -129,6 +136,29 @@ function slugAus(tool: Tool): string | null {
 
 function originalName(tool: Tool, slug: string): string {
   return tool.name.startsWith(`mcp_${slug}_`) ? tool.name.slice(`mcp_${slug}_`.length) : tool.name;
+}
+
+/**
+ * Name ohne den Namen des Dienstes davor: „compleadly_blocklist_create“ → „blocklist_create“. Sonst
+ * trifft ein Muster wie /lead.*create/ schon den Dienstnamen („comp-LEAD-ly“) und damit alles.
+ */
+function werkzeugKern(tool: Tool, slug: string): string {
+  const name = originalName(tool, slug);
+  const m = /^([a-z0-9]{3,})[_.-](.+)$/i.exec(name);
+  return m && slug.toLowerCase().replace(/[^a-z0-9]/g, "").includes(m[1]!.toLowerCase()) ? m[2]! : name;
+}
+
+const schreibend = (t: Tool): boolean => ["additive", "mutating"].includes(toolActionKind(t.name));
+
+/** Unter den passenden Werkzeugen das, dessen Pflichtfelder sich fuellen lassen und das am meisten Angaben aufnimmt. */
+function bestes(treffer: Tool[], def: WerkzeugRolle, argumente?: Record<string, unknown>): Tool | undefined {
+  const geeignet = treffer.filter((t) => (def.braucht ?? []).every((b) => feldFuer(b, t) !== undefined));
+  if (!argumente) return geeignet[0];
+  const wert = (t: Tool): [number, number] => {
+    const a = argumenteAbbilden(argumente, t);
+    return [a.offenePflichtfelder.length, -Object.keys(a.args).length];
+  };
+  return geeignet.map((t) => ({ t, w: wert(t) })).sort((x, y) => x.w[0] - y.w[0] || x.w[1] - y.w[1])[0]?.t;
 }
 
 const alsKandidat = (t: Tool): { name: string; summary: string } => ({ name: t.name, summary: t.summary ?? t.description.slice(0, 140) });
@@ -157,9 +187,9 @@ function ohneDienstAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[], v
     }
     // 2. Namen und Muster wie bisher, aber nur schreibende, nicht loeschende
     //    Werkzeuge, und keine, die eine andere Rolle gemeldet haben.
-    const frei = liste.filter((t) => !gemeldeteRollen.has(t.name) && ["additive", "mutating"].includes(toolActionKind(t.name)));
+    const frei = liste.filter((t) => !gemeldeteRollen.has(t.name) && schreibend(t));
     const nachName = (def.namen ?? []).map((n) => frei.find((t) => originalName(t, slug).toLowerCase() === n.toLowerCase())).find(Boolean);
-    const nachMuster = nachName ?? (def.muster ? frei.find((t) => def.muster!.test(originalName(t, slug))) : undefined);
+    const nachMuster = nachName ?? (def.muster ? frei.find((t) => def.muster!.test(originalName(t, slug)) || def.muster!.test(werkzeugKern(t, slug))) : undefined);
     if (nachMuster) treffer.push(nachMuster);
   }
   const kandidaten = treffer.map(alsKandidat);
@@ -168,8 +198,11 @@ function ohneDienstAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[], v
   return { rolle, tool: treffer.length === 1 ? treffer[0]!.name : null, kandidaten };
 }
 
-/** Rolle gegen die registrierten Werkzeuge aufloesen (oder die vom Nutzer gewaehlte Vorgabe pruefen). */
-export function rolleAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[], vorgabe?: string): AufgeloesteRolle {
+/**
+ * Rolle gegen die registrierten Werkzeuge aufloesen (oder die vom Nutzer gewaehlte Vorgabe pruefen).
+ * `argumente` = die semantischen Angaben der Vorlage; passen mehrere Werkzeuge, entscheiden sie.
+ */
+export function rolleAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[], vorgabe?: string, argumente?: Record<string, unknown>): AufgeloesteRolle {
   const muster = def.dienst;
   if (!muster) return ohneDienstAufloesen(rolle, def, tools, vorgabe);
   const desDienstes = tools.filter((t) => {
@@ -187,10 +220,18 @@ export function rolleAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[],
     if (treffer) return { rolle, tool: treffer.name, kandidaten };
   }
   if (def.muster) {
-    const treffer = desDienstes.find((t) => def.muster!.test(originalName(t, slugAus(t)!)));
+    const treffer = bestes(desDienstes.filter((t) => schreibend(t) && def.muster!.test(werkzeugKern(t, slugAus(t)!))), def, argumente);
     if (treffer) return { rolle, tool: treffer.name, kandidaten };
   }
   return { rolle, tool: null, kandidaten };
+}
+
+/** Feld des Werkzeugs, das eine semantische Angabe aufnimmt. */
+export function feldFuer(sem: string, tool: Tool): string | undefined {
+  const felder = Object.keys(((tool.parameters ?? {}) as { properties?: Record<string, unknown> }).properties ?? {});
+  // Der eigene Name gilt als letzter Rueckfall (Werkzeuge aus Vorlagen tragen deutsche Feldnamen).
+  const moegliche = [...(SYNONYME[sem] ?? []), sem];
+  return moegliche.find((m) => felder.includes(m)) ?? moegliche.map((m) => felder.find((f) => f.toLowerCase() === m.toLowerCase())).find(Boolean);
 }
 
 /**
@@ -199,18 +240,14 @@ export function rolleAufloesen(rolle: string, def: WerkzeugRolle, tools: Tool[],
  * Liefert zusaetzlich Pflichtfelder des Werkzeugs, die nicht belegt sind.
  */
 export function argumenteAbbilden(args: Record<string, unknown>, tool: Tool): { args: Record<string, unknown>; offenePflichtfelder: string[] } {
-  const schema = (tool.parameters ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
-  const felder = Object.keys(schema.properties ?? {});
+  const schema = (tool.parameters ?? {}) as { required?: string[] };
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
     if (!k.startsWith("@")) {
       out[k] = v;
       continue;
     }
-    const sem = k.slice(1);
-    // Der eigene Name gilt als letzter Rueckfall (Werkzeuge aus Vorlagen tragen deutsche Feldnamen).
-    const moegliche = [...(SYNONYME[sem] ?? []), sem];
-    const feld = moegliche.find((m) => felder.includes(m)) ?? moegliche.map((m) => felder.find((f) => f.toLowerCase() === m.toLowerCase())).find(Boolean);
+    const feld = feldFuer(k.slice(1), tool);
     if (feld && !(feld in out)) out[feld] = v;
   }
   const offenePflichtfelder = (schema.required ?? []).filter((r) => !(r in out));

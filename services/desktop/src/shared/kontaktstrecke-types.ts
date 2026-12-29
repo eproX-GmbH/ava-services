@@ -41,6 +41,11 @@ export interface StreckenStufe {
   optional?: boolean;
   /** true = die Stufe laeuft nur mit dokumentierter Kontaktgrundlage fuer ihren Kanal. */
   grundlagePflicht?: boolean;
+  /**
+   * Kennung der Vorlage, die beim ausfuehrenden Dienst angelegt ist (z. B. ein Brief in Versendio). Gesetzt:
+   * AVA schreibt fuer die Stufe nichts selbst; nach der Freigabe verschickt der Dienst genau diese Vorlage.
+   */
+  dienstVorlageId?: string;
   /** Workflow, der die Stufe vorbereitet (gesetzt, wenn die Strecke aus einer Vorlage stammt). */
   workflowId?: string;
   /** Wie oft die Stufe nach „nicht erreicht“ erneut faellig wird (Standard 2). */

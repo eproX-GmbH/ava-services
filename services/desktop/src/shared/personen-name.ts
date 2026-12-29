@@ -45,6 +45,31 @@ function worte(teil: string): string[] {
     .map(lautform);
 }
 
+const NAMENSZUSATZ = new Set(["von", "van", "vom", "zu", "zum", "zur", "der", "den", "de", "del", "della", "di", "da", "dos", "du", "la", "le", "ten", "ter"]);
+
+/**
+ * Vor- und Nachname in der Schreibweise des Namens, ohne Titel und Anrede: „Dr. Max von Muster“ →
+ * „Max“ und „von Muster“, „Muster, Max“ (Register) ebenso. Ein einzelnes Wort gilt als Nachname.
+ */
+export function namenTrennen(name: string | null | undefined): { vorname: string; nachname: string } {
+  const titel = (wort: string, i: number, alle: string[]): boolean => {
+    const teile = falten(wort).split(/[^a-z0-9]+/).filter(Boolean);
+    if (teile.length === 0) return true;
+    // „Ma“ und „Ba“ am Ende sind Nachnamen, „MA“ und „B.A.“ Abschluesse.
+    if (i > 0 && i === alle.length - 1 && !/\.|[A-Z].*[A-Z]/.test(wort)) return false;
+    return TITEL.has(teile.join("")) || teile.every((t) => TITEL.has(t));
+  };
+  const woerter = (s: string): string[] => s.split(/\s+/).filter(Boolean).filter((w, i, alle) => !titel(w, i, alle));
+  const s = (name ?? "").replace(/\([^)]*\)/g, " ").replace(/\bh\.?\s*c\.(?=\s|$)/gi, " ").trim();
+  const komma = s.indexOf(",");
+  const vorn = woerter(komma > 0 ? s.slice(0, komma) : s);
+  const hinten = komma > 0 ? woerter(s.slice(komma + 1)) : [];
+  if (hinten.length > 0) return { vorname: hinten.join(" "), nachname: vorn.join(" ") };
+  let i = Math.max(0, vorn.length - 1);
+  while (i > 1 && NAMENSZUSATZ.has(vorn[i - 1]!.toLowerCase())) i--;
+  return { vorname: vorn.slice(0, i).join(" "), nachname: vorn.slice(i).join(" ") };
+}
+
 // Der Reiter „Personen“ vergleicht bei grossen Firmen jeden mit jedem; zerlegt wird jeder Name nur einmal.
 const zerlegt = new Map<string, string[]>();
 

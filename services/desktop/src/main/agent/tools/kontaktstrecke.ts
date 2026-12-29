@@ -12,10 +12,11 @@ import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, streckeErkl
 import { wegeText, type LeadWege } from "../../kontaktstrecke/lead-wege";
 import { leadsDerFirma, type StreckenLeadMitVerlauf } from "../../../shared/kontaktstrecke-ansicht";
 import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
+import { namenTrennen } from "../../../shared/personen-name";
 import { ANRUF_ERGEBNISSE, ANTWORT_KLASSEN, LEAD_STATUS, SPERR_ARTEN, STUFEN_BEDARF, WIRKUNGEN, type KontaktAktivitaet, type KontaktLead, type ZufuhrErgebnis, type Kontaktstrecke, type LeadStatus, type StreckenStufe } from "../../../shared/kontaktstrecke-types";
 import { ablaeufeFuerStrecke, entwurfsart, heuteBerlin } from "../../kontaktstrecke/stufen-workflows";
 import { DokumentAblage } from "../../dokument/ablage";
-import { allgemeineRolle, argumenteAbbilden, rolleAufloesen } from "../../workflows/rollen";
+import { allgemeineRolle, argumenteAbbilden, feldFuer, rolleAufloesen } from "../../workflows/rollen";
 import type { WerkzeugRollenArt } from "../../../shared/dienst-vorlagen";
 
 const KURZNAME = /^[a-z0-9][a-z0-9_.-]*$/;
@@ -36,6 +37,7 @@ const stufeSchema = yup.object({
   optional: yup.boolean().optional(),
   grundlagePflicht: yup.boolean().optional(),
   workflowId: yup.string().trim().max(80).optional(),
+  dienstVorlageId: yup.string().trim().min(1).max(120).optional(),
   wiederholungen: yup.number().integer().min(0).max(10).optional(),
   wiederholungAbstand: yup.number().integer().min(1).max(60).optional(),
 });
@@ -257,7 +259,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     category: "strecke",
     description:
       "Legt eine Kontaktstrecke an oder ändert sie (mit streckeId). Eine Strecke ist frei aufgebaut: beliebig viele Schritte, jeder mit Kanal (mail, linkedin, brief, telefon oder ein eigener Kurzname), Vorgänger (nach; null = beginnt mit der Aufnahme; mehrere Schritte mit demselben Vorgänger laufen nebeneinander), Wartezeit in Arbeitstagen und wer handelt " +
-      "(ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), optional (auslassen, wenn etwas fehlt), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen. " +
+      "(ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), optional (auslassen, wenn etwas fehlt), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen, dienstVorlageId (Kennung eines Briefs, der beim Versanddienst angelegt ist; dann verschickt der Dienst diesen nach Freigabe, und AVA schreibt keinen eigenen; bei Versendio nötig, Kennung vom Nutzer erfragen). " +
       "Kriterien sind Regeln über Felder (feld, vergleich, wert, muss); welche Felder es gibt, zeigt strecke_felder. Scoring: Dimensionen mit Gewicht und Formel (Ergebnis 0 bis 1). wirkungen: was eine Antwortklasse bewirkt (nichts, stoppen, pausieren, verschieben, pruefliste); ein Widerspruch sperrt immer. " +
       "Beim Ändern (streckeId) nur angeben, was sich ändert; alles nicht Genannte bleibt. Listen wie stufen und kriterien dabei immer vollständig (vorher mit strecken und streckeId lesen). Für eine neue Strecke name und stufen angeben. " +
       "Sollen neue Leads nur aus einem Workflow oder von Hand kommen: zufuhr=null. Erst mit dem Nutzer klären, wie sein Ablauf läuft; nichts annehmen, was er nicht gesagt hat. Danach strecke_erklaeren aufrufen.",
@@ -285,6 +287,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
               braucht: { type: "array", items: { type: "string", enum: [...STUFEN_BEDARF] } },
               optional: { type: "boolean" },
               grundlagePflicht: { type: "boolean" },
+              dienstVorlageId: { type: "string", description: "Kennung des beim ausführenden Dienst angelegten Briefs" },
               wiederholungen: { type: "integer" },
               wiederholungAbstand: { type: "integer" },
             },
@@ -1272,12 +1275,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       const strasse = [s("street"), s("houseNumber")].filter(Boolean).join(" ");
       const ort = s("city") || s("location");
       if (!firma || !strasse || !s("zipCode") || !ort) return null;
-      // „Nachname, Vorname“ (Register) oder „Vorname Nachname“.
-      const name = (lead.personName ?? "").trim();
-      const komma = name.includes(",");
-      const teile = komma ? name.split(",").map((x) => x.trim()) : name.split(/\s+/);
-      const nachname = komma ? (teile[0] ?? "") : (teile.length > 1 ? teile[teile.length - 1]! : name);
-      const vorname = komma ? (teile[1] ?? "") : teile.slice(0, -1).join(" ");
+      const { vorname, nachname } = namenTrennen(lead.personName);
       return { firma, strasse, plz: s("zipCode"), ort, land: s("country") || "DE", ...(vorname ? { vorname } : {}), ...(nachname ? { nachname } : {}) };
     } catch {
       return null;
@@ -1290,6 +1288,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     category: "strecke",
     description:
       "Für Schritte, die AVA nach Freigabe selbst ausführt (z. B. Brief über einen Briefdienst): nimmt die vorbereitete Fassung des Leads, übergibt sie an den verbundenen Dienst und hält Freigabe und Übergabe fest. " +
+      "Manche Briefdienste (Versendio) nehmen kein PDF an, sondern verschicken einen dort angelegten Brief: Dann gilt die Kennung an der Stufe (dienstVorlageId, mit strecke_einrichten hinterlegen) oder einmalig vorlageId. " +
       "Vor dem Versand fragt der Dienst jedes Mal einzeln nach, mit Empfänger und Dokument; das lässt sich nicht dauerhaft erlauben. Derselbe Brief geht nie zweimal raus. " +
       "Vorher dem Nutzer die Fassung zeigen (strecke_lead nennt das Dokument); will er etwas ändern, erst mit dokument_erzeugen und `ersetzt` eine neue Fassung anlegen und mit strecke_schritt_melden (ereignis 'entwurf', dokumentId) festhalten. " +
       "Ist kein passender Dienst verbunden, sagt das Ergebnis, was fehlt.",
@@ -1300,10 +1299,11 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         person: PERSON_FELD,
         leadId: { type: "string" },
         stufe: { type: "string", description: "id der Stufe; ohne Angabe die Stufe, deren Fassung wartet" },
+        vorlageId: { type: "string", description: "Kennung des beim Dienst angelegten Briefs, nur für diesen Versand (sonst gilt dienstVorlageId der Stufe). Vom Nutzer, nie raten." },
         dienstWerkzeug: { type: "string", description: "Nur wenn mehrere verbundene Dienste in Frage kommen: der gewählte Name aus `kandidaten`" },
       },
     },
-    schema: yup.object({ companyId: yup.string().trim().optional(), person: yup.string().trim().max(160).optional(), leadId: yup.string().trim().optional(), stufe: kurzname().optional(), dienstWerkzeug: yup.string().trim().max(80).optional() }),
+    schema: yup.object({ companyId: yup.string().trim().optional(), person: yup.string().trim().max(160).optional(), leadId: yup.string().trim().optional(), stufe: kurzname().optional(), vorlageId: yup.string().trim().max(120).optional(), dienstWerkzeug: yup.string().trim().max(80).optional() }),
     run: async (args, c) => {
       try {
         const r = await findeLead(args, c.signal);
@@ -1311,35 +1311,53 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         const { lead, strecke } = r;
         if (!strecke) return { error: "Die Strecke dieses Leads gibt es nicht mehr." };
         if (lead.status !== "aktiv") return { error: `Der Lead ist nicht in der Strecke (${STATUS_TEXT[lead.status]}). Es wird nichts versendet.` };
-        const offen = (s: StreckenStufe): boolean => Boolean(lead.stand?.[s.id]?.vorbereitetAm) && !lead.stand?.[s.id]?.erledigtAm && !lead.stand?.[s.id]?.uebersprungenAm;
+        // Liegt der Brief schon beim Dienst, gibt es nichts vorzubereiten: Die Stufe muss nur dran sein.
+        const offen = (s: StreckenStufe): boolean => {
+          const st = lead.stand?.[s.id];
+          if (!st || st.erledigtAm || st.uebersprungenAm) return false;
+          return Boolean(st.vorbereitetAm) || (Boolean(s.dienstVorlageId ?? args.vorlageId) && Boolean(st.faelligAb) && st.faelligAb! <= heuteBerlin());
+        };
         const stufe = args.stufe ? strecke.stufen.find((s) => s.id === args.stufe) : strecke.stufen.find((s) => s.ausfuehrung === "ava" && offen(s));
         if (!stufe) return { error: args.stufe ? `Die Strecke hat keine Stufe „${args.stufe}“.` : "Für diesen Lead wartet keine Fassung auf deine Freigabe." };
         if (stufe.ausfuehrung !== "ava") return { error: `„${stufe.name}“ führst du selbst aus. Halte es mit strecke_schritt_melden fest, sobald es erledigt ist.` };
         if (!offen(stufe)) return { error: `Für „${stufe.name}“ ist nichts vorbereitet oder der Schritt ist schon erledigt.` };
         const entwurf = r.aktivitaeten.find((a) => a.ereignis === "entwurf" && a.stufe === stufe.id);
         const dokumentId = typeof entwurf?.daten?.dokumentId === "string" ? entwurf.daten.dokumentId : null;
-        if (!dokumentId) return { error: `Für „${stufe.name}“ gibt es noch kein fertiges Dokument. Erst mit dokument_erzeugen erstellen und mit strecke_schritt_melden (ereignis 'entwurf', dokumentId) festhalten.` };
-        const meta = new DokumentAblage().meta(dokumentId);
-        if (!meta) return { error: "Das vorbereitete Dokument liegt nicht mehr in der Ablage. Bitte neu erzeugen." };
         const rollenArt = VERSAND_ROLLE[stufe.kanal];
         if (!rollenArt) return { error: `Für den Kanal ${kanalName(stufe.kanal)} gibt es keinen Dienst, über den AVA selbst ausführen kann. Führe den Schritt selbst aus und halte ihn fest.` };
         const alle = deps.werkzeuge?.() ?? [];
         const aufgeloest = rolleAufloesen("versand", allgemeineRolle(rollenArt), alle, args.dienstWerkzeug);
         if (!aufgeloest.tool) {
           if (aufgeloest.kandidaten.length > 1) return { error: "Mehrere verbundene Dienste können das. Frag den Nutzer, welcher es sein soll, und ruf mit `dienstWerkzeug` erneut auf.", kandidaten: aufgeloest.kandidaten };
-          return { error: "Es ist kein Dienst verbunden, der das versenden kann, oder der Versand ist bei diesem Dienst noch nicht freigeschaltet. Verbinden unter Einstellungen → Verbindungen → Weitere Dienste. Bis dahin kann der Nutzer selbst versenden und es mit strecke_schritt_melden festhalten.", dokument: meta.titel, dokumentId };
+          return { error: "Es ist kein Dienst verbunden, der das versenden kann, oder der Versand ist bei diesem Dienst noch nicht freigeschaltet. Verbinden unter Einstellungen → Verbindungen → Weitere Dienste. Bis dahin kann der Nutzer selbst versenden und es mit strecke_schritt_melden festhalten.", ...(dokumentId ? { dokumentId } : {}) };
         }
         const werkzeug = alle.find((x) => x.name === aufgeloest.tool);
         if (!werkzeug) return { error: "Der Dienst ist gerade nicht erreichbar." };
+        // Was geht raus: das Dokument aus AVA oder ein Brief, der beim Dienst angelegt ist? Das entscheidet der Dienst.
+        const ausDienst = feldFuer("briefvorlage", werkzeug) !== undefined && feldFuer("datei", werkzeug) === undefined;
+        const vorlageId = args.vorlageId ?? stufe.dienstVorlageId ?? null;
+        if (ausDienst && !vorlageId) {
+          return {
+            error:
+              "Dieser Briefdienst nimmt kein Dokument aus AVA an, sondern verschickt einen Brief, der dort angelegt ist. Es fehlt dessen Kennung. " +
+              "Frag den Nutzer danach und hinterlege sie an der Stufe (strecke_einrichten, dienstVorlageId); dann gilt sie für alle Leads. Es wurde nichts versendet.",
+          };
+        }
+        const meta = !ausDienst && dokumentId ? new DokumentAblage().meta(dokumentId) : null;
+        if (!ausDienst && !dokumentId) return { error: `Für „${stufe.name}“ gibt es noch kein fertiges Dokument. Erst mit dokument_erzeugen erstellen und mit strecke_schritt_melden (ereignis 'entwurf', dokumentId) festhalten.` };
+        if (!ausDienst && !meta) return { error: "Das vorbereitete Dokument liegt nicht mehr in der Ablage. Bitte neu erzeugen." };
+        // Fassung = was genau verschickt wird; Grundlage dafuer, dass derselbe Brief nie zweimal rausgeht.
+        const fassung = meta ? meta.pruefsumme : `${stufe.id}:${vorlageId}`;
+        const gegenstand = meta ? { dokumentId } : { vorlageId };
         const adresse = await ladeAdressfelder(lead, c.signal);
         if (!adresse) return { error: "Für die Firma ist keine vollständige Anschrift bekannt. Es wird nichts versendet." };
         const eigenschaften = Object.keys(((werkzeug.parameters ?? {}) as { properties?: Record<string, unknown> }).properties ?? {});
         const { args: abgebildet, offenePflichtfelder } = argumenteAbbilden(
           {
-            "@datei": dokumentId,
+            ...(meta ? { "@datei": dokumentId } : { "@briefvorlage": vorlageId }),
             ...Object.fromEntries(Object.entries(adresse).map(([k, v]) => [`@${k}`, v])),
             // Eindeutig je Lead und Fassung: derselbe Brief geht nie zweimal raus.
-            ...(eigenschaften.includes("vorgangsSchluessel") ? { vorgangsSchluessel: `${lead.id}:${meta.pruefsumme}` } : {}),
+            ...(eigenschaften.includes("vorgangsSchluessel") ? { vorgangsSchluessel: `${lead.id}:${fassung}` } : {}),
             ...(eigenschaften.includes("leadId") ? { leadId: lead.id } : {}),
             ...(eigenschaften.includes("companyId") ? { companyId: lead.companyId } : {}),
           },
@@ -1356,13 +1374,19 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         if (typeof ergebnis?.error === "string") return { error: ergebnis.error, versendet: false };
         const vorgang = (ergebnis?.vorgang ?? null) as { id?: string; zustand?: string; beleg?: string | null } | null;
         if (ergebnis?.gesendet !== true && ergebnis?.bereitsVorhanden !== true) return { error: "Der Dienst hat den Versand nicht bestätigt. Es wurde nichts festgehalten.", ergebnis };
+        // Ein frueherer Versuch mit offenem oder gescheitertem Ausgang ist kein Versand.
+        if (ergebnis.gesendet !== true && vorgang?.zustand !== "uebergeben" && vorgang?.zustand !== "bestaetigt") {
+          return { error: `Zu dieser Fassung gibt es einen früheren Versuch, dessen Ausgang ${vorgang?.zustand === "fehler" ? "gescheitert" : "offen"} ist. Es wurde nichts versendet und nichts festgehalten. Erst mit strecke_vorgaenge klären, ob der Brief beim Dienst angekommen ist.`, versendet: false, ...(vorgang?.id ? { vorgangId: vorgang.id } : {}) };
+        }
+        const preisCent = (ergebnis?.ergebnis as { preisCent?: unknown } | null | undefined)?.preisCent;
         // Freigabe und Uebergabe festhalten; der Beleg macht das Festhalten wiederholbar, ohne doppelt zu zaehlen.
-        await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "freigegeben", stufe: stufe.id, beleg: meta.pruefsumme, erfasstVon: "mitglied", daten: { dokumentId } }, c.signal);
-        const m = await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "uebergeben", stufe: stufe.id, beleg: vorgang?.beleg ?? vorgang?.id ?? meta.pruefsumme, erfasstVon: "ava", daten: { dokumentId, ...(vorgang?.id ? { vorgang: vorgang.id } : {}) } }, c.signal);
+        await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "freigegeben", stufe: stufe.id, beleg: fassung, erfasstVon: "mitglied", daten: { ...gegenstand } }, c.signal);
+        const m = await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "uebergeben", stufe: stufe.id, beleg: vorgang?.beleg ?? vorgang?.id ?? fassung, erfasstVon: "ava", daten: { ...gegenstand, ...(vorgang?.id ? { vorgang: vorgang.id } : {}) } }, c.signal);
         return {
           versendet: ergebnis.gesendet === true,
           ...(ergebnis.bereitsVorhanden === true ? { hinweis: "Diese Fassung war schon übergeben; sie wurde nicht noch einmal versendet." } : {}),
-          dokument: meta.titel,
+          ...(meta ? { dokument: meta.titel } : { verschickt: "der beim Dienst angelegte Brief", vorlageId }),
+          ...(typeof preisCent === "number" ? { kosten: `${(preisCent / 100).toFixed(2).replace(".", ",")} €` } : {}),
           ...(vorgang?.beleg ? { vorgangskennung: vorgang.beleg } : {}),
           ...leadKurz(m.lead, strecke),
         };

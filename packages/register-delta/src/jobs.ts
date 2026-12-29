@@ -32,7 +32,12 @@ export type InsolvenzSchnittstelle = {
   ladeText(index: number): Promise<string>;
 };
 
-export type TaktSchnittstelle = { warten(): Promise<void>; frei(): number };
+/**
+ * `warten` bucht die naechste Abfrage. Liefert es false (nur GemeinsamerTakt), soll die Pflege
+ * zuruecktreten, weil Importe das Registerportal brauchen: dann nicht abfragen. Mit `zuEnde` darf
+ * ein angefangenes Blatt noch fertig werden.
+ */
+export type TaktSchnittstelle = { warten(o?: { zuEnde?: boolean }): Promise<boolean | void>; frei(): number };
 
 /** Oesterreich: JustizOnline-JSON und Ediktsdatei, jeweils mit eigenem Takt. */
 export type AtSchnittstelle = {
@@ -117,6 +122,17 @@ export type AusfuehrungsOptionen = {
 };
 
 export const MAX_ABFRAGEN_JE_JOB = 15;
+
+/**
+ * Der Auftrag ist noch nicht angefangen und geht zurueck in die Warteschlange, weil Importe auf
+ * diesem Rechner das Registerportal brauchen. Kein Fehler (worker.ts zeigt ihn nicht als solchen).
+ */
+export class Zurueckgestellt extends Error {
+  constructor() {
+    super("zurueckgestellt: Importe haben Vorrang am Registerportal");
+    this.name = "Zurueckgestellt";
+  }
+}
 export const MAX_ABFRAGEN_JE_AT_JOB = 300;
 /**
  * uk_bulk: Zeilen je Teilergebnis (ein Delta-Aufruf in master-data) und Pause danach.
@@ -212,6 +228,7 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
     let hoechsteMitTreffer = p.abNummer - 1;
     const luecken: number[] = [];
     let fehlInFolge = 0;
+    let geprueft = 0;
     // Erst alte Luecken einmal nachpruefen (dann fallen sie weg), dann hochzaehlen.
     const kandidaten: Array<{ n: number; luecke: boolean }> = [];
     for (const l of (p.offeneLuecken ?? []).slice(0, Math.floor(max / 3))) kandidaten.push({ n: l, luecke: true });
@@ -221,7 +238,11 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
       if (o.abbrechen?.()) break;
       if (basis.abfragen >= max) break;
       if (!k.luecke && fehlInFolge >= maxFehl) break;
-      await o.takt.warten();
+      if ((await o.takt.warten()) === false) {
+        if (basis.abfragen === 0) throw new Zurueckgestellt();
+        break;
+      }
+      geprueft++;
       const r = await o.portal.suche(p.gericht, p.art, k.n);
       basis.abfragen++;
       if (r.gesperrt) {
@@ -242,7 +263,9 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
         luecken.push(k.n);
       }
     }
-    const offeneLuecken = luecken.filter((n) => n < hoechsteMitTreffer).slice(-200);
+    // Vorzeitig beendet (Importe haben Vorrang): noch nicht nachgepruefte alte Luecken behalten.
+    const ungeprueft = kandidaten.slice(geprueft).filter((k) => k.luecke).map((k) => k.n);
+    const offeneLuecken = [...ungeprueft, ...luecken.filter((n) => n < hoechsteMitTreffer)].slice(-200);
     log(`front ${p.gericht} ${p.art}: ${basis.abfragen} Abfragen, ${basis.treffer.length} Treffer, Front ${hoechsteMitTreffer}, Luecken ${offeneLuecken.length}`);
     return { ...basis, front: { maxNummer: Math.max(hoechsteMitTreffer, p.abNummer - 1), offeneLuecken, zusaetze: p.zusaetze } };
   }
@@ -254,7 +277,8 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
       text = bekCache.text;
       basis.abfragen = 0;
     } else {
-      await o.takt.warten();
+      // Eine einzelne Abfrage: zu Ende bringen statt den Auftrag als Fehlversuch zurueckzugeben.
+      if ((await o.takt.warten({ zuEnde: true })) === false) throw new Zurueckgestellt();
       const r = await o.portal.bekanntmachungenText();
       basis.abfragen = 1;
       if (r.gesperrt) return { ...basis, gesperrt: true };
@@ -341,7 +365,10 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
     // Befund 2026-10-12: Die Browser-Sitzung starb im Leerlauf des Takts
     // zwischen Suche und SI-Klick (Renderer-Timeout, welcome.xhtml). Deshalb
     // alle Takt-Slots VOR der Suche nehmen und den SI sofort danach klicken.
-    await warteTakt(o, kostenJeFirma);
+    if (!(await warteTakt(o, kostenJeFirma))) {
+      unbearbeitet.push(f);
+      continue;
+    }
     const r = await o.portal.suche(f.gericht, f.art, f.nummer);
     basis.abfragen++;
     if (r.gesperrt) return { ...basis, gesperrt: true, unbearbeitet: [f, ...unbearbeitet] };
@@ -380,7 +407,7 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
           log(`refresh ${f.gericht} ${f.art} ${f.nummer}: SI fehlgeschlagen: ${siFehler.split("\n")[0]}${cdAktiv ? " — versuche CD" : ""}`);
         } else {
         log(`refresh ${f.gericht} ${f.art} ${f.nummer}: ${err.message} — neue Suche, zweiter Versuch`);
-        await warteTakt(o, 2);
+        if (!(await warteTakt(o, 2, true))) throw new Error("Registerportal ausgelastet, zweiter Versuch entfaellt");
         const r2 = await o.portal.suche(f.gericht, f.art, f.nummer);
         basis.abfragen++;
         if (r2.gesperrt) return { ...basis, gesperrt: true, si, unbearbeitet };
@@ -415,7 +442,7 @@ export async function fuehreJobAus(job: Job, o: AusfuehrungsOptionen): Promise<E
         else si.fehler++;
         continue;
       }
-      await warteTakt(o, 1);
+      if (!(await warteTakt(o, 1, true))) throw new Error("Registerportal ausgelastet, Abdruck nicht geladen");
       const pdf = await o.portal.chronologischerAbdruck!(zeile); // eslint-disable-line @typescript-eslint/no-non-null-assertion
       if (pdf === null) {
         si.ohneLink++;
@@ -740,7 +767,7 @@ async function fuehreNoJobAus(job: Job, o: AusfuehrungsOptionen, no: NoSchnittst
     const p = job.payload as unknown as NoOppdateringPayload;
     const ab = `${p.datum}T00:00:00.000Z`;
     const bisDatum = new Date(Date.parse(ab) + 86_400_000).toISOString();
-    const feed = await no.brreg.oppdateringer(ab, bisDatum, () => no.takt.warten());
+    const feed = await no.brreg.oppdateringer(ab, bisDatum, async () => void (await no.takt.warten()));
     basis.abfragen += feed.abfragen;
     if (feed.gesperrt) return { ...basis, gesperrt: true };
     const trefferNo: TrefferNo[] = [];
@@ -858,12 +885,16 @@ async function fuehreFiJobAus(job: Job, o: AusfuehrungsOptionen, fi: FiSchnittst
   return { ...basis, trefferFi };
 }
 
-/** Takt-Slots nehmen und dabei den Treiber am Leben halten (Lebenszeichen alle 10 s). */
-async function warteTakt(o: AusfuehrungsOptionen, slots: number): Promise<void> {
+/**
+ * Takt-Slots nehmen und dabei den Treiber am Leben halten (Lebenszeichen alle 10 s).
+ * false: die Pflege soll zuruecktreten (siehe TaktSchnittstelle).
+ */
+async function warteTakt(o: AusfuehrungsOptionen, slots: number, zuEnde = false): Promise<boolean> {
   const zeiger = o.portal.lebenszeichen ? setInterval(() => void o.portal.lebenszeichen?.(), 10_000) : null;
   zeiger?.unref?.();
   try {
-    for (let i = 0; i < slots; i++) await o.takt.warten();
+    for (let i = 0; i < slots; i++) if ((await o.takt.warten({ zuEnde })) === false) return false;
+    return true;
   } finally {
     if (zeiger) clearInterval(zeiger);
   }

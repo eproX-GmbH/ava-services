@@ -8,14 +8,17 @@ fragen:
   - briefdienst verbinden
   - brief drucken und versenden lassen
   - brief freigeben
-schlagworte: [brief, post, versenden, briefdienst, versendio, druck, kuvertierung, freigabe, freigeben, vorgangskennung, doppelt]
+  - welche briefkennung braucht versendio
+schlagworte: [brief, post, versenden, briefdienst, versendio, druck, kuvertierung, freigabe, freigeben, vorgangskennung, doppelt, briefvorlage, kennung]
 aktionen:
   - { art: app_oeffnen, ziel: dienst_verbinden, label: "Dienst verbinden" }
 gilt_fuer: [desktop]
-stand: 2026-12-12
+stand: 2026-12-29
 ---
 Den Brief selbst erstelle ich als PDF. Versenden kann ich ihn über einen verbundenen Briefdienst, der druckt, kuvertiert und zustellt. Den Dienst verbindest du unter Einstellungen → Verbindungen → Weitere Dienste mit deinem eigenen Zugang.
 
-Ich versende nie von selbst. Vor jedem Brief frage ich dich einzeln, mit Empfänger und Dokument, und das lässt sich nicht dauerhaft erlauben: Ein Brief kostet Geld und lässt sich nicht zurückholen. Dieselbe Fassung geht nie zweimal raus; antwortet der Dienst nicht, versuche ich es nicht blind noch einmal, sondern frage dich.
+Versendio nimmt über seine Schnittstelle kein PDF an. Dort legst du den Brief selbst an, mit Platzhaltern für Name und Anschrift. Ich schicke ihn an den Empfänger, sobald du mir seine Kennung nennst; sie steht in der Adresszeile, wenn der Brief in Versendio geöffnet ist. In einer Kontaktstrecke merke ich mir die Kennung am Schritt „Brief“. Einen Text, den ich für einen einzelnen Lead schreibe, kann Versendio so nicht verschicken.
 
-Ist kein Briefdienst verbunden oder der Versand dort noch nicht eingerichtet, bekommst du den Brief als PDF, versendest ihn selbst und sagst mir, dass er raus ist.
+Ich versende nie von selbst. Vor jedem Brief frage ich dich einzeln, mit Empfänger und dem Brief, der rausgeht, und das lässt sich nicht dauerhaft erlauben: Ein Brief kostet Geld und lässt sich nicht zurückholen. Dieselbe Fassung geht nie zweimal raus; antwortet der Dienst nicht, versuche ich es nicht blind noch einmal, sondern frage dich.
+
+Ist kein Briefdienst verbunden, bekommst du den Brief als PDF, versendest ihn selbst und sagst mir, dass er raus ist.

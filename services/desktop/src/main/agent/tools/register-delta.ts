@@ -8,6 +8,7 @@ import type { MithelfenSupervisor } from "../../register-delta/supervisor";
 import type { GatewayClient } from "../gateway-client";
 import { workerModus } from "../../worker-modus";
 import type { MithelfenBeitrag } from "../../../shared/register-delta-types";
+import { portalVerbrauchText } from "../../../shared/portal-verbrauch";
 
 const GRUND_TEXT: Record<string, string> = {
   aus: "ausgeschaltet",
@@ -16,6 +17,8 @@ const GRUND_TEXT: Record<string, string> = {
   akku: "Akkubetrieb (nur im Netzbetrieb aktiv)",
   nicht_installiert: "Worker nicht installiert",
   gesperrt: "Registerportal hat die Abfragen vorübergehend gesperrt",
+  import: "eigene Importe brauchen das Registerportal und gehen vor; danach geht es von selbst weiter",
+  platz: "der Anteil des Mithelfens an dieser Stunde ist aufgebraucht; es geht von selbst weiter",
 };
 
 export function buildRegisterDeltaTools(deps: {
@@ -31,10 +34,13 @@ export function buildRegisterDeltaTools(deps: {
   const status = defineTool({
     name: "register_delta_status",
     summary: "Stammdaten mitpflegen: Status des lokalen Register-Workers und der geteilten Job-Queue.",
-    category: "stammdaten mithelfen register handelsregister worker queue status aktualisierung",
+    category: "stammdaten mithelfen register handelsregister registerportal abfragen verbrauch stunde worker queue status aktualisierung",
     description:
       "Zeigt, ob dieser Rechner Register-Jobs abarbeitet (Nummernfront neuer Firmen, Registerbekanntmachungen, Auffrischung bekannter Firmen), " +
-      "warum er gerade pausiert, welchen Job er bearbeitet, wie viele Abfragen in der letzten Stunde liefen (Budget 60), den Stand der " +
+      "warum er gerade pausiert, welchen Job er bearbeitet, wie viele Abfragen an das Registerportal dieser Rechner in der letzten Stunde gestellt hat " +
+      "(lokal.portal und portalText: erlaubt sind 60 fuer alles zusammen; getrennt nach Registerblaettern der eigenen Firmen, " +
+      "Gesellschafterlisten, Live-Suche und Stammdatenpflege, dazu wartende Gesellschafterlisten; das Mithelfen nimmt hoechstens 45 " +
+      "davon und pausiert, solange eigene Importe das Portal brauchen), den Stand der " +
       "geteilten Queue (offene und erledigte Jobs, aktive Worker) und den eigenen Beitrag (beitrag: Abfragen, gelesene Registerblaetter, " +
       "neue und geaenderte Firmen im laufenden und vorigen Monat). quelle = standard heisst: an durch den bezahlten Sitz, nie vom Nutzer " +
       "eingeschaltet; Opt-out jederzeit ueber register_delta_config. Nur lesend.",
@@ -47,7 +53,7 @@ export function buildRegisterDeltaTools(deps: {
       const s = sup.status();
       const queue = await deps.queueStatus();
       const beitrag = deps.gateway ? await deps.gateway.request<MithelfenBeitrag>("/v1/stammdaten/mein-beitrag").catch(() => null) : null;
-      return { lokal: { ...s, pausenText: s.pausenGrund ? GRUND_TEXT[s.pausenGrund] : null }, queue, beitrag };
+      return { lokal: { ...s, pausenText: s.pausenGrund ? GRUND_TEXT[s.pausenGrund] : null, portalText: portalVerbrauchText(s.portal) }, queue, beitrag };
     },
   });
   const config = defineTool({
@@ -56,7 +62,7 @@ export function buildRegisterDeltaTools(deps: {
     category: "stammdaten mithelfen einstellung register worker netzbetrieb akku worker-modus nur handelsregister",
     description:
       "Liest oder aendert die Einstellung: aktiv = dieser Rechner arbeitet Register-Jobs der Organisation ab (Handelsregister-Abfragen mit der " +
-      "eigenen IP, hoechstens 60 je Stunde, Chrome im Hintergrund; bei bezahltem Sitz standardmaessig an, Free aus; eine ausdrueckliche " +
+      "eigenen IP, hoechstens 45 je Stunde, eigene Importe gehen vor, Chrome im Hintergrund; bei bezahltem Sitz standardmaessig an, Free aus; eine ausdrueckliche " +
       "Entscheidung des Nutzers gilt dauerhaft), nurNetzbetrieb = auf Akku pausieren, nurRegister = Worker-Modus: AVA " +
       "verarbeitet dann ausschliesslich Handelsregister-Jobs, alles andere (Herzschlag, Vorgaenge, Producer, Ablaeufe, Mail, Radar) ruht. " +
       "Ohne Argumente: aktuelle Werte. Schaltet die Organisation die Funktion ab, gilt das vorrangig.",

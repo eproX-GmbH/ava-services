@@ -4,6 +4,7 @@
 // der Rechner im Nur-Handelsregister-Modus, steht das hier samt Ausweg, denn
 // dann ruht alles andere.
 import { useEffect, useState } from "react";
+import { portalVerbrauchText } from "../../../../shared/portal-verbrauch";
 import type { MithelfenBeitrag, MithelfenStatus, MithelfenVerlauf } from "../../../../shared/register-delta-types";
 
 const zahl = (n: number) => n.toLocaleString("de-DE");
@@ -21,6 +22,8 @@ const GRUND_TEXT: Record<string, string> = {
   akku: "Pausiert im Akkubetrieb.",
   nicht_installiert: "Mithelfen ist in dieser Installation nicht enthalten.",
   gesperrt: "Das Registerportal hat die Abfragen vorübergehend gesperrt, es geht automatisch weiter.",
+  import: "Pausiert, weil deine Importe das Handelsregister gerade brauchen.",
+  platz: "Pausiert, der Anteil für diese Stunde ist aufgebraucht. Es geht automatisch weiter.",
 };
 
 const ART_TEXT: Record<string, string> = {
@@ -68,12 +71,13 @@ export function MithelfenSection() {
   if (!s) return null;
   const setze = (patch: { aktiv?: boolean; nurRegister?: boolean }) => void window.api.registerDelta.setSettings(patch).then(setS);
   const jobs = (queue?.jobs as Record<string, Record<string, number>> | undefined) ?? undefined;
+  const verbrauch = portalVerbrauchText(s.portal);
   const offen = jobs ? Object.values(jobs).reduce((n, j) => n + (j.offen ?? 0), 0) : null;
   return (
     <section className="provider-section alerts-prefs" id="mithelfen-section">
       <h3>Stammdaten mitpflegen</h3>
       <p className="muted">
-        Die Firmendaten kommen aus dem Handelsregister. Wenn du mithilfst, fragt dein Rechner das Register im Hintergrund ab, höchstens 60 Mal je Stunde, ohne Downloads{s.nurNetzbetrieb ? " und nur am Netzteil" : ""}. Davon haben alle Nutzer etwas.
+        Die Firmendaten kommen aus dem Handelsregister. Wenn du mithilfst, fragt dein Rechner das Register im Hintergrund ab, höchstens 45 Mal je Stunde, ohne Downloads{s.nurNetzbetrieb ? " und nur am Netzteil" : ""}. Deine eigenen Importe gehen immer vor. Davon haben alle Nutzer etwas.
         Mit einem bezahlten Sitz ist das Mithelfen von Anfang an eingeschaltet; hier schaltest du es jederzeit aus.
       </p>
       {!s.orgErlaubt && <p className="muted small">Deine Organisation hat das Mithelfen abgeschaltet.</p>}
@@ -102,13 +106,14 @@ export function MithelfenSection() {
             {s.pausenGrund
               ? GRUND_TEXT[s.pausenGrund]
               : s.aktuellerJob
-                ? `Arbeitet: ${ART_TEXT[s.aktuellerJob.art] ?? s.aktuellerJob.art}`
+                ? `Arbeitet: ${ART_TEXT[s.aktuellerJob.art] ?? s.aktuellerJob.art}.`
                 : "Wartet auf Jobs."}{" "}
-            Erledigt seit Start: {s.jobsErledigt}. Abfragen in der letzten Stunde: {s.abfragenLetzteStunde} von 60.
+            Erledigt seit Start: {s.jobsErledigt}.
             {s.letzterFehler ? ` Letzter Fehler: ${s.letzterFehler}` : ""}
           </span>
         </div>
       )}
+      {verbrauch && <p className="muted small">{verbrauch}</p>}
       {beitrag && (beitrag.monat.abfragen > 0 || beitrag.vormonat.abfragen > 0) && (
         <>
           <h4 className="u-mt-2 u-mb-1">Dein Beitrag</h4>

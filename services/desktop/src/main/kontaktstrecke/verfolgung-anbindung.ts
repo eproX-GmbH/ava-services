@@ -24,6 +24,8 @@ export interface StreckenMeldung {
   /** Eindeutig je Anlass, damit nichts doppelt gemeldet wird. */
   schluessel: string;
   url?: string;
+  /** Beschriftung der Quelle hinter `url`. */
+  urlTitel?: string;
 }
 
 export interface VerfolgungAnbindungDeps {
@@ -34,11 +36,11 @@ export interface VerfolgungAnbindungDeps {
   log?: (zeile: string) => void;
 }
 
-function istNichtGefunden(err: unknown): boolean {
+export function istNichtGefunden(err: unknown): boolean {
   return /gateway (403|404)/.test(err instanceof Error ? err.message : String(err));
 }
 
-function wer(lead: KontaktLead): string {
+export function wer(lead: KontaktLead): string {
   const firma = lead.companyName ?? lead.companyId;
   return lead.personName ? `${lead.personName}, ${firma}` : firma;
 }

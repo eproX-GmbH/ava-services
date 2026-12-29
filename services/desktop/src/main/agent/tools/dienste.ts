@@ -19,14 +19,50 @@ export interface Ereignis {
   gelesenAt: string | null;
 }
 
-/** Kurzfassung je Ereignis fuer das Modell: Typ, Name, Firma, Position, LinkedIn-Adresse, Workflow. */
+type Objekt = Record<string, unknown>;
+const objekt = (v: unknown): Objekt | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Objekt) : null);
+
+/** Wo Dienste ihre Angaben ablegen: am Kontakt, auf der obersten Ebene oder eine Huelle tiefer. */
+function fundorte(e: Ereignis): { kontakt: Objekt[]; ereignis: Objekt[] } {
+  const n = objekt(e.nutzlast) ?? {};
+  const huellen = ["metadata", "data", "payload"].map((k) => objekt(n[k])).filter((o): o is Objekt => o !== null);
+  const ereignis = [n, ...huellen];
+  const kontakt = ereignis.flatMap((o) => ["leadData", "lead", "contact", "profile"].map((k) => objekt(o[k]))).filter((o): o is Objekt => o !== null);
+  return { kontakt, ereignis };
+}
+
+const TEXT_FELDER = ["message", "text", "messageText", "message_text", "replyText", "reply", "body", "content"];
+
+/** Text der Nachricht oder Antwort, falls der Dienst ihn mitschickt. */
+export function ereignisText(e: Ereignis): string | null {
+  const { kontakt, ereignis } = fundorte(e);
+  for (const o of [...ereignis, ...kontakt]) {
+    for (const k of TEXT_FELDER) {
+      const innen = objekt(o[k]);
+      const v = innen ? TEXT_FELDER.map((t) => innen[t]).find((x) => typeof x === "string" && x.trim()) : o[k];
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+  }
+  return null;
+}
+
+/** Kurzfassung je Ereignis fuer das Modell: Typ, Name, Firma, Position, LinkedIn-Adresse, Text, Workflow. */
 export function ereignisKurz(e: Ereignis): Record<string, unknown> {
-  const n = (e.nutzlast && typeof e.nutzlast === "object" ? e.nutzlast : {}) as Record<string, unknown>;
-  const lead = (n.leadData && typeof n.leadData === "object" ? n.leadData : n.lead && typeof n.lead === "object" ? n.lead : {}) as Record<string, unknown>;
-  const feld = (k: string): string | undefined => {
-    const v = lead[k] ?? n[k];
-    return typeof v === "string" && v.trim() ? v.trim() : undefined;
+  const { kontakt, ereignis } = fundorte(e);
+  const feld = (...namen: string[]): string | undefined => {
+    for (const o of [...kontakt, ...ereignis]) {
+      for (const k of namen) {
+        const v = o[k];
+        if (typeof v === "string" && v.trim()) return v.trim();
+      }
+    }
+    return undefined;
   };
+  const name = feld("name", "fullName", "full_name") ?? ([feld("firstName", "first_name"), feld("lastName", "last_name")].filter(Boolean).join(" ") || undefined);
+  const firma = feld("company", "companyName", "company_name");
+  const position = feld("position", "job_position", "jobTitle");
+  const linkedin = feld("linkedinUrl", "linkedin_url", "linkedInUrl", "profileUrl", "profile_url", "profile_link_linkedin");
+  const text = ereignisText(e);
   return {
     id: e.id,
     dienst: e.dienst,
@@ -35,13 +71,13 @@ export function ereignisKurz(e: Ereignis): Record<string, unknown> {
     gelesen: Boolean(e.gelesenAt),
     ...(e.companyId ? { companyId: e.companyId } : {}),
     ...(e.personId ? { personId: e.personId } : {}),
-    ...(feld("name") ? { name: feld("name") } : {}),
-    ...(feld("company") ? { firma: feld("company") } : {}),
-    ...(feld("position") ? { position: feld("position") } : {}),
-    ...(feld("linkedinUrl") ?? feld("linkedin_url") ?? feld("profileUrl") ? { linkedin: feld("linkedinUrl") ?? feld("linkedin_url") ?? feld("profileUrl") } : {}),
+    ...(name ? { name } : {}),
+    ...(firma ? { firma } : {}),
+    ...(position ? { position } : {}),
+    ...(linkedin ? { linkedin } : {}),
     ...(feld("email") ? { email: feld("email") } : {}),
     ...(feld("workflowName") ? { workflow: feld("workflowName") } : {}),
-    ...(feld("message") ?? feld("text") ? { text: (feld("message") ?? feld("text") ?? "").slice(0, 600) } : {}),
+    ...(text ? { text: text.slice(0, 600) } : {}),
   };
 }
 
@@ -52,7 +88,7 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient }): Tool[] {
     category: "dienste",
     description:
       "Liest Ereignisse, die verbundene Dienste über ihren Rückkanal an AVA gemeldet haben (z. B. CompLeadly: Kontaktanfrage angenommen, Lead hat geantwortet, Nachricht gesendet). " +
-      "Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse und Zeit; companyId/personId, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte (dann als [Name](company:<id>) verlinken); die Rohdaten stehen in `nutzlast`. " +
+      "Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte (dann als [Name](company:<id>) verlinken); die Rohdaten stehen in `nutzlast`. " +
       "Ist für einen Dienst kein Rückkanal eingerichtet (kommt nichts an), den Stand über die Werkzeuge des Dienstes holen (mcp_<dienst>_…). " +
       "Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt.",
     parameters: {

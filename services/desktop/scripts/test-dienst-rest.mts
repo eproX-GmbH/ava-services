@@ -63,7 +63,8 @@ const dienstServer = createServer(async (req, res) => {
   if (req.method === "POST" && pfad === "/api/v1/echo") return json(res, 400, { message: `Ungültig. Gesendet wurde: ${req.headers.authorization}` });
   if (req.method === "GET" && pfad === "/api/v1/langsam") { await warte(1500); return json(res, 200, { ok: true }); }
   // Kopie der echten Versendio-Vorlage unter eigener Basisadresse.
-  if (req.method === "POST" && pfad === "/versendio/api/v1/contacts") return json(res, 201, { id: "vc_1" });
+  if (req.method === "POST" && pfad === "/versendio/api/v1/contacts") return json(res, 201, { contact: { id: "vc_1" } });
+  if (req.method === "POST" && pfad === "/versendio/api/v1/letters/send") return dienstZustand.briefStatus >= 400 ? json(res, dienstZustand.briefStatus, { error: "letter_not_ready", message: "Der Brief ist nicht versandbereit." }) : json(res, 201, { jobId: "job_1", status: "queued", test: false, priceCents: 125, customerId: null });
   return json(res, 404, { message: "not found" });
 });
 const fremdServer = createServer((_req, res) => { fremdTreffer++; res.writeHead(200); res.end("fremd"); });
@@ -168,7 +169,8 @@ const TESTPOST = {
   },
 };
 const VERSENDIO_ECHT = vorlagen.DIENST_VORLAGEN.find((v: any) => v.id === "versendio");
-const VERSENDIO_LOKAL = { ...VERSENDIO_ECHT, url: `http://127.0.0.1:${port}/versendio/api/v1` };
+// Echte Vorlage, nur mit dem Testserver als Testadresse: Die Aufrufe müssen an die gewählte Adresse gehen.
+const VERSENDIO_LOKAL = { ...VERSENDIO_ECHT, testadressen: [`http://127.0.0.1:${port}/versendio/api/v1`] };
 
 // ---- Rueckfrage-Kanal: merkt sich Frage und Optionen, antwortet vorgegeben ------------
 const fragen = { n: 0, prompt: "", optionen: [] as Array<{ value: string; label: string }>, antwort: "ja" };
@@ -203,7 +205,11 @@ check(rest.pruefeRestVorlage({ ...mitKopf, kopfzeilen: [{ name: "Host", hinweis:
 check(VERSENDIO_ECHT.url === "https://app.versendio.de/api/v1" && VERSENDIO_ECHT.zugang === "zugangscode", "Versendio: belegte Basisadresse, Schlüssel als Bearer");
 const vAufrufe = Object.fromEntries(VERSENDIO_ECHT.rest.aufrufe.map((a: any) => [a.name, a]));
 check(vAufrufe.kontakt_anlegen.anfrage?.methode === "POST" && vAufrufe.kontakt_anlegen.anfrage?.pfad === "/contacts", "Versendio: Kontakt anlegen ist der belegte Aufruf (POST /contacts)");
-check(vAufrufe.brief_versenden.anfrage === null && vAufrufe.status_abfragen.anfrage === null && VERSENDIO_ECHT.rest.test === null, "Versendio: Brief versenden, Status abfragen und Verbindungstest sind nicht freigeschaltet (nichts geraten)");
+check(vAufrufe.brief_versenden.anfrage?.pfad === "/letters/send" && Object.keys(vAufrufe).length === 2 && VERSENDIO_ECHT.rest.test === null, "Versendio: Brief versenden freigeschaltet; für Status und Verbindungstest nennt der Anbieter keinen Aufruf, also gibt es keinen");
+check(vorlagen.restVorlageFuerAdresse(`${VERSENDIO_ECHT.testadressen[0]}/`)?.id === "versendio" && VERSENDIO_ECHT.testadressen.every((a: string) => a.startsWith("https://")) && vorlagen.restVorlageFuerAdresse("https://ava-dienste-simulator.vercel.app/api/v2") === null, "Testadresse im Code gilt als Versendio, jede andere nicht");
+check(rest.pruefeRestVorlage({ ...VERSENDIO_ECHT, testadressen: ["http://beispiel.invalid/api"] }).length > 0, "auch Testadressen nur mit https");
+check(kaputt({ methode: "POST", pfad: "/x", abbildung: {}, wiederholungsschutz: "schluessel" }).some((p: string) => /Wiederholungsschutz/.test(p)), "Wiederholungsschutz nur bei Versand");
+check(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(rest.schluesselUuid("a")) && rest.schluesselUuid("a") === rest.schluesselUuid("a") && rest.schluesselUuid("a") !== rest.schluesselUuid("b"), "aus demselben Vorgangsschlüssel wird immer dieselbe UUID");
 check(vAufrufe.brief_versenden.wirkung === "versand" && vAufrufe.brief_versenden.rolle === "brief_versenden" && Boolean(vAufrufe.brief_versenden.versand), "Versendio: Brief versenden ist als Versand mit Rolle vorbereitet");
 
 // =====================================================================================
@@ -371,23 +377,37 @@ dienste.setzeDateiQuelle(null);
 // =====================================================================================
 console.log("Versendio (echte Vorlage, Basisadresse auf dem Testserver)");
 gesehen.length = 0;
-const vd = await dienste.hinzufuegen({ name: "Versendio", url: VERSENDIO_LOKAL.url, zugang: "zugangscode", zugangscode: KEY });
+const vd = await dienste.hinzufuegen({ name: "Versendio", url: VERSENDIO_LOKAL.testadressen[0]!, zugang: "zugangscode", zugangscode: KEY });
 const vNamen = registry.list().map((t: any) => t.name).filter((x: string) => x.startsWith("mcp_versendio_"));
 check(gesehen.length === 0 && vd.verbunden && vd.ungeprueft === true && vd.zuletztVerbunden === null, "ohne belegten Lesezugriff kein Verbindungstest: Zugang gespeichert, als ungeprüft gezeigt");
-check(vd.werkzeuge === 1 && vNamen.join(",") === "mcp_versendio_kontakt_anlegen", `nur der belegte Aufruf ist ein Werkzeug: ${vNamen.join(", ")}`);
-check(!registry.has("mcp_versendio_brief_versenden") && !registry.has("mcp_versendio_status_abfragen") && registry.get("mcp_versendio_brief_versenden") === undefined, "Brief versenden und Status abfragen sind nicht aufrufbar");
-check(vd.offeneFunktionen?.map((o: any) => o.titel).join(",") === "Brief versenden,Status abfragen" && vd.offeneFunktionen.every((o: any) => o.grund === "Angaben des Anbieters fehlen"), "Karte: Hinweis „noch nicht freigeschaltet: Angaben des Anbieters fehlen“");
-check(!versand.istVersandWerkzeug("mcp_versendio_brief_versenden"), "ein nicht freigeschalteter Versand ist auch nicht als Versand gemeldet");
+check(vd.werkzeuge === 2 && vNamen.sort().join(",") === "mcp_versendio_brief_versenden,mcp_versendio_kontakt_anlegen" && (vd.offeneFunktionen ?? []).length === 0, `belegte Aufrufe sind Werkzeuge, nichts bleibt offen: ${vNamen.join(", ")}`);
+check(versand.istVersandWerkzeug("mcp_versendio_brief_versenden") && versand.versandStreng("mcp_versendio_brief_versenden"), "Brief versenden verlangt jedes Mal eine einzelne Freigabe");
 const vk = await rufe("mcp_versendio_kontakt_anlegen", { anrede: "Frau", vorname: "Erika", nachname: "Muster", firma: "Muster GmbH", strasse: "Weg 1", plz: "12345", ort: "Köln", land: "DE" });
 const vReq = gesehen[0]!;
 check(vReq.method === "POST" && vReq.url === "/versendio/api/v1/contacts" && JSON.stringify(JSON.parse(vReq.body.toString("utf8"))) === JSON.stringify({ salutation: "Frau", firstName: "Erika", lastName: "Muster", company: "Muster GmbH", street: "Weg 1", zip: "12345", city: "Köln", country: "DE" }), "Kontakt anlegen: POST /contacts mit den belegten Feldern");
-check(vk.status === 201 && vk.ergebnis.id === "vc_1" && dienste.liste().find((d: any) => d.slug === "versendio").ungeprueft === false, "Antwort ohne belegte Felder: einfache Felder der Antwort; der erste gelungene Aufruf bestätigt den Zugang");
+check(vk.status === 201 && vk.ergebnis.kennung === "vc_1" && dienste.liste().find((d: any) => d.slug === "versendio").ungeprueft === false, "Kennung des Kontakts steht in der Antwort eine Ebene tiefer; der erste gelungene Aufruf bestätigt den Zugang");
+gesehen.length = 0;
+const VB = "mcp_versendio_brief_versenden";
+const vBrief = { briefId: "5a1f0c1e-0001-4c00-8000-000000000001", vorname: "Erika", nachname: "Muster", firma: "Muster GmbH", strasse: "Weg 1", plz: "12345", ort: "Köln", land: "DE", farbe: true, vorgangsSchluessel: "kl_1:brief:5a1f" };
+dienstZustand.briefStatus = 409;
+const vNicht = await fehlerVon(() => rufe(VB, vBrief));
+check(/nicht versandbereit/.test(vNicht) && /Nicht verschickt/.test(vNicht), `Ablehnung des Dienstes kommt im Klartext an: ${vNicht.slice(0, 90)}`);
+dienstZustand.briefStatus = 201;
+gesehen.length = 0;
+const vb = await rufe(VB, { ...vBrief, vorgangsSchluessel: "kl_2:brief:5a1f" });
+const vbr = JSON.parse(gesehen[0]!.body.toString("utf8"));
+check(gesehen[0]!.url === "/versendio/api/v1/letters/send" && JSON.stringify(vbr) === JSON.stringify({ letterId: vBrief.briefId, recipient: { firstName: "Erika", lastName: "Muster", company: "Muster GmbH", street: "Weg 1", zip: "12345", city: "Köln", country: "DE" }, options: { color: true }, idempotencyKey: rest.schluesselUuid("kl_2:brief:5a1f") }), "Brief versenden: Brief, Anschrift, Optionen und Wiederholungsschutz in Versendios Form, an die gewählte Adresse");
+check(vb.gesendet === true && vb.vorgang.beleg === "job_1" && vb.ergebnis.preisCent === 125, "Vorgangskennung und Preis kommen zurück");
+check(/Empfänger: Erika Muster, Muster GmbH, Weg 1, 12345 Köln, DE/.test(fragen.prompt) && /Brief in Versendio: 5a1f0c1e/.test(fragen.prompt) && /Farbdruck: ja/.test(fragen.prompt) && /Text wird nicht mitgeschickt/.test(fragen.prompt), "Rückfrage sagt ehrlich, was rausgeht");
+check(!("titel" in registry.get(VB).parameters.properties.briefId), "Anzeigenamen gehen nicht ans Modell");
 
 // =====================================================================================
 console.log("Rollen ohne Dienst-Muster");
+// Versendio erfüllt „Brief versenden“ jetzt auch; hier geht es um die Auflösung, also ohne diesen Dienst.
+const ohneV = () => registry.list().filter((x: any) => !x.name.startsWith("mcp_versendio_"));
 const brief_rolle = rollen.allgemeineRolle("brief_versenden");
 check(brief_rolle.dienst === undefined && brief_rolle.art === "brief_versenden", "die Rolle nennt nur die Art des Werkzeugs");
-let r = rollen.rolleAufloesen("brief", brief_rolle, registry.list());
+let r = rollen.rolleAufloesen("brief", brief_rolle, ohneV());
 check(r.tool === BV && r.kandidaten.length === 1, `ein Dienst erfüllt „Brief versenden“ → aufgelöst: ${r.tool}`);
 const fremdesWerkzeug = (name: string, kategorie: string, art: string) => { registry.register({ name, description: name, summary: name, category: kategorie, parameters: { type: "object", properties: { note: { type: "string" }, lead_id: { type: "string" } }, required: ["note"] }, parseArgs: (x: unknown) => x, run: async () => ({}), preview: () => "" }); katalog.setzeWerkzeugArt(name, art); };
 fremdesWerkzeug("mcp_close_create_note", "mcp:close", "mutating");
@@ -401,9 +421,9 @@ check(rollen.rolleAufloesen("notiz", { dienstName: "Kontaktverwaltung", muster: 
 r = rollen.rolleAufloesen("kontakt", rollen.allgemeineRolle("kontakt_anlegen"), registry.list());
 check(r.tool === null && r.kandidaten.length === 0, "kein Dienst erfüllt die Rolle → offen, ohne Kandidaten (Vorlage meldet den fehlenden Dienst)");
 fremdesWerkzeug("mcp_postdienst_send_letter", "mcp:postdienst", "mutating");
-r = rollen.rolleAufloesen("brief", brief_rolle, registry.list());
+r = rollen.rolleAufloesen("brief", brief_rolle, ohneV());
 check(r.tool === null && r.kandidaten.map((k: any) => k.name).sort().join(",") === `mcp_postdienst_send_letter,${BV}`, "mehrere Dienste erfüllen die Rolle → Auswahl wie bei einem nicht erkannten Werkzeug");
-check(rollen.rolleAufloesen("brief", brief_rolle, registry.list(), "mcp_postdienst_send_letter").tool === "mcp_postdienst_send_letter" && rollen.rolleAufloesen("brief", brief_rolle, registry.list(), "company_search").tool === null, "die Wahl des Nutzers gilt, aber nur für Werkzeuge verbundener Dienste");
+check(rollen.rolleAufloesen("brief", brief_rolle, ohneV(), "mcp_postdienst_send_letter").tool === "mcp_postdienst_send_letter" && rollen.rolleAufloesen("brief", brief_rolle, ohneV(), "company_search").tool === null, "die Wahl des Nutzers gilt, aber nur für Werkzeuge verbundener Dienste");
 // Bestehende Rollen mit Dienst-Muster: unveraendert.
 const alt = { dienstName: "Close", dienst: /^close/i, namen: ["create_note"], muster: /note/i, zweck: "Notiz an einem Lead anlegen" };
 r = rollen.rolleAufloesen("crmNotiz", alt, registry.list());
@@ -411,6 +431,21 @@ check(r.tool === "mcp_close_create_note" && r.kandidaten.length === 4, "Rolle mi
 check(rollen.rolleAufloesen("x", { dienstName: "Close", dienst: /^close/i, muster: /gibtsnicht/, zweck: "x" }, registry.list()).tool === null && rollen.rolleAufloesen("x", { dienstName: "CompLeadly", dienst: /complead/i, muster: /profile/, zweck: "x" }, registry.list()).kandidaten.length === 0, "Rolle mit Dienst-Muster wie bisher: nicht erkannt bzw. Dienst nicht verbunden");
 const abb = rollen.argumenteAbbilden({ "@strasse": "Weg 1", "@plz": "12345", "@leadId": "lead_1", "@vorgangsSchluessel": "k", "@firma": "Muster GmbH", "@unbekannt": "x" }, registry.get(BV));
 check(abb.args.strasse === "Weg 1" && abb.args.plz === "12345" && abb.args.leadId === "lead_1" && abb.args.vorgangsSchluessel === "k" && abb.args.firma === "Muster GmbH" && !("unbekannt" in abb.args) && abb.offenePflichtfelder.join(",") === "datei,ort", "semantische Argumente treffen die Felder eines Werkzeugs aus einer Vorlage; offene Pflichtfelder werden gemeldet");
+// CompLeadly: Der Dienstname steckt in jedem Werkzeugnamen und enthält „lead“; es zählt, was das Werkzeug aufnimmt.
+const cl = (name: string, felder: string[], pflicht: string[], art = "mutating") => { const n = `mcp_compleadly_compleadly_${name}`; registry.register({ name: n, description: n, summary: n, category: "mcp:compleadly", parameters: { type: "object", properties: Object.fromEntries(felder.map((f) => [f, { type: "string" }])), required: pflicht }, parseArgs: (x: unknown) => x, run: async () => ({}), preview: () => "" }); katalog.setzeWerkzeugArt(n, art); };
+cl("blocklist_create", ["profile_link_linkedin", "full_name"], []);
+cl("lead_create", ["first_name", "last_name", "profile_link_linkedin", "company"], ["first_name", "last_name", "profile_link_linkedin"]);
+cl("target_audience_profile_import", ["profiles", "searchListName"], ["profiles"]);
+cl("target_audience_profile_add", ["firstName", "lastName", "linkedinProfile", "searchListName", "email"], ["firstName", "lastName", "linkedinProfile"]);
+cl("target_audience_profile_delete", ["linkedinProfile", "searchListName"], [], "destructive");
+const { WORKFLOW_TEMPLATES } = await load("../src/main/workflows/templates.ts");
+const clVorlage = WORKFLOW_TEMPLATES.find((v: any) => v.id === "linkedin-ansprache-compleadly");
+const clKnoten = clVorlage.nodes.find((n: any) => String(n.parameters?.tool ?? "").startsWith("@rolle:"));
+const clRolle = String(clKnoten.parameters.tool).slice(7);
+const clWahl = rollen.rolleAufloesen(clRolle, clVorlage.rollen[clRolle], registry.list(), undefined, clKnoten.parameters.args);
+const clAbb = rollen.argumenteAbbilden(clKnoten.parameters.args, registry.get("mcp_compleadly_compleadly_target_audience_profile_add"));
+check(clWahl.tool === "mcp_compleadly_compleadly_target_audience_profile_add", `CompLeadly-Vorlage nimmt die Zielgruppe, nicht die Sperrliste: ${clWahl.tool}`);
+check(clAbb.offenePflichtfelder.length === 0 && /linkedin/i.test(clAbb.args.linkedinProfile) && /nachname/.test(clAbb.args.lastName) && Boolean(clAbb.args.searchListName), "… mit allen Pflichtfeldern belegt, Vor- und Nachname getrennt");
 const abbAlt = rollen.argumenteAbbilden({ "@leadId": "l1", "@text": "Hallo" }, registry.get("mcp_close_create_note"));
 check(abbAlt.args.lead_id === "l1" && abbAlt.args.note === "Hallo", "semantische Argumente bei Werkzeugdiensten wie bisher");
 
@@ -420,7 +455,7 @@ const registry2 = new ToolRegistry();
 const dienste2 = new McpDienste({ registry: registry2, gateway, test: { vorlagen: [TESTPOST, VERSENDIO_LOKAL], lokalErlaubt: true } });
 await dienste2.start();
 for (let i = 0; i < 40 && dienste2.liste().filter((d: any) => d.verbunden).length < 2; i++) await warte(50);
-check(dienste2.liste().length === 2 && dienste2.liste().every((d: any) => d.verbunden && d.anbindung === "rest") && registry2.has(BV) && registry2.has("mcp_versendio_kontakt_anlegen"), "nach einem Neustart sind die Dienste aus dem Speicher wieder verbunden");
+check(dienste2.liste().length === 2 && dienste2.liste().every((d: any) => d.verbunden && d.anbindung === "rest") && registry2.has(BV) && registry2.has("mcp_versendio_kontakt_anlegen") && registry2.has("mcp_versendio_brief_versenden"), "nach einem Neustart sind die Dienste aus dem Speicher wieder verbunden");
 await dienste2.stop();
 // Ohne Testschalter (wie im Betrieb) gibt es die Testvorlage nicht: keine Werkzeuge, kein Aufruf.
 const registry3 = new ToolRegistry();
@@ -437,7 +472,7 @@ await dienste.pruefen(tp.id);
 check(registry.has(BV) && versand.versandStreng(BV) && rollen.gemeldeteRolle(BV) === "brief_versenden", "„Neu verbinden“ meldet Werkzeuge, Versand und Rolle wieder an");
 await dienste.entfernen(tp.id);
 check(!registry.has(BV) && !registry.has("mcp_testpost_kontakt_anlegen") && !versand.istVersandWerkzeug(BV) && rollen.gemeldeteRolle(BV) === null && versand.istVersandWerkzeug("mail_send"), "Abmelden entfernt Werkzeuge, Versand-Meldung und Rolle");
-check(rollen.rolleAufloesen("brief", brief_rolle, registry.list()).tool === "mcp_postdienst_send_letter", "nach dem Abmelden löst die Rolle auf den verbliebenen Dienst auf");
+check(rollen.rolleAufloesen("brief", brief_rolle, ohneV()).tool === "mcp_postdienst_send_letter", "nach dem Abmelden löst die Rolle auf den verbliebenen Dienst auf");
 await dienste.stop();
 
 dienstServer.closeAllConnections();
