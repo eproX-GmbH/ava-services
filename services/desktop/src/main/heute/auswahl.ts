@@ -4,7 +4,8 @@
 // laden, nichts kosten und sich erklaeren lassen.
 
 import type { Alert, AlertKind } from "../../shared/types";
-import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteKanal, type HeutePerson, type HeuteSignalArt, type HeuteVormerkQuelle, type HeuteZustand } from "../../shared/heute-types";
+import { HEUTE_TAGE, type AlertBezug, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteFirmenangaben, type HeuteKanal, type HeutePerson, type HeuteSignalArt, type HeuteVielleicht, type HeuteVormerkQuelle, type HeuteZustand } from "../../shared/heute-types";
+import { gleicherName, ordneZu } from "../../shared/personen-name";
 import type { PersonAngaben } from "../../shared/person-dauer";
 
 /** Signalart der Eintraege, die ein Workflow oder der Chat vorgemerkt hat (Umsetzungskatalog B4). */
@@ -67,6 +68,10 @@ export interface GespeicherterEintrag {
   angaben?: PersonAngaben | null;
   kanal: HeuteKanal;
   weitereKanaele: HeuteKanal[];
+  /** Telefon und Anschrift der Firma; undefined = Eintrag aus einer aelteren Version. */
+  firma?: HeuteFirmenangaben | null;
+  /** Kontakte, die dieselbe Person sein koennten, solange Wege fehlen. */
+  vielleicht?: HeuteVielleicht[];
   /** RelevanzWert.rang der Firma (1 bis 10), null = unbekannt. */
   relevanz: number | null;
   zustand: HeuteZustand;
@@ -214,52 +219,27 @@ function zentralNummern(k: KontakteFuerHeute): Set<string> {
 
 const text = (p: Record<string, string | string[]>, feld: string): string | null => (typeof p[feld] === "string" && (p[feld] as string).trim() ? (p[feld] as string).trim() : null);
 
-/**
- * Schreibweisen eines Namens zum Vergleichen, als Wortlisten: Umlaute umschrieben, Akzente und
- * Bindestriche weg, Klammerzusaetze („(he/him)“) weg. Mit Komma auch die umgekehrte Folge
- * („Müller, Hans“). Nur fuer den Vergleich; Schluessel auf der Platte bildet weiter `klein`.
- */
-function namensFormen(name: string): string[][] {
-  const grund = name
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue")
-    .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  const formen = [grund.replace(/,/g, " ")];
-  const komma = /^([^,]+),([^,]+)$/.exec(grund);
-  if (komma) formen.push(`${komma[2]} ${komma[1]}`);
-  return formen.map((f) => klein(f).replace(/-/g, " ").split(" ").filter(Boolean)).filter((w) => w.length > 0);
-}
+type Kontakt = Record<string, string | string[]>;
+const VON = { name: (p: Kontakt) => text(p, "name"), profil: (p: Kontakt) => text(p, "linkedin") };
 
-function nameTrifft(kontaktName: string, gesucht: string): boolean {
-  // Vor- und Nachname muessen beide vorkommen (zweite Vornamen und Titel stoeren nicht).
-  for (const ta of namensFormen(kontaktName)) {
-    for (const tb of namensFormen(gesucht)) {
-      if (ta.join(" ") === tb.join(" ")) return true;
-      const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
-      if (kurz.length >= 2 && kurz[0] === lang[0] && kurz[kurz.length - 1] === lang[lang.length - 1]) return true;
-    }
-  }
-  return false;
-}
+/** Belastbarkeit einer Adresse fuer die Auswahl der besten; fehlt der Status, ist sie bestaetigt. */
+const MAIL_GUETE: Record<string, number> = { wahrscheinlich: 1, "ungeprüft": 2 };
+const mailGuete = (p: Kontakt): number => MAIL_GUETE[text(p, "emailStatus") ?? ""] ?? 0;
 
 /**
  * Eine Person, gleich wie oft sie bei der Firma angelegt ist (Website, LinkedIn-Firmenseite,
- * gezielte Recherche): Gleicher Name bei derselben Firma ist dieselbe Person (wie im
- * Entscheider-Abgleich des Gateways). Der erste Eintrag gibt Name und Rolle vor; fehlende Wege
- * (Durchwahl, Mail, LinkedIn) kommen aus den anderen. Aus Eintraegen ohne aktuelle
+ * gezielte Recherche). Der erste Eintrag gibt Name und Rolle vor; fehlende Wege kommen aus den
+ * anderen, von mehreren Adressen gilt die belastbarste. Aus Eintraegen ohne aktuelle
  * Beschaeftigung kommt nur das LinkedIn-Profil.
  */
-function vereint(treffer: Array<Record<string, string | string[]>>, ehemalige: Array<Record<string, string | string[]>> = []): Record<string, string | string[]> | null {
+function vereint(treffer: Kontakt[], ehemalige: Kontakt[] = []): Kontakt | null {
   if (treffer.length === 0 && ehemalige.length === 0) return null;
-  const v: Record<string, string | string[]> = { ...(treffer[0] ?? {}) };
-  for (const p of treffer.slice(1)) {
-    for (const feld of ["telefon", "mobil", "linkedin"]) if (!text(v, feld) && text(p, feld)) v[feld] = text(p, feld)!;
-    if (!text(v, "email") && text(p, "email")) {
-      v["email"] = text(p, "email")!;
-      if (text(p, "emailStatus")) v["emailStatus"] = text(p, "emailStatus")!;
-    }
+  const v: Kontakt = { ...(treffer[0] ?? {}) };
+  for (const p of treffer.slice(1)) for (const feld of ["telefon", "mobil", "linkedin"]) if (!text(v, feld) && text(p, feld)) v[feld] = text(p, feld)!;
+  const mail = treffer.filter((p) => text(p, "email")).sort((a, b) => mailGuete(a) - mailGuete(b))[0];
+  if (mail) for (const feld of ["email", "emailStatus", "emailHerkunft"]) {
+    if (text(mail, feld)) v[feld] = text(mail, feld)!;
+    else delete v[feld];
   }
   if (!text(v, "linkedin")) {
     const profil = ehemalige.map((p) => text(p, "linkedin")).find((x): x is string => !!x);
@@ -292,6 +272,8 @@ export interface PersonUndWeg {
   person: HeutePerson | null;
   kanal: HeuteKanal;
   weitereKanaele: HeuteKanal[];
+  firma: HeuteFirmenangaben;
+  vielleicht: HeuteVielleicht[];
 }
 
 /**
@@ -305,7 +287,7 @@ function wegeRechner(k: KontakteFuerHeute, gegangen: string[] = []) {
   // 2026-12-04, KP2): solche Nummern gelten nicht als Zentrale.
   const nummernGegangener = new Set(
     k.personen
-      .filter((p) => text(p, "name") && gegangen.some((g) => nameTrifft(text(p, "name")!, g)))
+      .filter((p) => text(p, "name") && gegangen.some((g) => gleicherName(text(p, "name")!, g)))
       .flatMap((p) => ["telefon", "mobil"].map((feld) => text(p, feld)))
       .filter((n): n is string => n !== null)
       .map(ziffern),
@@ -318,22 +300,45 @@ function wegeRechner(k: KontakteFuerHeute, gegangen: string[] = []) {
     }
     return null;
   };
-  const weg = (p: Record<string, string | string[]> | null): { kanal: HeuteKanal; weitere: HeuteKanal[] } => {
-    const mail = p && text(p, "email") && text(p, "emailStatus") !== "ungeprüft" ? text(p, "email") : null;
+  const firma: HeuteFirmenangaben = { telefon: zentrale, anschrift: (k.firmenkontakt["adressen"] ?? [])[0] ?? null };
+  // Alle gespeicherten Wege (PM-2026-0105): Auch eine ungepruefte Adresse gehoert dazu, mit ihrem
+  // Stand; sie steht hinter dem Profil, damit sie nie der empfohlene erste Weg ist.
+  const weg = (p: Kontakt | null): { kanal: HeuteKanal; weitere: HeuteKanal[] } => {
+    const adresse = p ? text(p, "email") : null;
+    const stand = p ? text(p, "emailStatus") : null;
+    const pruefung = stand === "ungeprüft" || stand === "wahrscheinlich" ? stand : null;
+    const herkunft = p && pruefung ? text(p, "emailHerkunft") : null;
+    const mail: HeuteKanal | null = adresse && stand !== "abgelehnt" ? { art: "mail", wert: adresse, ...(pruefung ? { pruefung } : {}), ...(herkunft ? { herkunft } : {}) } : null;
     const linkedin = p ? text(p, "linkedin") : null;
     const durchwahl = p ? eigeneNummer(p) : null;
     const wege: HeuteKanal[] = [];
     if (durchwahl) wege.push({ art: "durchwahl", wert: durchwahl });
     else if (zentrale) wege.push({ art: "zentrale", wert: zentrale });
-    if (mail) wege.push({ art: "mail", wert: mail });
+    if (mail) wege.push(mail);
     if (linkedin) wege.push({ art: "linkedin", wert: linkedin });
-    const [erster, ...rest] = wege;
+    const [erster, ...rest] = wege.sort((a, b) => kanalRang(a) - kanalRang(b));
     return { kanal: erster ?? { art: "keiner", wert: null }, weitere: rest };
   };
-  return { zentral, zentrale, eigeneNummer, weg };
+  /**
+   * Wer ist gemeint, und wie erreicht man die Person? Mit Kontakt-Id gilt dieser Eintrag, sonst der
+   * Name; doppelt angelegte Eintraege derselben Person zaehlen mit. Fehlen Wege, nennt
+   * `vielleicht` Kontakte, die dieselbe Person sein koennten.
+   */
+  const fuerPerson = (gesucht: { personId?: string | null; name?: string | null }): { kontakt: Kontakt | null; kanal: HeuteKanal; weitere: HeuteKanal[]; vielleicht: HeuteVielleicht[] } => {
+    const perId = gesucht.personId ? (k.personen.find((p) => text(p, "personId") === gesucht.personId) ?? null) : null;
+    const name = (perId ? text(perId, "name") : null) ?? gesucht.name ?? null;
+    const z = ordneZu(k.personen, name, VON);
+    const treffer = perId ? [perId, ...(z.person.includes(perId) ? z.person.filter((p) => p !== perId) : [])] : z.person;
+    const kontakt = treffer[0] ?? null;
+    const w = weg(vereint(treffer, ordneZu(k.ehemalige ?? [], name, VON).person));
+    const profil = [w.kanal, ...w.weitere].some((x) => x.art === "linkedin");
+    const vielleicht = kontakt && profil ? [] : z.pruefen.filter((p) => !treffer.includes(p)).slice(0, 2).map((p) => ({ personId: text(p, "personId"), name: text(p, "name") ?? "" }));
+    return { kontakt, kanal: w.kanal, weitere: w.weitere, vielleicht };
+  };
+  return { zentral, firma, eigeneNummer, fuerPerson };
 }
 
-const alsPerson = (p: Record<string, string | string[]>): HeutePerson => ({ personId: text(p, "personId"), name: text(p, "name") ?? "", rolle: text(p, "rolle") });
+const alsPerson = (p: Kontakt): HeutePerson => ({ personId: text(p, "personId"), name: text(p, "name") ?? "", rolle: text(p, "rolle") });
 
 /**
  * Wen anrufen und wie. Reihenfolge der Person: die im Signal genannte (sofern
@@ -342,17 +347,15 @@ const alsPerson = (p: Record<string, string | string[]>): HeutePerson => ({ pers
  */
 export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, ausgeschlossen: ReadonlySet<string> = new Set()): PersonUndWeg {
   const gegangen = (bezug?.personen ?? []).filter((p) => p.richtung === "weg").map((p) => p.name);
-  const { eigeneNummer, weg } = wegeRechner(k, gegangen);
-  const darf = (name: string): boolean => !ausgeschlossen.has(klein(name)) && !gegangen.some((g) => nameTrifft(name, g));
+  const { eigeneNummer, fuerPerson, firma } = wegeRechner(k, gegangen);
+  const darf = (name: string): boolean => !ausgeschlossen.has(klein(name)) && !gegangen.some((g) => gleicherName(name, g));
 
   // 1. Die Person aus dem Signal, sofern sie bleibt oder neu ist.
   for (const b of (bezug?.personen ?? []).filter((p) => p.richtung !== "weg")) {
     if (!darf(b.name)) continue;
-    const heisst = (p: Record<string, string | string[]>): boolean => !!text(p, "name") && nameTrifft(text(p, "name")!, b.name);
-    const treffer = k.personen.filter(heisst);
-    const kontakt = treffer[0] ?? null;
-    const w = weg(vereint(treffer, (k.ehemalige ?? []).filter(heisst)));
-    return { person: kontakt ? { ...alsPerson(kontakt), rolle: text(kontakt, "rolle") ?? b.rolle ?? null } : { personId: null, name: b.name, rolle: b.rolle ?? null }, kanal: w.kanal, weitereKanaele: w.weitere };
+    const w = fuerPerson({ name: b.name });
+    const person = w.kontakt ? { ...alsPerson(w.kontakt), rolle: text(w.kontakt, "rolle") ?? b.rolle ?? null } : { personId: null, name: b.name, rolle: b.rolle ?? null };
+    return { person, kanal: w.kanal, weitereKanaele: w.weitere, firma, vielleicht: w.vielleicht };
   }
 
   // 2. Sonst die Leitung: Geschaeftsfuehrung zuerst, mit eigener Durchwahl bevorzugt.
@@ -367,11 +370,13 @@ export function personUndWeg(bezug: AlertBezug | null, k: KontakteFuerHeute, aus
     .filter((x) => x.stufe > 0)
     .sort((a, b) => b.punkte - a.punkte);
   const beste = kandidaten[0]?.p ?? null;
-  const w = weg(beste);
-  return { person: beste ? alsPerson(beste) : null, kanal: w.kanal, weitereKanaele: w.weitere };
+  const w = fuerPerson({ personId: beste ? text(beste, "personId") : null, name: beste ? text(beste, "name") : null });
+  return { person: beste ? alsPerson(beste) : null, kanal: w.kanal, weitereKanaele: w.weitere, firma, vielleicht: w.vielleicht };
 }
 
-const KANAL_GUETE: Record<HeuteKanal["art"], number> = { durchwahl: 0, zentrale: 1, mail: 2, linkedin: 3, keiner: 4 };
+const KANAL_GUETE: Record<HeuteKanal["art"], number> = { durchwahl: 0, zentrale: 1, mail: 2, linkedin: 3, keiner: 5 };
+/** Reihenfolge der Wege; eine ungepruefte Adresse steht hinter dem Profil. */
+const kanalRang = (x: HeuteKanal): number => (x.art === "mail" && x.pruefung === "ungeprüft" ? 4 : KANAL_GUETE[x.art]);
 
 /**
  * Person und Weg eines vorgemerkten Anrufs (Umsetzungskatalog B4). Die Person steht fest (der
@@ -384,44 +389,40 @@ export function wegFuerVorgemerkt(v: Pick<Vormerkung, "personId" | "name" | "rol
     const w = personUndWeg(null, k, ausgeschlossen);
     return mitVorgaben(w, v.kanaele, wegeRechner(k).zentral);
   }
-  const { zentral, weg } = wegeRechner(k);
-  // Die Person ueber ihre Kontakt-Id, sonst ueber den Namen; doppelt angelegte Eintraege zaehlen mit.
-  const perId = v.personId ? k.personen.find((p) => text(p, "personId") === v.personId) : undefined;
-  const heisst = (p: Record<string, string | string[]>): boolean => !!v.name && !!text(p, "name") && nameTrifft(text(p, "name")!, v.name);
-  const namensgleich = (perId ? [perId, ...k.personen.filter((p) => p !== perId && text(p, "name") && text(perId, "name") && nameTrifft(text(p, "name")!, text(perId, "name")!))] : []).concat(
-    k.personen.filter((p) => p !== perId && heisst(p)),
-  );
-  const treffer = [...new Set(namensgleich)];
-  const kontakt = treffer[0] ?? null;
-  const w = weg(vereint(treffer, (k.ehemalige ?? []).filter((p) => heisst(p) || (perId && text(perId, "name") && text(p, "name") ? nameTrifft(text(p, "name")!, text(perId, "name")!) : false))));
+  const { zentral, firma, fuerPerson } = wegeRechner(k);
+  // Die Person ueber ihre Kontakt-Id, sonst ueber den Namen.
+  const w = fuerPerson(v);
   const person: HeutePerson = {
-    personId: (kontakt ? text(kontakt, "personId") : null) ?? v.personId ?? null,
-    name: v.name ?? (kontakt ? text(kontakt, "name") : null) ?? "",
-    rolle: v.rolle ?? (kontakt ? text(kontakt, "rolle") : null) ?? null,
+    personId: (w.kontakt ? text(w.kontakt, "personId") : null) ?? v.personId ?? null,
+    name: v.name ?? (w.kontakt ? text(w.kontakt, "name") : null) ?? "",
+    rolle: v.rolle ?? (w.kontakt ? text(w.kontakt, "rolle") : null) ?? null,
   };
-  return mitVorgaben({ person: person.name ? person : null, kanal: w.kanal, weitereKanaele: w.weitere }, v.kanaele, zentral);
+  return mitVorgaben({ person: person.name ? person : null, kanal: w.kanal, weitereKanaele: w.weitere, firma, vielleicht: w.vielleicht }, v.kanaele, zentral);
 }
 
 /** Mitgegebene Wege einmischen: eine Nummer ist Zentrale, wenn die Firma sie als Zentrale fuehrt. */
 function mitVorgaben(w: PersonUndWeg, vorgaben: HeuteKanal[], zentral: ReadonlySet<string>): PersonUndWeg {
+  const gefunden = [w.kanal, ...w.weitereKanaele];
   const eigene = vorgaben
     .filter((x) => x.wert)
-    .map((x): HeuteKanal => (x.art === "durchwahl" && zentral.has(ziffern(x.wert!)) ? { art: "zentrale", wert: x.wert } : x));
-  const alle = [...eigene, w.kanal, ...w.weitereKanaele].filter((x) => x.art !== "keiner" && x.wert);
-  // Je Art ein Weg, der mitgegebene zuerst; mit eigener Nummer entfaellt die Zentrale.
+    .map((x): HeuteKanal => {
+      if (x.art === "durchwahl" && zentral.has(ziffern(x.wert!))) return { art: "zentrale", wert: x.wert };
+      // Reicht ein Workflow eine gespeicherte Adresse weiter, gilt der heutige Pruefstand der Kontakte.
+      return (x.art === "mail" ? gefunden.find((g) => g.art === "mail" && g.wert?.toLowerCase() === x.wert!.toLowerCase()) : undefined) ?? x;
+    });
+  const alle = [...eigene, ...gefunden].filter((x) => x.art !== "keiner" && x.wert);
+  // Je Art ein Weg, der mitgegebene zuerst; mit eigener Nummer entfaellt die Zentrale (sie steht bei der Firma).
   const jeArt = new Map<HeuteKanal["art"], HeuteKanal>();
   for (const x of alle) if (!jeArt.has(x.art)) jeArt.set(x.art, x);
   if (jeArt.has("durchwahl")) jeArt.delete("zentrale");
-  const sortiert = [...jeArt.values()].sort((a, b) => KANAL_GUETE[a.art] - KANAL_GUETE[b.art]);
-  const [erster, ...rest] = sortiert;
-  // Neben dem Hauptweg zeigt die Liste nur Mail und LinkedIn als kleine Symbole.
-  return { person: w.person, kanal: erster ?? { art: "keiner", wert: null }, weitereKanaele: rest.filter((x) => x.art === "mail" || x.art === "linkedin") };
+  const [erster, ...rest] = [...jeArt.values()].sort((a, b) => kanalRang(a) - kanalRang(b));
+  return { ...w, kanal: erster ?? { art: "keiner", wert: null }, weitereKanaele: rest };
 }
 
 /** Dieselbe Person? Kontakt-IDs, wenn beide eine haben; sonst der Name (Titel und zweite Vornamen egal). */
 export function gleichePerson(a: { personId?: string | null; name?: string | null }, b: { personId?: string | null; name?: string | null }): boolean {
   if (a.personId && b.personId) return a.personId === b.personId;
-  if (a.name && b.name) return nameTrifft(a.name, b.name);
+  if (a.name && b.name) return gleicherName(a.name, b.name);
   return !a.personId && !a.name && !b.personId && !b.name;
 }
 

@@ -14,6 +14,22 @@ export interface HeuteKanal {
   art: HeuteKanalArt;
   /** Nummer, Adresse oder Profil-Adresse; null bei "keiner". */
   wert: string | null;
+  /** Nur Mail: wie belastbar die Adresse ist. Fehlt = bestaetigt oder vom Workflow mitgegeben. */
+  pruefung?: "wahrscheinlich" | "ungeprüft";
+  /** Nur Mail: Herkunft in Worten („abgeleitet (E-Mail-Muster), …“). */
+  herkunft?: string;
+}
+
+/** Angaben zur Firma, nie zur Person (PM-2026-0105): sie stehen auf der Karte getrennt. */
+export interface HeuteFirmenangaben {
+  telefon: string | null;
+  anschrift: string | null;
+}
+
+/** Ein Kontakt, der dieselbe Person sein koennte, aber nicht sicher ist (PM-2026-0098). */
+export interface HeuteVielleicht {
+  personId: string | null;
+  name: string;
 }
 
 export interface HeutePerson {
@@ -76,8 +92,12 @@ export interface HeuteEintrag {
   /** Alter, Beteiligung und Dauer der Rollen (PM-2026-0090); fehlt oder null = nichts bekannt. */
   angaben?: PersonAngaben | null;
   kanal: HeuteKanal;
-  /** Zusaetzliche Wege (Mail, LinkedIn) fuer kleine Symbole neben dem Hauptweg. */
+  /** Die uebrigen Wege (Mail, LinkedIn); die Oberflaeche zeigt alle Wege immer an derselben Stelle. */
   weitereKanaele: HeuteKanal[];
+  /** Telefon und Anschrift der Firma; fehlt bei Entscheidungen und Eintraegen aus aelteren Versionen. */
+  firma?: HeuteFirmenangaben | null;
+  /** Fehlen Wege: Kontakte, die dieselbe Person sein koennten. */
+  vielleicht?: HeuteVielleicht[];
   /** Ein Satz: der Anlass. Die Ueberschrift der Meldung, vom Heartbeat beurteilt. */
   grund: string;
   /** Die Einordnung der Meldung („warum fuer dich“), fuer „Mehr dazu“. */

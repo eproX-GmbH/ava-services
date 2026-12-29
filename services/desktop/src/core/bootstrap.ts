@@ -46,7 +46,8 @@ import { Firmensitz } from "../main/discovery/firmensitz";
 import { istPassend } from "../shared/radar-ziel";
 import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
-import { kompakteKontakte } from "../main/agent/tools/kontakte-kompakt";
+import { kontakteLesen } from "../main/contacts/kontakte-lesen";
+import { LeadWege } from "../main/kontaktstrecke/lead-wege";
 import { VorschlaegeSettingsStore } from "../main/suggestions/settings";
 import { ThemenStore } from "../main/themen/store";
 import { MithelfenSettingsStore, MithelfenSupervisor } from "../main/register-delta/supervisor";
@@ -1334,6 +1335,13 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   let chipErzeugung: ChipErzeugung | null = null;
   // Heute-Liste (docs/PLAN_DASHBOARD.md): entsteht nach dem Meldungen-Speicher.
   let heuteDienst: HeuteDienst | null = null;
+  // Kontaktstrecken: gespeicherte Wege zu Leads (PM-2026-0102).
+  const leadWege = new LeadWege((companyId) => kontakteLesen((path) => gatewayClient.request(path), companyId));
+  /** Kontakte dieser Firma sind neu oder zusammengefuehrt: Heute-Liste und Strecken lesen sie gleich neu. */
+  const kontakteNeu = (companyId: string): void => {
+    leadWege.vergiss(companyId);
+    heuteDienst?.kontakteGeaendert(companyId);
+  };
   // Kontaktstrecke KS4: Verfolgung im Entwurfs-Postfach (entsteht weiter unten, sobald das Modell bereitsteht).
   let mailVerfolgung: MailVerfolgung | null = null;
   let heuteEinstellungen: HeuteEinstellungenStore | null = null;
@@ -1858,9 +1866,15 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     getWatchlistSupervisor: () => watchlistSupervisor,
     // v0.1.576 — Radar-Config per Chat (radar_config).
     hatApifyZugang: async () => Boolean(await resolveApifyAccess()),
+    getApifyAccess: resolveApifyAccess,
     getWorkflows: () => workflowService,
     getEmailMuster: () => emailMuster,
     getPersonenAbgleich: () => personenAbgleich,
+    kontakteGeaendert: (companyId) => {
+      personenAbgleich?.bald(companyId);
+      kontakteNeu(companyId);
+    },
+    leadWege,
     getNutzerstand: () => nutzerstand,
     getVorschlaegeSettings: () => vorschlaegeSettings,
     getHeute: () => heuteDienst,
@@ -3316,6 +3330,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     onCompleted: (tx, companies) => {
       for (const c of companies) {
         if (c.state !== "completed") continue;
+        kontakteNeu(c.companyId);
         void workflowService?.emitEvent("import.finished", { transactionId: tx.transactionId, transactionName: tx.name, companyId: c.companyId, fehlgeschlageneStufen: c.fehlgeschlageneStufen });
       }
     },
@@ -3361,6 +3376,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       isSignedIn: () => auth.getStatus().signedIn,
       isLlmBusy: () => agent.getStatus().inFlightRequestId !== null,
       log: (m) => console.log(m),
+      geaendert: kontakteNeu,
       audit: ({ summary, metadata }) =>
         audit({ actorType: "system", actorId: null, category: "import", action: "kontakte.zusammenfuehren", severity: "info", subjectType: null, subjectId: (metadata.companyId as string) ?? null, summary, metadata }),
       urteil: async (system, user) => {
@@ -3405,18 +3421,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   heuteDienst = new HeuteDienst({
     dir: join(paths().get("userData"), "heute"),
     alerts: () => alerts.list(),
-    kontakte: async (companyId) => {
-      try {
-        const roh = await gatewayClient.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(companyId)}/contacts`);
-        const k = kompakteKontakte(roh, 500, { ehemalige: true });
-        // Sind Kontakte in der Organisation gesperrt, zeigt die Liste keine Personen, nur die Zentrale.
-        const mitKontakten = featureEnabled("kontakte");
-        return { firmenkontakt: k.firmenkontakt, personen: mitKontakten ? k.personen : [], ehemalige: mitKontakten ? (k.ehemalige ?? []) : [] };
-      } catch (err) {
-        const text = err instanceof Error ? err.message : String(err);
-        return /Nicht gefunden|\b404\b/.test(text) ? "nicht_im_bestand" : null;
-      }
-    },
+    kontakte: (companyId) => kontakteLesen((path) => gatewayClient.request(path), companyId),
     // Alter, Beteiligung und Rollendauer (PM-2026-0090): nur lesen, fehlende Listen holt die Heute-Liste nicht nach.
     angaben: async (companyId) => {
       try {
@@ -3518,6 +3523,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   setInterval(() => void heuteDienst?.morgentextPruefen().catch(() => undefined), 60_000).unref();
   // Ebenso, ob ein zurueckgestellter Eintrag wieder dran ist (PM-2026-0094: ab 00:00 Uhr des Tages).
   setInterval(() => heuteDienst?.faelligPruefen(), 60_000).unref();
+  // Und ob einem frischen Eintrag noch Kontaktwege fehlen (PM-2026-0105).
+  setInterval(() => heuteDienst?.nachsehenPruefen(), 60_000).unref();
   // Firmenstatus-Waechter: Insolvenz, Loeschung, Loeschungsankuendigung, Liquidation bei "Meine Firmen".
   const statusWatcher = new StatusWatcher({
     gatewayRequest: (path) => gatewayClient.request(path),
@@ -5033,6 +5040,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   }
 
   return {
+    leadWege,
     APP_CONFIG,
     GATEWAY_URL,
     agent,

@@ -89,6 +89,8 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "und die in den letzten 30 Minuten endeten (kuerzlich, ergebnis erfolg oder fehler mit Schritt und Ursache). Nutze es bei 'laeuft gerade ein Workflow', 'ist der Ablauf durch', 'warum ist der Workflow gescheitert'. " +
       "Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). " +
       "Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. " +
+      "weitereKanaele nennt die uebrigen gespeicherten Wege; pruefung 'ungeprüft' oder 'wahrscheinlich' an einer Mail heisst: abgeleitet, nicht bestaetigt, das immer dazusagen. firma nennt Telefon und Anschrift der FIRMA, nie als persoenliche Angaben ausgeben. " +
+      "vielleicht nennt Kontakte, die dieselbe Person sein koennten: nicht gleichsetzen, dem Nutzer zum Pruefen nennen. " +
       "Die Liste kennt nur, was JETZT dran ist. Fragt der Nutzer, was in den letzten Tagen auf die Liste kam oder was daraus wurde, nimm heute_verlauf. " +
       "Ist die Liste leer, liegt heute nichts vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.",
     parameters: { type: "object", properties: { frisch: { type: "boolean", description: "Erst mit den Meldungen abgleichen, dann antworten" } } },

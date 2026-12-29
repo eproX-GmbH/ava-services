@@ -1,12 +1,13 @@
 // Sammelaktion im Radar (PM-2026-0079): viele Firmen auf einmal importieren oder ignorieren, ausgewählt
-// nach Score, Rechtsform und ob sie schon bekannt sind. Gilt für die ganze Liste, nicht nur die gezeigten
+// nach Score, Rechtsform und ob sie schon bekannt sind, oder nach dem Grund, warum es keinen Score gibt
+// (PM-2026-0103). Gilt für die ganze Liste, nicht nur die gezeigten
 // Zeilen. Erst die Vorschau mit Zahl und Namen, jede Firma abwählbar, dann ein Knopf, der sagt, was
 // passiert. Ausgeführt wird über dieselbe Warteschlange wie jeder Klick in der Tabelle.
 
 import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { useUsage } from "../api/usage";
-import { auswahlTreffer, hatEingrenzung, SAMMEL_IMPORT_MAX, type AuswahlRegel, type AuswahlZeile } from "../../../shared/radar-auswahl";
+import { auswahlTreffer, hatEingrenzung, OHNE_SCORE_GRUENDE, OHNE_SCORE_TEXT, ohneScoreGrund, ohneScoreZahlen, SAMMEL_IMPORT_MAX, type AuswahlRegel, type AuswahlZeile, type OhneScoreGrund } from "../../../shared/radar-auswahl";
 import { RADAR_PASSEND_AB } from "../../../shared/radar-ziel";
 import { RECHTSFORMEN } from "../../../shared/rechtsform";
 
@@ -28,12 +29,13 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
   onSchliessen: () => void;
   onAusfuehren: (firmen: AuswahlZeile[], aktion: Aktion) => void;
 }): JSX.Element {
-  const [daten, setDaten] = useState<{ zeilen: AuswahlZeile[]; ohneScore: number } | null>(null);
+  const [daten, setDaten] = useState<{ zeilen: AuswahlZeile[] } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [aktion, setAktion] = useState<Aktion>("dismissed");
   const [von, setVon] = useState("");
   const [bis, setBis] = useState("");
   const [formen, setFormen] = useState<string[]>([]);
+  const [gruende, setGruende] = useState<OhneScoreGrund[]>([]);
   const [status, setStatus] = useState<NonNullable<AuswahlRegel["status"]>>("alle");
   const [abgewaehlt, setAbgewaehlt] = useState<Set<string>>(new Set());
   const [sichtbar, setSichtbar] = useState(ZEILEN_JE_SCHRITT);
@@ -54,7 +56,7 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
   }, [onSchliessen]);
 
   const zeilen = useMemo(() => (daten?.zeilen ?? []).filter((z) => !ausblenden.has(z.discoveryId)), [daten, ausblenden]);
-  const regel: AuswahlRegel = { scoreVon: score(von), scoreBis: score(bis), rechtsformen: formen, status };
+  const regel: AuswahlRegel = { scoreVon: score(von), scoreBis: score(bis), rechtsformen: formen, status, ohneScore: gruende };
   const eingegrenzt = hatEingrenzung(regel);
   const treffer = eingegrenzt ? auswahlTreffer(zeilen, regel) : [];
   const gewaehlt = treffer.filter((z) => !abgewaehlt.has(z.discoveryId));
@@ -62,6 +64,9 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
   const los = zuViele ? gewaehlt.slice(0, SAMMEL_IMPORT_MAX) : gewaehlt;
   const neu = los.filter((z) => !z.bereitsInAva).length;
   const vorhandeneFormen = RECHTSFORMEN.filter((f) => formen.includes(f) || zeilen.some((z) => z.rechtsform === f));
+  const ohneScore = ohneScoreZahlen(zeilen, { rechtsformen: formen, status });
+  const vorhandeneGruende = OHNE_SCORE_GRUENDE.filter((g) => gruende.includes(g) || zeilen.some((z) => ohneScoreGrund(z) === g));
+  const davonOhneScore = treffer.filter((z) => z.matchScore === null).length;
   // Mit Rechtsform-Filter: wie viele sonst dabei wären, deren Form aber nicht feststeht.
   const formOffen = formen.length > 0 ? auswahlTreffer(zeilen, { ...regel, rechtsformen: [] }).filter((z) => z.rechtsform === null).length : 0;
 
@@ -71,6 +76,7 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
     setVon(a === "imported" ? String(RADAR_PASSEND_AB) : "");
     setBis("");
     setStatus(a === "imported" ? "neu" : "alle");
+    setGruende([]);
     setAbgewaehlt(new Set());
   };
   const umschalten = (id: string): void =>
@@ -140,6 +146,22 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
           </fieldset>
         )}
 
+        {vorhandeneGruende.length > 0 && (
+          <fieldset className="icp-formen">
+            <legend>Firmen ohne Score, weil …</legend>
+            <div className="icp-formen__liste radar-sammel__gruende">
+              {vorhandeneGruende.map((g) => (
+                <label key={g}>
+                  <input type="checkbox" checked={gruende.includes(g)} onChange={() => setGruende((alt) => (alt.includes(g) ? alt.filter((x) => x !== g) : [...alt, g]))} />
+                  <span>
+                    {OHNE_SCORE_TEXT[g]} <span className="muted">({zahl(ohneScore.gruende[g] ?? 0)})</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
         {fehler ? (
           <p className="error">{fehler}</p>
         ) : !daten ? (
@@ -148,10 +170,10 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
           <>
             <p className="radar-sammel__zahl" role="status">
               {!eingegrenzt
-                ? "Grenze die Firmen ein, zum Beispiel mit einem Score."
-                : `${firmen(treffer.length)} ${treffer.length === 1 ? "trifft" : "treffen"} zu${gewaehlt.length < treffer.length ? `, ${zahl(gewaehlt.length)} davon gewählt` : ""}.`}
+                ? "Grenze die Firmen ein, zum Beispiel mit einem Score oder einem Grund."
+                : `${firmen(treffer.length)} ${treffer.length === 1 ? "trifft" : "treffen"} zu${davonOhneScore > 0 && davonOhneScore < treffer.length ? `, ${zahl(davonOhneScore)} davon ohne Score` : ""}${gewaehlt.length < treffer.length ? `, ${zahl(gewaehlt.length)} davon gewählt` : ""}.`}
               {formOffen > 0 && ` Bei ${zahl(formOffen)} weiteren steht die Rechtsform nicht fest, sie sind nicht dabei.`}
-              {daten.ohneScore > 0 && ` ${zahl(daten.ohneScore)} offene Firmen ohne Score bleiben unberührt.`}
+              {ohneScore.ausstehend > 0 && ` ${firmen(ohneScore.ausstehend)} ${ohneScore.ausstehend === 1 ? "wartet" : "warten"} noch auf die Bewertung und ${ohneScore.ausstehend === 1 ? "bleibt" : "bleiben"} unberührt.`}
             </p>
             {treffer.length > 0 && (
               <ul className="radar-sammel__liste">
@@ -159,9 +181,9 @@ export function RadarSammelaktion({ ausblenden, onSchliessen, onAusfuehren }: {
                   <li key={z.discoveryId}>
                     <label>
                       <input type="checkbox" checked={!abgewaehlt.has(z.discoveryId)} onChange={() => umschalten(z.discoveryId)} />
-                      <span className="radar-sammel__score">{z.matchScore}</span>
+                      <span className="radar-sammel__score">{z.matchScore ?? "–"}</span>
                       <span className="radar-sammel__name">{z.name}</span>
-                      <span className="muted small">{[z.ort, z.rechtsform ?? (z.rechtsformStand === "ausstehend" ? "Rechtsform wird geprüft" : "Rechtsform unklar"), z.bereitsInAva ? "bekannt" : null].filter(Boolean).join(" · ")}</span>
+                      <span className="muted small">{(z.matchScore === null ? [OHNE_SCORE_TEXT[ohneScoreGrund(z) as OhneScoreGrund], z.ort, z.rechtsform, z.bereitsInAva ? "bekannt" : null] : [z.ort, z.rechtsform ?? (z.rechtsformStand === "ausstehend" ? "Rechtsform wird geprüft" : "Rechtsform unklar"), z.bereitsInAva ? "bekannt" : null]).filter(Boolean).join(" · ")}</span>
                     </label>
                   </li>
                 ))}

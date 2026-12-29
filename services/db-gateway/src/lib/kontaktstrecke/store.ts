@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import { mitFirmennamen, namenZu } from "./firmennamen";
 import { ALTER_FIRMENSCHLUESSEL } from "./firmenschluessel";
 import { gleichePerson, hatPerson, personSchluesselFuer } from "./lead-person";
 import { aktivieren, aufwecken, faelligeStufen, fortschreiben, heuteBerlin, interesseAus, istArbeitstag, type Faellig, type Fortschritt } from "./logik";
@@ -211,7 +212,7 @@ const LEAD_SELECT = `SELECT l.*, m."name" AS "zustaendigName" FROM "KontaktLead"
 
 export async function leseLead(pool: Pool, tenantId: string, leadId: string): Promise<Lead | null> {
   const r = await pool.query(`${LEAD_SELECT} WHERE l."tenantId" = $1 AND l."id" = $2`, [tenantId, leadId]);
-  return r.rows[0] ? zeileLead(r.rows[0]) : null;
+  return r.rows[0] ? (await mitFirmennamen(pool, tenantId, [zeileLead(r.rows[0])]))[0]! : null;
 }
 
 /** Pool oder Verbindung in einer Transaktion. */
@@ -227,7 +228,7 @@ export async function leseLeadsZuFirma(db: Abfrage, tenantId: string, companyId:
       ORDER BY CASE l."status" WHEN 'aktiv' THEN 0 WHEN 'pausiert' THEN 1 WHEN 'bereit' THEN 2 WHEN 'pruefliste' THEN 3 WHEN 'pruefung' THEN 4 ELSE 5 END, l."createdAt", l."id"`,
     [tenantId, companyId],
   );
-  return r.rows.map(zeileLead);
+  return mitFirmennamen(db, tenantId, r.rows.map(zeileLead));
 }
 
 /** Der Hauptlead einer Firma; hat sie nur einen Lead, ist es dieser. */
@@ -263,7 +264,8 @@ export interface LeadAnlageErgebnis {
 
 /**
  * Legt einen Lead an. Eindeutig je Organisation ist Firma + Person; ohne genannte Person gibt es
- * je Firma hoechstens einen Lead. Was schon da ist, kommt unveraendert zurueck (`neu: false`):
+ * je Firma hoechstens einen Lead. Was schon da ist, kommt zurueck (`neu: false`); nur was ihm fehlt
+ * und hier genannt ist, wird ergaenzt (Firmenname, Kennung derselben Person, PM-2026-0102):
  *
  *   - die Firma liegt bei einem anderen Mitglied (Zustaendigkeit gilt fuer die ganze Firma),
  *   - dieselbe Person ist bei dieser Firma schon Lead, gleich in welcher Strecke,
@@ -277,6 +279,7 @@ export async function legeLeadAn(pool: Pool, tenantId: string, actorId: string, 
   const stand = status === "aktiv" ? aktivieren(strecke, {}, heute) : {};
   const person = { personId: a.personId?.trim() || null, personName: a.personName?.trim() || null };
   const schluessel = personSchluesselFuer(person);
+  const companyName = a.companyName?.trim() || (await namenZu([a.companyId])).get(a.companyId) || null;
   const client = await pool.connect();
   let da: Lead[] = [];
   try {
@@ -293,6 +296,13 @@ export async function legeLeadAn(pool: Pool, tenantId: string, actorId: string, 
         // Der Firmen-Lead hat diese Person schon als Ansprechpartner; ab jetzt gilt er fest fuer sie.
         await client.query(`UPDATE "KontaktLead" SET "personSchluessel" = $3 WHERE "tenantId" = $1 AND "id" = $2`, [tenantId, gleich.id, schluessel]);
       }
+      if (!fremd) {
+        // Der Dubletten-Schluessel bleibt, wie er ist; die Kennung hilft beim Finden der Kontaktwege.
+        await client.query(
+          `UPDATE "KontaktLead" SET "companyName" = COALESCE("companyName", $3), "personId" = COALESCE("personId", $4) WHERE "tenantId" = $1 AND "id" = $2 AND (("companyName" IS NULL AND $3::text IS NOT NULL) OR ("personId" IS NULL AND $4::text IS NOT NULL))`,
+          [tenantId, vorhanden.id, companyName, gleich ? person.personId : null],
+        );
+      }
       await client.query("COMMIT");
       return { lead: (await leseLead(pool, tenantId, vorhanden.id)) ?? vorhanden, neu: false, uebernommen: false };
     }
@@ -300,7 +310,7 @@ export async function legeLeadAn(pool: Pool, tenantId: string, actorId: string, 
     const leadId = offen?.id ?? id("kl");
     const werte = [
       status, JSON.stringify(stand), a.pruefung ? JSON.stringify(a.pruefung) : null, a.score ?? null, a.kontaktgrundlage ? JSON.stringify(a.kontaktgrundlage) : null,
-      a.stoppGrund ?? null, status === "aktiv" ? heute : null, person.personId, person.personName, schluessel, a.companyName ?? null,
+      a.stoppGrund ?? null, status === "aktiv" ? heute : null, person.personId, person.personName, schluessel, companyName,
     ];
     if (offen) {
       // Welche Quelle schon angestossen wurde, bleibt stehen; das Ergebnis galt der Firma ohne Person.
@@ -362,7 +372,7 @@ export async function listeLeads(pool: Pool, tenantId: string, f: LeadFilter): P
   const zahl = await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM "KontaktLead" l WHERE ${wo.join(" AND ")}`, p);
   p.push(f.limit, f.offset);
   const r = await pool.query(`${LEAD_SELECT} WHERE ${wo.join(" AND ")} ORDER BY l."updatedAt" DESC LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
-  return { items: r.rows.map(zeileLead), gesamt: Number(zahl.rows[0]?.n ?? 0) };
+  return { items: await mitFirmennamen(pool, tenantId, r.rows.map(zeileLead)), gesamt: Number(zahl.rows[0]?.n ?? 0) };
 }
 
 export interface LeadAenderung {
@@ -732,8 +742,8 @@ async function faelligOhneEntwurf(pool: Pool, tenantId: string, actorId: string,
   const ids = strecken.map((s) => s.id);
   const r = await pool.query(`${LEAD_SELECT} WHERE l."tenantId" = $1 AND l."zustaendig" = $2 AND l."streckeId" = ANY($3::text[]) AND l."status" IN ('aktiv','pausiert') ORDER BY l."score" DESC NULLS LAST, l."createdAt"`, [tenantId, actorId, ids]);
   const out: FaelligEintrag[] = [];
-  for (const zeile of r.rows) {
-    let lead = zeileLead(zeile);
+  for (const gelesen of await mitFirmennamen(pool, tenantId, r.rows.map(zeileLead))) {
+    let lead = gelesen;
     const strecke = strecken.find((s) => s.id === lead.streckeId);
     if (!strecke || !strecke.aktiv) continue;
     if (lead.status === "pausiert") {

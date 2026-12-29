@@ -30,7 +30,7 @@ import { apifyHeaders, apifyUrl, type ApifyAccess } from "../../apify-access";
 const RUN_TIMEOUT_MS = 5 * 60_000;
 
 export interface ApifyActorConfig {
-  /** Actor fuer Profil-Reaktionen (Tilde-Form, z. B. "harvestapi~linkedin-profile-reactions"). */
+  /** Actor fuer Profil-Reaktionen (Tilde-Form, z. B. "harvestapi~linkedin-profile-reactions"). Leer = Reaktionen ueberspringen. */
   reactionsActorId: string;
   /** Actor fuer Profil-Kommentare. Leer = Kommentare ueberspringen. */
   commentsActorId: string;
@@ -249,9 +249,10 @@ export function buildApifyProvider(
       let kosteneinheiten = 0;
       const gesehenProProfil = new Map<string, number>();
 
-      const laeufe: Array<{ actorId: string; kind: "reaction" | "comment" }> = [
-        { actorId: actors.reactionsActorId, kind: "reaction" },
-      ];
+      const laeufe: Array<{ actorId: string; kind: "reaction" | "comment" }> = [];
+      if (actors.reactionsActorId.trim()) {
+        laeufe.push({ actorId: actors.reactionsActorId, kind: "reaction" });
+      }
       if (actors.commentsActorId.trim()) {
         laeufe.push({ actorId: actors.commentsActorId, kind: "comment" });
       }

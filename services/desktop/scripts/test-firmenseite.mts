@@ -159,10 +159,42 @@ fall("Personen: Register und Kontakt sind eine Person, Titel und Umlaute stoeren
   ]);
   assert.deepEqual(p.map((x) => [x.name, x.kontaktId, P.positionText(x)]), [["Eva Kern", null, "Vorstand"], ["Jürgen Müller", "k1", "Leiter Vertrieb"], ["Tom Einkauf", "k2", "Einkäufer"]]);
 });
-fall("Personen: bei Namensgleichheit wird nicht geraten", () => {
-  const zwei = [{ id: "a", name: "Max Muster", titel: null }, { id: "b", name: "Max Muster", titel: null }];
-  assert.deepEqual(P.firmenPersonen([reg("Max", "Muster", null, null)], zwei).map((x) => x.kontaktId), [null, "a", "b"]);
-  assert.deepEqual(P.firmenPersonen([reg("Max", "Muster", null, null), reg("Max", "Muster", null, null)], zwei.slice(0, 1)).map((x) => x.kontaktId), [null, null, "a"]);
+// PM-2026-0098: doppelt angelegt heisst eine Karte, nicht „keine Kontaktdaten“ neben zwei weiteren Karten.
+fall("Personen: doppelt angelegte Kontakte stehen auf einer Karte, auch mit Initiale", () => {
+  const zwei = [{ id: "a", name: "Till Muster", titel: null }, { id: "b", name: "Till O. Muster", titel: "Geschäftsführer", profil: "https://www.linkedin.com/in/till" }];
+  const p = P.firmenPersonen([reg("Till Oliver", "Muster", null, null)], zwei);
+  assert.deepEqual(p.map((x) => [x.name, x.kontaktId, x.weitereIds, x.titel]), [["Till Oliver Muster", "a", ["b"], "Geschäftsführer"]]);
+  // Ohne Registereintrag genauso; der ausfuehrlichste Name steht oben.
+  assert.deepEqual(P.firmenPersonen([], zwei).map((x) => [x.name, x.kontaktId, x.weitereIds]), [["Till O. Muster", "a", ["b"]]]);
+});
+fall("Personen: „Florian“ zu „T. Florian“ ist nur ein Hinweis, je Paar an einer Karte", () => {
+  const k = [{ id: "f", name: "Florian Muster", titel: null }, { id: "t", name: "Till Muster", titel: null }];
+  const p = P.firmenPersonen([reg("T. Florian", "Muster", null, null), reg("Till Oliver", "Muster", null, null)], k);
+  assert.deepEqual(p.map((x) => [x.name, x.kontaktId, x.pruefen.map((y) => y.id)]), [["T. Florian Muster", null, ["f"]], ["Till Oliver Muster", "t", []], ["Florian Muster", "f", []]]);
+  const nurKontakte = P.firmenPersonen([], [{ id: "1", name: "Florian Muster", titel: null }, { id: "2", name: "T. Florian Muster", titel: null }]);
+  assert.deepEqual(nurKontakte.map((x) => [x.kontaktId, x.pruefen.map((y) => y.id)]), [["1", ["2"]], ["2", []]]);
+});
+fall("Personen: Namensvettern werden nicht vermischt", () => {
+  const vettern = [{ id: "a", name: "Max Muster", titel: null, profil: "https://www.linkedin.com/in/max-1" }, { id: "b", name: "Max Muster", titel: null, profil: "https://www.linkedin.com/in/max-2" }];
+  const p = P.firmenPersonen([reg("Max", "Muster", null, null)], vettern);
+  assert.deepEqual(p.map((x) => [x.kontaktId, x.weitereIds.length]), [[null, 0], ["a", 0], ["b", 0]]);
+  assert.deepEqual(p[0]!.pruefen.map((x) => x.id), ["a", "b"]);
+  // Zwei gleichnamige Registerpersonen: Der Kontakt bleibt fuer sich.
+  assert.deepEqual(P.firmenPersonen([reg("Max", "Muster", null, null), reg("Max", "Muster", null, null)], vettern.slice(0, 1)).map((x) => x.kontaktId), [null, null, "a"]);
+  // „Hans“ passt zu „Hans Peter“ und „Hans Georg“, die beiden aber nicht zueinander.
+  const drei = ["Hans Peter Muster", "Hans Muster", "Hans Georg Muster"].map((name, i) => ({ id: String(i), name, titel: null }));
+  assert.ok(P.firmenPersonen([], drei).every((x) => x.weitereIds.length === 0));
+});
+fall("Personen: ein Link findet die Person ueber Kontakt-Id, Dublette oder Namen", () => {
+  const p = P.firmenPersonen([reg("Till Oliver", "Muster", null, null)], [{ id: "a", name: "Till Muster", titel: null }, { id: "b", name: "Till O. Muster", titel: null }, { id: "c", name: "Eva Kern", titel: null }]);
+  assert.deepEqual(["b", "Till Muster", "c", "Kern, Eva", "Niemand Da"].map((x) => P.personFinden(p, x)?.name ?? null), ["Till Oliver Muster", "Till Oliver Muster", "Eva Kern", "Eva Kern", null]);
+});
+fall("Personen: 400 Kontakte bleiben fluessig", () => {
+  const viele = Array.from({ length: 400 }, (_, i) => ({ id: String(i), name: `Vorname${String.fromCharCode(97 + (i % 26))}${i} Nachname${i % 90}`, titel: null }));
+  const t = performance.now();
+  P.firmenPersonen(viele.slice(0, 5).map((x) => reg(x.name.split(" ")[0]!, x.name.split(" ")[1]!, null, null)), viele);
+  const ms = performance.now() - t;
+  assert.ok(ms < 400, `${Math.round(ms)} ms`);
 });
 fall("Rolle: ohne Angabe wird keine behauptet", () => {
   assert.equal(P.rolleText({ rolle: null }), null);

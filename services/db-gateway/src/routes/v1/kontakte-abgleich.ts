@@ -2,6 +2,7 @@
 //
 //   POST /companies/:id/contacts/abgleich        Stufe 1 ausführen, Stufe-2-Kandidaten liefern
 //   POST /companies/:id/contacts/zusammenfuehren Stufe 2 nach KI-Urteil der AVA (Bedingungen erneut geprüft)
+//   POST /companies/:id/contacts/zusammenfuehren-bestaetigt  Stufe 3: der Nutzer sagt, dass zwei Kontakte dieselbe Person sind
 //   GET  /companies/:id/contacts/zusammenfuehrungen
 //   POST /contacts/zusammenfuehrungen/:id/rueckgaengig
 
@@ -11,10 +12,13 @@ import { getProducerPool } from "../../lib/producer-pools";
 import { requireScope } from "../../middleware/auth";
 import { logger } from "../../lib/logger";
 import {
+  darfBestaetigtWerden,
   ensureZusammenfuehrungSchema,
+  moeglichePaare,
   personenDerFirma,
   sicherePaare,
   urteilsKandidaten,
+  wenBehalten,
   zuruecknehmen,
   zusammenfuehren,
   type PersonKurz,
@@ -69,7 +73,9 @@ kontakteAbgleichRouter.openapi(abgleichRoute, async (c) => {
   }
   const kandidaten = urteilsKandidaten(personen).map((k) => ({ vorname: kurz(k.vorname), voll: kurz(k.voll) }));
   const firma = await pool.query<{ name: string | null }>(`SELECT "name" FROM "Company" WHERE "id" = $1`, [companyId]);
-  return c.json({ companyId, firma: firma.rows[0]?.name ?? null, personen: personen.length, zusammengefuehrt, kandidaten }, 200);
+  // Nur zum Ansehen: darüber entscheidet der Nutzer (höchstens zehn Paare).
+  const moeglich = moeglichePaare(personen).slice(0, 10).map((p) => ({ a: kurz(p.a), b: kurz(p.b) }));
+  return c.json({ companyId, firma: firma.rows[0]?.name ?? null, personen: personen.length, zusammengefuehrt, kandidaten, moeglich }, 200);
 });
 
 const urteilRoute = createRoute({
@@ -93,6 +99,31 @@ kontakteAbgleichRouter.openapi(urteilRoute, async (c) => {
   const r = await zusammenfuehren(pool, { companyId, behaltenId: k.voll.id, aufloesenId: k.vorname.id, regel: "urteil", grund: b.grund, actorId: auth(c)?.actorId });
   logger.info({ companyId, behalten: k.voll.id, aufgeloest: k.vorname.id }, "[kontakte] Personen nach KI-Urteil zusammengeführt");
   return c.json({ id: r.id, behalten: r.behaltenName, aufgeloest: r.aufgeloestName }, 200);
+});
+
+const bestaetigtRoute = createRoute({
+  method: "post",
+  path: "/companies/{companyId}/contacts/zusammenfuehren-bestaetigt",
+  tags: [tag],
+  summary: "Stufe 3: Zwei Kontakte zusammenführen, die der Nutzer als dieselbe Person bestätigt hat (rücknehmbar)",
+  request: {
+    params: z.object({ companyId: z.string().min(1) }),
+    body: { content: { "application/json": { schema: z.object({ personId: z.string().min(1), andereId: z.string().min(1) }) } } },
+  },
+  responses: { 200: { content: { "application/json": { schema: z.object({}).passthrough() } }, description: "ok" }, ...errorResponses },
+});
+kontakteAbgleichRouter.openapi(bestaetigtRoute, async (c) => {
+  const { companyId } = c.req.valid("param");
+  const b = c.req.valid("json");
+  const pool = getProducerPool("company-contact");
+  const personen = await personenDerFirma(pool, companyId);
+  const [eins, zwei] = [personen.find((p) => p.id === b.personId), personen.find((p) => p.id === b.andereId)];
+  if (!eins || !zwei) throw new HTTPException(404, { message: "person_nicht_bei_dieser_firma" });
+  if (!darfBestaetigtWerden(eins, zwei)) throw new HTTPException(409, { message: "Die Namen oder die gespeicherten Profile passen nicht zusammen." });
+  const [behalten, aufloesen] = wenBehalten(eins, zwei);
+  const r = await zusammenfuehren(pool, { companyId, behaltenId: behalten.id, aufloesenId: aufloesen.id, regel: "bestaetigt", grund: "vom Nutzer bestätigt", actorId: auth(c)?.actorId });
+  logger.info({ companyId, behalten: behalten.id, aufgeloest: aufloesen.id }, "[kontakte] Personen auf Ansage zusammengeführt");
+  return c.json({ id: r.id, behaltenId: behalten.id, behalten: r.behaltenName, aufgeloest: r.aufgeloestName }, 200);
 });
 
 const listeRoute = createRoute({

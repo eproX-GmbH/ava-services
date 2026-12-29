@@ -35,7 +35,7 @@ export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "notion", text: "Notion verbinden, Datenbanken und Seiten lesen, anlegen, aktualisieren", tools: ["notion_*"] },
   { id: "obsidian", text: "Obsidian verbinden, Notizen lesen, anlegen, aendern, Tags und Ordner", tools: ["obsidian_*"] },
   { id: "linkedin_beobachter", text: "LinkedIn-Beobachter: eigenes Konto verbinden, Feed-Signale zu Firmen (Personalwechsel, Produkte, Messen) erkennen und bewerten", tools: ["linkedin_status", "linkedin_connect", "linkedin_disconnect", "linkedin_scan_cancel", "linkedin_signals_cancel", "linkedin_killswitch", "linkedin_beobachter"], feature: "linkedin.beobachter" },
-  { id: "watchlist", text: "Personen-Watchlist: oeffentliche LinkedIn-Aktivitaet einzelner Ansprechpartner beobachten", tools: ["linkedin_watchlist_*"], feature: "linkedin.watchlist" },
+  { id: "watchlist", text: "Personen-Watchlist: oeffentliche LinkedIn-Aktivitaet einzelner Ansprechpartner beobachten; oder einmalig nachsehen, was eine Person zuletzt geliked und kommentiert hat", tools: ["linkedin_watchlist_*", "linkedin_profil_aktivitaet"], feature: "linkedin.watchlist" },
   { id: "personen_radar", text: "Beobachtete LinkedIn-Posts: Automatik, Intervall und Apify-Budget des Personen-Radars einstellen", tools: ["personen_radar_*"], feature: "linkedin.radar" },
   { id: "linkedin_leads", text: "LinkedIn-Leads: wer auf beobachtete Posts reagiert oder kommentiert hat (Firma, Anlass, Kommentar), Lead uebernehmen (Firma + Kontakt), ignorieren, Posts beobachten", tools: ["linkedin_leads", "linkedin_lead_*", "linkedin_posts_beobachten"], feature: "linkedin.leads" },
   { id: "link_monitor", text: "Website-Ueberwachung: beliebige URL beobachten und bei Aenderung melden", tools: ["link_monitor_*"] },

@@ -18,7 +18,7 @@ import { runMatch } from "../../discovery/matcher";
 import { suchgebiete } from "../../discovery/suchgebiet";
 import { radarActivity } from "../../discovery/activity";
 import { decideCandidates, ignorierteZurueckholen, letzteIgnorierte } from "../../discovery/decide";
-import { auswahlText, auswahlTreffer, hatEingrenzung, SAMMEL_IMPORT_MAX, type AuswahlRegel } from "../../../shared/radar-auswahl";
+import { auswahlText, auswahlTreffer, hatEingrenzung, OHNE_SCORE_GRUENDE, OHNE_SCORE_TEXT, ohneScoreZahlen, SAMMEL_IMPORT_MAX, type AuswahlRegel, type OhneScoreGrund } from "../../../shared/radar-auswahl";
 import { BESTE_MAX, besteUebernehmen } from "../../discovery/beste";
 import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, listCandidatesWithMatches, RANGLISTE_ABRUF_MAX } from "../../discovery/list";
 import { RECHTSFORMEN, rechtsformenAbgleich } from "../../../shared/rechtsform";
@@ -266,6 +266,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
         passende: alle.rows.filter(istPassend).length,
         passendeBekannt: alle.rows.filter(passtUndBekannt).length,
         ohnePunkte: liste.ohnePunkte,
+        ohneScoreGruende: ohneScoreZahlen(alle.rows).gruende,
         // Im Free-Plan verlaesst nichts ueber die sichtbaren Treffer hinaus den Hauptprozess.
         hoechsterScore: gated.weitere > 0 ? (gated.rows[0]?.matchScore ?? null) : liste.hoechsterScore,
         candidates: gated.rows,
@@ -395,9 +396,9 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "'5 GmbHs'). Ordnet erst zu, laesst Doppelte und schon vorhandene Firmen weg und rueckt nach, bis die Zahl " +
       "stimmt. Immer nehmen, wenn der Nutzer eine ANZAHL nennt, im Chat wie im Workflow; dann braucht es vorher weder " +
       "discovery_candidates noch einen Filter. Sind es weniger als gewuenscht, sagt hinweis, warum; uebersprungen nennt je Treffer den Grund.\n" +
-      "- auswahl: ALLE offenen Kandidaten nach Score, Rechtsform und Bekanntheit auf einmal importieren oder ignorieren " +
+      "- auswahl: ALLE offenen Kandidaten nach Score, Rechtsform, Bekanntheit oder dem Grund fuer einen fehlenden Score auf einmal importieren oder ignorieren " +
       "('ignoriere alle unter 50 Punkten' = aktion dismissed, scoreBis 49; 'importiere alle GmbHs ab 80, die ich noch nicht habe'). Grenzen einschliesslich: 'ueber 79' ist scoreVon 80. " +
-      "Gilt fuer die ganze Liste, nicht nur die gelieferten Zeilen; Kandidaten ohne Score sind nie dabei. Die Rueckfrage mit Zahl und Beispielen stellt das Werkzeug selbst. Importe hoechstens " + SAMMEL_IMPORT_MAX + " auf einmal, die besten zuerst. " +
+      "Gilt fuer die ganze Liste, nicht nur die gelieferten Zeilen. Kandidaten ohne Score sind nur mit ohneScore dabei ('ignoriere alle mit nicht erreichbarer Website' = ohneScore [website_nicht_erreichbar]; Zahlen je Grund: ohneScoreGruende in discovery_candidates); solche, die noch auf ihre Bewertung warten, nie. Die Rueckfrage mit Zahl und Beispielen stellt das Werkzeug selbst. Importe hoechstens " + SAMMEL_IMPORT_MAX + " auf einmal, die besten zuerst. " +
       "Einmalige Aktion, KEINE dauerhafte Regel; will der Nutzer eine, sag, dass es die im Radar noch nicht gibt.\n" +
       "- zuruecknehmen: true = das letzte Ignorieren rueckgaengig machen (auch eines von der Radar-Seite); die Firmen sind wieder offen. Importe lassen sich so nicht zuruecknehmen.\n" +
       "Entschiedene Firmen verschwinden aus der Kandidatenliste. WICHTIG: Nur aufrufen, wenn der Nutzer die " +
@@ -422,6 +423,11 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
             scoreVon: { type: "integer", description: "Mindestens dieser Score (0-100), einschliesslich" },
             scoreBis: { type: "integer", description: "Hoechstens dieser Score (0-100), einschliesslich" },
             rechtsformen: { type: "array", items: { type: "string", enum: [...RECHTSFORMEN] }, description: "Nur diese Rechtsformen" },
+            ohneScore: {
+              type: "array",
+              items: { type: "string", enum: OHNE_SCORE_GRUENDE },
+              description: `Firmen ohne Score aus diesen Gruenden, unabhaengig von scoreVon/scoreBis (ohne Score-Grenze NUR sie, mit Grenze zusaetzlich): ${OHNE_SCORE_GRUENDE.map((g) => `${g} = ${OHNE_SCORE_TEXT[g]}`).join("; ")}`,
+            },
             status: { type: "string", enum: ["alle", "neu", "bekannt"], description: "neu = noch nicht in Meine Firmen, bekannt = steht schon dort (Standard alle)" },
           },
         },
@@ -455,6 +461,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           scoreVon: yup.number().integer().min(0).max(100).optional(),
           scoreBis: yup.number().integer().min(0).max(100).optional(),
           rechtsformen: yup.array().of(yup.string().required()).max(RECHTSFORMEN.length).optional(),
+          ohneScore: yup.array().of(yup.string().oneOf(OHNE_SCORE_GRUENDE).required()).max(OHNE_SCORE_GRUENDE.length).optional(),
           status: yup.string().oneOf(["alle", "neu", "bekannt"]).optional(),
         })
         .default(undefined)
@@ -521,22 +528,27 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
     if (!istVollzugriff(await aktuellerTier(deps.gateway, deps.getTier()))) return { error: "Die Sammelaktion gibt es ab dem Plan Pro (Einstellungen → Abo)." };
     const wunsch = rechtsformenAbgleich(a.rechtsformen ?? []);
     if (wunsch.unbekannt.length > 0) return { error: `Unbekannte Rechtsform: ${wunsch.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };
-    const regel: AuswahlRegel = { scoreVon: a.scoreVon, scoreBis: a.scoreBis, rechtsformen: wunsch.bekannt, status: a.status ?? "alle" };
-    if (!hatEingrenzung(regel)) return { error: "Es fehlt, welche Firmen: Score, Rechtsform oder ob sie schon bekannt sind. Frag den Nutzer." };
+    const regel: AuswahlRegel = { scoreVon: a.scoreVon, scoreBis: a.scoreBis, rechtsformen: wunsch.bekannt, status: a.status ?? "alle", ohneScore: a.ohneScore ?? [] };
+    if (!hatEingrenzung(regel)) return { error: "Es fehlt, welche Firmen: Score, Rechtsform, ob sie schon bekannt sind oder warum sie keinen Score haben. Frag den Nutzer." };
     const alle = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, gebiete: await suchgebiete(deps.gateway, deps.icp.suchgebiet()), vorgabe: deps.icp.rechtsformvorgabe() });
     const treffer = auswahlTreffer(alle.rows, regel);
-    if (treffer.length === 0) return { treffer: 0, hinweis: `Keine offene Firma trifft zu (${auswahlText(regel)}). ${alle.gesamtOffen - alle.bewertet} offene haben noch keinen Score und sind nie dabei.` };
+    if (treffer.length === 0) {
+      const ohne = ohneScoreZahlen(alle.rows);
+      return { treffer: 0, hinweis: `Keine offene Firma trifft zu (${auswahlText(regel)}). ohneScoreGruende nennt die offenen Firmen ohne Score je Grund, waehlbar ueber ohneScore; ${ohne.ausstehend} warten noch auf die Bewertung.`, ohneScoreGruende: ohne.gruende };
+    }
     const importieren = a.aktion === "imported";
     const los = importieren ? treffer.slice(0, SAMMEL_IMPORT_MAX) : treffer;
     const firmen = (n: number): string => `${n.toLocaleString("de-DE")} ${n === 1 ? "Firma" : "Firmen"}`;
     const bekannt = los.filter((r) => r.bereitsInAva).length;
-    const beispiele = (los.length > 6 ? [...los.slice(0, 3), ...los.slice(-3)] : los).map((r) => `${r.name} (${r.matchScore})`).join(", ");
+    const beispiele = (los.length > 6 ? [...los.slice(0, 3), ...los.slice(-3)] : los).map((r) => `${r.name} (${r.matchScore ?? "ohne Score"})`).join(", ");
+    const jeGrund = Object.entries(ohneScoreZahlen(los).gruende).map(([g, n]) => `${OHNE_SCORE_TEXT[g as OhneScoreGrund]}: ${n}`);
     const value = await c.ui.confirmAction(
       {
         kind: "additive",
         prompt: [
           `${firmen(los.length)} ${importieren ? "importieren" : "ignorieren"}? (${auswahlText(regel)})`,
-          `${los.length > 6 ? "Darunter die besten und die schwächsten: " : ""}${beispiele}`,
+          `${los.length > 6 ? (los.some((r) => r.matchScore !== null) ? "Darunter die besten und die schwächsten: " : "Darunter: ") : ""}${beispiele}`,
+          ...(jeGrund.length > 0 ? [`Ohne Score, weil: ${jeGrund.join(", ")}.`] : []),
           importieren
             ? `${firmen(los.length - bekannt)} ${los.length - bekannt === 1 ? "ist" : "sind"} neu und ${los.length - bekannt === 1 ? "zählt" : "zählen"} gegen dein Kontingent${bekannt > 0 ? `, ${bekannt} ${bekannt === 1 ? "steht" : "stehen"} schon in „Meine Firmen“` : ""}.${treffer.length > los.length ? ` Es treffen ${treffer.length} zu; auf einmal gehen ${SAMMEL_IMPORT_MAX}, die besten zuerst.` : ""}`
             : "Das lässt sich danach zurücknehmen.",

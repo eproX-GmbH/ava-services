@@ -5,8 +5,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { LEAD_STATUS, type KontaktLead, type Kontaktstrecke, type LeadStatus } from "../../../../shared/kontaktstrecke-types";
-import { gross, statusText } from "../../../../shared/kontaktstrecke-ansicht";
-import { LeadDetail } from "./LeadDetail";
+import { gross, statusText, type LeadKontaktwege } from "../../../../shared/kontaktstrecke-ansicht";
+import { KontaktWegeKurz } from "../KontaktWege";
+import { LeadDetail, PersonLink } from "./LeadDetail";
 import { Fehler, FirmaLink, Laedt, Leer, abText, datumText, fehlerText, grundText, heuteIso, hole, naechsterSchritt, useAbruf, wertText } from "./gemeinsam";
 
 const SEITE = 100;
@@ -38,6 +39,13 @@ function SchrittZelle({ lead, strecke, heute }: { lead: KontaktLead; strecke: Ko
   }
   if (lead.status === "pausiert" && lead.pausiertBis) return <>Wiedervorlage am {datumText(lead.pausiertBis)}</>;
   return <span className="strecken-leise">–</span>;
+}
+
+function WegeZelle({ wege }: { wege: LeadKontaktwege | undefined }): JSX.Element {
+  if (!wege) return <span className="strecken-leise">…</span>;
+  if (wege.stand === "nicht_im_bestand") return <span className="strecken-leise" title="Kontaktdaten zeigt AVA nur zu Firmen aus „Meine Firmen“.">Firma nicht in „Meine Firmen“</span>;
+  if (wege.stand === "nicht_abrufbar") return <span className="strecken-leise">gerade nicht abrufbar</span>;
+  return <KontaktWegeKurz kanaele={wege.kanaele} />;
 }
 
 export function LeadsReiter({
@@ -95,6 +103,24 @@ export function LeadsReiter({
     };
   }, [lade, version]);
 
+  // Kontaktwege nachladen, sobald die Zeilen stehen; nur was fehlt (Gespeichertes, keine Recherche).
+  const [wege, setWege] = useState<Record<string, LeadKontaktwege>>({});
+  const wegeZu = liste?.items ?? null;
+  useEffect(() => {
+    if (!wegeZu || wegeZu.length === 0) return;
+    let weg = false;
+    const paket = wegeZu.map((l) => ({ id: l.id, companyId: l.companyId, personId: l.personId ?? null, personName: l.personName ?? null }));
+    void (async () => {
+      for (let i = 0; i < paket.length && !weg; i += 25) {
+        const r = await window.api.kontaktstrecke.leadWege(paket.slice(i, i + 25)).catch(() => null);
+        if (!weg && r && "daten" in r && r.daten) setWege((alt) => ({ ...alt, ...r.daten }));
+      }
+    })();
+    return () => {
+      weg = true;
+    };
+  }, [wegeZu]);
+
   const heute = heuteIso();
   const summe = zaehler.daten ? LEAD_STATUS.reduce((n, s) => n + (zaehler.daten?.[s] ?? 0), 0) : null;
   const items = liste?.items ?? [];
@@ -141,6 +167,7 @@ export function LeadsReiter({
                   <tr>
                     <th>Firma</th>
                     <th>Person</th>
+                    <th>Kontaktwege</th>
                     <th>Stand</th>
                     <th>Nächster Schritt</th>
                     <th className="strecken-zahl strecken-neben" title="Bewertung nach den Kriterien der Strecke, 0 bis 100">
@@ -171,7 +198,10 @@ export function LeadsReiter({
                       <td>
                         <FirmaLink companyId={l.companyId} name={l.companyName} />
                       </td>
-                      <td>{l.personName || <span className="strecken-leise">–</span>}</td>
+                      <td>{l.personName ? <PersonLink lead={l} wege={wege[l.id]} /> : <span className="strecken-leise">–</span>}</td>
+                      <td>
+                        <WegeZelle wege={wege[l.id]} />
+                      </td>
                       <td>
                         <StandZelle lead={l} />
                       </td>

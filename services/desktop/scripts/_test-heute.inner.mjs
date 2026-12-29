@@ -563,18 +563,93 @@ console.log("Vorgemerkte Anrufe (Umsetzungskatalog B4, heute_vormerken)");
     assert.ok(!fremd.weitereKanaele.some((k) => k.art === "linkedin"));
     assert.equal(fremd.kanal.art, "zentrale");
   });
-  await pruefe("ohne Profil wird stuendlich nachgesehen; ein spaeter gefundenes Profil erscheint", async () => {
+  await pruefe("fehlen Wege, wird erst alle fuenf Minuten, dann bis zu stuendlich nachgesehen (PM-2026-0105)", async () => {
+    const profil = { art: "linkedin", wert: "https://www.linkedin.com/in/karl-spaet" };
     let k = { firmenkontakt: { telefon: ["+49 5221 100 0"] }, personen: [{ personId: "w1", name: "Karl Spaet", rolle: "Geschäftsführer" }] };
     const { d, zeit } = dienst([], { kontakte: async () => k });
     await d.vormerken([{ companyId: "F1", personName: "Karl Spaet", rolle: "Geschäftsführer", anlass: "GGF" }], WF);
     assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, []);
-    k = { ...k, personen: [{ ...k.personen[0], linkedin: "https://www.linkedin.com/in/karl-spaet" }] };
-    zeit.jetzt = JETZT + 30 * 60_000;
+    await d.fertig();
+    k = { ...k, personen: [{ ...k.personen[0], linkedin: profil.wert }] };
+    zeit.jetzt = JETZT + 4 * 60_000;
+    assert.equal(d.nachsehenPruefen(), false, "nach vier Minuten noch nicht");
+    zeit.jetzt = JETZT + 6 * 60_000;
+    assert.equal(d.nachsehenPruefen(), true, "im Minutentakt von selbst");
+    await d.fertig();
+    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, [profil]);
+    // Weiter ohne Mail: nach vier Stunden im Abstand von 40 Minuten, am naechsten Tag stuendlich.
+    zeit.jetzt = JETZT + 4 * 3_600_000;
     await d.abgleichen();
-    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, [], "vor Ablauf der Stunde unveraendert");
-    zeit.jetzt = JETZT + 61 * 60_000;
+    zeit.jetzt += 30 * 60_000;
+    assert.equal(d.nachsehenPruefen(), false);
+    zeit.jetzt += 20 * 60_000;
+    assert.equal(d.nachsehenPruefen(), true);
+    await d.fertig();
+    zeit.jetzt = JETZT + 3 * TAG;
     await d.abgleichen();
-    assert.deepEqual(offeneVorgemerkte(d)[0].weitereKanaele, [{ art: "linkedin", wert: "https://www.linkedin.com/in/karl-spaet" }]);
+    zeit.jetzt += 59 * 60_000;
+    assert.equal(d.nachsehenPruefen(), false);
+    zeit.jetzt += 2 * 60_000;
+    assert.equal(d.nachsehenPruefen(), true);
+    await d.fertig();
+  });
+  await pruefe("geaenderte Kontakte einer Firma erscheinen sofort, auch bei vollstaendigen Eintraegen", async () => {
+    let k = kontakteGgf;
+    const { d, geaendert } = dienst([], { kontakte: async () => k });
+    await d.vormerken([{ companyId: "F1", personName: "Hans-Peter Müller", anlass: "GGF" }], WF);
+    const vorher = geaendert();
+    k = { ...k, personen: [{ ...k.personen[0], telefon: "+49 5221 100 55" }, ...k.personen.slice(1)] };
+    assert.equal(d.kontakteGeaendert("F2"), false);
+    assert.equal(d.kontakteGeaendert("F1"), true);
+    await d.fertig();
+    assert.deepEqual(offeneVorgemerkte(d)[0].kanal, { art: "durchwahl", wert: "+49 5221 100 55" });
+    assert.ok(geaendert() > vorher, "das Fenster erfaehrt davon");
+  });
+  // PM-2026-0105: Milko Konzelmann stand ohne jeden Weg auf der Karte, obwohl alles gespeichert war.
+  await pruefe("alle gespeicherten Wege stehen auf der Karte; Firmenangaben und ungepruefte Mail sind als solche erkennbar", async () => {
+    const k = {
+      firmenkontakt: { telefon: ["07143 4080 0"], adressen: ["Musterweg 1, 74321 Musterstadt"] },
+      personen: [{ personId: "m1", name: "Milko Muster", rolle: "Geschäftsführer", linkedin: "https://www.linkedin.com/in/milko-muster", email: "m.muster@firma.example", emailStatus: "ungeprüft", emailHerkunft: "abgeleitet (E-Mail-Muster), Prüfung beim Mail-Server nicht möglich" }],
+    };
+    const { d } = dienst([], { kontakte: async () => k });
+    await d.vormerken([{ companyId: "F1", personId: "m1", personName: "Milko Muster", anlass: "GGF" }], WF);
+    const [e] = offeneVorgemerkte(d);
+    assert.deepEqual(e.kanal, { art: "zentrale", wert: "07143 4080 0" });
+    assert.deepEqual(e.weitereKanaele, [
+      { art: "linkedin", wert: "https://www.linkedin.com/in/milko-muster" },
+      { art: "mail", wert: "m.muster@firma.example", pruefung: "ungeprüft", herkunft: "abgeleitet (E-Mail-Muster), Prüfung beim Mail-Server nicht möglich" },
+    ]);
+    assert.deepEqual(e.firma, { telefon: "07143 4080 0", anschrift: "Musterweg 1, 74321 Musterstadt" });
+    assert.equal(e.vielleicht, undefined);
+    // Ohne Firmennummer empfiehlt die Karte das Profil, nie die ungepruefte Adresse; eine abgelehnte fehlt ganz.
+    const ohneNummer = A.wegFuerVorgemerkt({ personId: "m1", name: null, rolle: null, kanaele: [] }, { ...k, firmenkontakt: {} });
+    assert.equal(ohneNummer.kanal.art, "linkedin");
+    const abgelehnt = A.wegFuerVorgemerkt({ personId: "m1", name: null, rolle: null, kanaele: [] }, { firmenkontakt: {}, personen: [{ ...k.personen[0], linkedin: "", emailStatus: "abgelehnt" }] });
+    assert.equal(abgelehnt.kanal.art, "keiner");
+    // Vom Workflow mitgegeben: dieselbe Adresse behaelt ihren Pruefstand.
+    const mitgegeben = A.wegFuerVorgemerkt({ personId: "m1", name: null, rolle: null, kanaele: [{ art: "mail", wert: "M.Muster@firma.example" }] }, k);
+    assert.equal(mitgegeben.weitereKanaele.find((x) => x.art === "mail").pruefung, "ungeprüft");
+  });
+  // PM-2026-0098: zweimal angelegt, einmal mit Initiale; ein weiterer Name ist nur vielleicht derselbe.
+  await pruefe("Initiale und Zweitname sind dieselbe Person; „vielleicht“ wird genannt, nie zugeordnet", () => {
+    const k = {
+      firmenkontakt: {},
+      personen: [
+        { personId: "t1", name: "Till Muster", telefon: "+49 711 5" },
+        { personId: "t2", name: "Till O. Muster", linkedin: "https://www.linkedin.com/in/till-muster" },
+        { personId: "f1", name: "Florian Muster", linkedin: "https://www.linkedin.com/in/florian-muster" },
+      ],
+    };
+    const till = A.wegFuerVorgemerkt({ personId: null, name: "Till Oliver Muster", rolle: null, kanaele: [] }, k);
+    assert.deepEqual([till.kanal.art, till.weitereKanaele.map((x) => x.art)], ["durchwahl", ["linkedin"]]);
+    assert.deepEqual(till.vielleicht, []);
+    const florian = A.wegFuerVorgemerkt({ personId: null, name: "T. Florian Muster", rolle: null, kanaele: [] }, k);
+    assert.equal(florian.kanal.art, "keiner");
+    assert.deepEqual(florian.vielleicht, [{ personId: "f1", name: "Florian Muster" }]);
+    // Namensvettern mit verschiedenen Profilen werden nicht vermischt.
+    const zwei = { firmenkontakt: {}, personen: [{ personId: "a", name: "Jan Alt", linkedin: "https://www.linkedin.com/in/jan1" }, { personId: "b", name: "Jan Alt", linkedin: "https://www.linkedin.com/in/jan2", telefon: "+49 5 1" }] };
+    assert.equal(A.wegFuerVorgemerkt({ personId: "a", name: "Jan Alt", rolle: null, kanaele: [] }, zwei).kanal.art, "linkedin");
+    assert.equal(A.wegFuerVorgemerkt({ personId: null, name: "Jan Alt", rolle: null, kanaele: [] }, zwei).kanal.art, "keiner");
   });
   await pruefe("Abhaken einer Person laesst die andere stehen", async () => {
     const { d } = dienst([]);

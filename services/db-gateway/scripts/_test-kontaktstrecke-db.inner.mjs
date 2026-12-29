@@ -7,12 +7,15 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import S from "../src/lib/kontaktstrecke/store.ts";
 import F from "../src/lib/kontaktstrecke/firmenschluessel.ts";
+import FN from "../src/lib/kontaktstrecke/firmennamen.ts";
 
 let fehler = 0;
 async function pruefe(name, fn) {
   try { await fn(); console.log(`  ok   ${name}`); }
   catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.stack?.split("\n").slice(0, 3).join("\n       ") ?? e}`); }
 }
+
+FN.setzeNamensquelle(async () => new Map()); // keine Stammdaten in diesem Test
 
 const db = new PGlite();
 await db.exec(`CREATE TABLE "TenantMember" ("tenantId" TEXT NOT NULL, "actorId" TEXT NOT NULL UNIQUE, "role" TEXT NOT NULL DEFAULT 'member', "name" TEXT);
@@ -599,6 +602,51 @@ await pruefe("Vorprüfung zählt je Organisation und Monat, dieselbe Firma nur e
   assert.deepEqual(await e("DE_Z_0003", "t1", "2027-01"), { granted: true, used: 1 }, "neuer Monat");
   assert.deepEqual(await e("DE_Z_0003", "t2"), { granted: true, used: 1 }, "andere Organisation");
   assert.equal(await S.zaehleVorpruefungen(pool, "t1", "2026-12"), 2);
+});
+
+console.log("Firmenname und Kennung nachtragen (PM-2026-0102)");
+const nachgeschlagen = [];
+FN.setzeNamensquelle(async (ids) => { nachgeschlagen.push(...ids); return new Map(ids.filter((x) => x.startsWith("DE_N_")).map((x) => [x, `Name ${x} GmbH`])); });
+const ohneName = (companyId, extra = {}) => ({ streckeId: strecke.id, companyId, ...extra });
+const nameInDb = async (id) => (await pool.query(`SELECT "companyName", "personId", "personSchluessel" FROM "KontaktLead" WHERE "id" = $1`, [id])).rows[0];
+await pruefe("neuer Lead ohne companyName bekommt ihn aus den Stammdaten", async () => {
+  const r = await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_1", { personName: "Maximilian Thilo Schröder" }), MO);
+  assert.equal(r.neu, true); assert.equal(r.lead.companyName, "Name DE_N_1 GmbH");
+});
+await pruefe("Bestand ohne Namen: die Liste zeigt ihn und traegt ihn nach, ein vorhandener bleibt", async () => {
+  const a = (await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_2"), MO)).lead;
+  const b = (await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_3", { companyName: "Eigener Name" }), MO)).lead;
+  await pool.query(`UPDATE "KontaktLead" SET "companyName" = NULL WHERE "id" = $1`, [a.id]);
+  const liste = (await S.listeLeads(pool, "t1", { streckeId: strecke.id, limit: 100, offset: 0 })).items;
+  assert.equal(liste.find((l) => l.id === a.id).companyName, "Name DE_N_2 GmbH");
+  assert.equal(liste.find((l) => l.id === b.id).companyName, "Eigener Name");
+  assert.equal((await nameInDb(a.id)).companyName, "Name DE_N_2 GmbH");
+  nachgeschlagen.length = 0;
+  await S.leseLead(pool, "t1", a.id);
+  assert.deepEqual(nachgeschlagen, [], "danach wird nicht mehr nachgeschlagen");
+});
+await pruefe("erneute Aufnahme ergaenzt Name und Kontakt-Kennung, ohne zweiten Lead", async () => {
+  const name = "Maximilian Thilo Schröder";
+  const [vorher] = await S.leseLeadsZuFirma(pool, "t1", "DE_N_1");
+  await pool.query(`UPDATE "KontaktLead" SET "companyName" = NULL WHERE "id" = $1`, [vorher.id]);
+  const r = await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_1", { companyName: "TopTrans GmbH", personId: "p_ms", personName: "Maximilian Schröder" }), MO);
+  assert.equal(r.neu, false); assert.equal(r.lead.id, vorher.id); assert.equal(r.lead.companyName, "Name DE_N_1 GmbH", "der Registername geht vor"); assert.equal(r.lead.personId, "p_ms"); assert.equal(r.lead.personName, name);
+  // Kennen die Stammdaten die Firma nicht, gilt der genannte Name.
+  const o = (await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_OHNE"), MO)).lead;
+  assert.equal(o.companyName ?? null, null);
+  assert.equal((await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_OHNE", { companyName: "Genannt GmbH" }), MO)).lead.companyName, "Genannt GmbH");
+  assert.equal((await nameInDb(vorher.id)).personSchluessel, vorher.personSchluessel ?? (await nameInDb(vorher.id)).personSchluessel);
+  // Mit der Kennung wird er wiedergefunden; ein fremdes Mitglied aendert nichts.
+  assert.equal((await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_1", { personId: "p_ms" }), MO)).neu, false);
+  await pool.query(`UPDATE "KontaktLead" SET "personId" = NULL WHERE "id" = $1`, [vorher.id]);
+  await S.legeLeadAn(pool, "t1", "cleo", strecke, ohneName("DE_N_1", { personId: "p_x", personName: name }), MO);
+  assert.equal((await nameInDb(vorher.id)).personId, null);
+});
+await pruefe("Stammdaten nicht erreichbar: der Lead kommt trotzdem", async () => {
+  FN.setzeNamensquelle(async () => { throw new Error("aus"); });
+  const r = await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_9"), MO);
+  assert.equal(r.neu, true); assert.equal(r.lead.companyName ?? null, null);
+  FN.setzeNamensquelle(null);
 });
 
 if (fehler > 0) { console.log(`\n${fehler} Fehler`); process.exit(1); }

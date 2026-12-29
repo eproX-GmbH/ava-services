@@ -13,7 +13,7 @@ function zeile(e: HeuteEintrag, n: number): string {
       : e.kanal.art === "zentrale"
         ? `Zentrale ${e.kanal.wert}${e.person ? `, nach ${e.person.name} fragen` : ""}`
         : e.kanal.art === "mail"
-          ? `Keine Nummer bekannt, Mail: ${e.kanal.wert}`
+          ? `Keine Nummer bekannt, Mail: ${e.kanal.wert}${e.kanal.pruefung ? ` (${e.kanal.pruefung})` : ""}`
           : e.kanal.art === "linkedin"
             ? `Keine Nummer bekannt, LinkedIn: ${e.kanal.wert}`
             : "Keine Nummer bekannt";

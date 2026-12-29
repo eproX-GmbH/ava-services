@@ -38,7 +38,8 @@ export function buildWatchlistTools(deps: WatchlistToolDeps): Tool[] {
       "LinkedIn-Profil-URL (linkedin.com/in/…) — falls unbekannt, erst " +
       "contact_linkedin_lookup. fokus=true prueft die Person bei JEDEM " +
       "Lauf und meldet mindestens mit 'warn' (Telegram). companyId " +
-      "verknuepft Meldungen direkt mit der Firma.",
+      "verknuepft Meldungen direkt mit der Firma. Nur einmal nachsehen, " +
+      "ohne zu beobachten: linkedin_profil_aktivitaet.",
     parameters: {
       type: "object",
       required: ["profileUrl", "label"],
@@ -215,8 +216,9 @@ export function buildWatchlistTools(deps: WatchlistToolDeps): Tool[] {
     description:
       "Stoesst einen sofortigen Watchlist-Lauf an (Fokus-Personen zuerst). " +
       "Kostet Items beim Scraping-Anbieter (BYOK — der Nutzer zahlt). " +
-      "Ergebnis ist die Lauf-Zusammenfassung; neue Signale kommen als " +
-      "Meldungen (Glocke/Telegram).",
+      "Prueft IMMER die ganze Watchlist, nie eine einzelne Person; dafuer " +
+      "gibt es linkedin_profil_aktivitaet. Ergebnis ist die Lauf-" +
+      "Zusammenfassung; neue Signale kommen als Meldungen (Glocke/Telegram).",
     parameters: { type: "object", properties: {} },
     schema: yup.object({}),
     preview: (r) => String(r).slice(0, 80),

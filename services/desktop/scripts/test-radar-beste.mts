@@ -185,6 +185,21 @@ console.log("Sammelaktion (PM-2026-0079)");
   check(!A.hatEingrenzung({ status: "alle", rechtsformen: [] }) && A.hatEingrenzung({ scoreVon: 0 }), "ohne Eingrenzung keine Aktion");
   check(A.auswahlText({ scoreVon: 50, scoreBis: 79, rechtsformen: ["GmbH", "UG"], status: "neu" }) === "Score 50 bis 79, Rechtsform GmbH, UG, noch nicht in „Meine Firmen“", "Auswahl in Worten");
 
+  // PM-2026-0103: Firmen ohne Score nach Grund, unabhängig vom Score.
+  const o = (id: string, ohnePunkte: string, ohnePunkteGrund: string | null = null, x: object = {}) => z(id, null, { ohnePunkte, ohnePunkteGrund, ...x });
+  const ohne = [
+    o("h", "nicht_lesbar", "Website nicht erreichbar (Adresse gibt es nicht)"), o("i", "nicht_lesbar", "Website nicht erreichbar (https und http)", { rechtsform: "AG" }), o("j", "nicht_lesbar", "Website liefert zu wenig Text (unter 200 Zeichen)"),
+    o("k", "nicht_lesbar", "Website untersagt Crawling (robots.txt)"), o("l", "nicht_lesbar", "Plattform statt eigener Firmen-Website"), o("m", "nicht_lesbar", "Lesen fehlgeschlagen: x"),
+    o("n", "ausserhalb"), o("o", "andere_rechtsform", "KG"), o("p", "rechtsform_offen", "x"), o("q", "wird_gelesen"), o("r", "wird_bewertet"), o("s", "rechtsform_ausstehend"),
+  ];
+  const mit = (r: object) => A.auswahlTreffer([...alle, ...ohne], r).map((x: any) => x.discoveryId).join("");
+  check(mit({ ohneScore: ["website_nicht_erreichbar"] }) === "hi" && mit({ ohneScore: ["website_zu_wenig_text", "website_untersagt", "keine_firmenwebsite", "website_nicht_lesbar"] }) === "jklm", "je Grund wählbar, bewertete Firmen bleiben draußen");
+  check(mit({ ohneScore: A.OHNE_SCORE_GRUENDE }) === "hijklmnop", "alle Gründe zusammen: ausstehende Bewertungen sind nie dabei");
+  check(mit({ scoreBis: 49, ohneScore: ["ausserhalb"] }) === "agn" && mit({ ohneScore: ["website_nicht_erreichbar"], rechtsformen: ["AG"] }) === "i" && mit({ scoreBis: 49 }) === "ag", "zusammen mit Score-Bereich und Rechtsform");
+  const zz = A.ohneScoreZahlen(ohne);
+  check(zz.ausstehend === 3 && zz.gruende.website_nicht_erreichbar === 2 && Object.values(zz.gruende).reduce((x: number, y: any) => x + y, 0) === 9 && A.ohneScoreZahlen(ohne, { rechtsformen: ["AG"] }).gruende.website_nicht_erreichbar === 1, "Zahlen je Grund, ausstehende getrennt");
+  check(A.hatEingrenzung({ ohneScore: ["ausserhalb"] }) && A.auswahlText({ scoreBis: 49, ohneScore: ["ausserhalb"], status: "neu" }) === "Score bis 49 und dazu ohne Score (Außerhalb deines Suchgebiets), noch nicht in „Meine Firmen“", "Grund in Worten");
+
   const viele = Array.from({ length: 450 }, (_, i) => gut(`f${i}.de`, i % 100));
   const g = aufbau([...viele, gut("bekannt.de", 95, { inMeinerListe: true })]);
   let gefragt = "";
@@ -205,6 +220,8 @@ console.log("Sammelaktion (PM-2026-0079)");
   check(imp.treffer === 0 && imp.hinweis.includes("Keine offene Firma"), "die Rechtsform steht bei diesen Treffern nicht fest: nichts importiert");
   const teil = await los({ auswahl: { aktion: "imported", scoreVon: 10 } });
   check(teil.importiert === 300 && teil.nichtDabei === teil.treffer - 300 && /299 Firmen sind neu und zählen gegen dein Kontingent, 1 steht schon/.test(gefragt), `Importe höchstens 300, die besten zuerst (${teil.importiert} von ${teil.treffer})`);
+  const leer = await los({ auswahl: { aktion: "dismissed", ohneScore: ["ausserhalb"] } });
+  check(leer.treffer === 0 && /ohne Score \(Außerhalb/.test(leer.hinweis), "Chat: Grund ohne Treffer wird benannt");
   check(/Es fehlt, welche/.test((await los({ auswahl: { aktion: "dismissed" } })).error) && /Nur eines/.test((await los({ zuruecknehmen: true, beste: { anzahl: 1 } })).error), "ohne Eingrenzung oder doppelt: abgewiesen");
   check(/ab dem Plan Pro/.test((await los({ auswahl: { aktion: "dismissed", scoreBis: 10 } }, bauen("free"))).error), "kostenloser Plan: nicht verfügbar");
 }

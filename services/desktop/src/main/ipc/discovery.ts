@@ -80,17 +80,17 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
     }
   });
 
-  // PM-2026-0079: alle bewerteten Firmen fuer die Sammelaktion, auch jenseits der gezeigten Zeilen.
-  ipcMain.handle("discovery:auswahl", async (): Promise<{ zeilen: AuswahlZeile[]; ohneScore: number } | { error: string }> => {
+  // PM-2026-0079/0103: alle offenen Firmen fuer die Sammelaktion, auch jenseits der gezeigten Zeilen.
+  ipcMain.handle("discovery:auswahl", async (): Promise<{ zeilen: AuswahlZeile[] } | { error: string }> => {
     try {
       const [alle, tier] = await Promise.all([rangliste(), aktuellerTier(gatewayClient)]);
       if (!istVollzugriff(tier)) return { error: "Die Sammelaktion gibt es ab dem Plan Pro." };
-      const zeilen = alle.rows.flatMap((r): AuswahlZeile[] =>
-        r.matchScore === null
-          ? []
-          : [{ discoveryId: r.discoveryId, name: r.name, land: r.land, ort: r.ort, plz: r.plz, website: r.website, matchScore: r.matchScore, rechtsform: r.rechtsform, rechtsformStand: r.rechtsformStand, bereitsInAva: r.bereitsInAva }],
-      );
-      return { zeilen, ohneScore: alle.gesamtOffen - zeilen.length };
+      return {
+        zeilen: alle.rows.map((r) => ({
+          discoveryId: r.discoveryId, name: r.name, land: r.land, ort: r.ort, plz: r.plz, website: r.website, matchScore: r.matchScore, ohnePunkte: r.ohnePunkte, ohnePunkteGrund: r.ohnePunkteGrund,
+          rechtsform: r.rechtsform, rechtsformStand: r.rechtsformStand, bereitsInAva: r.bereitsInAva,
+        })),
+      };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }

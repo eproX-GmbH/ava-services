@@ -1937,5 +1937,39 @@
       "linkedin-profil-finden",
       "geschaeftsfuehrende-gesellschafter"
     ]
+  },
+  {
+    "frage": "was hat herr müller zuletzt auf linkedin geliked",
+    "erwartet": "linkedin-profil-einmal-ansehen"
+  },
+  {
+    "frage": "linkedin likes einer person einmal abrufen ohne sie zu beobachten",
+    "erwartet": "linkedin-profil-einmal-ansehen"
+  },
+  {
+    "frage": "alle radar firmen ohne score ignorieren weil die website nicht geht",
+    "erwartet": "radar-sammelaktion"
+  },
+  {
+    "frage": "was heißt vielleicht dieselbe person",
+    "erwartet": [
+      "dubletten-zusammenfuehren",
+      "heute-liste-kontaktwege"
+    ]
+  },
+  {
+    "frage": "was heißt ungeprüft bei der mail in der heute liste",
+    "erwartet": "heute-liste-kontaktwege"
+  },
+  {
+    "frage": "wo sehe ich telefon und mail zu einem lead in der strecke",
+    "erwartet": "kontaktstrecke-lead-stand"
+  },
+  {
+    "frage": "bei linkedin steht nicht bekannt obwohl ich das profil gefunden habe",
+    "erwartet": [
+      "heute-liste-kontaktwege",
+      "linkedin-profil-finden"
+    ]
   }
 ]

@@ -12,12 +12,12 @@ import { Uebersicht } from "../components/firma/Uebersicht";
 import { Finanzen } from "../components/firma/Finanzen";
 import { KopfzahlenZeile } from "../components/firma/Kopfzahlen";
 import { Netzprofile } from "../components/firma/Netzprofile";
-import { AngabenBelege, AngabenZeile, Initialen, RangMarke, RegisterKarte, RegisterZeile } from "../components/firma/Personenkarte";
+import { AngabenBelege, AngabenZeile, Initialen, PruefHinweis, RangMarke, RegisterKarte, RegisterZeile } from "../components/firma/Personenkarte";
 import { RechercheTab, type DeepResearch, type FokusBefund, type JobPosting, type Karriere } from "../components/firma/Recherche";
 import type { Publikation } from "../lib/finanzen";
-import { firmenPersonen, personenAngaben, personRang, registerName, rolleText, type EntscheiderPerson, type FirmenPerson, type KartenAngaben, type KontaktPerson, type Registerperson } from "../lib/firma-personen";
+import { firmenPersonen, personFinden, personenAngaben, personRang, registerName, rolleText, type EntscheiderPerson, type FirmenPerson, type KartenAngaben, type KontaktPerson, type Registerperson } from "../lib/firma-personen";
 import { Globe, MessageCircle } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFeature } from "../store/policy";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -885,7 +885,8 @@ function kontaktPersonen(contact: CompanyContact | undefined, companyId: string 
   return Object.entries(jePerson).flatMap(([id, facts]) => {
     const name = facts.find((f) => f.field === "fullName")?.value?.trim();
     if (!name) return [];
-    return [{ id, name, titel: facts.find((f) => f.field === "jobTitle" && f.status === "ACTIVE")?.value?.trim() || null }];
+    const aktiv = (feld: string) => facts.find((f) => f.field === feld && f.status === "ACTIVE")?.value?.trim() || null;
+    return [{ id, name, titel: aktiv("jobTitle"), profil: aktiv("linkedinUrl") }];
   });
 }
 
@@ -912,6 +913,27 @@ function PersonenTab({
   kontakteErlaubt: boolean;
 }) {
   const [suche, setSuche] = useState("");
+  const qc = useQueryClient();
+  // Aus der Heute-Liste und den Kontaktstrecken: „?person=<Kontakt-Id>&name=<Name>“ zeigt genau diese
+  // Karte (PM-2026-0099). Der Name hilft, wenn der Kontakt inzwischen zusammengefuehrt ist.
+  const { search } = useLocation();
+  const ausLink = new URLSearchParams(search);
+  const [gesuchteId, gesuchterName] = [ausLink.get("person"), ausLink.get("name")];
+  const gesucht = gesuchterName ?? gesuchteId;
+  const gemeint = useMemo(() => {
+    if (laedt) return null;
+    return (gesuchteId ? personFinden(personen, gesuchteId) : null) ?? (gesuchterName ? personFinden(personen, gesuchterName) : null);
+  }, [gesuchteId, gesuchterName, laedt, personen]);
+  const flaeche = useRef<HTMLDivElement>(null);
+  const gemeintSchluessel = gemeint?.schluessel ?? null;
+  useEffect(() => {
+    if (!gemeintSchluessel) return;
+    flaeche.current?.querySelector(`[data-person="${CSS.escape(gemeintSchluessel)}"]`)?.scrollIntoView({ block: "center" });
+  }, [gemeintSchluessel, gesucht]);
+  const zusammenfuehren = async (personId: string, andere: { id: string }) => {
+    await gatewayFetch(`/v1/companies/${encodeURIComponent(id)}/contacts/zusammenfuehren-bestaetigt`, { method: "POST", body: { personId, andereId: andere.id } });
+    await qc.invalidateQueries({ queryKey: ["company", id, "contacts"] });
+  };
   // Alter, Dauer und Beteiligung aus derselben Quelle wie die Heute-Liste. Die Abfrage liest nur;
   // fehlende Registerdaten holt sie nicht nach. Scheitert sie, fehlen die Angaben auf den Karten.
   const entscheider = useQuery<{ personen?: EntscheiderPerson[] }>({
@@ -923,7 +945,11 @@ function PersonenTab({
   });
   const angaben = useMemo(() => personenAngaben(personen, entscheider.data?.personen ?? [], registerName(country)), [personen, entscheider.data, country]);
   const facts = useMemo(() => nurRollenDieserFirma(data?.companyFacts ?? [], id), [data, id]);
-  const jePerson = useMemo(() => groupBy(facts.filter((f) => f.entityType === "PERSON"), (f) => f.entityId ?? "?"), [facts]);
+  // Angaben je Karte: Wer doppelt angelegt ist, bringt die Angaben aller Eintraege mit.
+  const jePerson = useMemo(() => {
+    const jeKontakt = groupBy(facts.filter((f) => f.entityType === "PERSON"), (f) => f.entityId ?? "?");
+    return Object.fromEntries(personen.flatMap((p) => (p.kontaktId ? [[p.kontaktId, [p.kontaktId, ...p.weitereIds].flatMap((x) => jeKontakt[x] ?? [])]] : []))) as Record<string, Fact[]>;
+  }, [facts, personen]);
   // v0.1.508 — Belegseiten je Fakt (Telefon/E-Mail/Adresse). Kommt aus
   // den ohnehin mitgelieferten Beobachtungen.
   const belege = useMemo(() => belegKarte(data?.companyObservations), [data]);
@@ -996,14 +1022,17 @@ function PersonenTab({
   const karte = (p: FirmenPerson) => (
     <PersonCard
       key={p.schluessel}
+      person={p}
+      hervor={p === gemeint}
+      pruefHinweis={<PruefHinweis p={p} onZusammenfuehren={zusammenfuehren} />}
       personId={p.kontaktId!}
       facts={jePerson[p.kontaktId!] ?? []}
       companyId={id}
       belege={belege}
       quellen={quellen}
       obsHerkunft={obsHerkunft}
-      informiertAm={data?.personNotices?.find((n) => n.personId === p.kontaktId)?.informedAt ?? null}
-      leads={(data?.personLeads ?? []).filter((l) => l.personId === p.kontaktId)}
+      informiertAm={data?.personNotices?.find((n) => n.personId === p.kontaktId || p.weitereIds.includes(n.personId))?.informedAt ?? null}
+      leads={(data?.personLeads ?? []).filter((l) => l.personId === p.kontaktId || p.weitereIds.includes(l.personId ?? ""))}
       register={p.register}
       registerAls={registerName(country)}
       angaben={angaben.get(p.schluessel) ?? null}
@@ -1013,7 +1042,8 @@ function PersonenTab({
   if (laedt) return <p className="muted">Lädt …</p>;
 
   return (
-    <div className="fk-personen">
+    <div className="fk-personen" ref={flaeche}>
+      {gesucht && !gemeint && !fehler && <p className="muted small">„{gesuchterName ?? "Die gesuchte Person"}“ steht nicht (mehr) unter den Personen dieser Firma.</p>}
       {fehler && <p className="error">Die Kontakte konnten nicht geladen werden: {fehler}</p>}
       {/* Erst ab einer Handvoll Personen: Bei drei Karten ist ein Suchfeld nur im Weg. */}
       {personen.length >= 6 && (
@@ -1048,7 +1078,7 @@ function PersonenTab({
               p.kontaktId ? (
                 karte(p)
               ) : (
-                <RegisterKarte key={p.schluessel} p={p} registerAls={registerName(country)} angaben={angaben.get(p.schluessel)} kontakteGesucht={kontakteErlaubt && !fehler} />
+                <RegisterKarte key={p.schluessel} p={p} registerAls={registerName(country)} angaben={angaben.get(p.schluessel)} kontakteGesucht={kontakteErlaubt && !fehler} hervor={p === gemeint} />
               ),
             )}
           </div>
@@ -1287,6 +1317,9 @@ function FactGroup({
 }
 
 function PersonCard({
+  person,
+  hervor,
+  pruefHinweis,
   facts,
   companyId,
   belege,
@@ -1299,6 +1332,10 @@ function PersonCard({
   registerAls = "Handelsregister",
   angaben = null,
 }: {
+  person: FirmenPerson;
+  /** Aus einem Link gemeint: kurz hervorgehoben. */
+  hervor?: boolean;
+  pruefHinweis?: ReactNode;
   facts: Fact[];
   companyId?: string;
   /** v0.1.508 — Fakt-Id → Belegseite (Telefon/E-Mail an der Person). */
@@ -1328,6 +1365,8 @@ function PersonCard({
     (typeof facts[0]?.personId === "string"
       ? (facts[0].personId as string)
       : facts[0]?.entityId ?? "");
+  // Doppelt angelegt: Auskunft, Hinweis und Loeschen gelten fuer jeden Eintrag dieser Person.
+  const alleIds = [pid, ...person.weitereIds];
   const c1 = async (fn: () => Promise<void>) => {
     setC1Busy(true);
     setC1Notice(null);
@@ -1345,17 +1384,18 @@ function PersonCard({
         setHerkunft(null);
         return;
       }
-      const url = new URL(
-        `/v1/persons/${encodeURIComponent(pid)}/herkunft`,
-        getGatewayUrl()
-      );
-      url.searchParams.set("format", "markdown");
       const token = await window.api.auth.getAccessToken();
-      const res = await fetch(url, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error(`Herkunft nicht abrufbar (${res.status})`);
-      setHerkunft(await res.text());
+      const texte: string[] = [];
+      for (const x of alleIds) {
+        const url = new URL(`/v1/persons/${encodeURIComponent(x)}/herkunft`, getGatewayUrl());
+        url.searchParams.set("format", "markdown");
+        const res = await fetch(url, {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok) throw new Error(`Herkunft nicht abrufbar (${res.status})`);
+        texte.push(await res.text());
+      }
+      setHerkunft(texte.join("\n\n---\n\n"));
     });
   const hinweisKopieren = () =>
     c1(async () => {
@@ -1370,10 +1410,12 @@ function PersonCard({
     });
   const informiert = () =>
     c1(async () => {
-      await gatewayFetch(`/v1/persons/${encodeURIComponent(pid)}/informed`, {
-        method: "POST",
-        body: { channel: "manuell" },
-      });
+      for (const x of alleIds) {
+        await gatewayFetch(`/v1/persons/${encodeURIComponent(x)}/informed`, {
+          method: "POST",
+          body: { channel: "manuell" },
+        });
+      }
       setC1Notice("Als informiert markiert.");
       void qc.invalidateQueries({
         queryKey: ["company", companyId ?? "", "contacts"],
@@ -1383,16 +1425,18 @@ function PersonCard({
     if (
       !window.confirm(
         `${
-          facts.find((f) => f.field === "fullName")?.value ?? "Diese Person"
+          person.name
         } im gesamten Bestand löschen? Die Person wird für alle Organisationen entfernt und gegen erneute Erfassung gesperrt.`
       )
     )
       return;
     void c1(async () => {
-      await gatewayFetch(`/v1/persons/${encodeURIComponent(pid)}`, {
-        method: "DELETE",
-        body: { reason: "Loeschwunsch" },
-      });
+      for (const x of alleIds) {
+        await gatewayFetch(`/v1/persons/${encodeURIComponent(x)}`, {
+          method: "DELETE",
+          body: { reason: "Loeschwunsch" },
+        });
+      }
       void qc.invalidateQueries({
         queryKey: ["company", companyId ?? "", "contacts"],
       });
@@ -1403,7 +1447,7 @@ function PersonCard({
   // in den Watchlist-Alerts).
   const [wlNotice, setWlNotice] = useState<string | null>(null);
   const find = (field: string) => facts.find((f) => f.field === field);
-  const name = find("fullName")?.value ?? "Unbekannte Person";
+  const name = person.name;
   const job = facts.find(
     (f) => f.field === "jobTitle" && f.status === "ACTIVE"
   );
@@ -1551,7 +1595,7 @@ function PersonCard({
     );
 
   return (
-    <article className="panel pc">
+    <article className={`panel pc${hervor ? " pc--hervor" : ""}`} data-person={person.schluessel}>
       <header className="pc__head">
         <Initialen name={name} />
         <div className="pc__ident">
@@ -1594,6 +1638,11 @@ function PersonCard({
           )}
           {register && <RegisterZeile register={register} registerAls={registerAls} ohneRolle={rolleOben !== null} />}
           <AngabenZeile angaben={angaben} rolle={registerRolle} />
+          {person.weitereIds.length > 0 && (
+            <p className="pc__doppelt" title="Diese Person ist bei der Firma mehrfach gespeichert, zum Beispiel von der Website und von LinkedIn. Die Karte zeigt alle Angaben zusammen.">
+              Aus {person.weitereIds.length + 1} Einträgen zusammengefasst
+            </p>
+          )}
           {informiertAm && (
             <span
               className="pc__informed"
@@ -1675,6 +1724,7 @@ function PersonCard({
         </div>
       </header>
       {wlNotice && <p className="pc__notice">{wlNotice}</p>}
+      {pruefHinweis}
 
       {sortierteGruppen.length > 0 ? (
         <ul className="pc__facts">

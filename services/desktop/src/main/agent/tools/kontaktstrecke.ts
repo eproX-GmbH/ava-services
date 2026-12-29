@@ -9,6 +9,7 @@ import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 import { StreckenClient, gatewayText, type StreckeEingabe } from "../../kontaktstrecke/client";
 import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, streckeErklaeren } from "../../kontaktstrecke/erklaeren";
+import { wegeText, type LeadWege } from "../../kontaktstrecke/lead-wege";
 import { leadsDerFirma, type StreckenLeadMitVerlauf } from "../../../shared/kontaktstrecke-ansicht";
 import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
 import { ANRUF_ERGEBNISSE, ANTWORT_KLASSEN, LEAD_STATUS, SPERR_ARTEN, STUFEN_BEDARF, WIRKUNGEN, type KontaktAktivitaet, type KontaktLead, type ZufuhrErgebnis, type Kontaktstrecke, type LeadStatus, type StreckenStufe } from "../../../shared/kontaktstrecke-types";
@@ -104,6 +105,8 @@ function verlaufKurz(a: KontaktAktivitaet): Record<string, unknown> {
 
 export interface KontaktstreckeToolDeps {
   gateway: GatewayClient;
+  /** Gespeicherte Kontaktwege zu Leads (dieselbe Zuordnung wie auf der Heute-Liste). */
+  leadWege?: LeadWege;
   /** Nach Aenderungen an Sperren: Zwischenspeicher der Sperr-Abfrage leeren. */
   sperrenGeaendert?: () => void;
   /** Workflow-Dienst, um die Ablaeufe einer Strecke anzulegen. */
@@ -435,11 +438,13 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         streckeId: { type: "string" },
         status: { type: "array", items: { type: "string", enum: [...LEAD_STATUS] } },
         mitglied: { type: "string", description: "ich (Standard), alle oder die Kennung eines Mitglieds" },
+        kontaktwege: { type: "boolean", description: "true: zu jedem Lead die gespeicherten Kontaktwege (Telefon persönlich und Zentrale, E-Mail mit Prüfstand, LinkedIn). Liest nur, recherchiert nichts" },
         limit: { type: "integer", description: "Standard 50, höchstens 200" },
       },
     },
     schema: yup.object({
       streckeId: yup.string().trim().optional(),
+      kontaktwege: yup.boolean().optional(),
       status: yup.array().of(yup.string().oneOf([...LEAD_STATUS]).required()).optional(),
       mitglied: yup.string().trim().optional(),
       limit: yup.number().integer().min(1).max(200).optional(),
@@ -450,7 +455,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           client.leads({ ...(args.streckeId ? { streckeId: args.streckeId } : {}), ...(args.status ? { status: args.status as LeadStatus[] } : {}), ...(args.mitglied ? { mitglied: args.mitglied } : {}), limit: args.limit ?? 50 }, c.signal),
           client.strecken(c.signal),
         ]);
-        return { gesamt: r.gesamt, gezeigt: r.items.length, leads: r.items.map((l) => leadKurz(l, alle.find((s) => s.id === l.streckeId))) };
+        const wege = args.kontaktwege && deps.leadWege ? await deps.leadWege.fuer(r.items) : null;
+        return { gesamt: r.gesamt, gezeigt: r.items.length, leads: r.items.map((l) => ({ ...leadKurz(l, alle.find((s) => s.id === l.streckeId)), ...(wege ? { kontaktwege: wegeText(wege[l.id]) } : {}) })) };
       } catch (err) {
         return fehler(err);
       }
@@ -480,8 +486,10 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           };
         }
         const r = alle[0]!;
+        const wege = deps.leadWege ? await deps.leadWege.fuer([r.lead]) : null;
         return {
           ...leadKurz(r.lead, r.strecke),
+          ...(wege ? { kontaktwege: wegeText(wege[r.lead.id]) } : {}),
           strecke: r.strecke?.name ?? null,
           pruefung: (r.lead.pruefung ?? []).map((p) => ({ kriterium: p.name ?? p.feld, status: p.status, ...(p.wert != null ? { wert: p.grenze ? `${p.grenze === "mindestens" ? "mindestens" : "höchstens"} ${p.wert}` : p.wert } : {}), ...(p.quelle ? { quelle: p.quelle } : {}), ...(p.quelleUrl ? { quelleUrl: p.quelleUrl } : {}), ...(p.geschaeftsjahr ? { geschaeftsjahr: p.geschaeftsjahr } : {}), geprueftAm: p.geprueftAm, ...(p.hinweis ? { hinweis: p.hinweis } : {}) })),
           verlauf: [...r.aktivitaeten].reverse().map(verlaufKurz),
@@ -577,7 +585,9 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         const ergebnisse: LeadAusgang[] = [];
         let fehlerInFolge = 0;
         for (const e of eintraege) {
-          const wen = { companyId: e.companyId, ...(e.companyName ? { firma: e.companyName } : {}), ...(e.personName ? { person: e.personName } : {}), ...(e.personId ? { personId: e.personId } : {}) };
+          // Nur ein Name (Register, Heute-Liste): den gespeicherten Kontakt dazu suchen, wenn er eindeutig ist.
+          if (!e.unklar && !e.personId && e.personName && deps.leadWege) e.personId = await deps.leadWege.personId(e.companyId, e.personName);
+          const wen: { companyId: string; firma?: string; person?: string; personId?: string } = { companyId: e.companyId, ...(e.companyName ? { firma: e.companyName } : {}), ...(e.personName ? { person: e.personName } : {}), ...(e.personId ? { personId: e.personId } : {}) };
           if (e.unklar) {
             ergebnisse.push({ ...wen, ausgang: "ohne_person", grund: "Keine Person angegeben; für diese Firma wurde nichts aufgenommen." });
             continue;
@@ -589,6 +599,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           try {
             const r = await client.leadAnlegen({ streckeId: s.id, companyId: e.companyId, ...(e.companyName ? { companyName: e.companyName } : {}), ...(e.personId ? { personId: e.personId } : {}), ...(e.personName ? { personName: e.personName } : {}), status }, c.signal);
             fehlerInFolge = 0;
+            if (!wen.firma && r.lead?.companyName) wen.firma = r.lead.companyName;
             const sperre = r.gesperrt[0];
             if (sperre) ergebnisse.push({ ...wen, ausgang: "gesperrt", sperre: sperre.art, ...(sperre.grund ? { grund: sperre.grund } : {}) });
             else if (r.lead && (r.neu || r.uebernommen)) ergebnisse.push({ ...wen, ausgang: r.neu ? "aufgenommen" : "uebernommen", leadId: r.lead.id });

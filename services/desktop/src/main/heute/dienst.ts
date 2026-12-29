@@ -64,13 +64,21 @@ const ABGLEICH_ALT_MS = 10 * 60_000;
 /** Kontakte und Relevanz eines offenen Eintrags werden einmal am Tag aufgefrischt. */
 const ANREICHERUNG_ALT_MS = TAG_MS;
 /**
- * Vorgemerkte Anrufe ohne LinkedIn-Profil schauen stuendlich nach (Befund Patrick 2026-12-17):
- * Der Workflow merkt die Person oft vor, waehrend die Kontaktsuche noch laeuft oder bevor eine
- * gezielte Recherche das Profil gespeichert hat. Mit einem Tag Abstand fehlte das Profil auf der
- * Liste, obwohl der Kontakt-Tab es schon zeigte.
+ * Fehlt noch ein Weg, wird oefter nachgesehen (Befunde Patrick 2026-12-17 und PM-2026-0105): Der
+ * Workflow merkt die Person oft vor, waehrend die Kontaktsuche noch laeuft. Mit festem Abstand stand
+ * auf der Karte „keine Nummer und keine Adresse bekannt“, obwohl der Reiter „Personen“ LinkedIn,
+ * Mail und Firmennummer schon zeigte. Direkt nach dem Vormerken alle fuenf Minuten, dann mit dem
+ * Alter des Eintrags seltener, spaetestens stuendlich.
  */
-const ANREICHERUNG_OHNE_PROFIL_MS = 60 * 60_000;
-const hatProfil = (e: GespeicherterEintrag): boolean => e.kanal.art === "linkedin" || e.weitereKanaele.some((k) => k.art === "linkedin" && !!k.wert);
+const NACHSEHEN_FRUEHESTENS_MS = 5 * 60_000;
+const NACHSEHEN_SPAETESTENS_MS = 60 * 60_000;
+const hatWeg = (e: GespeicherterEintrag, art: HeuteKanal["art"]): boolean => [e.kanal, ...e.weitereKanaele].some((k) => k.art === art && !!k.wert);
+function auffrischenNach(e: GespeicherterEintrag, jetzt: number): number {
+  const unvollstaendig = e.kanal.art === "keiner" || (istVorgemerkt(e) && !!e.person && !(hatWeg(e, "linkedin") && hatWeg(e, "mail")));
+  if (!unvollstaendig || e.festgehaltenAm) return ANREICHERUNG_ALT_MS;
+  const alter = jetzt - Math.max(Date.parse(e.erstelltAt), Date.parse(e.signalAm) || 0);
+  return Math.min(NACHSEHEN_SPAETESTENS_MS, Math.max(NACHSEHEN_FRUEHESTENS_MS, alter / 6));
+}
 /** Alter, Anteile und Rollendauer aendern sich selten: je Firma hoechstens zweimal am Tag abrufen. */
 const ANGABEN_ALT_MS = TAG_MS / 2;
 /** Je Abgleich hoechstens so viele Firmen beim Gateway nachfragen. */
@@ -344,7 +352,7 @@ export class HeuteDienst {
 
   private fingerabdruck(): string {
     const { eintraege, wartend } = this.zusammen(this.jetzt());
-    return JSON.stringify([wartend, eintraege.map((e) => [e.id, e.person?.name ?? null, e.kanal.art, e.kanal.wert, e.anzahl ?? null, e.grund, e.angaben ?? null])]);
+    return JSON.stringify([wartend, eintraege.map((e) => [e.id, e.person?.name ?? null, e.kanal, e.weitereKanaele, e.firma ?? null, e.vielleicht ?? null, e.anzahl ?? null, e.grund, e.angaben ?? null])]);
   }
 
   /** Personen der Firma mit ihren Angaben; null = nicht abrufbar (dann bleibt, was am Eintrag steht). */
@@ -413,8 +421,9 @@ export class HeuteDienst {
         // Kontaktwechsel aus aelteren Versionen einmal neu beurteilen (reiner Abgang ohne Ansprechpartner).
         (!e.bereit ||
           !e.angereichertAt ||
-          jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_ALT_MS ||
-          (istVorgemerkt(e) && !!e.person && !hatProfil(e) && jetzt - Date.parse(e.angereichertAt) > ANREICHERUNG_OHNE_PROFIL_MS) ||
+          jetzt - Date.parse(e.angereichertAt) > auffrischenNach(e, jetzt) ||
+          // Eintraege aus der Zeit vor den Firmenangaben einmal nachziehen.
+          (e.firma === undefined && !e.festgehaltenAm) ||
           // Eintraege aus der Zeit vor den Personenangaben einmal nachziehen.
           (!!this.deps.angaben && !!e.person && e.angaben === undefined) ||
           (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
@@ -435,6 +444,7 @@ export class HeuteDienst {
               // Wege, Anlass und Angaben stehen am Eintrag; mehr ist hier nicht zu holen.
               e.angereichertAt = new Date(jetzt).toISOString();
               e.angaben ??= null;
+              e.firma ??= null;
               continue;
             }
             e.zustand = "entfallen";
@@ -460,6 +470,8 @@ export class HeuteDienst {
           angabenSetzen(e, personen);
           e.kanal = w.kanal;
           e.weitereKanaele = w.weitereKanaele;
+          e.firma = w.firma;
+          e.vielleicht = w.vielleicht;
           // Ist nur jemand gegangen und bleibt niemand, den man anrufen koennte, ist das kein Anruf.
           e.ohneZiel = nurAbgang(bezug) && !w.person;
           e.relevanz = relevanz.get(companyId) ?? e.relevanz;
@@ -779,6 +791,7 @@ export class HeuteDienst {
         if (k === "nicht_im_bestand" && !z.neu && bleibtOhneFirma(z.e)) {
           // Der Eintrag traegt Person, Wege und Anlass schon selbst: aufgefrischt, auch ohne Kontakte der Firma.
           z.e.angereichertAt = iso;
+          z.e.firma ??= null;
         } else if (k === "nicht_im_bestand") {
           // Nur Firmen aus „Meine Firmen“: Neue Eintraege fallen weg, vorhandene entfallen wie bei Meldungen.
           if (!vorschau) {
@@ -863,6 +876,27 @@ export class HeuteDienst {
     }
     this.schreibe();
     return out;
+  }
+
+  /**
+   * Die Kontakte einer Firma haben sich geaendert (Kontaktstufe fertig, Person gezielt recherchiert,
+   * Profil gespeichert, Dubletten zusammengefuehrt): ihre Eintraege beim naechsten Abgleich neu lesen.
+   */
+  kontakteGeaendert(companyId: string): boolean {
+    const betroffen = this.lade().eintraege.filter((e) => e.companyId === companyId && (e.zustand === "offen" || e.zustand === "spaeter"));
+    if (betroffen.length === 0) return false;
+    for (const e of betroffen) e.angereichertAt = null;
+    this.anstossen();
+    return true;
+  }
+
+  /** Im Minutentakt: Fehlt einem offenen Eintrag noch ein Weg und ist das Nachsehen dran, abgleichen. */
+  nachsehenPruefen(): boolean {
+    if (this.lauf || this.deps.erlaubt?.() === false || !this.einstellung().an) return false;
+    const jetzt = this.jetzt();
+    const dran = this.lade().eintraege.some((e) => e.zustand === "offen" && e.bereit && !!e.angereichertAt && nochGueltig(e, jetzt) && auffrischenNach(e, jetzt) < ANREICHERUNG_ALT_MS && jetzt - Date.parse(e.angereichertAt) > auffrischenNach(e, jetzt));
+    if (dran) this.anstossen();
+    return dran;
   }
 
   /**
@@ -1030,6 +1064,8 @@ function anreichernVorgemerkt(e: GespeicherterEintrag, k: KontakteFuerHeute, aus
   e.person = w.person;
   e.kanal = w.kanal;
   e.weitereKanaele = w.weitereKanaele;
+  e.firma = w.firma;
+  e.vielleicht = w.vielleicht;
   e.ohneZiel = false;
   e.relevanz = relevanz;
   e.bereit = true;
@@ -1078,6 +1114,8 @@ function fuerOberflaeche(e: GespeicherterEintrag, rangWert: number): HeuteEintra
     angaben: e.angaben ?? null,
     kanal: e.kanal,
     weitereKanaele: e.weitereKanaele,
+    firma: e.firma ?? null,
+    ...(e.vielleicht?.length ? { vielleicht: e.vielleicht } : {}),
     grund: e.grund,
     einordnung: e.einordnung,
     signalArt: e.signalArt,

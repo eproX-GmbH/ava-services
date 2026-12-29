@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { falteUmlaute, nameIdentityForm } from "./sanitize-person";
 import { normalizeLinkedInProfileUrl } from "./employee-contact";
 
-export type Regel = "gleiches-profil" | "profil-name" | "gleiche-mail" | "urteil";
+export type Regel = "gleiches-profil" | "profil-name" | "gleiche-mail" | "urteil" | "bestaetigt";
 
 let schemaBereit = false;
 export async function ensureZusammenfuehrungSchema(pool: pg.Pool): Promise<void> {
@@ -224,6 +224,26 @@ export function urteilsKandidaten(personen: PersonKurz[]): Kandidat[] {
   return out;
 }
 
+/**
+ * Stufe 3, nur auf Ansage des Nutzers (PM-2026-0098): Paare mit Vor- und Nachnamen, deren kürzerer
+ * Name im längeren steckt („Florian Scheurle“, „T. Florian Scheurle“), ohne Beleg und ohne
+ * widersprechendes Profil. Das kann auch Vater und Sohn sein, deshalb entscheidet der Mensch.
+ */
+export function moeglichePaare(personen: PersonKurz[]): Array<{ a: PersonKurz; b: PersonKurz }> {
+  const out: Array<{ a: PersonKurz; b: PersonKurz }> = [];
+  for (let i = 0; i < personen.length; i++) {
+    for (let j = i + 1; j < personen.length; j++) if (darfBestaetigtWerden(personen[i]!, personen[j]!)) out.push({ a: personen[i]!, b: personen[j]! });
+  }
+  return out;
+}
+
+export function darfBestaetigtWerden(a: PersonKurz, b: PersonKurz): boolean {
+  if (a.id === b.id || a.tokens.length < 2 || b.tokens.length < 2) return false;
+  // Mindestens ein ausgeschriebener Name muss übereinstimmen, zwei Initialen reichen nicht.
+  const voll = a.tokens.some((t) => t.replace(/\./g, "").length > 1 && b.tokens.includes(t));
+  return voll && namenVertraeglich(a.tokens, b.tokens) && !profilWiderspruch(a, b);
+}
+
 // ---- Zusammenführen und zurücknehmen ------------------------------------------------
 
 type Zeile = Record<string, unknown>;
@@ -354,7 +374,7 @@ export async function zuruecknehmen(pool: pg.Pool, id: string): Promise<{ behalt
     if (p.signale.length) await c.query(`UPDATE "SignalEvent" SET "personId" = $1, "entityId" = CASE WHEN "entityType" = 'PERSON' THEN $1 ELSE "entityId" END WHERE "id" = ANY($2::text[])`, [A, p.signale]);
     if (p.faktenVerschoben.length) await c.query(`UPDATE "Fact" SET "personId" = $1, "entityId" = $1 WHERE "id" = ANY($2::text[])`, [A, p.faktenVerschoben]);
     for (const f of p.faktenGeloescht) await c.query(`INSERT INTO "Fact" (${spalten(f)}) VALUES (${platzhalter(f)})`, werte(f));
-    if (p.faktenInaktiv.length) await c.query(`UPDATE "Fact" SET "status" = 'ACTIVE' WHERE "id" = ANY($1::text[])`, [p.faktenInaktiv]);
+    if (p.faktenInaktiv.length) await c.query(`UPDATE "Fact" SET "status" = 'ACTIVE', "deactivatedAt" = NULL, "deactivatedReason" = NULL WHERE "id" = ANY($1::text[])`, [p.faktenInaktiv]);
     await c.query(`UPDATE "Person" SET "fullName" = $1, "updatedAt" = now() WHERE "id" = $2`, [p.nameVorher, B]);
     await c.query(`UPDATE "PersonZusammenfuehrung" SET "rueckgaengigAt" = now() WHERE "id" = $1`, [id]);
     await c.query("COMMIT");

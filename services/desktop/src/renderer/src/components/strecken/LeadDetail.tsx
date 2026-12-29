@@ -5,12 +5,36 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
+import { Link } from "react-router-dom";
 import { SPERR_ARTEN, type KontaktAktivitaet, type KontaktLead, type Kontaktstrecke, type LeadStufenStand, type SperrArt } from "../../../../shared/kontaktstrecke-types";
-import { ereignisName, ergebnisName, kanalName, klasseName, sperrArtName, statusText, vorbereitetAus } from "../../../../shared/kontaktstrecke-ansicht";
+import { ereignisName, ergebnisName, kanalName, klasseName, sperrArtName, statusText, vorbereitetAus, type LeadKontaktwege } from "../../../../shared/kontaktstrecke-ansicht";
 import { XIcon } from "../icons";
+import { KontaktWege, personenLink } from "../KontaktWege";
 import { Pruefergebnis } from "./Pruefergebnis";
 import { Vorbereitet } from "./Vorbereitet";
 import { Fehler, FirmaLink, Laedt, Meldung, datumText, fehlerText, grundText, heuteIso, hole, inTagenIso, leadName, useAbruf, wertText, zeitText, type MeldungZustand } from "./gemeinsam";
+
+/** Zur Karte der Person in der Firmenansicht. */
+export function PersonLink({ lead, wege }: { lead: KontaktLead; wege?: LeadKontaktwege }): JSX.Element {
+  return (
+    <Link to={personenLink(lead.companyId, wege?.personId ?? lead.personId ?? null, lead.personName ?? "")} className="strecken-firma" onClick={(e) => e.stopPropagation()}>
+      {lead.personName}
+    </Link>
+  );
+}
+
+function Kontaktwege({ lead, wege }: { lead: KontaktLead; wege: LeadKontaktwege | undefined }): JSX.Element {
+  if (!wege) return <Laedt text="Kontaktwege laden …" />;
+  if (wege.stand === "nicht_im_bestand") return <p className="strecken-leise">Kontaktdaten zeigt AVA nur zu Firmen aus „Meine Firmen“.</p>;
+  if (wege.stand === "nicht_abrufbar") return <p className="strecken-leise">Die Kontakte sind gerade nicht abrufbar.</p>;
+  return (
+    <>
+      <KontaktWege companyId={lead.companyId} person={lead.personName ?? null} kanaele={wege.kanaele} firma={wege.firma} vielleicht={wege.vielleicht} untereinander />
+      {lead.personName && wege.kontaktName && wege.kontaktName !== lead.personName && <p className="strecken-leise">Aus dem gespeicherten Kontakt „{wege.kontaktName}“ dieser Firma.</p>}
+      {lead.personName && !wege.kontaktName && <p className="strecken-leise">Zu {lead.personName} ist bei dieser Firma kein eigener Kontakt gespeichert.</p>}
+    </>
+  );
+}
 
 type Formular = "pausieren" | "stoppen" | "sperre" | null;
 
@@ -171,6 +195,11 @@ export function LeadDetail({
   onSchliessen: () => void;
 }): JSX.Element {
   const abruf = useAbruf(() => hole(window.api.kontaktstrecke.lead(leadId)), [leadId, version]);
+  const geladen = abruf.daten?.lead.id === leadId ? abruf.daten.lead : null;
+  const wege = useAbruf(
+    async () => (geladen ? hole(window.api.kontaktstrecke.leadWege([{ id: geladen.id, companyId: geladen.companyId, personId: geladen.personId ?? null, personName: geladen.personName ?? null }])) : null),
+    [geladen?.id, geladen?.personId, geladen?.personName, version],
+  );
   const [formular, setFormular] = useState<Formular>(null);
   const [bis, setBis] = useState(() => inTagenIso(14));
   const [grund, setGrund] = useState("");
@@ -369,6 +398,11 @@ export function LeadDetail({
           }
         />
       )}
+
+      <section className="strecken-detail__abschnitt">
+        <h4>Kontaktwege</h4>
+        {wege.fehler ? <p className="strecken-leise">Die Kontakte sind gerade nicht abrufbar.</p> : <Kontaktwege lead={lead} wege={wege.daten?.[lead.id]} />}
+      </section>
 
       <section className="strecken-detail__abschnitt">
         <h4>Schritte</h4>

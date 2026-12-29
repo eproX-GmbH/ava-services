@@ -27,6 +27,8 @@ interface AbgleichAntwort {
   personen: number;
   zusammengefuehrt: Array<{ behalten: string; aufgeloest: string; regel: string; grund: string }>;
   kandidaten: Array<{ vorname: PersonKarte; voll: PersonKarte }>;
+  /** Vielleicht dieselbe Person; entscheidet der Nutzer. Fehlt bei einem älteren Gateway. */
+  moeglich?: Array<{ a: PersonKarte; b: PersonKarte }>;
 }
 
 export interface PersonenAbgleichDeps {
@@ -36,6 +38,8 @@ export interface PersonenAbgleichDeps {
   urteil?: Urteil | null;
   log: (m: string) => void;
   audit: (e: { summary: string; metadata: Record<string, unknown> }) => void;
+  /** Bei dieser Firma wurden Personen zusammengefuehrt: Anzeigen neu lesen. */
+  geaendert?: (companyId: string) => void;
 }
 
 const TICK_MS = 30 * 60_000;
@@ -54,6 +58,10 @@ interface Stand {
 export class PersonenAbgleich {
   private timer: NodeJS.Timeout | null = null;
   private laeuft = false;
+  /** Firmen, deren Kontakte sich gerade geaendert haben (gezielte Recherche): gleich pruefen. */
+  private readonly vorgemerkt = new Set<string>();
+  private baldTimer: NodeJS.Timeout | null = null;
+  private readonly moeglich = new Map<string, Array<{ a: PersonKarte; b: PersonKarte }>>();
   private stand: Stand;
   private readonly datei: string;
 
@@ -73,6 +81,30 @@ export class PersonenAbgleich {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.baldTimer) clearTimeout(this.baldTimer);
+    this.baldTimer = null;
+  }
+
+  /**
+   * Gleich nach einer Einzelrecherche pruefen (PM-2026-0098): Sonst stand der neue Kontakt bis zu
+   * sieben Tage neben dem vorhandenen. Mehrere Personen kurz hintereinander ergeben eine Pruefung.
+   */
+  bald(companyId: string, nachMs = 10_000): void {
+    this.vorgemerkt.add(companyId);
+    if (this.baldTimer) return;
+    this.baldTimer = setTimeout(() => {
+      this.baldTimer = null;
+      void this.baldPruefen();
+    }, nachMs);
+    this.baldTimer.unref?.();
+  }
+
+  private async baldPruefen(): Promise<void> {
+    for (const id of [...this.vorgemerkt]) {
+      if (this.laeuft) return this.bald(id, 60_000);
+      this.vorgemerkt.delete(id);
+      await this.tick(id);
+    }
   }
 
   private laden(): Stand {
@@ -132,9 +164,24 @@ export class PersonenAbgleich {
     }
   }
 
+  /** Zwei Kontakte, die der Nutzer als dieselbe Person bestätigt hat. */
+  async bestaetigen(companyId: string, personId: string, andereId: string): Promise<{ id: string; behalten: string; aufgeloest: string }> {
+    const r = await this.deps.gatewayRequest<{ id: string; behalten: string; aufgeloest: string }>(`/v1/companies/${encodeURIComponent(companyId)}/contacts/zusammenfuehren-bestaetigt`, { method: "POST", body: { personId, andereId } });
+    this.deps.geaendert?.(companyId);
+    this.deps.audit({ summary: `Kontakte zusammengeführt (vom Nutzer bestätigt): ${r.aufgeloest} → ${r.behalten}`, metadata: { companyId, id: r.id } });
+    return r;
+  }
+
+  /** Paare, über die nur der Nutzer entscheiden kann, aus dem letzten Abgleich je Firma. */
+  moegliche(companyId: string): Array<{ a: PersonKarte; b: PersonKarte }> {
+    return this.moeglich.get(companyId) ?? [];
+  }
+
   private async firma(companyId: string): Promise<string | null> {
     const r = await this.deps.gatewayRequest<AbgleichAntwort>(`/v1/companies/${encodeURIComponent(companyId)}/contacts/abgleich`, { method: "POST", body: {} });
     this.stand.geprueft[companyId] = new Date().toISOString();
+    if (r.moeglich?.length) this.moeglich.set(companyId, r.moeglich);
+    else this.moeglich.delete(companyId);
     const erledigt = r.zusammengefuehrt.map((z) => `${z.aufgeloest} → ${z.behalten}`);
     for (const k of r.kandidaten) {
       const schluessel = `${k.vorname.personId}|${k.voll.personId}`;
@@ -156,6 +203,7 @@ export class PersonenAbgleich {
     if (erledigt.length === 0) return null;
     const text = `${r.firma ?? companyId}: ${erledigt.join(", ")}`;
     this.deps.log(`[personen-abgleich] ${text}`);
+    this.deps.geaendert?.(companyId);
     this.deps.audit({ summary: `Doppelte Kontakte zusammengeführt — ${text}`, metadata: { companyId, anzahl: erledigt.length } });
     return text;
   }

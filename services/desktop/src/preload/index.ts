@@ -410,8 +410,8 @@ const api = {
       /** Offene Firmen ohne Punkte, gezaehlt nach Grund. */
       ohnePunkte?: Record<import("../shared/radar-ziel").OhnePunkte, number>;
     }> => ipcRenderer.invoke("discovery:candidates"),
-    /** Alle bewerteten offenen Firmen fuer die Sammelaktion (PM-2026-0079). */
-    auswahl: (): Promise<{ zeilen: import("../shared/radar-auswahl").AuswahlZeile[]; ohneScore: number } | { error: string }> => ipcRenderer.invoke("discovery:auswahl"),
+    /** Alle offenen Firmen fuer die Sammelaktion (PM-2026-0079), auch die ohne Score. */
+    auswahl: (): Promise<{ zeilen: import("../shared/radar-auswahl").AuswahlZeile[] } | { error: string }> => ipcRenderer.invoke("discovery:auswahl"),
     decide: (
       decisions: Array<{
         discoveryId: string;
@@ -1885,6 +1885,9 @@ const api = {
     leadZaehler: (filter?: { streckeId?: string; mitglied?: string }): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenZaehler>> =>
       ipcRenderer.invoke("kontaktstrecke:leadZaehler", filter ?? {}),
     lead: (leadId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenLeadMitVerlauf>> => ipcRenderer.invoke("kontaktstrecke:lead", leadId),
+    leadWege: (
+      leads: Array<{ id: string; companyId: string; personId?: string | null; personName?: string | null }>,
+    ): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<Record<string, import("../shared/kontaktstrecke-ansicht").LeadKontaktwege>>> => ipcRenderer.invoke("kontaktstrecke:leadWege", leads),
     leadZuFirma: (companyId: string): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenLeadZuFirma>> =>
       ipcRenderer.invoke("kontaktstrecke:leadZuFirma", companyId),
     faellig: (filter?: import("../shared/kontaktstrecke-ansicht").StreckenFaelligFilter): Promise<import("../shared/kontaktstrecke-ansicht").StreckenAntwort<import("../shared/kontaktstrecke-ansicht").StreckenFaellig>> =>

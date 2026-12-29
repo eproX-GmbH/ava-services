@@ -19,7 +19,7 @@ schlagworte: [vorgemerkt, workflow, heute, heute-liste, anrufen, anruf, nächste
 aktionen:
   - { art: chat_vorschlag, ziel: "Was steht heute an? Zeig mir meine Heute-Liste.", label: "Heute-Liste zeigen" }
 gilt_fuer: [desktop]
-stand: 2026-12-28
+stand: 2026-12-29
 ---
 Die Heute-Liste zeigt dir alles, was jetzt dran ist, das Wichtigste zuerst: wen du anrufst, unter welcher Nummer und in einem Satz, warum. Eine Obergrenze gibt es nicht. Sie steht im leeren Chat über dem Eingabefeld. Wartet beim Start von AVA etwas, öffnet sich der Chat direkt mit der Liste; sonst landest du in deiner letzten Unterhaltung. Über „Heute“ in der Seitenleiste des Chats kommst du jederzeit dorthin.
 

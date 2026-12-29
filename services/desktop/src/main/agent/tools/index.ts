@@ -84,6 +84,7 @@ import { buildErlaubnisseTools } from "./erlaubnisse";
 import { buildThemenTools } from "./themen";
 import { buildRegisterDeltaTools } from "./register-delta";
 import { buildWatchlistTools } from "./watchlist";
+import { buildProfilAktivitaetTools } from "./linkedin-profil-aktivitaet";
 import { buildLinkedInSelfserviceTools } from "./linkedin-selfservice";
 import { buildLinkedInLeadsTools } from "./linkedin-leads";
 import { buildSeiteLesenTools } from "./seite-lesen";
@@ -212,6 +213,8 @@ export function buildReadOnlyRegistry(deps: {
   getWatchlistSupervisor: () => import("../../linkedin/watchlist/supervisor").WatchlistSupervisor | null;
   /** v0.1.580 — Apify-Zugang vorhanden (eigen oder Organisation)? */
   hatApifyZugang?: () => Promise<boolean>;
+  /** Apify-Zugang ueber das Gateway; null = gerade keiner (nicht angemeldet). */
+  getApifyAccess?: () => Promise<import("../../linkedin/apify-access").ApifyAccess | null>;
   /** v0.1.576 — Firmen-Radar-Config (Automatik, Intervall, Sofort-Profile), lazy. */
   getRadar: () => import("./discovery").RadarConfigAccess | null;
   /** W1 — Workflow-Service (lazy, entsteht im App-Boot). */
@@ -220,6 +223,10 @@ export function buildReadOnlyRegistry(deps: {
   getEmailMuster?: () => import("../../contacts/email-muster/dienst").EmailMusterDienst | null;
   /** Doppelte Kontakte zusammenführen (main/contacts/personen-abgleich.ts). */
   getPersonenAbgleich?: () => import("../../contacts/personen-abgleich").PersonenAbgleich | null;
+  /** Ein Werkzeug hat Kontakte dieser Firma geändert: Dubletten prüfen, Heute-Liste neu lesen. */
+  kontakteGeaendert?: (companyId: string) => void;
+  /** Gespeicherte Kontaktwege zu Leads der Kontaktstrecken. */
+  leadWege?: import("../../kontaktstrecke/lead-wege").LeadWege;
   /** v0.1.646 — Nutzerstand fuer Chat-Vorschlaege (lazy, entsteht im Boot). */
   getNutzerstand?: () => import("../../suggestions/nutzerstand").NutzerstandService | null;
   getVorschlaegeSettings?: () => import("../../suggestions/settings").VorschlaegeSettingsStore | null;
@@ -271,6 +278,7 @@ export function buildReadOnlyRegistry(deps: {
   const ctx = {
     gateway: deps.gateway,
     getTenantCompanyIds: deps.getTenantCompanyIds,
+    kontakteGeaendert: deps.kontakteGeaendert,
   };
   for (const t of buildCompanyTools(ctx)) registry.register(t);
   for (const t of buildResearchLaufTools({ gateway: deps.gateway })) registry.register(t);
@@ -279,7 +287,7 @@ export function buildReadOnlyRegistry(deps: {
   // fragt selbst die Kontaktsperre ab (kein Workflow kann sie umgehen).
   const streckenClient = new StreckenClient(deps.gateway);
   const sperrAbfrage = new SperrAbfrage(() => streckenClient);
-  for (const t of buildKontaktstreckeTools({ gateway: deps.gateway, sperrenGeaendert: sperrenGeaendertMelden, getWorkflows: () => deps.getWorkflows?.() ?? null, werkzeugDa: (n) => registry.has(n), werkzeuge: () => registry.list() })) registry.register(t);
+  for (const t of buildKontaktstreckeTools({ gateway: deps.gateway, leadWege: deps.leadWege, sperrenGeaendert: sperrenGeaendertMelden, getWorkflows: () => deps.getWorkflows?.() ?? null, werkzeugDa: (n) => registry.has(n), werkzeuge: () => registry.list() })) registry.register(t);
   // Dokument aus Vorlage (Brief, Anschreiben): schreibt nur lokal in die Dokumenten-Ablage.
   for (const t of buildDokumentTools({ attachments: deps.attachments })) registry.register(t);
   const adressen = (x: unknown): string[] => (Array.isArray(x) ? x.filter((a): a is string => typeof a === "string" && a.includes("@")) : []);
@@ -360,6 +368,8 @@ export function buildReadOnlyRegistry(deps: {
     hatApifyZugang: deps.hatApifyZugang,
   }))
     registry.register(t);
+  // PM-2026-0104 — einmaliger Blick auf Reaktionen und Kommentare einer Person, ohne Watchlist.
+  for (const t of buildProfilAktivitaetTools({ gateway: deps.gateway, getApifyAccess: deps.getApifyAccess ?? (async () => null), getKeyStore: deps.getWatchlistKeyStore })) registry.register(t);
   // v0.1.490 — Self-Service im Chat: Personen-Radar + Feed-Beobachter.
   for (const t of buildLinkedInSelfserviceTools({
     getPradarStore: deps.getPersonenRadarStore,

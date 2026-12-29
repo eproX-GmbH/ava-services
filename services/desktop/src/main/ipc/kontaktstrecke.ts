@@ -21,9 +21,11 @@ import { datum, fehlerFuerOberflaeche, kennung, kurzname, ohneLeere, pruefe, str
 import { DokumentAblage } from "../dokument/ablage";
 import { StreckenClient } from "../kontaktstrecke/client";
 import { streckeErklaeren } from "../kontaktstrecke/erklaeren";
+import type { LeadWege } from "../kontaktstrecke/lead-wege";
 import { featureEnabled } from "../org-policy";
 import { LEAD_STATUS, SPERR_ARTEN, type KontaktLead, type KontaktSperre, type Kontaktstrecke, type LeadStatus } from "../../shared/kontaktstrecke-types";
 import {
+  type LeadKontaktwege,
   type StreckenAntwort,
   type StreckenEinsicht,
   type StreckenFaellig,
@@ -36,6 +38,8 @@ import {
 
 export interface KontaktstreckeIpcDeps {
   gatewayClient: GatewayClient;
+  /** Gespeicherte Kontaktwege zu Leads. */
+  leadWege: LeadWege;
   /** Nach Aenderungen an Sperren: Zwischenspeicher der Sperr-Abfrage der Werkzeuge leeren (falls angeschlossen). */
   sperrenGeaendert?: () => void;
 }
@@ -47,6 +51,12 @@ const leadFilterSchema = yup.object({
   limit: yup.number().integer().min(1).max(500).optional(),
   offset: yup.number().integer().min(0).optional(),
 });
+
+const wegeSchema = yup
+  .array()
+  .of(yup.object({ id: kennung().required(), companyId: kennung().required(), personId: yup.string().trim().max(120).nullable().optional(), personName: yup.string().trim().max(240).nullable().optional() }).required())
+  .max(200)
+  .required();
 
 const DOKUMENT_ID = /^dok-[0-9a-f]{10}$/;
 
@@ -124,6 +134,9 @@ export function registerKontaktstreckeIpc(deps: KontaktstreckeIpcDeps): void {
   );
 
   ipcMain.handle("kontaktstrecke:lead", (_e, leadId: unknown) => antwort<StreckenLeadMitVerlauf>(() => client.lead(pruefe(kennung().required(), leadId))));
+
+  // Telefon, Mail und LinkedIn zu diesen Leads aus den gespeicherten Kontakten; die Liste laedt sie nach.
+  ipcMain.handle("kontaktstrecke:leadWege", (_e, leads: unknown) => antwort<Record<string, LeadKontaktwege>>(() => deps.leadWege.fuer(pruefe(wegeSchema, leads))));
 
   ipcMain.handle("kontaktstrecke:leadZuFirma", (_e, companyId: unknown) => antwort<StreckenLeadZuFirma>(() => client.leadZuFirma(pruefe(kennung().required(), companyId))));
 

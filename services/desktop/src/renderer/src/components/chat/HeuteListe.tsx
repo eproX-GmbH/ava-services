@@ -9,12 +9,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX, ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, ChevronDown, Clock, Mail, Phone, Radar, UserPlus, Workflow, X } from "lucide-react";
-import { ExternalLinkIcon as ExternIcon, LinkedInIcon as Linkedin } from "../icons";
-import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteKanal, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
+import { ArrowRight, Check, ChevronDown, Clock, Radar, UserPlus, Workflow, X } from "lucide-react";
+import { ExternalLinkIcon as ExternIcon } from "../icons";
+import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
 import { morgenAb, naechsteWocheAb, naechsterWerktagAb, terminText } from "../../../../shared/heute-termine";
 import { angabenTeile } from "../../../../shared/person-dauer";
 import { FirmenLogoVon } from "../FirmenLogo";
+import { KontaktWege, personenLink } from "../KontaktWege";
 
 const TAG_MS = 86_400_000;
 
@@ -117,49 +118,6 @@ const GRUENDE: Array<{ grund: HeuteAblehnGrund; text: string; nurMitPerson?: boo
   { grund: "firma", text: "Firma passt nicht" },
 ];
 
-function Weg({ kanal, person }: { kanal: HeuteKanal; person: string | null }): JSX.Element {
-  if ((kanal.art === "durchwahl" || kanal.art === "zentrale") && kanal.wert) {
-    return (
-      <span className="heute__weg">
-        <a className="heute__nummer" href={`tel:${kanal.wert.replace(/[^\d+]/g, "")}`}>
-          <Phone size={14} />
-          {kanal.wert}
-        </a>
-        {kanal.art === "zentrale" && (
-          <span className="heute__zentrale">
-            {/* Bei kleinen Firmen ist die Firmennummer oft ein Handy; „Zentrale“ waere dann falsch. */}
-            <span className="heute__marke">{/^(\+49|0049|0)\s?1[5-7]/.test(kanal.wert) ? "Firmennummer" : "Zentrale"}</span>
-            {person && <span>nach {person} fragen</span>}
-          </span>
-        )}
-      </span>
-    );
-  }
-  if (kanal.art === "mail" && kanal.wert) {
-    return (
-      <span className="heute__weg">
-        <a className="heute__nummer" href={`mailto:${kanal.wert}`}>
-          <Mail size={14} />
-          {kanal.wert}
-        </a>
-        <span className="heute__zentrale">keine Nummer bekannt</span>
-      </span>
-    );
-  }
-  if (kanal.art === "linkedin" && kanal.wert) {
-    return (
-      <span className="heute__weg">
-        <a className="heute__nummer" href={kanal.wert}>
-          <Linkedin size={14} />
-          LinkedIn-Profil
-        </a>
-        <span className="heute__zentrale">keine Nummer bekannt</span>
-      </span>
-    );
-  }
-  return <span className="heute__weg heute__weg--leer">Keine Nummer und keine Adresse bekannt</span>;
-}
-
 function Eintrag({
   e,
   neu,
@@ -203,9 +161,6 @@ function Eintrag({
 
   if (e.art !== "anruf") return <Entscheidung e={e} neu={neu} melde={melde} />;
   const wer = e.person?.name ?? e.companyName;
-  // Befund Patrick 2026-12-17: Das Profil stand nur als kleines graues Symbol neben der Nummer und
-  // ging unter; der Name selbst fuehrte nirgendwohin. Jetzt oeffnet der Name das Profil.
-  const profil = [e.kanal, ...e.weitereKanaele].find((k) => k.art === "linkedin" && k.wert)?.wert ?? null;
   // Fundstelle im Netz und, bei vorgemerkten Anrufen, der Workflow-Lauf als Link innerhalb von AVA.
   const quelle = e.quellen.find((q) => !q.url.startsWith("/")) ?? null;
   const lauf = e.quellen.find((q) => q.url.startsWith("/")) ?? null;
@@ -216,18 +171,10 @@ function Eintrag({
       <FirmenLogoVon companyId={e.companyId} name={e.companyName} groesse={40} />
       <div className="heute__inhalt">
         <div className="heute__kopf">
-          {e.person && profil ? (
-            <a className="heute__wer heute__wer--profil" href={profil} title={`LinkedIn-Profil von ${wer} öffnen`}>
-              {wer}
-              <Linkedin size={13} aria-hidden="true" />
-            </a>
-          ) : e.person ? (
-            <span className="heute__wer">{wer}</span>
-          ) : (
-            <Link className="heute__wer heute__wer--firma" to={`/companies/${encodeURIComponent(e.companyId)}`}>
-              {wer}
-            </Link>
-          )}
+          {/* PM-2026-0099: Der Name bleibt in AVA; zu LinkedIn fuehrt nur der eigene Knopf. */}
+          <Link className="heute__wer heute__wer--firma" to={e.person ? personenLink(e.companyId, e.person.personId, e.person.name) : `/companies/${encodeURIComponent(e.companyId)}`} title={e.person ? `${wer} in der Firmenansicht öffnen` : undefined}>
+            {wer}
+          </Link>
           {e.person?.rolle && <span className="heute__rolle">{e.person.rolle}</span>}
           <span className="heute__alter">{alterText(e.signalAm)}</span>
         </div>
@@ -245,17 +192,7 @@ function Eintrag({
             ))}
           </p>
         )}
-        <div className="heute__wege">
-          <Weg kanal={e.kanal} person={e.person?.name ?? null} />
-          {e.weitereKanaele
-            .filter((k) => k.wert)
-            .map((k) => (
-              <a key={k.art} className="heute__nebenweg" href={k.art === "mail" ? `mailto:${k.wert}` : (k.wert ?? "#")} title={k.art === "mail" ? (k.wert ?? "") : "LinkedIn-Profil öffnen"}>
-                {k.art === "mail" ? <Mail size={14} aria-hidden="true" /> : <Linkedin size={14} aria-hidden="true" />}
-                <span>{k.art === "mail" ? "E-Mail" : "LinkedIn"}</span>
-              </a>
-            ))}
-        </div>
+        <KontaktWege companyId={e.companyId} person={e.person?.name ?? null} kanaele={[e.kanal, ...e.weitereKanaele]} firma={e.firma} vielleicht={e.vielleicht} />
         <p className="heute__grund">
           {e.grund}
           {quelle && (

@@ -1741,11 +1741,11 @@ Reiterleiste sind weg, in Desktop und Web-App. Im Desktop hat die Leiste nur noc
 Fläche, solange sie beim Scrollen oben klebt; sonst stünde sie als heller Kasten auf dem
 Farbverlauf. Gebaut und in der Vorschau hell und dunkel angesehen, noch nicht ausgeliefert.
 
-## Befunde vom 28.12. (PM-2026-0077 bis 0097, Patrick, App 0.1.1024/1025) – B34 gebaut, nicht ausgeliefert
+## Befunde vom 28.12. (PM-2026-0077 bis 0097, Patrick, App 0.1.1024/1025) – B34, in Produktion seit 28.12. (v0.1.1026)
 
 21 Meldungen vom 26. und 27.12., alle mit Protokoll. Rückmeldung dazu: Der Workflow läuft stabil. Alle Punkte
-sind umgesetzt (Joyce, 28.12.: „implementiere einen adäquaten fix für jeden der Punkte“), nichts davon ist
-committet, getaggt oder in Produktion.
+sind umgesetzt (Joyce, 28.12.: „implementiere einen adäquaten fix für jeden der Punkte“) und seit dem 28.12.
+in Produktion („Dann gerne direkt in prod deployen“): master-data v139, Gateway f626ec1d (15:36 Uhr), Desktop 0.1.1026.
 
 | Meldung | Ursache | Umsetzung |
 |---|---|---|
@@ -1782,17 +1782,18 @@ Bayern und Niedersachsen vorübergehend nicht an (Hinweis auf der Portalseite). 
 chronologischen Abdruck. Außerdem wurde bei mehreren Treffern der erste Link der Seite genommen statt der
 Zeile mit der passenden Registernummer.
 
-**Reihenfolge beim Ausliefern:** master-data (eigener Produktions-Deploy) → Gateway (zwei Migrationen:
+**Reihenfolge beim Ausliefern (so geschehen):** master-data (eigener Produktions-Deploy) → Gateway (zwei Migrationen:
 `20261228_verflechtung_fruehere`, `20261228_kontaktstrecke_personen`) → App.
 
 **An den Freigabetag gebunden:** `KEINE_GILT_AB` (31.12.2026) und `LESER_STAND.version` (0.1.1026) im Gateway.
-Alte „keine Liste“ und alte Verwerfungen werden dadurch einmal neu gelesen. Verschiebt sich die Freigabe oder die
-Version, beide Werte und die Testerwartung anpassen.
+Alte „keine Liste“ und alte Verwerfungen werden dadurch einmal neu gelesen. Freigegeben wurde am 28.12.; die drei Tage
+bis zum 31.12. sind Puffer, damit Lesungen älterer App-Versionen noch als alt gelten.
 
 **Noch nicht erprobt**
 - Mehrere frühere Listen nacheinander: nur an einer nachgebauten Portalseite. Die KI-Lesung der neuen Fälle: nur mit
   nachgestellten Antworten.
-- Impressum-Erkennung: nur an nachgestellten Seiten. Vor der Freigabe eine echte Suche mit „nur GmbH“ ansehen.
+- Rechtsform aus dem Impressum: an 16 echten Websites geprüft, 13 gelesen und alle richtig; WAGO, HARTING und
+  Phoenix Contact „nicht gelesen“. Eine vollständige Radar-Suche mit „nur GmbH“ steht noch aus.
 - LinkedIn-Suche für Geschäftsführer: nur mit nachgestellten Treffern. Im Bestand greift sie erst beim nächsten
   Kontakt-Lauf einer Firma. XING ist nicht dabei.
 - Kontaktstrecke je Person: nur lokal. Die Migration ergänzt nur; die alte Regel „eine Firma, ein Lead“ entfernt das
@@ -2617,3 +2618,45 @@ PM-2026-0068/0069 (je ein Zip in der Konsole) für Patricks Firmen.
   für Apple Silicon und Windows, Web-Apps).
 - **Noch nicht erprobt:** eine echte Radar-Suche mit gesetzter Rechtsform. In Joyces Radar hätten mit „nur GmbH“
   119 der 253 passenden Firmen die richtige Form, bei 79 ist sie nicht erkennbar, 55 haben eine andere.
+
+## Befunde vom 28./29.12. (PM-2026-0098 bis 0105, Patrick, App 0.1.1026) – B35, gebaut und lokal geprüft, noch nicht ausgeliefert
+
+Acht Meldungen („Neue Themen“, Joyce 29.12.), alle mit Protokoll. Sechs sind gebaut, zwei sind Auskünfte
+(0100, 0101). Keine Migration. Betroffen: Desktop, Gateway und Web-App (ava-app).
+
+| Meldung | Ursache | Umsetzung |
+|---|---|---|
+| 0098 Profil auf der Heute-Karte, nicht bei der Geschäftsführung (E. Scheurle) | Heute-Liste und Reiter „Personen“ verglichen Namen auf zwei Arten; bei zwei passenden Kontakten ordnete der Reiter gar nicht zu | eine Namensregel (`shared/personen-name.ts`, Zwilling in ava-app `lib/personen-name.ts`); doppelt Angelegte auf einer Karte; „vielleicht dieselbe Person“ nur als Hinweis, Zusammenführen auf Ansage |
+| 0099 Heute-Karten einheitlich | Der Name führte zu LinkedIn, Knöpfe je nach vorhandenem Weg anders | Name → Personen der Firma, Firma → Firmenseite; Telefon, E-Mail, LinkedIn immer am selben Platz, Fehlendes deaktiviert (`KontaktWege.tsx`) |
+| 0100 Profilsuche über Apify | Frage | Auskunft: nein, die Suche nach einer unbekannten Profil-Adresse läuft über die Websuche; Apify nur für Mitarbeiterlisten und Aktivität |
+| 0101 Vorrang bei Registerabfragen | Frage | Einschätzung, siehe unten; nicht gebaut |
+| 0102 Strecke ohne Firmennamen und Kontaktwege | Leads ohne `companyName` blieben namenlos, vorhandene wurden nie ergänzt; Kontaktwege gab es in der Ansicht nicht | Gateway trägt den Registernamen nach (auch bei vorhandenen Leads, ohne Duplikate); Spalte und Abschnitt „Kontaktwege“ aus dem Bestand, samt Prüfstand und Zentrale; neue Aufnahmen bringen Name und eindeutige Person mit |
+| 0103 Sammelaktion ohne Score | Firmen ohne Punkte waren ausgeschlossen | Auswahl nach Grund (Website nicht erreichbar, zu wenig Text, Lesen untersagt, keine eigene Website, nicht lesbar, außerhalb des Gebiets, andere oder offene Rechtsform) mit Zahlen; wartende Firmen sind nie wählbar; auch im Chat |
+| 0104 LinkedIn-Aktivität einmal abrufen | nur der gemeinsame Watchlist-Lauf | Werkzeug `linkedin_profil_aktivitaet`: genau ein Profil, höchstens 50 Einträge je Art, Rückfrage mit Höchstpreis und Restlimit, Watchlist bleibt unverändert |
+| 0105 Kontaktdaten fehlen auf der Karte (Konzelmann) | Die Karte kannte nur die Wege der einen Kontakt-Id | alle gespeicherten Wege der Person, Firmentelefon und Anschrift getrennt; abgeleitete Adressen tragen „ungeprüft“ |
+
+**0101, Einschätzung am Code:**
+- Importe und Stammdatenpflege zählen ihre 60 Abfragen je Stunde getrennt, in zwei Prozessen. Die Pflege nimmt den
+  Importen also kein Kontingent weg. Zusammen können es aber mehr als 60 je Stunde von einem Anschluss werden, und
+  die Nutzungsordnung des Portals erlaubt 60.
+- Die Pflege wartet auf freie Abfragen, Registerabrufe eigener Importe zählen nur mit und warten nicht. Nur die
+  Gesellschafterlisten warten in einer Schlange. Einen Vorrang zwischen beiden Aufgaben gibt es nicht; pausiert wird
+  die Pflege bisher nur bei aktivem Chat, im Akkubetrieb oder von Hand.
+- Rund sechs Abfragen je Liste: Suche, Dokumentansicht, Ordner aufklappen, Blatt wählen, Download.
+- Eine gelesene Liste gilt 30 Tage je Firma, unabhängig von der Organisation.
+- Vorschlag: ein gemeinsamer Zähler für beide Prozesse; die Pflege pausiert, solange eigene Importe oder Listen
+  laufen oder warten; Verbrauch je Zweck in der App. Entscheidung Joyce offen.
+
+**Beim Prüfen gefunden und behoben:** Die Rücknahme einer Zusammenführung ließ den Vermerk „inaktiv seit“ an den
+wieder aktiven Angaben stehen (`personen-abgleich.ts`). Der Test dazu war rot, weil seinem Testschema drei Spalten
+fehlten; beides ist repariert.
+
+**Geprüft:** Typprüfungen Desktop, Gateway und Web-App ohne Fehler; Desktop 83 Suites (rot nur die drei schon vorher
+roten: `hintergrundaufgaben`, `auffrischung`, `suggestions`), Gateway 41 Suites (rot nur `test-quota-resume`, ebenfalls
+schon vorher); Build der Web-App; Wissenskarten 344, keine kaputt. Alle geänderten Ansichten in einer Vorschau mit
+Beispieldaten angesehen, hell und dunkel, in der Web-App auch in Handybreite.
+
+**Noch nicht erprobt**
+- Echte Daten: weder Scheurle, Konzelmann noch die Strecke „GGF aus Heute“ sind mit der neuen Version angesehen.
+- LinkedIn-Einzelabruf: nur mit nachgestellten Antworten, kein bezahlter Apify-Lauf.
+- Die Strecke bleibt angehalten, es wurde niemand angesprochen.

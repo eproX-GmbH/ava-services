@@ -29,6 +29,13 @@ ok(k1.length === 1 && k1[0].vorname.id === "n" && k1[0].voll.id === "m", "Stufe 
 ok(A.urteilsKandidaten([P("n", "Niklas"), P("m", "Niklas Meyer"), P("o", "Niklas Otto")]).length === 0, "Stufe 2: zwei Gegenstücke → kein Kandidat");
 ok(A.urteilsKandidaten([P("n", "Niklas", { profile: ["p1"] }), P("m", "Niklas Meyer", { profile: ["p2"] })]).length === 0, "Stufe 2: widersprechende Profile → kein Kandidat");
 
+// Stufe 3 (PM-2026-0098): nur auf Ansage des Nutzers.
+const florian = P("f1", "Florian Scheurle"), tFlorian = P("f2", "T. Florian Scheurle"), till = P("t1", "Till Scheurle");
+ok(A.sicherePaare([florian, tFlorian]).length === 0 && A.urteilsKandidaten([florian, tFlorian]).length === 0, "Stufe 3: „Florian“/„T. Florian“ führt niemand von selbst zusammen");
+ok(A.darfBestaetigtWerden(florian, tFlorian) && !A.darfBestaetigtWerden(florian, till) && !A.darfBestaetigtWerden(florian, florian), "Stufe 3: bestätigen geht nur bei verträglichen Namen");
+ok(!A.darfBestaetigtWerden(P("a", "Max Muster", { profile: ["p1"] }), P("b", "Max Muster", { profile: ["p2"] })), "Stufe 3: verschiedene Profile bleiben getrennt");
+ok(A.moeglichePaare([florian, tFlorian, P("x", "Eva Kern"), P("n", "Florian")]).length === 1, "Stufe 3: nur Paare mit Vor- und Nachnamen");
+
 // ---- Zusammenführen gegen PGlite ----
 const db = new PGlite();
 await db.exec(`
@@ -37,7 +44,7 @@ CREATE TABLE "Company" (id text primary key, name text);
 CREATE TABLE "Employment" (id text primary key, "personId" text, "companyId" text, title text, department text, "startDate" timestamp, "isCurrent" boolean default true, "lastSeen" timestamp default now(), UNIQUE ("personId", "companyId", title, "startDate"));
 CREATE TABLE "EmploymentSource" (id text primary key, "employmentId" text, source text);
 CREATE TABLE "Observation" (id text primary key, "entityType" text, "entityId" text, "personId" text, "companyId" text, field text, value text, source text, hash text unique);
-CREATE TABLE "Fact" (id text primary key, "entityType" text, "entityId" text, "personId" text, "companyId" text, field text, value text, normalized text, status text default 'ACTIVE', "lastObsId" text, UNIQUE ("entityType", "entityId", field, normalized));
+CREATE TABLE "Fact" (id text primary key, "entityType" text, "entityId" text, "personId" text, "companyId" text, field text, value text, normalized text, status text default 'ACTIVE', "lastObsId" text, "scopeCompanyId" text not null default '', "deactivatedAt" timestamptz, "deactivatedReason" text, UNIQUE ("entityType", "entityId", field, normalized, "scopeCompanyId"));
 CREATE TABLE "SignalEvent" (id text primary key, "entityType" text, "entityId" text, "personId" text, type text);
 INSERT INTO "Company" VALUES ('q', 'QUIKK Software GmbH');
 INSERT INTO "Person" VALUES ('c1', 'Christian', '2026-01-01'), ('c2', 'Christian Krebel', '2026-02-01'), ('n1', 'Niklas', '2026-01-01');

@@ -11,6 +11,7 @@
 // Allgemein gehalten wie die Typen: Unbekannte Kanaele und Ereignisse bekommen ihren
 // eigenen Namen als Text, nichts ist auf einen Ablauf verdrahtet.
 
+import type { HeuteFirmenangaben, HeuteKanal, HeuteVielleicht } from "./heute-types";
 import * as yup from "yup";
 import { kopiertextLink } from "./kopiertext";
 import {
@@ -123,6 +124,17 @@ export interface StreckenLeadFilter {
 }
 
 export type StreckenZaehler = Partial<Record<LeadStatus, number>>;
+
+/** Gespeicherte Kontaktwege zu einem Lead (main/kontaktstrecke/lead-wege.ts). */
+export interface LeadKontaktwege {
+  stand: "ok" | "nicht_im_bestand" | "nicht_abrufbar";
+  /** Der gespeicherte Kontakt, aus dem die Wege stammen; null = keiner zugeordnet. */
+  personId: string | null;
+  kontaktName: string | null;
+  kanaele: HeuteKanal[];
+  firma: HeuteFirmenangaben | null;
+  vielleicht: HeuteVielleicht[];
+}
 
 export interface StreckenLeadMitVerlauf {
   lead: KontaktLead;

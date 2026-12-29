@@ -16,21 +16,27 @@ export function buildPersonenZusammenfuehrenTools(deps: { gateway: GatewayClient
       "Doppelte Personen einer Firma (z. B. „Christian“ von der Website und „Christian Krebel“ von LinkedIn). `aktion`:\n" +
       "- 'abgleichen' mit `companyId`: sofort prüfen. Sichere Fälle (gleiches LinkedIn-/Xing-Profil, Profil-Slug = voller Name, gleiche belegte Adresse) " +
       "führt der Gateway zusammen; „nur Vorname mit genau einem Gegenstück“ entscheidet ein KI-Urteil. Läuft sonst wöchentlich im Hintergrund.\n" +
+      "  Nennt außerdem `moeglich`: Paare, die dieselbe Person sein KÖNNTEN (z. B. „Florian“ und „T. Florian“, oder Vater und Sohn). Nie selbst entscheiden, dem Nutzer zeigen.\n" +
+      "- 'bestaetigen' mit `companyId`, `personId`, `andereId`: führt ein solches Paar zusammen, nur wenn der Nutzer sagt, dass es dieselbe Person ist.\n" +
       "- 'liste' mit `companyId`: bisherige Zusammenführungen mit Regel und Grund.\n" +
       "- 'rueckgaengig' mit `id` aus der Liste: stellt beide Personen exakt wieder her.",
     parameters: {
       type: "object",
       required: ["aktion"],
       properties: {
-        aktion: { type: "string", enum: ["abgleichen", "liste", "rueckgaengig"] },
+        aktion: { type: "string", enum: ["abgleichen", "bestaetigen", "liste", "rueckgaengig"] },
         companyId: { type: "string" },
+        personId: { type: "string", description: "Nur bei 'bestaetigen': der eine Kontakt" },
+        andereId: { type: "string", description: "Nur bei 'bestaetigen': der andere Kontakt" },
         id: { type: "string", description: "Zusammenführung aus 'liste'" },
       },
     },
     schema: yup
       .object({
-        aktion: yup.string().oneOf(["abgleichen", "liste", "rueckgaengig"]).required(),
+        aktion: yup.string().oneOf(["abgleichen", "bestaetigen", "liste", "rueckgaengig"]).required(),
         companyId: yup.string().trim().max(200).optional(),
+        personId: yup.string().trim().max(80).optional(),
+        andereId: yup.string().trim().max(80).optional(),
         id: yup.string().trim().max(80).optional(),
       })
       .noUnknown(true),
@@ -54,7 +60,19 @@ export function buildPersonenZusammenfuehrenTools(deps: { gateway: GatewayClient
       }
       const s = deps.get();
       if (!s) return { error: "Der Abgleich ist noch nicht gestartet." };
-      return { text: await s.tick(args.companyId) };
+      if (args.aktion === "bestaetigen") {
+        if (!args.personId || !args.andereId) return { error: "`personId` und `andereId` fehlen (aus 'abgleichen' oder company_contacts)." };
+        const ok = await c.ui.confirmAction(
+          { kind: "mutating", prompt: "Diese beiden Kontakte als dieselbe Person zusammenführen? Das lässt sich zurücknehmen.", confirmValue: "ja", options: [{ value: "ja", label: "Zusammenführen" }, { value: "nein", label: "Abbrechen" }] },
+          c.signal,
+        );
+        if (ok !== "ja") return userDeclined();
+        const r = await s.bestaetigen(args.companyId, args.personId, args.andereId);
+        return { text: `${r.aufgeloest} und ${r.behalten} sind jetzt ein Kontakt.`, id: r.id };
+      }
+      const text = await s.tick(args.companyId);
+      const moeglich = s.moegliche(args.companyId);
+      return { text, ...(moeglich.length > 0 ? { moeglich } : {}) };
     },
   });
   return [tool];

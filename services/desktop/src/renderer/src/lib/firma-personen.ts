@@ -3,6 +3,7 @@
 
 import { rangFuerTitel } from "../routes/kontakt-rang";
 import { fmtDate } from "./format";
+import { gleicherName, nameVergleich, namensTeile, ordneZu } from "../../../shared/personen-name";
 import { angabenTeile, anteilText, volleJahreSeit, type Beginn, type PersonAngaben } from "../../../shared/person-dauer";
 
 export interface Registerperson {
@@ -36,22 +37,6 @@ export function nachRolle<T extends Pick<Registerperson, "rollenArt">>(personen:
     .map((x) => x.p);
 }
 
-const TITEL = /^(dr|prof|dipl|ing|kfm|betriebsw|med|jur|rer|nat|phil|h|c|hc|mba|msc|bsc|ma|ba|herr|frau)$/;
-/** Vor- und Nachname ohne Titel, Umlaute ausgeschrieben („Dr. Jürgen Müller“ → „juergen mueller“). */
-export function namensSchluessel(name: string | null | undefined): string | null {
-  const worte = (name ?? "")
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w && !TITEL.test(w));
-  return worte.length >= 2 ? `${worte[0]} ${worte[worte.length - 1]}` : null;
-}
-
 /** Bei HRB liefert das Register die erste Satzung der heutigen Rechtsform, nicht die Gründung. */
 export function gruendungsLabel(registerType: string | null | undefined): { label: string; titel: string | null } {
   return /HRB/i.test(registerType ?? "")
@@ -83,42 +68,68 @@ export interface KontaktPerson {
   id: string;
   name: string;
   titel: string | null;
+  profil?: string | null;
 }
 export interface FirmenPerson {
   schluessel: string;
   name: string;
   register: Registerperson | null;
   kontaktId: string | null;
+  /** Dieselbe Person, noch einmal angelegt (Website, LinkedIn, Recherche): ihre Angaben gehoeren auf dieselbe Karte. */
+  weitereIds: string[];
+  /** Vielleicht dieselbe Person: nur der Hinweis, nie zugeordnet. */
+  pruefen: Array<{ id: string; name: string }>;
   titel: string | null;
 }
 
+const VON = { name: (k: KontaktPerson) => k.name, profil: (k: KontaktPerson) => k.profil };
+const ersterTitel = (kontakte: KontaktPerson[]): string | null => kontakte.find((k) => k.titel)?.titel ?? null;
+
 /**
- * Jede Person einmal: erst die aus dem Register (Vertretungsorgan zuerst), mit ihrem Kontakt, wenn
- * Vor- und Nachname passen; danach die uebrigen Kontakte. Tragen mehrere Kontakte denselben Namen,
- * bleibt offen, wer gemeint ist: Dann wird nicht zugeordnet.
+ * Jede Person einmal: erst die aus dem Register (Vertretungsorgan zuerst) mit ihren Kontakten,
+ * danach die uebrigen Kontakte. Dieselbe Regel wie auf der Heute-Liste (shared/personen-name.ts,
+ * PM-2026-0098): Wer doppelt angelegt ist, bekommt eine Karte; wer nur vielleicht gemeint ist,
+ * bleibt eine eigene Karte mit einem Hinweis an der ersten.
  */
 export function firmenPersonen(register: Registerperson[], kontakte: KontaktPerson[]): FirmenPerson[] {
-  const jeName = new Map<string, KontaktPerson[]>();
-  for (const k of kontakte) {
-    const s = namensSchluessel(k.name);
-    if (s) jeName.set(s, [...(jeName.get(s) ?? []), k]);
-  }
-  const imRegister = new Map<string, number>();
-  for (const r of register) {
-    const s = namensSchluessel(vollerName(r));
-    if (s) imRegister.set(s, (imRegister.get(s) ?? 0) + 1);
-  }
+  const personen = nachRolle(register).map((r) => ({ r, name: vollerName(r) || "Unbekannt" }));
+  // Passt ein Kontakt zu mehreren Registerpersonen, zaehlt die genau gleich geschriebene; sonst keine.
+  const besitzer = (k: KontaktPerson): number | null => {
+    const passende = personen.flatMap((p, i) => (gleicherName(p.name, k.name) ? [i] : []));
+    if (passende.length <= 1) return passende[0] ?? null;
+    const form = namensTeile(k.name).join(" ");
+    const genau = passende.filter((i) => namensTeile(personen[i]!.name).join(" ") === form);
+    return genau.length === 1 ? genau[0]! : null;
+  };
+  const jeKontakt = new Map(kontakte.map((k) => [k.id, besitzer(k)]));
   const vergeben = new Set<string>();
-  const leitung = nachRolle(register).map((r, i): FirmenPerson => {
-    const name = vollerName(r) || "Unbekannt";
-    const s = namensSchluessel(name);
-    const treffer = s && imRegister.get(s) === 1 ? jeName.get(s) : undefined;
-    const kontakt = treffer?.length === 1 ? treffer[0]! : null;
-    if (kontakt) vergeben.add(kontakt.id);
-    return { schluessel: `r-${r.id ?? i}`, name, register: r, kontaktId: kontakt?.id ?? null, titel: kontakt?.titel ?? null };
+  const leitung = personen.map(({ r, name }, i): FirmenPerson => {
+    const z = ordneZu(kontakte.filter((k) => jeKontakt.get(k.id) === i || (jeKontakt.get(k.id) === null && nameVergleich(k.name, name) === "moeglich")), name, VON);
+    for (const k of z.person) vergeben.add(k.id);
+    const [erster, ...weitere] = z.person;
+    return { schluessel: `r-${r.id ?? i}`, name, register: r, kontaktId: erster?.id ?? null, weitereIds: weitere.map((k) => k.id), pruefen: z.pruefen.slice(0, 2).map((k) => ({ id: k.id, name: k.name })), titel: ersterTitel(z.person) };
   });
-  const uebrige = kontakte.filter((k) => !vergeben.has(k.id)).map((k): FirmenPerson => ({ schluessel: `k-${k.id}`, name: k.name, register: null, kontaktId: k.id, titel: k.titel }));
+  const genannt = new Set(leitung.flatMap((p) => p.pruefen.map((x) => x.id)));
+  const rest = kontakte.filter((k) => !vergeben.has(k.id));
+  const uebrige: FirmenPerson[] = [];
+  for (const k of rest) {
+    if (vergeben.has(k.id)) continue;
+    const z = ordneZu(rest, k.name, VON);
+    // Zusammen gehoert nur, was von beiden Seiten zusammengehoert.
+    const gruppe = z.person.includes(k) ? [k, ...z.person.filter((x) => x !== k && !vergeben.has(x.id) && ordneZu(rest, x.name, VON).person.includes(k))] : [k];
+    for (const x of gruppe) vergeben.add(x.id);
+    // Der ausfuehrlichste Name steht auf der Karte; der Hinweis erscheint nur an einer der beiden.
+    const name = [...gruppe].sort((a, b) => b.name.length - a.name.length)[0]!.name;
+    const pruefen = genannt.has(k.id) ? [] : z.pruefen.filter((x) => !gruppe.includes(x) && !genannt.has(x.id)).slice(0, 2);
+    if (pruefen.length > 0) for (const x of [k, ...pruefen]) genannt.add(x.id);
+    uebrige.push({ schluessel: `k-${k.id}`, name, register: null, kontaktId: k.id, weitereIds: gruppe.slice(1).map((x) => x.id), pruefen: pruefen.map((x) => ({ id: x.id, name: x.name })), titel: ersterTitel(gruppe) });
+  }
   return [...leitung, ...uebrige];
+}
+
+/** Die Person zu einer Kontakt-Id oder einem Namen, etwa aus einem Link der Heute-Liste. */
+export function personFinden(personen: FirmenPerson[], gesucht: string): FirmenPerson | null {
+  return personen.find((p) => p.kontaktId === gesucht || p.weitereIds.includes(gesucht)) ?? ordneZu(personen, gesucht, { name: (p) => p.name, profil: () => null }).person[0] ?? null;
 }
 
 /** Position der Person: Vertretungsorgane nach Register, alle anderen nach ihrer Aufgabe im Betrieb. */
@@ -194,9 +205,8 @@ function anteile(e: EntscheiderPerson): Pick<KartenAngaben, "anteilProzent" | "a
  */
 export function personenAngaben(personen: FirmenPerson[], entscheider: EntscheiderPerson[], registerAls: string, heute: Date = new Date()): Map<string, KartenAngaben> {
   const passt = (p: FirmenPerson, e: EntscheiderPerson): boolean => {
-    const s = p.register ? namensSchluessel(vollerName(p.register)) : null;
     const jahr = jahrAus(p.register?.birthDay);
-    return s !== null && s === namensSchluessel(e.name) && (jahr === null || e.geburtsjahr == null || jahr === e.geburtsjahr);
+    return p.register !== null && gleicherName(vollerName(p.register), e.name) && (jahr === null || e.geburtsjahr == null || jahr === e.geburtsjahr);
   };
   const out = new Map<string, KartenAngaben>();
   for (const p of personen) {

@@ -1,6 +1,7 @@
 // Gemeinsame Teile der Personenkarten im Reiter „Personen“. Jede Person bekommt dieselbe Karte:
 // Kreis mit Initialen, Name, Einordnung, Rolle, Registerzeile, Alter und Dauer (PM-2026-0082 und
 // 0091). Wer nur aus dem Register bekannt ist, bekommt keine kleinere Karte, sondern einen Satz dazu.
+import { useState } from "react";
 import { geburtText, initialen, kartenTeile, personRang, rolleText, type FirmenPerson, type KartenAngaben, type Registerperson } from "../../lib/firma-personen";
 import { RANG_TITEL } from "../../routes/kontakt-rang";
 
@@ -63,11 +64,51 @@ export function AngabenBelege({ angaben, rolle }: { angaben: KartenAngaben | nul
   );
 }
 
+/**
+ * Hinweis auf Kontakte, die dieselbe Person sein koennten (PM-2026-0098). AVA ordnet sie nicht von
+ * selbst zu: „Florian“ kann „T. Florian“ sein oder der Sohn. Zusammenfuehren geht nur zwischen
+ * zwei gespeicherten Kontakten und laesst sich im Chat zuruecknehmen.
+ */
+export function PruefHinweis({ p, onZusammenfuehren }: { p: FirmenPerson; onZusammenfuehren: (kontaktId: string, andere: { id: string; name: string }) => Promise<void> }) {
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  if (p.pruefen.length === 0) return null;
+  const zusammen = async (x: { id: string; name: string }): Promise<void> => {
+    if (!window.confirm(`Sind „${p.name}“ und „${x.name}“ dieselbe Person? AVA führt beide Einträge zusammen. Rückgängig machen kannst du das im Chat.`)) return;
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      await onZusammenfuehren(p.kontaktId!, x);
+    } catch (e) {
+      setFehler(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLaeuft(false);
+    }
+  };
+  return (
+    <div className="pc__pruefen">
+      {p.pruefen.map((x) => (
+        <p key={x.id}>
+          <span>
+            Vielleicht dieselbe Person: <strong>{x.name}</strong> (eigene Karte auf dieser Seite)
+          </span>
+          {p.kontaktId && (
+            <button type="button" className="link" disabled={laeuft} onClick={() => void zusammen(x)}>
+              Zusammenführen
+            </button>
+          )}
+        </p>
+      ))}
+      {fehler && <p className="error">Nicht zusammengeführt: {fehler}</p>}
+    </div>
+  );
+}
+
 /** Person, zu der AVA nur den Registereintrag kennt. */
-export function RegisterKarte({ p, registerAls, angaben, kontakteGesucht }: { p: FirmenPerson; registerAls: string; angaben: KartenAngaben | null | undefined; kontakteGesucht: boolean }) {
+export function RegisterKarte({ p, registerAls, angaben, kontakteGesucht, hervor }: { p: FirmenPerson; registerAls: string; angaben: KartenAngaben | null | undefined; kontakteGesucht: boolean; hervor?: boolean }) {
   const rolle = p.register ? rolleText(p.register) : null;
   return (
-    <article className="panel pc">
+    <article className={`panel pc${hervor ? " pc--hervor" : ""}`} data-person={p.schluessel}>
       <header className="pc__head">
         <Initialen name={p.name} />
         <div className="pc__ident">
@@ -79,8 +120,9 @@ export function RegisterKarte({ p, registerAls, angaben, kontakteGesucht }: { p:
         </div>
       </header>
       <p className="muted small">
-        Nur laut {registerAls} bekannt.{kontakteGesucht && " Kontaktdaten hat AVA zu dieser Person bisher nicht gefunden."}
+        Nur laut {registerAls} bekannt.{kontakteGesucht && p.pruefen.length === 0 && " Kontaktdaten hat AVA zu dieser Person bisher nicht gefunden."}
       </p>
+      <PruefHinweis p={p} onZusammenfuehren={async () => undefined} />
       <footer className="pc__foot">
         <details className="pc__more">
           <summary>Datenschutz &amp; Herkunft</summary>

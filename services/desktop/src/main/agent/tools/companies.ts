@@ -69,6 +69,8 @@ interface Ctx {
   /** T5 — Firmen des Tenants (aus den eigenen Vorgaengen). Lazy, weil
    *  der Aufruf das Gateway befragt; nur company_tech_stack braucht ihn. */
   getTenantCompanyIds: () => Promise<string[]>;
+  /** Kontakte dieser Firma wurden geändert: Dubletten prüfen, Heute-Liste neu lesen. */
+  kontakteGeaendert?: (companyId: string) => void;
 }
 
 function pickFirst<T>(...vals: T[]): T | undefined {
@@ -1551,6 +1553,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
             signal: c.signal,
           },
         );
+        if (res.saved) ctx.kontakteGeaendert?.(args.companyId);
         return { saved: res.saved, url: res.normalizedUrl, personId: res.personId };
       };
 
@@ -1720,6 +1723,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
             },
             signal: c.signal,
           });
+          ctx.kontakteGeaendert?.(args.companyId);
           return { angelegt: true, personId: res.personId, neu: res.created };
         } catch (e) {
           // Der Fund bleibt im Ergebnis: Der Nutzer bekommt Profil und Beleg auch, wenn das Speichern scheitert.
