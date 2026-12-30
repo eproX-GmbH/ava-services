@@ -26,7 +26,7 @@ import type { IcpStore } from "../icp-store";
 import type { MatchStore } from "../../discovery/match-store";
 import type { CustomerProfileStore } from "../../discovery/customer-profiles";
 import type { RadarAlertEmitter } from "../../discovery/radar-alerts";
-import { istPassend, passtBisAufRechtsform, passtUndBekannt, RADAR_PASSEND_AB, RADAR_SUCHEN_AM_TAG, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type OhnePunkte, type RadarEinstellung, type RadarStand } from "../../../shared/radar-ziel";
+import { istPassend, passtBisAufRechtsform, passtOhneZuordnung, passtUndBekannt, RADAR_PASSEND_AB, RADAR_SUCHEN_AM_TAG, RADAR_ZIEL_MAX, RADAR_ZIEL_STANDARD, radarZielText, type OhnePunkte, type RadarEinstellung, type RadarStand } from "../../../shared/radar-ziel";
 
 /** 2026-11-20 — Free-Plan im Chat: wie in der Radar-Tabelle nur die ersten beiden
  *  Treffer; der Rest wird gar nicht geliefert, nur gezaehlt. */
@@ -241,6 +241,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       const alle = await kandidatenRangliste(deps.gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, gebiete, vorgabe, ...(wunsch.bekannt.length > 0 ? { rechtsformen: wunsch.bekannt } : {}) });
       const liste = { ...alle, rows: alle.rows.slice(0, args.limit ?? 50) };
       const passtOhneForm = alle.rows.filter(passtBisAufRechtsform).length;
+      const passtOhneFirma = alle.rows.filter(passtOhneZuordnung).length;
       const gated = freePlanAusschnitt(await aktuellerTier(deps.gateway, deps.getTier()), liste.rows);
       const gekuerzt = liste.gesamtOffen > liste.rows.length;
       const gefiltert = wunsch.bekannt.length > 0;
@@ -256,6 +257,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           (gekuerzt ? ` Geliefert sind die ${liste.rows.length} besten von ${liste.gesamtOffen}.` : " Das ist die vollstaendige Liste.") +
           (vorgabe.formen.length > 0 && !gefiltert ? ` Das Idealkundenprofil verlangt ${vorgabe.formen.join(", ")}.` : "") +
           (passtOhneForm > 0 ? ` Bei ${passtOhneForm} sonst passenden Firmen steht die Rechtsform noch nicht fest (rechtsformOffen); sie zaehlen nicht zu passende.` : "") +
+          (passtOhneFirma > 0 ? ` ${passtOhneFirma} sonst passende liessen sich beim Uebernehmen keiner Firma zuordnen (zuordnungOffen nennt den Grund); sie zaehlen nicht zu passende. Mit discovery_decide decisions importieren und die Auswahl aus offene dem Nutzer vorlegen.` : "") +
           ohnePunkteText(liste.ohnePunkte) +
           (liste.unvollstaendig ? ` Es gibt mehr als ${liste.gesamtOffen} offene Kandidaten; die Rangliste umfasst nur diese ${liste.gesamtOffen}, die uebrigen fehlen darin.` : "") +
           (gated.weitere > 0 ? ` ${FREE_HINWEIS(gated.weitere)}` : ""),
@@ -391,7 +393,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
       "Speichert Entscheidungen zu Kandidaten. Genau EINE von vier Angaben:\n" +
       "- decisions: einzelne Kandidaten; 'imported' startet EINEN Bulk-Import (eine Transaktion, volle Pipeline) " +
       "fuer alle gewaehlten Firmen, 'dismissed' blendet sie dauerhaft aus. Es koennen WENIGER Firmen entstehen " +
-      "als Kandidaten gewaehlt sind: ohne eindeutige Registerfirma bleibt ein Kandidat offen, zwei koennen dieselbe Firma sein.\n" +
+      "als Kandidaten gewaehlt sind: ohne eindeutige Registerfirma bleibt ein Kandidat offen, zwei koennen dieselbe Firma sein. " +
+      "offene nennt dazu je Firma den Grund und die auswahl moeglicher Registerfirmen: Leg sie dem Nutzer vor und ruf danach mit seiner companyId (oder ueberWebsite) noch einmal auf.\n" +
       "- beste: die besten offenen Kandidaten in einer festen Zahl NEUER Firmen ('die besten 5', 'jeden Morgen 10', " +
       "'5 GmbHs'). Ordnet erst zu, laesst Doppelte und schon vorhandene Firmen weg und rueckt nach, bis die Zahl " +
       "stimmt. Immer nehmen, wenn der Nutzer eine ANZAHL nennt, im Chat wie im Workflow; dann braucht es vorher weder " +
@@ -441,6 +444,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
               discoveryId: { type: "string" },
               decision: { type: "string", enum: ["imported", "dismissed"] },
               reason: { type: "string", description: "Optional, z. B. Verwerf-Grund." },
+              companyId: { type: "string", description: "Nur wenn der Nutzer unter mehreren Registerfirmen gewaehlt hat (offene[].auswahl): diese companyId uebernehmen" },
+              ueberWebsite: { type: "boolean", description: "Nur wenn der Nutzer sagt, dass keine der Registerfirmen gemeint ist: als Firma ohne Registereintrag ueber ihre Website anlegen" },
             },
           },
         },
@@ -474,6 +479,8 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
             discoveryId: yup.string().trim().min(4).max(100).required(),
             decision: yup.string().oneOf(["imported", "dismissed"]).required(),
             reason: yup.string().trim().max(500).optional(),
+            companyId: yup.string().trim().min(4).max(200).optional(),
+            ueberWebsite: yup.boolean().optional(),
           }),
         )
         .min(1)
@@ -516,6 +523,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
           discoveryId: d.discoveryId,
           decision: d.decision as "imported" | "dismissed",
           reason: d.reason ?? null,
+          ...(d.companyId ? { wahl: { companyId: d.companyId } } : d.ueberWebsite ? { wahl: "website" as const } : {}),
         })),
       );
       if (!("error" in r)) deps.getRadar()?.anstossen();
@@ -568,7 +576,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
     );
     if ("error" in r) return r;
     deps.getRadar()?.anstossen();
-    const { ohneOrtIds: _o, ohneZuordnungIds: _z, ...rest } = r;
+    const { ohneOrtIds: _o, ...rest } = r;
     return { ...rest, treffer: treffer.length, ...(treffer.length > los.length ? { nichtDabei: treffer.length - los.length } : {}) };
   }
 

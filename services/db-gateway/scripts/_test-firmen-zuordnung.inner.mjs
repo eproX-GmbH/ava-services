@@ -74,6 +74,61 @@ await pruefe("anderer Ort, kurzer Name oder zweimal im Land → keine Zuordnung"
   assert.equal(Z.ordneZu({ name: "Schulz Elektrotechnik GmbH", ort: "Kiel" }, [k("X_HRB_1", "Schulz Elektrotechnik GmbH", "München"), k("X_HRB_2", "Schulz Elektrotechnik GmbH", "Berlin")]).companyId, null);
 });
 
+// Befund Patrick 2026-12-30: 74 „passende“ Firmen im Radar, keine liess sich uebernehmen.
+const AREUS = [
+  k("HILDESHEIM_HRB_22003", "AUREUS ENGINEERING GMBH", "Burgdorf"),
+  k("MUENCHEN_HRB_64136", "ARES Engineering GmbH", "München"),
+  k("HANNOVER_HRB_223669", "Areus Holding GmbH", "Hannover"),
+  k("MEMMINGEN_HRB_20004", "Artus GmbH", "Bad Wörishofen"),
+  k("HANNOVER_HRB_212319", "Arens GmbH", "Hannover"),
+  k("STUTTGART_HRB_245221", "Architektur-Team GmbH Herrenberg", "Herrenberg"),
+];
+await pruefe("aehnliche Schreibweise an anderem Ort ist keine Auswahl (Areus Engineering, Herrenberg)", () => {
+  const r = Z.ordneZu({ name: "Areus Engineering GmbH", ort: "Herrenberg" }, AREUS);
+  assert.equal(r.companyId, null);
+  assert.deepEqual(r.mehrdeutig, []);
+});
+await pruefe("gleicher Name an anderem Ort bleibt eine Auswahl, ein laengerer mit zwei gleichen Woertern auch", () => {
+  assert.equal(Z.ordneZu({ name: "Polypack GmbH", ort: "Hamburg" }, [k("X_HRB_1", "Polypack GmbH", "München")]).mehrdeutig.length, 1);
+  assert.equal(Z.ordneZu({ name: "Löseke & Marx Maschinenbau GmbH", ort: "Soest" }, [k("PADERBORN_HRB_12150", "Löseke & Marx GmbH", "Paderborn")]).mehrdeutig.length, 1);
+  assert.equal(Z.ordneZu({ name: "Marx Anlagenbau", ort: "Soest" }, [k("X_HRB_2", "Marx GmbH", "Paderborn")]).mehrdeutig.length, 0);
+});
+await pruefe("ohne bekannten Ort bleibt die breite Auswahl (LinkedIn-Lead)", () => {
+  assert.ok(Z.ordneZu({ name: "Areus Engineering GmbH", ort: null }, AREUS).mehrdeutig.length >= 2);
+});
+
+const BRAUN = [
+  k("STUTTGART_HRB_430209", "Gottfried Braun GmbH", "Baiersbronn"),
+  k("STUTTGART_HRB_430601", "Braun Verwaltungs GmbH", "Baiersbronn"),
+  k("STUTTGART_HRB_431090", "Braun Beton GmbH", "Baiersbronn"),
+  k("STUTTGART_HRA_430545", "Braun Anlagen GmbH & Co. KG", "Baiersbronn"),
+];
+await pruefe("Name laut Impressum entscheidet unter mehreren am Ort (Braun, Baiersbronn)", async () => {
+  const fragen = [];
+  const dienste = { suche: async (q) => { fragen.push(q); return BRAUN; } };
+  const ohne = await Z.zuordnen({ name: "Braun", ort: "Baiersbronn" }, dienste);
+  assert.equal(ohne.companyId, null);
+  assert.equal(ohne.mehrdeutig.length, 3);
+  fragen.length = 0;
+  const mit = await Z.zuordnen({ name: "Braun", ort: "Baiersbronn", impressumName: "Gottfried Braun GmbH" }, dienste);
+  assert.equal(mit.companyId, "STUTTGART_HRB_430209");
+  assert.equal(mit.stufe, "exakt");
+  assert.deepEqual(fragen, ["Braun", "braun baiersbronn", "Gottfried Braun GmbH", "gottfried braun baiersbronn"]);
+});
+await pruefe("Treffer am Ort schlaegt die Konzernmutter aus dem Impressum", async () => {
+  const dienste = { suche: async () => [k("A_HRB_1", "Meyer Technik GmbH", "Herford"), k("M_HRB_9", "Nordwest Industrie Gruppe GmbH", "München")] };
+  const r = await Z.zuordnen({ name: "Meyer Technik GmbH", ort: "Herford", impressumName: "Nordwest Industrie Gruppe GmbH" }, dienste);
+  assert.equal(r.companyId, "A_HRB_1");
+  const nur = await Z.zuordnen({ name: "Meytec", ort: "Herford", impressumName: "Nordwest Industrie Gruppe GmbH" }, dienste);
+  assert.equal(nur.stufe, "name_im_land");
+});
+await pruefe("leeres oder gleiches Impressum aendert nichts", async () => {
+  const fragen = [];
+  const dienste = { suche: async (q) => { fragen.push(q); return BRAUN; } };
+  for (const impressumName of ["", " ", "GmbH", "Braun GmbH & Co. KG", "BRAUN"]) await Z.zuordnen({ name: "Braun", ort: "Baiersbronn", impressumName }, dienste);
+  assert.ok(fragen.length <= 12);
+});
+
 await pruefe("Website einer Registerfirma gewinnt", () => {
   const r = Z.ordneZu({ name: "Neue Jäger", ort: "Porta Westfalica", website: "neue-jaeger.de" }, [], [k("BADOEYNHAUSEN_HRA_9137", "Neue Jäger Maschinenbau GmbH & Co. KG", "Porta Westfalica")]);
   assert.equal(r.companyId, "BADOEYNHAUSEN_HRA_9137");

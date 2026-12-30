@@ -973,7 +973,7 @@ export function WorkflowEditor(): JSX.Element {
       {notice && <div className="radar-notice wf-editor__notice">{notice}</div>}
       {shownExecution && (
         <div className={`wf-runhead wf-runhead--${shownExecution.status}`}>
-          {statusPill(shownExecution.status)}
+          {statusPill(shownExecution.status, shownExecution.ziel)}
           <span className="wf-runhead__titel">
             <strong>{shownExecution.dryRun ? "Trockenlauf" : "Lauf"}</strong> {zeitpunktText(shownExecution.startedAt)}
           </span>
@@ -1533,7 +1533,7 @@ export function WorkflowEditor(): JSX.Element {
                       </span>
                       <span className="org-row__meta">{ex.summary ?? ex.error ?? ""}</span>
                     </div>
-                    <div className="org-row__actions">{statusPill(ex.status)}</div>
+                    <div className="org-row__actions">{statusPill(ex.status, ex.ziel)}</div>
                   </button>
                 ))}
               </div>

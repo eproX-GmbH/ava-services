@@ -38,8 +38,23 @@ export function zuordnungsDienste(c: Context): ZuordnungsDienste {
   };
 }
 
+/** Firmenname laut Impressum je Radar-Treffer (Mini-Profil). Best-effort: ohne ihn zaehlt der Name des Treffers. */
+async function impressumNamen(gateway: pg.Pool | undefined, ids: string[]): Promise<Map<string, string>> {
+  if (!gateway || ids.length === 0) return new Map();
+  try {
+    const r = await gateway.query<{ discoveryId: string; name: string }>(
+      `SELECT "discoveryId", "profileJson"->>'firmenname' AS name FROM "DiscoveredCompany" WHERE "discoveryId" = ANY($1::text[]) AND COALESCE("profileJson"->>'firmenname', '') <> ''`,
+      [ids],
+    );
+    return new Map(r.rows.map((x) => [x.discoveryId, x.name]));
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err) }, "[zuordnung] Namen laut Impressum nicht lesbar");
+    return new Map();
+  }
+}
+
 /**
- * Ordnet mehrere Firmen zu (je Firma bis zu drei Suchen, hoechstens vier Firmen
+ * Ordnet mehrere Firmen zu (je Firma bis zu fuenf Suchen, hoechstens vier Firmen
  * gleichzeitig). Mit discoveryId merkt sich der Radar-Eintrag eine sichere Zuordnung
  * (masterCompanyId), damit spaeter u. a. die Website aus dem Radar die Firma findet.
  */
@@ -49,6 +64,7 @@ export async function zuordnenListe(
   gateway?: pg.Pool,
 ): Promise<Array<Zuordnung & { fehler?: string }>> {
   const dienste = zuordnungsDienste(c);
+  const impressum = await impressumNamen(gateway, anfragen.flatMap((a) => (a.discoveryId && !a.impressumName ? [a.discoveryId] : [])));
   const out: Array<Zuordnung & { fehler?: string }> = new Array(anfragen.length);
   let naechste = 0;
   const arbeiter = async () => {
@@ -57,13 +73,14 @@ export async function zuordnenListe(
       if (i >= anfragen.length) return;
       const a = anfragen[i]!;
       try {
-        out[i] = await zuordnen(a, dienste);
+        out[i] = await zuordnen({ ...a, impressumName: a.impressumName ?? impressum.get(a.discoveryId ?? "") ?? null }, dienste);
         if (gateway && a.discoveryId && istSicher(out[i]!)) {
           await gateway
             .query(`UPDATE "DiscoveredCompany" SET "masterCompanyId" = $1 WHERE "discoveryId" = $2 AND "masterCompanyId" IS NULL`, [out[i]!.companyId, a.discoveryId])
             .catch((err) => logger.warn({ err: err instanceof Error ? err.message : String(err), discoveryId: a.discoveryId }, "[zuordnung] masterCompanyId nicht gemerkt"));
         }
       } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : String(err), name: a.name, discoveryId: a.discoveryId ?? null }, "[zuordnung] Abgleich fehlgeschlagen");
         out[i] = { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null, fehler: err instanceof Error ? err.message : String(err) };
       }
     }

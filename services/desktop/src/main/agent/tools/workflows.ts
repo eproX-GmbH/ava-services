@@ -101,6 +101,7 @@ function laufZeile(ex: WorkflowExecution): Record<string, unknown> {
     ...(ex.scope?.companyName ? { firma: ex.scope.companyName } : {}),
     status: ex.status,
     summary: ex.summary,
+    ...(ex.ziel ? { ziel: ex.ziel } : {}),
     ...(ex.error ? { error: ex.error } : {}),
     ...(fehlerSchritt ? { fehlerSchritt: fehlerSchritt[0] } : {}),
     ...(ex.waiting ? { wartet: { schritt: ex.waiting.node, fertig: ex.waiting.fertig ?? null, offen: ex.waiting.offen ?? null, bis: ex.waiting.bis } } : {}),

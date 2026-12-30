@@ -15,9 +15,9 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Wie sind meine Workflows zuletzt gelaufen?", label: "Letzte Läufe zeigen" }
   - { art: app_oeffnen, ziel: workflows, label: "Workflows öffnen" }
   - { art: app_oeffnen, ziel: workflow_laeufe, label: "Läufe öffnen" }
-stand: 2026-12-28
+stand: 2026-12-30
 ---
-Ich kann dir sagen, wann ein Workflow zuletzt lief, wie es ausging und an welchem Schritt es gehakt hat. Frag einfach. Ist ein Lauf ohne Fehler durchgelaufen, aber es kam zum Beispiel keine Mail, liegt das meist an einem Schritt, der alle Einträge aussortiert hat. Die Zusammenfassung des Laufs nennt diesen Schritt.
+Ich kann dir sagen, wann ein Workflow zuletzt lief, wie es ausging und an welchem Schritt es gehakt hat. Frag einfach. Ist ein Lauf ohne Fehler durchgelaufen, aber es kam zum Beispiel keine Mail, liegt das meist an einem Schritt, der alle Einträge aussortiert hat. Die Zusammenfassung des Laufs nennt diesen Schritt. Sollte ein Lauf eine feste Zahl Firmen übernehmen und es wurden weniger, steht statt „erfolgreich“ zum Beispiel „2 von 20 übernommen“ und dahinter, woran es lag.
 
 Auch einen ganzen Zeitraum gehe ich mit dir durch, zum Beispiel „Zeig mir alle Läufe der letzten 7 Tage“ oder „Wen haben meine Workflows vom 1. bis 5. Dezember auf die Heute-Liste gesetzt?“. Zu jeder Person nenne ich Firma, Zeitpunkt und Lauf, ob sie neu, aufgefrischt oder übersprungen war, und wie es heute um sie steht. Aufbewahrt werden je Workflow die letzten 200 Läufe.
 

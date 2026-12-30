@@ -72,7 +72,7 @@ function aufbau(firmen: F[], o: { ruhend?: number; importFehler?: boolean; forme
   const matchStore = new MatchStore(ordner);
   matchStore.setMany(Object.fromEntries(firmen.map((f) => [f.id, { score: f.score, begruendung: "x", matchedAt: "2026-12-25T10:00:00.000Z" }])));
   const nimm = (wunsch: object, tier = "pro") => besteUebernehmen({ gateway, matchStore, tier, dir: ordner, vorgabe }, wunsch);
-  return { gateway, matchStore, offen, importe, web, nimm, zugeordnet: () => zugeordnet };
+  return { gateway, matchStore, ordner, offen, importe, web, nimm, zugeordnet: () => zugeordnet };
 }
 const gut = (id: string, score: number, o: Partial<F> = {}): F => ({ id, score, z: { companyId: `R_${id}`, name: `${id} GmbH`, rechtsform: "GmbH" }, ...o });
 const namen = (r: any) => r.uebernommeneFirmen.map((f: any) => f.companyId).join(",");
@@ -117,6 +117,29 @@ console.log("Nachrücken über viele Ausfälle");
   const viele = aufbau(Array.from({ length: 400 }, (_, i): F => ({ id: `v${i}.de`, score: 90, z: { mehrdeutig: ["A", "B"] } })));
   const v: any = await viele.nimm({ anzahl: 5 });
   check(v.importiert === 0 && !v.vorratErschoepft && /Nach 300 geprüften Treffern war Schluss, 100 weitere/.test(v.hinweis), v.hinweis);
+}
+
+console.log("Radar voll, aber nichts übernehmbar (Patrick 2026-12-30, PM-2026-0114/0115)");
+{
+  const L = await load("../src/main/discovery/list.ts");
+  const Z = await load("../src/shared/radar-ziel.ts");
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const g = aufbau([...Array.from({ length: 74 }, (_, i): F => ({ id: `m${i}.de`, score: 100 - i / 10, z: { mehrdeutig: ["A GmbH", "B GmbH"] } })), gut("x.de", 80), gut("y.de", 79)]);
+  const zaehlen = async () => { const { rows } = await L.kandidatenRangliste(g.gateway, g.matchStore, { limit: 5000, vorgabe: null, dir: g.ordner }); return [rows.filter(Z.istPassend).length, rows.filter(Z.passtOhneZuordnung).length]; };
+  check((await zaehlen()).join() === "76,0", "vorher: 76 passende");
+  const r: any = await g.nimm({ anzahl: 20 });
+  check(r.importiert === 2 && /74 passende Treffer fielen heraus: 74 × mehrere passende Firmen im Register\./.test(r.hinweis), r.hinweis);
+  check((await zaehlen()).join() === "0,74", "danach zählt der Radar sie nicht mehr als passend und sucht weiter");
+  const s: any = await g.nimm({ anzahl: 20 });
+  check(s.importiert === 0 && /^0 von 20 übernommen/.test(s.hinweis) && /74 passende Treffer fielen heraus/.test(s.hinweis), s.hinweis);
+  // Vermerke aus der Zeit der zu strengen Zuordnung gelten nach dem Update nicht mehr.
+  const datei = join(g.ordner, "offene-zuordnungen.json");
+  const alt = JSON.parse(readFileSync(datei, "utf8"));
+  for (const v of Object.values(alt) as any[]) delete v.stand;
+  writeFileSync(datei, JSON.stringify(alt));
+  for (const f of g.offen.values()) f.z = { companyId: `R_${f.id}`, name: f.id, rechtsform: "GmbH" };
+  const n: any = await g.nimm({ anzahl: 20 });
+  check(n.importiert === 20, `nach dem Update sofort wieder wählbar (${n.importiert} von 20)`);
 }
 
 console.log("Rechtsformen");
@@ -166,6 +189,12 @@ console.log("Chat-Werkzeug discovery_decide");
   let abgewiesen = false;
   try { tool.parseArgs({ beste: { anzahl: 0 } }); } catch { abgewiesen = true; }
   check(abgewiesen && /Es fehlt die Angabe/.test((await tool.run(tool.parseArgs({}), c)).error), "Anzahl 0 und leerer Aufruf werden abgewiesen");
+  const w = aufbau([{ id: "braun.de", score: 90, z: { mehrdeutig: ["Gottfried Braun GmbH", "Braun Beton GmbH"] } }]);
+  const wt = buildDiscoveryTools({ gateway: w.gateway, matchStore: w.matchStore, getTier: () => "pro", getRadar: () => null, icp: { rechtsformvorgabe: () => ({ formen: [], allein: false }) }, providers: {}, customerStore: {}, getRadarAlerts: () => null }).find((t: any) => t.name === "discovery_decide");
+  const w1: any = await wt.run(wt.parseArgs({ decisions: [{ discoveryId: "braun.de", decision: "imported" }] }), c);
+  check(w1.importiert === 0 && w1.offene[0].auswahl.length === 2, "Chat: mehrere im Register → Auswahl im Ergebnis");
+  const w2: any = await wt.run(wt.parseArgs({ decisions: [{ discoveryId: "braun.de", decision: "imported", companyId: w1.offene[0].auswahl[0].companyId }] }), c);
+  check(w2.importiert === 1 && w.importe[0].companyIds[0] === "Gottfried Braun GmbH", "Chat: mit der gewählten Firma übernommen");
   const h = aufbau([gut("a.de", 90), gut("a-shop.de", 89, { z: { companyId: "R_a.de", name: "a" } })]);
   const d: any = await decideCandidates(h.gateway, [{ discoveryId: "a.de", decision: "imported" }, { discoveryId: "a-shop.de", decision: "imported" }, { discoveryId: "weg.de", decision: "imported" }]);
   check(d.importiert === 1 && d.entschieden === 2 && d.unbekannt[0] === "weg.de", "einzelne Entscheidungen: gezählt werden Firmen, nicht Treffer");

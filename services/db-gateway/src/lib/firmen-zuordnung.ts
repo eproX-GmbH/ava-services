@@ -28,6 +28,8 @@ export interface ZuordnungsAnfrage {
   ort?: string | null;
   land?: string | null;
   website?: string | null;
+  /** Firmenname laut Impressum der Website; Google und Karte nennen oft nur „Braun“ statt „Gottfried Braun GmbH“. */
+  impressumName?: string | null;
 }
 
 export type ZuordnungsStufe = "website" | "exakt" | "kernname" | "aehnlich" | "name_im_land" | "kernname_im_land";
@@ -171,6 +173,20 @@ function unterscheidend(kern: string[]): boolean {
   return kern.filter((w) => w.length >= 3).length >= 2;
 }
 
+/**
+ * Koennte ein Kandidat an einem ANDEREN Ort die gesuchte Firma sein? Nur dann gehoert er zur
+ * Auswahl: gleicher Kernname, oder der kuerzere Name steckt woertlich im laengeren und beide teilen
+ * mindestens zwei Woerter. Frueher reichte ein aehnlich geschriebenes Wort irgendwo in Deutschland
+ * („Areus Engineering“, Herrenberg, gegen „Artus GmbH“, Bad Woerishofen, Befund 2026-12-30): Fast
+ * jede Firma ohne Registertreffer galt damit als mehrdeutig, blieb fuer immer liegen und wurde
+ * auch nie ueber ihre Website angelegt.
+ */
+function vielleichtDieselbe(gesucht: string[], kandidat: string[]): boolean {
+  if (gesucht.join(" ") === kandidat.join(" ")) return true;
+  const [kurz, lang] = gesucht.length <= kandidat.length ? [gesucht, kandidat] : [kandidat, gesucht];
+  return unterscheidend(kurz) && kurz.every((w) => lang.includes(w));
+}
+
 function landPasst(k: RegisterKandidat, land: string): boolean {
   return (k.country ?? "DE").toUpperCase() === land;
 }
@@ -207,7 +223,8 @@ function keine(mehrdeutig: RegisterKandidat[]): Zuordnung {
  *   aehnlich       aehnlicher Name, selber Ort (Betriebs- vor Nebengesellschaft)
  *   name_im_land   voller Name gleich, im Land genau einmal (anderer Ort, z. B. Sitz ≠ Betriebsstaette)
  *   kernname_im_land  Kernname gleich, im Land genau einmal, gleicher Ortskern fehlt nur bei Abkuerzungen
- * Sonst: keine Zuordnung, verwandte Kandidaten als Auswahl.
+ * Sonst: keine Zuordnung. Zur Auswahl stehen Kandidaten von anderen Orten nur, wenn es wirklich
+ * dieselbe Firma sein kann (vielleichtDieselbe); ohne bekannten Ort alle mit verwandtem Namen.
  */
 export function ordneZu(anfrage: ZuordnungsAnfrage, kandidatenRoh: RegisterKandidat[], websiteFirmen: RegisterKandidat[] = []): Zuordnung {
   const land = (anfrage.land ?? "DE").toUpperCase();
@@ -244,7 +261,7 @@ export function ordneZu(anfrage: ZuordnungsAnfrage, kandidatenRoh: RegisterKandi
   const kernImLand = ohneNebenfirmen(kandidaten.filter((k) => kernWoerter(k.name).join(" ") === kern.join(" ")), kern);
   if (kernImLand.length === 1 && unterscheidend(kern) && vollGleich.length <= 1) return ergebnis(kernImLand[0]!, "kernname_im_land", anfrage);
 
-  return keine(verwandt);
+  return keine(anfrage.ort ? verwandt.filter((k) => vielleichtDieselbe(kern, kernWoerter(k.name))) : verwandt);
 }
 
 /** Suchbegriffe fuer die Stammdaten-Suche: der Name wie im Suchfeld, dazu Kernname mit Ortskern. */
@@ -269,11 +286,22 @@ export interface ZuordnungsDienste {
 /** Sucht Kandidaten ueber alle Suchbegriffe und ordnet zu. Suchfehler werfen (nie still „nicht gefunden“). */
 export async function zuordnen(anfrage: ZuordnungsAnfrage, dienste: ZuordnungsDienste): Promise<Zuordnung> {
   const land = (anfrage.land ?? "DE").toUpperCase();
+  const impressum = (anfrage.impressumName ?? "").trim();
+  const mitImpressum = kernWoerter(impressum).length > 0 && vollName(impressum) !== vollName(anfrage.name);
+  const begriffe = new Set([...suchbegriffe(anfrage), ...(mitImpressum ? suchbegriffe({ ...anfrage, name: impressum }).slice(0, 2) : [])]);
   const [listen, web] = await Promise.all([
-    Promise.all(suchbegriffe(anfrage).map((q) => dienste.suche(q, land))),
+    Promise.all([...begriffe].map((q) => dienste.suche(q, land))),
     anfrage.website && dienste.websiteFirmen ? dienste.websiteFirmen(anfrage.website, land).catch(() => []) : Promise.resolve([]),
   ]);
-  return ordneZu({ ...anfrage, land }, listen.flat(), web);
+  const treffer = listen.flat();
+  const nachName = ordneZu({ ...anfrage, land }, treffer, web);
+  if (!mitImpressum) return nachName;
+  // Das Impressum nennt den rechtlichen Namen, also zaehlt es zuerst. Ein sicherer Treffer am Ort
+  // schlaegt aber jeden an einem anderen (im Impressum steht manchmal die Konzernmutter).
+  const nachImpressum = ordneZu({ ...anfrage, name: impressum, land }, treffer, web);
+  for (const z of [nachImpressum, nachName]) if (z.stufe === "website" || z.stufe === "exakt" || z.stufe === "kernname") return z;
+  for (const z of [nachImpressum, nachName]) if (istSicher(z)) return z;
+  return nachImpressum.mehrdeutig.length > 0 ? nachImpressum : nachName;
 }
 
 /** Stufen, die ohne Rueckfrage uebernommen werden duerfen (alle ausser „keine“). */

@@ -15,7 +15,7 @@
 import { bewertePipeline, fetchPipeline, type VorgangsBefund } from "../transaction-pipeline";
 import { PIPELINE_STAGES, STAGE_LABELS, downstreamNodes, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../shared/workflow-dependencies";
 import { randomUUID } from "node:crypto";
-import type { WorkflowWaiting } from "../../shared/workflow-types";
+import { zielVerfehltText, type WorkflowWaiting } from "../../shared/workflow-types";
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { ToolContext } from "../agent/types";
 import { TROCKENLAUF_OHNE_SCHREIBEN, UiBridge, autonomyCovers, trockenlaufAntwort, type ActionKind, type RemoteAskHandler } from "../agent/ui-bridge";
@@ -555,10 +555,11 @@ export class WorkflowRunner {
         }
       }
       if (def.settings.notifyOnFinish && depth === 0 && opts.trigger !== "test" && execution.status !== "waiting") {
+        const verfehlt = zielVerfehltText(execution.status, execution.ziel);
         const mailCap = execution.status === "error" && (execution.error ?? "").startsWith(MAIL_CAP_FEHLER);
         this.deps.notify({
           art: execution.status === "error" ? "fehler" : "fertig",
-          title: `Workflow „${def.name}“ ${statusText(execution.status)}`,
+          title: `Workflow „${def.name}“ ${statusText(execution.status)}${verfehlt ? `: ${verfehlt}` : ""}`,
           body: execution.summary ?? "",
           workflowId: def.id,
           executionId: execution.id,
@@ -726,6 +727,7 @@ export class WorkflowRunner {
     run.outputItems = outputs.map((o) => o.length);
     run.output = outputs.map((o) => truncateItems(o));
     run.finishedAt = new Date().toISOString();
+    if (node.type === "tool" && run.status === "success" && !execution.dryRun) zielMerken(execution, outputs);
     ctx.itemsProduced += outputs.reduce((s, o) => s + o.length, 0);
     if (!ctx.def.settings.autonomous && ctx.itemsProduced > ctx.def.settings.maxItemsPerRun) {
       throw new Error(`Item-Grenze je Lauf ueberschritten (${ctx.def.settings.maxItemsPerRun}).`);
@@ -1644,6 +1646,10 @@ export class WorkflowRunner {
     const last = runs.at(-1);
     const parts: string[] = [];
     if (ctx.company?.scope.companyName) parts.push(ctx.company.scope.companyName);
+    // Weniger uebernommen als bestellt steht vorn, mit Grund: Der Rest der Zeile wird in Listen abgeschnitten.
+    const ziel = ctx.execution.ziel;
+    const verfehlt = ziel !== undefined && ziel.erreicht < ziel.gewuenscht;
+    if (verfehlt) parts.push((ziel.hinweis ?? `${ziel.erreicht} von ${ziel.gewuenscht} übernommen`).replace(/\.$/, ""));
     parts.push(`${runs.length} Schritte`);
     if (last) parts.push(`zuletzt „${last[0]}“ (${last[1].at(-1)?.outputItems.reduce((a, b) => a + b, 0) ?? 0} Items)`);
     if (ctx.mailsSent > 0) parts.push(`${ctx.mailsSent} Mails`);
@@ -1652,7 +1658,7 @@ export class WorkflowRunner {
     // Erfolgreich, aber ein Schritt hat alles verworfen: beim Namen nennen statt nur „Erfolg“.
     if (!ctx.execution.error) {
       const enge = ersteEngstelle(ctx.execution, ctx.def.nodes);
-      if (enge) parts.push(engstelleText(enge));
+      if (enge && !(verfehlt && ziel.erreicht === 0)) parts.push(engstelleText(enge));
     }
     if (ctx.probeFirmen && ctx.probeFirmen.length > 0) parts.push(`Trockenlauf mit Stellvertreter-Firmen (${ctx.probeFirmen.join(", ")})`);
     if (ctx.execution.error) parts.push(ctx.execution.error);
@@ -1706,6 +1712,16 @@ function scopeAusItem(it: WorkflowItem, fallback: CompanyScope | undefined): Com
   if (companyId) return { companyId, companyName, ...(transactionId ? { transactionId } : {}) };
   if (discoveryId) return { discoveryId, companyName };
   return fallback;
+}
+
+/** Der Schritt sollte eine feste Zahl Firmen uebernehmen: Soll, Ist und Grund am Lauf festhalten. */
+function zielMerken(execution: WorkflowExecution, outputs: WorkflowItem[][]): void {
+  for (const { json: j } of outputs.flat()) {
+    if (typeof j.gewuenscht !== "number" || typeof j.importiert !== "number") continue;
+    const alt = execution.ziel ?? { gewuenscht: 0, erreicht: 0 };
+    const hinweis = j.importiert < j.gewuenscht && typeof j.hinweis === "string" ? j.hinweis : alt.hinweis;
+    execution.ziel = { gewuenscht: alt.gewuenscht + j.gewuenscht, erreicht: alt.erreicht + j.importiert, ...(hinweis ? { hinweis } : {}) };
+  }
 }
 
 function statusText(s: WorkflowExecution["status"]): string {

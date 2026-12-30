@@ -81,11 +81,22 @@ interface Passung {
   bereitsInAva?: boolean;
   /** Das Idealkundenprofil verlangt eine Rechtsform, die der Firma ist aber nicht erkennbar. */
   rechtsformOffen?: boolean;
+  /** Eine Uebernahme scheiterte daran, dass sich keine Firma dazu bestimmen liess: der Grund. */
+  zuordnungOffen?: string | null;
 }
 
-/** Eine Firma zaehlt fuer das Ziel, wenn sie passt und nicht schon in „Meine Firmen“ steht. */
+/**
+ * Eine Firma zaehlt fuer das Ziel, wenn sie passt, nicht schon in „Meine Firmen“ steht und sich
+ * uebernehmen laesst. Ohne den letzten Punkt stand der Radar still: 74 „passende“ Firmen, von denen
+ * sich keine einzige uebernehmen liess, hielten ihn von der Suche nach neuen ab (Patrick 2026-12-30).
+ */
 export function istPassend(r: Passung): boolean {
-  return (r.matchScore ?? 0) >= RADAR_PASSEND_AB && r.bereitsInAva !== true && r.rechtsformOffen !== true;
+  return (r.matchScore ?? 0) >= RADAR_PASSEND_AB && r.bereitsInAva !== true && r.rechtsformOffen !== true && !r.zuordnungOffen;
+}
+
+/** Passt, liess sich aber keiner Firma zuordnen: wartet auf eine Entscheidung des Nutzers, zaehlt getrennt. */
+export function passtOhneZuordnung(r: Passung): boolean {
+  return Boolean(r.zuordnungOffen) && istPassend({ ...r, zuordnungOffen: null });
 }
 
 /** Passt, steht aber schon in „Meine Firmen“: eigene Zahl neben den neuen (PM-2026-0077), zaehlt nicht fuer das Ziel. */

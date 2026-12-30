@@ -16,13 +16,14 @@ function gateway(log) {
       if (pfad.startsWith("/v1/discovery/candidates")) throw new Error("Nachschlagen sollte entfallen");
       // Seit 2026-12-13 zentrale Zuordnung im Gateway: Alpha GmbH steht im Register, der Rest nicht.
       if (pfad === "/v1/companies/zuordnen") {
-        return { ergebnisse: body.firmen.map((f) => (f.name === "Alpha GmbH" ? { companyId: "ALPHA_HRB_1", name: "Alpha GmbH", ort: f.ort, stufe: "exakt", mehrdeutig: [], hinweis: null } : { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null })) };
+        return { ergebnisse: body.firmen.map((f) => (f.name === "Braun" ? { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [{ companyId: "S_HRB_1", name: "Gottfried Braun GmbH", ort: "Baiersbronn" }, { companyId: "S_HRB_2", name: "Braun Beton GmbH", ort: "Baiersbronn" }], hinweis: null } : f.name === "Wackel GmbH" ? { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null, fehler: "master-data 503" } : f.name === "Alpha GmbH" ? { companyId: "ALPHA_HRB_1", name: "Alpha GmbH", ort: f.ort, stufe: "exakt", mehrdeutig: [], hinweis: null } : { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null })) };
       }
       if (pfad === "/v1/imports/from-list" && body.dryRun) {
         return { unmatched: body.companies.filter((c) => c.name !== "Alpha GmbH").map((c) => ({ name: c.name, location: c.city, candidates: [] })) };
       }
       if (pfad === "/v1/imports/from-list") return { transactionId: "tx-1" };
       if (pfad === "/v1/companies/web") { if (body.website === "kaputt.de") throw new Error("nicht erreichbar"); return { companyId: `WEB_${body.website}`, neu: true }; }
+      if (pfad === "/v1/imports/by-ids") log.push(`ids:${body.companyIds.join()}`);
       if (pfad === "/v1/imports/by-ids") return { transactionId: "tx-2" };
       if (pfad === "/v1/discovery/decisions/zuruecknehmen") { if (gateway.aus) throw new Error("gateway 503"); log.push(body.discoveryIds.join()); return { zurueckgeholt: body.discoveryIds.length }; }
       if (pfad === "/v1/discovery/decisions") return { saved: body.decisions.length };
@@ -52,7 +53,7 @@ check(laeufe === 1, `genau ein Lauf (${laeufe})`);
 check(!log.some((p) => p.startsWith("/v1/discovery/candidates")), "kein Nachladen der Kandidatenliste");
 check(!st.eintraege.some((e) => ["a", "b", "e"].includes(e.discoveryId)), "importierte und ignorierte verlassen die Warteschlange");
 const fehler = Object.fromEntries(st.eintraege.filter((e) => e.status === "fehler").map((e) => [e.discoveryId, e.grund]));
-check(!!fehler.c && /Website/.test(fehler.c), "Website-Anlage gescheitert → Fehler mit Grund");
+check(fehler.c === "Nicht im Register gefunden und über die Website nicht anlegbar.", `Website-Anlage gescheitert → Fehler mit Grund: ${fehler.c}`);
 check(!!fehler.d && /Kein Ort/.test(fehler.d), "ohne Ort → Fehler mit Grund");
 check(st.zuletzt?.importiert === 2 && st.zuletzt?.ignoriert === 1, `Ergebnis: ${st.zuletzt?.importiert} importiert, ${st.zuletzt?.ignoriert} ignoriert`);
 // Seit 2026-12-13 laeuft jeder Radar-Import per Firmen-ID (ein Vorgang).
@@ -82,6 +83,25 @@ check("error" in (await q.ignorierteZurueck()) && q.stand().zuletzt.ruecknehmbar
 gateway.aus = false;
 check((await q.ignorierteZurueck()).zurueckgeholt === 2 && log.includes("s1,s2") && !q.stand().zuletzt.ruecknehmbar, "zurückgeholt werden genau die des letzten Laufs");
 check((await q.ignorierteZurueck()).zurueckgeholt === 0, "ein zweites Mal ändert nichts");
+
+console.log("Der echte Grund, und die Auswahl (PM-2026-0114, Patrick 2026-12-30)");
+q.hinzufuegen([k("br", "Braun", "Baiersbronn", "braun.de"), k("wa", "Wackel GmbH", "Herford", "wackel.de"), k("ow", "Ohne Website GmbH", "Herford", null)], "imported");
+await q.jetzt();
+const offen = (id) => q.stand().eintraege.find((e) => e.discoveryId === id);
+check(/mehrere passende Firmen/.test(offen("br").grund) && offen("br").auswahl.length === 2, `mehrere im Register → Frage mit Auswahl: ${offen("br").grund}`);
+check(/gerade nicht möglich/.test(offen("wa").grund) && !offen("wa").auswahl, `Aussetzer heißt nicht „keine Firma im Register“: ${offen("wa").grund}`);
+check(/keine Website bekannt/.test(offen("ow").grund), `ohne Website: ${offen("ow").grund}`);
+const O = await load("../src/main/discovery/offene-zuordnungen.ts");
+const vermerkt = new O.OffeneZuordnungen(dir).lesen();
+check(vermerkt.has("br") && vermerkt.has("ow") && !vermerkt.has("wa"), "dauerhaft offene sind vermerkt (zählen nicht mehr als passend), der Aussetzer nicht");
+q.waehlen("br", { companyId: "S_HRB_1", name: "Gottfried Braun GmbH", ort: "Baiersbronn" });
+check(offen("br").status === "wartet" && !offen("br").auswahl, "Auswahl angeklickt → wartet");
+await q.jetzt();
+check(!offen("br") && log.at(-2) === "ids:S_HRB_1", "übernommen wird genau die gewählte Firma");
+q.waehlen("wa", "website");
+await q.jetzt();
+check(!offen("wa") && log.includes("ids:WEB_wackel.de"), "„Keine davon“ legt über die Website an");
+q.alleRueckgaengig("fehler");
 
 console.log("Neustart");
 q.hinzufuegen([k("g", "Eta GmbH", "Herford", "eta.de")], "imported");

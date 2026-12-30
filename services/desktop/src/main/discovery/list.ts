@@ -10,6 +10,7 @@ import { sanitizeCategory } from "./category";
 import { rechtsformenAbgleich, rechtsformUrteil, type Rechtsformvorgabe } from "../../shared/rechtsform";
 import { keineOhnePunkte, rechtsformStandText, type OhnePunkte, type RechtsformStand } from "../../shared/radar-ziel";
 import { imSuchgebiet, type Suchgebiet } from "./suchgebiet";
+import { OffeneZuordnungen, type Vermerk } from "./offene-zuordnungen";
 
 export interface CandidateListRow {
   discoveryId: string;
@@ -51,6 +52,8 @@ export interface CandidateListRow {
   rechtsformStand: RechtsformStand;
   /** Nur bei nicht_pruefbar: warum. */
   rechtsformGrund: string | null;
+  /** Warum sich keine Firma dazu bestimmen liess (offene-zuordnungen.ts); null = noch nicht versucht oder zuordenbar. */
+  zuordnungOffen: string | null;
   /** HRB, HRA … der zugeordneten Registerfirma; null ohne Zuordnung. */
   registerart: string | null;
   /** Name der zugeordneten Registerfirma, wenn der Gateway ihn mitliefert. */
@@ -185,6 +188,7 @@ export function zeileAusKandidat(
   m: { score: number; begruendung?: string | null } | undefined,
   gebiete: readonly Suchgebiet[] = [],
   vorgabe: Rechtsformvorgabe | null = null,
+  vermerk?: Pick<Vermerk, "grund">,
 ): CandidateListRow {
   const form = rechtsformUrteil(c.rechtsform, vorgabe ?? undefined);
   // Punkte aus der Zeit vor dieser Vorgabe bleiben gespeichert und gelten wieder, wenn sie wegfaellt.
@@ -215,6 +219,7 @@ export function zeileAusKandidat(
     rechtsform: c.rechtsform ?? null,
     rechtsformOffen: form === "offen",
     ...formPruefung(c),
+    zuordnungOffen: inMeinerListe ? null : (vermerk?.grund ?? null),
     registerart: c.registerart ?? null,
     ...(c.registerName ? { registerName: c.registerName } : {}),
   };
@@ -240,16 +245,17 @@ export async function kandidatenRangliste(
    * `rechtsformen`: ausdruecklicher Wunsch im Chat oder Workflow; er geht der Vorgabe vor, soweit es
    * schon Punkte gibt. `gebiete`: Suchgebiete, damit fremde Gegenden als solche erkennbar sind.
    */
-  opts: { vorgabe: Rechtsformvorgabe | null; limit?: number; rechtsformen?: readonly string[]; gebiete?: readonly Suchgebiet[] },
+  opts: { vorgabe: Rechtsformvorgabe | null; limit?: number; rechtsformen?: readonly string[]; gebiete?: readonly Suchgebiet[]; /** Ordner der Merkliste (Test). */ dir?: string },
 ): Promise<KandidatenRangliste> {
   // docs/PLAN_LINKEDIN_LEADS.md L2: Firmen aus beobachteten Posts leben im Bereich
   // LinkedIn-Leads, nicht in der Radar-Liste (ihr Mini-Profil entsteht trotzdem).
   const { kandidaten, weitereOffen } = await offeneKandidaten(gateway, { ohneQuelle: "personen-radar", meineListe: "1", rechtsform: "1" });
   const matches = matchStore.getAll();
+  const vermerkt = nichtZuordenbar(opts.dir);
   const wunsch = (opts.rechtsformen ?? []).length > 0;
   const rows = kandidaten.map((c) => {
     const m = matches[c.discoveryId];
-    return zeileAusKandidat(c, m, opts.gebiete, wunsch && m ? null : opts.vorgabe);
+    return zeileAusKandidat(c, m, opts.gebiete, wunsch && m ? null : opts.vorgabe, vermerkt.get(c.discoveryId));
   });
   // Erst filtern, dann ordnen und kuerzen: "die besten 10 GmbHs", nicht "die GmbHs unter den besten 10".
   if (wunsch) {
@@ -257,6 +263,15 @@ export async function kandidatenRangliste(
     return { ...rangliste(f.rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen), ohneRechtsform: f.ohneRechtsform, andereRechtsform: f.andereRechtsform };
   }
   return rangliste(rows, opts.limit ?? 200, RANGLISTE_ABRUF_MAX, weitereOffen);
+}
+
+/** Ohne Merkliste (Test ohne App-Ordner) gilt jeder Treffer als zuordenbar. */
+function nichtZuordenbar(dir?: string): Map<string, Vermerk> {
+  try {
+    return new OffeneZuordnungen(dir).lesen();
+  } catch {
+    return new Map();
+  }
 }
 
 /** Alle offenen Kandidaten seitenweise, ohne Punkte (Rangliste und Bewertung). `zusatz` geht als Parameter mit. */

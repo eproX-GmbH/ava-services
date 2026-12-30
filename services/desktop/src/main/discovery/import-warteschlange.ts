@@ -13,10 +13,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
-import type { RadarWarteEintrag, RadarWarteErgebnis, RadarWarteKandidat, RadarWarteStand } from "../../shared/radar-warteschlange-types";
+import type { RadarWahl, RadarWarteEintrag, RadarWarteErgebnis, RadarWarteKandidat, RadarWarteStand } from "../../shared/radar-warteschlange-types";
 import { decideCandidates, ignorierteZurueckholen, type DecideSummary } from "./decide";
 
 const VERZOEGERUNG_MS = 3_000;
+const AUSWAHL_FRAGE = "Im Register stehen mehrere passende Firmen. Welche ist es?";
 
 export class RadarImportWarteschlange extends EventEmitter {
   private eintraege = new Map<string, RadarWarteEintrag>();
@@ -97,11 +98,18 @@ export class RadarImportWarteschlange extends EventEmitter {
   erneut(discoveryId: string, entscheidung?: "imported" | "dismissed"): RadarWarteStand {
     const e = this.eintraege.get(discoveryId);
     if (e?.status === "fehler") {
-      this.eintraege.set(discoveryId, { ...e, entscheidung: entscheidung ?? e.entscheidung, status: "wartet", grund: undefined, am: new Date().toISOString() });
+      this.eintraege.set(discoveryId, { ...e, entscheidung: entscheidung ?? e.entscheidung, status: "wartet", grund: undefined, auswahl: undefined, am: new Date().toISOString() });
       this.geaendert();
       this.planen();
     }
     return this.stand();
+  }
+
+  /** Der Nutzer sagt, welche Registerfirma es ist, oder dass es keine davon ist (PM-2026-0114). */
+  waehlen(discoveryId: string, wahl: RadarWahl): RadarWarteStand {
+    const e = this.eintraege.get(discoveryId);
+    if (e?.status === "fehler") this.eintraege.set(discoveryId, { ...e, wahl });
+    return this.erneut(discoveryId, "imported");
   }
 
   /** Gescheiterten Eintrag verwerfen: die Firma steht wieder offen in der Liste. */
@@ -146,17 +154,20 @@ export class RadarImportWarteschlange extends EventEmitter {
         los.map((e) => ({
           discoveryId: e.discoveryId,
           decision: e.entscheidung,
+          ...(e.wahl ? { wahl: e.wahl } : {}),
           kandidat: { name: e.name, city: e.city, plz: e.plz ?? null, domain: e.domain ?? null, ...(e.country ? { country: e.country } : {}) },
         })),
+        { dir: this.deps.dir },
       );
       if ("error" in r) {
         for (const e of los) this.fehler(e, r.error);
       } else {
         const ohneOrt = new Set(r.ohneOrtIds);
-        const ohneZuordnung = new Set(r.ohneZuordnungIds);
+        const offene = new Map(r.offene.map((o) => [o.discoveryId, o]));
         for (const e of los) {
+          const offen = offene.get(e.discoveryId);
           if (ohneOrt.has(e.discoveryId)) this.fehler(e, "Kein Ort bekannt, deshalb nicht eindeutig im Register zu finden.");
-          else if (ohneZuordnung.has(e.discoveryId)) this.fehler(e, "Keine passende Firma im Register und keine Website, über die AVA sie anlegen kann.");
+          else if (offen) this.fehler(e, offen.auswahl.length > 0 ? AUSWAHL_FRAGE : `${offen.grund.charAt(0).toUpperCase()}${offen.grund.slice(1)}.`, offen.auswahl);
           else this.eintraege.delete(e.discoveryId);
         }
         this.zuletztIgnoriert = los.filter((e) => e.entscheidung === "dismissed").map((e) => e.discoveryId);
@@ -173,8 +184,8 @@ export class RadarImportWarteschlange extends EventEmitter {
     }
   }
 
-  private fehler(e: RadarWarteEintrag, grund: string): void {
-    this.eintraege.set(e.discoveryId, { ...e, status: "fehler", grund });
+  private fehler(e: RadarWarteEintrag, grund: string, auswahl: RadarWarteEintrag["auswahl"] = []): void {
+    this.eintraege.set(e.discoveryId, { ...e, status: "fehler", grund, auswahl: auswahl.length > 0 ? auswahl : undefined, wahl: undefined });
   }
 
   private geaendert(): void {

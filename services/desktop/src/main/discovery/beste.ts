@@ -6,15 +6,13 @@
 // drei. Hier wird erst zugeordnet und dann gezaehlt; fuer jeden Ausfall rueckt der naechstbeste
 // Treffer nach, bis die Zahl stimmt oder es keine passenden mehr gibt.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { paths } from "../../core/platform";
 import type { GatewayClient } from "../agent/gateway-client";
 import type { MatchStore } from "./match-store";
 import { RADAR_PASSEND_AB, rechtsformStandText } from "../../shared/radar-ziel";
 import { rechtsformenAbgleich, type Rechtsformvorgabe } from "../../shared/rechtsform";
 import { entscheidungenSpeichern, firmaBestimmen, firmenImportieren, imRegisterSuchen, ZUORDNEN_BATCH, type CandidateLookupRow, type Zugeordnet } from "./decide";
 import { freePlanAusschnitt, istVollzugriff, kandidatenRangliste, RANGLISTE_ABRUF_MAX, type CandidateListRow } from "./list";
+import { OffeneZuordnungen, type Vermerk } from "./offene-zuordnungen";
 
 /** So viele Firmen hoechstens auf einmal (wie bei einer Liste einzelner Entscheidungen). */
 export const BESTE_MAX = 200;
@@ -24,47 +22,6 @@ const PRUEFEN_MAX = 300;
 const UEBERSPRUNGEN_MAX = 30;
 /** Auch das Register half nicht weiter: sagen, wie weit die Pruefung ist, nicht pauschal „nicht erkennbar“. */
 const formUnbekannt = (r: CandidateListRow): string => rechtsformStandText(r.rechtsformStand === "bekannt" ? "nicht_erkennbar" : r.rechtsformStand, r.rechtsformGrund);
-
-/** Neue Registereintraege koennen einen Treffer spaeter doch noch zuordenbar machen. */
-const NEU_PRUEFEN_NACH_MS = 30 * 24 * 3600_000;
-
-/** `grund`: nicht zuordenbar. `form`: nur nach der Rechtsform geprueft (null = nicht erkennbar), sonst waehlbar. */
-type Vermerk = { grund?: string; form?: string | null; am: string };
-
-/**
- * Treffer, die sich nicht zuordnen liessen, mit Grund. Sie bleiben im Radar offen, bis der Nutzer
- * entscheidet, werden hier aber nicht noch einmal gewaehlt: Mit ihrem hohen Score besetzten sie
- * sonst bei jedem Lauf wieder die ersten Plaetze.
- */
-export class OffeneZuordnungen {
-  private readonly datei: string;
-
-  constructor(dir?: string) {
-    this.datei = join(dir ?? join(paths().get("userData"), "discovery"), "offene-zuordnungen.json");
-  }
-
-  lesen(jetzt = Date.now()): Map<string, Vermerk> {
-    try {
-      const roh: unknown = JSON.parse(readFileSync(this.datei, "utf8"));
-      if (!roh || typeof roh !== "object" || Array.isArray(roh)) return new Map();
-      return new Map(Object.entries(roh as Record<string, Vermerk>).filter(([, v]) => (typeof v?.grund === "string" || v?.form !== undefined) && jetzt - Date.parse(v.am) < NEU_PRUEFEN_NACH_MS));
-    } catch {
-      return new Map();
-    }
-  }
-
-  merken(neu: Map<string, Omit<Vermerk, "am">>, jetzt = Date.now()): void {
-    if (neu.size === 0) return;
-    const alle = this.lesen(jetzt);
-    for (const [id, v] of neu) alle.set(id, { ...v, am: new Date(jetzt).toISOString() });
-    try {
-      mkdirSync(dirname(this.datei), { recursive: true });
-      writeFileSync(this.datei, JSON.stringify(Object.fromEntries(alle)), "utf8");
-    } catch (err) {
-      console.warn("[radar] offene Zuordnungen nicht gespeichert:", err);
-    }
-  }
-}
 
 export interface BesteWunsch {
   anzahl: number;
@@ -107,6 +64,19 @@ export interface BesteDeps {
 
 const zeileFuerZuordnung = (r: CandidateListRow): CandidateLookupRow => ({ discoveryId: r.discoveryId, name: r.name, city: r.ort, plz: r.plz, domain: r.website, country: r.land });
 
+/** „12 passende Treffer fielen heraus: 9 mehrere passende Firmen im Register, 3 kein Ort bekannt.“ */
+export function gruendeText(uebersprungen: ReadonlyArray<{ grund: string }>): string {
+  if (uebersprungen.length === 0) return "";
+  const zahl = new Map<string, number>();
+  // Der Zusatz in Klammern nennt die einzelnen Firmen; gezaehlt wird der Grund davor.
+  for (const u of uebersprungen) {
+    const g = (u.grund.startsWith("gleiche Firma wie") ? "gleiche Firma wie ein anderer Treffer" : u.grund).replace(/ \(.*\)$/, "");
+    zahl.set(g, (zahl.get(g) ?? 0) + 1);
+  }
+  const teile = [...zahl].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([g, n]) => `${n} × ${g}`);
+  return ` ${uebersprungen.length === 1 ? "1 passender Treffer fiel" : `${uebersprungen.length} passende Treffer fielen`} heraus: ${teile.join(", ")}.`;
+}
+
 /** Immer nur ein Lauf: Zwei Workflows zur selben Zeit naehmen sonst dieselben besten Treffer. */
 let reihe: Promise<unknown> = Promise.resolve();
 
@@ -124,7 +94,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
   if (formen.unbekannt.length > 0) return { error: `Unbekannte Rechtsform: ${formen.unbekannt.join(", ")}.` };
   const erlaubt = new Set<string>(formen.bekannt);
 
-  const liste = await kandidatenRangliste(gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, vorgabe: ausdruecklich && istVollzugriff(deps.tier) ? null : deps.vorgabe });
+  const liste = await kandidatenRangliste(gateway, deps.matchStore, { limit: RANGLISTE_ABRUF_MAX, vorgabe: ausdruecklich && istVollzugriff(deps.tier) ? null : deps.vorgabe, dir: deps.dir });
   const { rows, weitere: verdeckt } = freePlanAusschnitt(deps.tier, liste.rows);
   const merkliste = new OffeneZuordnungen(deps.dir);
   const vermerkt = merkliste.lesen();
@@ -146,7 +116,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
   const gewaehlt = new Map<string, { name: string; ort: string | null; score: number; treffer: string }>();
   const paare: Array<{ discoveryId: string; companyId: string }> = [];
   const hinweise: string[] = [];
-  const neueVermerke = new Map<string, Omit<Vermerk, "am">>();
+  const neueVermerke = new Map<string, Omit<Vermerk, "am" | "stand">>();
 
   let geprueft = 0;
   while (gewaehlt.size < wunsch.anzahl && geprueft < zuPruefen.length && geprueft < PRUEFEN_MAX) {
@@ -164,7 +134,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
     for (let i = 0; i < block.length && gewaehlt.size < wunsch.anzahl; ) {
       const teil = block.slice(i, i + wunsch.anzahl - gewaehlt.size);
       const bestimmt = await Promise.all(
-        teil.map(async (r, k): Promise<{ firma: Extract<Zugeordnet, { companyId: string }> } | { firma?: undefined; offen: string; vermerk: Omit<Vermerk, "am"> | null }> => {
+        teil.map(async (r, k): Promise<{ firma: Extract<Zugeordnet, { companyId: string }> } | { firma?: undefined; offen: string; vermerk: Omit<Vermerk, "am" | "stand"> | null }> => {
           const z = register[i + k];
           if (z?.companyId && z.inMeinerListe) return { offen: "steht schon in „Meine Firmen“", vermerk: { grund: "steht schon in „Meine Firmen“" } };
           const form = z?.rechtsform ?? r.rechtsform;
@@ -234,6 +204,7 @@ async function uebernehmen(deps: BesteDeps, wunsch: BesteWunsch): Promise<BesteE
         : vorratErschoepft
           ? `${gewaehlt.size} von ${wunsch.anzahl} übernommen: Mehr offene Treffer ab ${ab} Punkten${form}, die eine neue Firma ergeben, hat der Radar gerade nicht.`
           : `${gewaehlt.size} von ${wunsch.anzahl} übernommen: Nach ${geprueft} geprüften Treffern war Schluss, ${rest} weitere sind noch offen.`) +
+      (fehlen > 0 ? gruendeText(uebersprungen) : "") +
       (ruhend > 0 ? ` ${ruhend} davon ${ruhend === 1 ? "ruht" : "ruhen"}, weil das Kontingent voll ist.` : "") +
       (verdeckt > 0 ? ` Im kostenlosen Plan stehen nur die ${rows.length} sichtbaren Treffer zur Wahl.` : ""),
     hinweise,

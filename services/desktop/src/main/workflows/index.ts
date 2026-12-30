@@ -173,7 +173,7 @@ export class WorkflowService {
         enabled: w.enabled,
         trigger: w.trigger,
         nodeCount: w.nodes.filter((n) => n.type !== "note").length,
-        lastRun: last ? { id: last.id, status: last.status, startedAt: last.startedAt, summary: last.summary } : null,
+        lastRun: last ? { id: last.id, status: last.status, startedAt: last.startedAt, summary: last.summary, ...(last.ziel ? { ziel: last.ziel } : {}) } : null,
         nextRunAt: this.nextRunAt(w, () => (last ? Date.parse(last.startedAt) : 0)),
         openApprovals: approvals.filter((a) => a.workflowId === w.id).length,
         autonomous: w.settings.autonomous === true,

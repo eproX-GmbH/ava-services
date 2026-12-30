@@ -8118,6 +8118,10 @@ tr.held-row td:first-child::after {
 }
 .radar-gescheitert h3 { margin: 0 0 0.25rem; font-size: 14px; }
 .radar-gescheitert + .radar-tablewrap { margin-top: 0.9rem; }
+.radar-gescheitert .org-row { align-items: flex-start; margin-top: 8px; }
+.radar-grund { font-size: 13px; line-height: 1.45; }
+.radar-wahl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.radar-wahl__firma { display: inline-flex; align-items: baseline; gap: 6px; text-align: left; white-space: normal; }
 
 /* Phase 4 — Radar-Automatik ------------------------------------------- */
 .radar-auto {

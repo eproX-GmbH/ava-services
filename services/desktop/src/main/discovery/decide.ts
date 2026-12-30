@@ -11,7 +11,9 @@
 // A10: Verarbeitung passiert NUR hier — nie automatisch.
 
 import type { GatewayClient } from "../agent/gateway-client";
+import type { RadarAuswahlFirma, RadarWahl } from "../../shared/radar-warteschlange-types";
 import { registerTreffer, stufenHinweis } from "./namensabgleich";
+import { OffeneZuordnungen } from "./offene-zuordnungen";
 
 /** Obergrenze des Gateways fuer POST /v1/discovery/decisions. */
 const DECISIONS_BATCH = 200;
@@ -28,6 +30,16 @@ export interface DecideInput {
   /** Radar-Tabelle (2026-11-12): Stammdaten gleich mitgeben, dann entfaellt das
    *  Nachladen der Kandidatenliste (bis 500 Zeilen) vor dem Import. */
   kandidat?: { name: string; city: string | null; plz?: string | null; domain?: string | null; country?: string };
+  /** Der Nutzer hat selbst entschieden, welche Firma es ist; dann wird nicht mehr zugeordnet. */
+  wahl?: RadarWahl;
+}
+
+/** Ein Import, aus dem nichts wurde: warum, und welche Firmen zur Wahl stehen. */
+export interface OffeneFirma {
+  discoveryId: string;
+  name: string;
+  grund: string;
+  auswahl: RadarAuswahlFirma[];
 }
 
 export interface DecideSummary {
@@ -40,11 +52,12 @@ export interface DecideSummary {
   unbekannt: string[];
   /** Weder im Register sicher gefunden noch ueber die Website anlegbar → bleibt offen. */
   ohneZuordnung: string[];
+  /** Dieselben Firmen mit Grund und Auswahl. */
+  offene: OffeneFirma[];
   /** Weiche Zuordnungen und Website-Anlagen, zum Pruefen fuer den Nutzer. */
   hinweise: string[];
-  /** Dieselben Faelle als discoveryIds (Import-Warteschlange des Radars). */
+  /** Import-Warteschlange des Radars. */
   ohneOrtIds: string[];
-  ohneZuordnungIds: string[];
 }
 
 export interface CandidateLookupRow {
@@ -64,7 +77,7 @@ export async function decideCandidates(
   gateway: GatewayClient,
   decisions: DecideInput[],
   /** Onboarding O4: Import des Start-Workflows zaehlt als Startpaket nicht aufs Kontingent. */
-  opts: { startpaket?: boolean } = {},
+  opts: { startpaket?: boolean; /** Ordner der Merkliste (Test). */ dir?: string } = {},
 ): Promise<DecideSummary | { error: string }> {
   if (decisions.length === 0) {
     return { error: "Keine Entscheidungen uebergeben." };
@@ -120,20 +133,23 @@ export async function decideCandidates(
   // Gezaehlt werden Firmen, nicht Treffer: zwei Treffer koennen dieselbe Firma sein (B30).
   let firmen: number | null = null;
   const hinweise: string[] = [];
-  const ohneZuordnung: string[] = [];
-  const ohneZuordnungIds: string[] = [];
+  const offene: OffeneFirma[] = [];
   const importiertIds = new Set<string>();
   if (importable.length > 0) {
     try {
       const neu = await zentralZuordnenUndImportieren(gateway, importable.map((d) => ({ d, c: byId.get(d.discoveryId)! })), opts);
       if (neu === null) {
-        transactionId = await alterAbgleich(gateway, importable, byId, opts, { hinweise, ohneZuordnung, ohneZuordnungIds, importiertIds });
+        transactionId = await alterAbgleich(gateway, importable, byId, opts, { hinweise, offene, importiertIds });
       } else {
         transactionId = neu.transactionId;
         firmen = neu.firmen;
         hinweise.push(...neu.hinweise);
-        ohneZuordnung.push(...neu.ohneZuordnung);
-        ohneZuordnungIds.push(...neu.ohneZuordnungIds);
+        offene.push(...neu.offene);
+        try {
+          new OffeneZuordnungen(opts.dir).merken(neu.vermerke);
+        } catch {
+          /* ohne App-Ordner (Test): kein Vermerk */
+        }
         for (const id of neu.importiertIds) importiertIds.add(id);
       }
     } catch (err) {
@@ -172,10 +188,10 @@ export async function decideCandidates(
     transactionId,
     ohneOrt,
     unbekannt,
-    ohneZuordnung,
+    ohneZuordnung: offene.map((o) => o.name),
+    offene,
     hinweise,
     ohneOrtIds,
-    ohneZuordnungIds,
   };
 }
 
@@ -237,9 +253,9 @@ async function alterAbgleich(
   importable: DecideInput[],
   byId: Map<string, CandidateLookupRow>,
   opts: { startpaket?: boolean },
-  out: { hinweise: string[]; ohneZuordnung: string[]; ohneZuordnungIds: string[]; importiertIds: Set<string> },
+  out: { hinweise: string[]; offene: OffeneFirma[]; importiertIds: Set<string> },
 ): Promise<string | null> {
-  const { hinweise, ohneZuordnung, ohneZuordnungIds, importiertIds } = out;
+  const { hinweise, offene, importiertIds } = out;
   let transactionId: string | null = null;
   // docs/PLAN_RADAR_LAENDER.md (L6): Abgleich je Land, also eine
   // Transaktion je Land (fast immer genau eine).
@@ -279,8 +295,7 @@ async function alterAbgleich(
         ueberWebsite.push({ d, c, city, domain, mehrdeutig: t.mehrdeutig });
         continue;
       }
-      ohneZuordnung.push(c.name);
-      ohneZuordnungIds.push(d.discoveryId);
+      offene.push({ discoveryId: d.discoveryId, name: c.name, grund: OHNE_WEBSITE, auswahl: [] });
     }
     // Website-Zuordnungen parallel statt nacheinander (2026-11-12, Radar „anklicken, weg, fertig“).
     const webErgebnisse = await Promise.all(
@@ -298,8 +313,7 @@ async function alterAbgleich(
     ueberWebsite.forEach(({ d, c, domain, mehrdeutig }, i) => {
       const w = webErgebnisse[i];
       if (!w) {
-        ohneZuordnung.push(c.name);
-        ohneZuordnungIds.push(d.discoveryId);
+        offene.push({ discoveryId: d.discoveryId, name: c.name, grund: NICHT_ANLEGBAR, auswahl: [] });
         return;
       }
       perId.push(w.konflikt?.[0]?.companyId ?? w.companyId);
@@ -359,7 +373,12 @@ export type Zugeordnet =
       hinweis: string | null;
       /** false = voruebergehend (Dienst nicht erreichbar), ein neuer Versuch lohnt sich. */
       dauerhaft: boolean;
+      /** Registerfirmen, unter denen der Nutzer waehlen kann. */
+      auswahl?: RadarAuswahlFirma[];
     };
+
+const OHNE_WEBSITE = "nicht im Register gefunden, keine Website bekannt";
+const NICHT_ANLEGBAR = "nicht im Register gefunden und über die Website nicht anlegbar";
 
 /** Hoechstens so viele Firmen je Zuordnungs-Anfrage (Grenze des Gateways). */
 export const ZUORDNEN_BATCH = 50;
@@ -410,10 +429,10 @@ export async function firmaBestimmen(gateway: GatewayClient, c: CandidateLookupR
   if (z.companyId) return { companyId: z.companyId, name: z.name ?? c.name, ort: z.ort ?? c.city, hinweis: z.hinweis };
   if (z.mehrdeutig.length > 0) {
     const auswahl = z.mehrdeutig.slice(0, 3).map((k) => `${k.name}${k.ort ? `, ${k.ort}` : ""}`).join("; ");
-    return { companyId: null, dauerhaft: true, offen: `mehrere passende Firmen im Register (${auswahl})`, hinweis: `„${c.name}“: mehrere passende Firmen im Register (${auswahl}). Welche ist es? Bleibt bis dahin offen.` };
+    return { companyId: null, dauerhaft: true, auswahl: z.mehrdeutig, offen: `mehrere passende Firmen im Register (${auswahl})`, hinweis: `„${c.name}“: mehrere passende Firmen im Register (${auswahl}). Welche ist es? Bleibt bis dahin offen.` };
   }
   const domain = c.domain ?? c.discoveryId;
-  if (!domain.includes(".")) return { companyId: null, dauerhaft: true, offen: "nicht im Register gefunden, keine Website bekannt", hinweis: null };
+  if (!domain.includes(".")) return { companyId: null, dauerhaft: true, offen: OHNE_WEBSITE, hinweis: null };
   try {
     const w = await gateway.request<{ companyId: string; neu: boolean; konflikt?: Array<{ companyId: string; name: string | null }>; zuordnung?: { stufe: string; hinweis: string | null } }>("/v1/companies/web", {
       method: "POST",
@@ -433,7 +452,7 @@ export async function firmaBestimmen(gateway: GatewayClient, c: CandidateLookupR
   } catch (err) {
     // 4xx = das Gateway lehnt diese Website ab; alles andere ist ein Aussetzer.
     const abgelehnt = /^gateway 4(?!0[128]|29)\d\d\b/.test(err instanceof Error ? err.message : String(err));
-    return { companyId: null, dauerhaft: abgelehnt, offen: "nicht im Register gefunden und über die Website nicht anlegbar", hinweis: null };
+    return { companyId: null, dauerhaft: abgelehnt, offen: NICHT_ANLEGBAR, hinweis: null };
   }
 }
 
@@ -462,12 +481,28 @@ async function zentralZuordnenUndImportieren(
   gateway: GatewayClient,
   zeilen: Array<{ d: DecideInput; c: CandidateLookupRow }>,
   opts: { startpaket?: boolean },
-): Promise<{ transactionId: string | null; firmen: number; hinweise: string[]; ohneZuordnung: string[]; ohneZuordnungIds: string[]; importiertIds: string[] } | null> {
-  const treffer = await imRegisterSuchen(gateway, zeilen.map(({ c }) => c));
-  if (treffer === null) return null;
-  const bestimmt = await Promise.all(zeilen.map(({ c }, i) => firmaBestimmen(gateway, c, treffer[i])));
+): Promise<{ transactionId: string | null; firmen: number; hinweise: string[]; offene: OffeneFirma[]; vermerke: Map<string, { grund: string }>; importiertIds: string[] } | null> {
+  const zuSuchen = zeilen.filter(({ d }) => !d.wahl);
+  const gefunden = zuSuchen.length > 0 ? await imRegisterSuchen(gateway, zuSuchen.map(({ c }) => c)) : [];
+  if (gefunden === null) return null;
+  const treffer = new Map(zuSuchen.map(({ d }, i) => [d.discoveryId, gefunden[i]]));
+  const bestimmt = await Promise.all(
+    zeilen.map(({ d, c }): Promise<Zugeordnet> => {
+      // „Keine davon“: als Firma ohne Registereintrag anlegen, das Gateway sieht vorher noch einmal nach.
+      if (d.wahl === "website") return firmaBestimmen(gateway, c, { companyId: null, name: null, ort: null, stufe: null, mehrdeutig: [], hinweis: null });
+      if (d.wahl) return Promise.resolve({ companyId: d.wahl.companyId, name: d.wahl.name ?? c.name, ort: d.wahl.ort ?? c.city, hinweis: null });
+      return firmaBestimmen(gateway, c, treffer.get(d.discoveryId));
+    }),
+  );
   const hinweise = bestimmt.flatMap((b) => (b.hinweis ? [b.hinweis] : []));
-  const offen = zeilen.filter((_, i) => bestimmt[i]!.companyId === null);
+  const offene: OffeneFirma[] = [];
+  const vermerke = new Map<string, { grund: string }>();
+  zeilen.forEach(({ d, c }, i) => {
+    const b = bestimmt[i]!;
+    if (b.companyId !== null) return;
+    offene.push({ discoveryId: d.discoveryId, name: c.name, grund: b.offen, auswahl: b.auswahl ?? [] });
+    if (b.dauerhaft) vermerke.set(d.discoveryId, { grund: b.offen });
+  });
   const paare = zeilen.flatMap(({ d }, i) => {
     const companyId = bestimmt[i]!.companyId;
     return companyId ? [{ discoveryId: d.discoveryId, companyId }] : [];
@@ -477,8 +512,8 @@ async function zentralZuordnenUndImportieren(
     transactionId: r?.transactionId ?? null,
     firmen: r?.firmen ?? 0,
     hinweise,
-    ohneZuordnung: offen.map(({ c }) => c.name),
-    ohneZuordnungIds: offen.map(({ d }) => d.discoveryId),
+    offene,
+    vermerke,
     importiertIds: paare.map((p) => p.discoveryId),
   };
 }

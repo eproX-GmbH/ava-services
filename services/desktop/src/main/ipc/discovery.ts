@@ -12,7 +12,7 @@ import type { RadarWarteKandidat } from "../../shared/radar-warteschlange-types"
 import { buildCustomerInputs, icpAusText, runIcpAnalysis } from "../discovery/icp-assistant";
 import { aktuellerTier, freePlanAusschnitt, istVollzugriff, kandidatenRangliste, RANGLISTE_ABRUF_MAX } from "../discovery/list";
 import { suchgebiete } from "../discovery/suchgebiet";
-import { istPassend, passtBisAufRechtsform, passtUndBekannt, radarZielText } from "../../shared/radar-ziel";
+import { istPassend, passtBisAufRechtsform, passtOhneZuordnung, passtUndBekannt, radarZielText } from "../../shared/radar-ziel";
 import type { AuswahlZeile } from "../../shared/radar-auswahl";
 import { domainFromUrl } from "../discovery/scan";
 import { join } from "node:path";
@@ -68,6 +68,7 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
         passendeBekannt: alle.rows.filter(passtUndBekannt).length,
         passendeOhneRechtsform: alle.rows.filter(passtBisAufRechtsform).length,
         passendeFormAusstehend: alle.rows.filter((r) => passtBisAufRechtsform(r) && r.rechtsformStand === "ausstehend").length,
+        passendeOhneZuordnung: alle.rows.filter(passtOhneZuordnung).length,
         gesamtOffen: alle.gesamtOffen,
         ohnePunkte: alle.ohnePunkte,
         ...(ausschnitt.weitere > 0 ? { gesperrt: { weitere: ausschnitt.weitere } } : {}),
@@ -153,6 +154,13 @@ export function registerDiscoveryIpc(deps: DiscoveryIpcDeps): void {
   ipcMain.handle("discovery:warteschlange:erneut", (_e, id: string, entscheidung?: "imported" | "dismissed") =>
     warteschlange.erneut(String(id), entscheidung === "dismissed" || entscheidung === "imported" ? entscheidung : undefined),
   );
+  ipcMain.handle("discovery:warteschlange:waehlen", (_e, id: string, wahl: unknown) => {
+    const w = wahl as { companyId?: unknown; name?: unknown; ort?: unknown } | string | null;
+    if (w === "website") return warteschlange.waehlen(String(id), "website");
+    if (w && typeof w === "object" && typeof w.companyId === "string" && w.companyId)
+      return warteschlange.waehlen(String(id), { companyId: w.companyId, ...(typeof w.name === "string" ? { name: w.name } : {}), ...(typeof w.ort === "string" ? { ort: w.ort } : {}) });
+    return warteschlange.stand();
+  });
   ipcMain.handle("discovery:warteschlange:verwerfen", (_e, id: string) => warteschlange.verwerfen(String(id)));
 
   const icpStand = () => ({

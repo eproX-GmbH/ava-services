@@ -16,12 +16,14 @@ import { Link } from "react-router-dom";
 import { useUsage } from "../api/usage";
 import type { OrgShareRow } from "../../../shared/types";
 import { RadarActivityIndicator } from "../components/RadarActivityIndicator";
-import type { RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
-import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, passtBisAufRechtsform, passtUndBekannt, ohnePunkteZahlen, radarPausiert, radarStandText, rechtsformStandText, type OhnePunkte, type RadarStand, type RechtsformStand } from "../../../shared/radar-ziel";
+import type { RadarWahl, RadarWarteKandidat, RadarWarteStand } from "../../../shared/radar-warteschlange-types";
+import { RADAR_OHNE_ENDE, RADAR_PASSEND_AB, RADAR_ZIELE, istPassend, ohnePunkteText, passtBisAufRechtsform, passtOhneZuordnung, passtUndBekannt, ohnePunkteZahlen, radarPausiert, radarStandText, rechtsformStandText, type OhnePunkte, type RadarStand, type RechtsformStand } from "../../../shared/radar-ziel";
 import type { AuswahlZeile } from "../../../shared/radar-auswahl";
 import { RadarSammelaktion } from "../components/RadarSammelaktion";
 
 interface RadarRow {
+  /** Ein Import scheiterte daran, dass sich keine Firma dazu bestimmen liess: der Grund. */
+  zuordnungOffen: string | null;
   discoveryId: string;
   name: string;
   /** DE | AT | CH | UK (docs/PLAN_RADAR_LAENDER.md). */
@@ -95,7 +97,7 @@ export function DiscoveryRadar(): JSX.Element {
   // Free-Plan: so viele weitere Treffer gibt es (nur die Zahl, keine Daten).
   const [weitereGesperrt, setWeitereGesperrt] = useState(0);
   /** Passende und alle offenen Firmen, ueber den ganzen Bestand gezaehlt (nicht nur die Zeilen). */
-  const [zahlen, setZahlen] = useState<{ passende: number; bekannt: number; formUnklar: number; formAusstehend: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, bekannt: 0, formUnklar: 0, formAusstehend: 0, gesamtOffen: 0, ohnePunkte: [] });
+  const [zahlen, setZahlen] = useState<{ passende: number; bekannt: number; formUnklar: number; formAusstehend: number; ohneZuordnung: number; gesamtOffen: number; ohnePunkte: string[] }>({ passende: 0, bekannt: 0, formUnklar: 0, formAusstehend: 0, ohneZuordnung: 0, gesamtOffen: 0, ohnePunkte: [] });
   const [sammeln, setSammeln] = useState(false);
   const [icpGesetzt, setIcpGesetzt] = useState<boolean>(true);
   // v0.1.574 — Radar-Lauf nur mit vollstaendigem ICP.
@@ -108,6 +110,7 @@ export function DiscoveryRadar(): JSX.Element {
   const passendeBekannt = Math.max(0, zahlen.bekannt - entschieden.filter(passtUndBekannt).length);
   const formUnklar = Math.max(0, zahlen.formUnklar - entschieden.filter(passtBisAufRechtsform).length);
   const formAusstehend = Math.min(formUnklar, zahlen.formAusstehend);
+  const ohneZuordnung = Math.max(0, zahlen.ohneZuordnung - entschieden.filter(passtOhneZuordnung).length);
   const gesamtOffen = Math.max(0, zahlen.gesamtOffen - entschieden.length);
   const [radarRunning, setRadarRunning] = useState(false);
   // O9 — Freigaben aus der Organisation (unabhaengig vom eigenen ICP).
@@ -152,8 +155,8 @@ export function DiscoveryRadar(): JSX.Element {
         if (decision === "imported") {
           setNotice(
             [
-              result.importiert > 0 ? "Firma importiert — Verarbeitung läuft" : result.ohneOrt.length > 0 ? "Nicht importierbar (kein Ort)" : result.ohneZuordnung.length > 0 ? "Nicht importiert: keine passende Firma im Register und keine Website" : "Keine Änderung.",
-              ...result.hinweise,
+              result.importiert > 0 ? "Firma importiert — Verarbeitung läuft" : result.ohneOrt.length > 0 ? "Nicht importierbar (kein Ort)" : result.offene.length > 0 ? `Nicht importiert: ${result.offene[0]!.grund}` : "Keine Änderung.",
+              ...(result.offene.length > 0 ? [] : result.hinweise),
             ].join(" · "),
           );
           setLastImportTx(result.transactionId);
@@ -187,7 +190,7 @@ export function DiscoveryRadar(): JSX.Element {
       } else {
         setRows(r.candidates);
         setWeitereGesperrt(r.gesperrt?.weitere ?? 0);
-        setZahlen({ passende: r.passende ?? 0, bekannt: r.passendeBekannt ?? 0, formUnklar: r.passendeOhneRechtsform ?? 0, formAusstehend: r.passendeFormAusstehend ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
+        setZahlen({ passende: r.passende ?? 0, bekannt: r.passendeBekannt ?? 0, formUnklar: r.passendeOhneRechtsform ?? 0, formAusstehend: r.passendeFormAusstehend ?? 0, ohneZuordnung: r.passendeOhneZuordnung ?? 0, gesamtOffen: r.gesamtOffen ?? r.candidates.length, ohnePunkte: r.ohnePunkte ? ohnePunkteZahlen(r.ohnePunkte) : [] });
         setWeg(new Set());
         setSelected((prev) => {
           const ids = new Set(r.candidates!.map((c) => c.discoveryId));
@@ -256,6 +259,10 @@ export function DiscoveryRadar(): JSX.Element {
     zurueckgeholt.current.add(id);
     const p = wie === "rueckgaengig" ? window.api.discovery.warteschlangeRueckgaengig(id) : window.api.discovery.warteschlangeVerwerfen(id);
     void p.then(warteUebernehmen);
+  };
+
+  const waehlen = (id: string, wahl: RadarWahl): void => {
+    void window.api.discovery.warteschlangeWaehlen(id, wahl).then(warteUebernehmen);
   };
 
   const sammelAusfuehren = (firmen: AuswahlZeile[], aktion: "imported" | "dismissed"): void => {
@@ -393,7 +400,7 @@ export function DiscoveryRadar(): JSX.Element {
             {gescheitert.length > 0 && (
               <section className="radar-gescheitert">
                 <h3>Nicht importiert</h3>
-                <p className="muted small">Diese Firmen sind weiter offen. Versuch es erneut, ignoriere sie oder hol sie zurück in die Liste.</p>
+                <p className="muted small">Diese Firmen sind weiter offen. Wähl die richtige aus, versuch es erneut oder ignoriere sie.</p>
                 {gescheitert.length > 1 && (
                   <button type="button" className="btn" onClick={() => alleZurueckholen("fehler")}>
                     Alle {gescheitert.length} zurück in die Liste
@@ -403,12 +410,31 @@ export function DiscoveryRadar(): JSX.Element {
                   <div key={e.discoveryId} className="org-row">
                     <div className="org-row__main">
                       <span className="org-row__title">{e.name}</span>
-                      <span className="org-row__meta">{[e.city, e.domain].filter(Boolean).join(" · ")}{e.grund ? ` · ${e.grund}` : ""}</span>
+                      <span className="org-row__meta">{[e.city, e.domain].filter(Boolean).join(" · ")}</span>
+                      {e.grund && <span className="radar-grund">{e.grund}</span>}
+                      {e.auswahl && e.auswahl.length > 0 && (
+                        <div className="radar-wahl" role="group" aria-label={`Welche Firma ist ${e.name}?`}>
+                          {e.auswahl.map((f) => (
+                            <button key={f.companyId} type="button" className="btn radar-wahl__firma" onClick={() => waehlen(e.discoveryId, { companyId: f.companyId, name: f.name, ort: f.ort })}>
+                              <span>{f.name}</span>
+                              {f.ort && <span className="muted">{f.ort}</span>}
+                            </button>
+                          ))}
+                          {e.domain && (
+                            <button type="button" className="btn radar-wahl__firma" onClick={() => waehlen(e.discoveryId, "website")}>
+                              <span>Keine davon</span>
+                              <span className="muted">über {e.domain} anlegen</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="org-row__actions">
-                      <button type="button" className="btn" onClick={() => void window.api.discovery.warteschlangeErneut(e.discoveryId).then(warteUebernehmen)}>
-                        Erneut versuchen
-                      </button>
+                      {!e.auswahl?.length && (
+                        <button type="button" className="btn" onClick={() => void window.api.discovery.warteschlangeErneut(e.discoveryId).then(warteUebernehmen)}>
+                          Erneut versuchen
+                        </button>
+                      )}
                       <button type="button" className="btn" onClick={() => void window.api.discovery.warteschlangeErneut(e.discoveryId, "dismissed").then(warteUebernehmen)}>
                         Ignorieren
                       </button>
@@ -484,6 +510,9 @@ export function DiscoveryRadar(): JSX.Element {
                 {!kostenlos && gesamtOffen > rows.length ? `, die besten ${rows.length} siehst du hier` : ""}.
                 {formUnklar > 0
                   ? ` Bei ${formUnklar} weiteren, die sonst passen, steht die Rechtsform nicht fest${formAusstehend > 0 ? ` (${formAusstehend === formUnklar ? "die Prüfung steht noch aus" : `bei ${formAusstehend} steht die Prüfung noch aus`})` : ""}.`
+                  : ""}
+                {ohneZuordnung > 0
+                  ? ` ${ohneZuordnung === 1 ? "Eine weitere passt, ließ sich aber keiner Firma" : `${ohneZuordnung} weitere passen, ließen sich aber keiner Firma`} eindeutig zuordnen: Klick auf „Importieren“, dann wählst du sie aus.`
                   : ""}
                 {zahlen.ohnePunkte.length > 0 ? ` Ohne Punkte: ${zahlen.ohnePunkte.join(", ")}.` : ""}
               </p>
@@ -566,6 +595,11 @@ export function DiscoveryRadar(): JSX.Element {
                             title="Diese Firma steht schon in Meine Firmen"
                           >
                             bekannt
+                          </span>
+                        )}
+                        {r.zuordnungOffen && (
+                          <span className="radar-badge radar-known" title={`Beim letzten Versuch: ${r.zuordnungOffen}.`}>
+                            nicht zugeordnet
                           </span>
                         )}
                         {r.rechtsformOffen && r.matchScore !== null && (

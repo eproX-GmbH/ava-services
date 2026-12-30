@@ -11,6 +11,16 @@ export interface RadarWarteKandidat {
   country?: string;
 }
 
+/** Eine Registerfirma, die gemeint sein koennte. */
+export interface RadarAuswahlFirma {
+  companyId: string;
+  name: string;
+  ort: string | null;
+}
+
+/** Entscheidung des Nutzers: diese Registerfirma, oder keine davon (ueber die Website anlegen). */
+export type RadarWahl = { companyId: string; name?: string; ort?: string | null } | "website";
+
 export type RadarWarteStatus = "wartet" | "laeuft" | "fehler";
 
 export interface RadarWarteEintrag extends RadarWarteKandidat {
@@ -20,6 +30,9 @@ export interface RadarWarteEintrag extends RadarWarteKandidat {
   am: string;
   /** Nur bei status "fehler": warum der Import nicht ging, in Worten. */
   grund?: string;
+  /** Nur bei status "fehler": Registerfirmen zur Wahl. */
+  auswahl?: RadarAuswahlFirma[];
+  wahl?: RadarWahl;
 }
 
 export interface RadarWarteErgebnis {

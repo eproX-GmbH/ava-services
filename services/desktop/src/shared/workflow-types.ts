@@ -214,6 +214,19 @@ export interface WorkflowNodeRun {
   platzhalter?: Record<string, unknown>;
 }
 
+/** Bestellte und wirklich uebernommene Firmen eines Laufs („die besten 20“ aus dem Radar). */
+export interface WorkflowZiel {
+  gewuenscht: number;
+  erreicht: number;
+  /** Ein Satz mit dem Grund, wenn es weniger wurden. */
+  hinweis?: string;
+}
+
+/** Durchgelaufen, aber weniger als bestellt: „0 von 20 übernommen“ statt nur „erfolgreich“ (PM-2026-0114). */
+export function zielVerfehltText(status: string, ziel: WorkflowZiel | null | undefined): string | null {
+  return status === "success" && ziel && ziel.erreicht < ziel.gewuenscht ? `${ziel.erreicht} von ${ziel.gewuenscht} übernommen` : null;
+}
+
 export interface WorkflowExecution {
   id: string;
   workflowId: string;
@@ -241,6 +254,7 @@ export interface WorkflowExecution {
   nodeRuns: Record<string, WorkflowNodeRun[]>;
   pausedAt?: { node: string; reason: "confirmation" | "wait" | "quota"; approvalId?: string };
   summary?: string;
+  ziel?: WorkflowZiel;
   error?: string;
 }
 
@@ -292,7 +306,7 @@ export interface WorkflowListEntry {
   enabled: boolean;
   trigger: WorkflowTrigger;
   nodeCount: number;
-  lastRun?: { id: string; status: WorkflowExecutionStatus; startedAt: string; summary?: string } | null;
+  lastRun?: { id: string; status: WorkflowExecutionStatus; startedAt: string; summary?: string; ziel?: WorkflowZiel } | null;
   nextRunAt?: string | null;
   openApprovals: number;
   /** Laeuft selbststaendig (settings.autonomous). */

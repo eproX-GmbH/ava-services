@@ -395,6 +395,8 @@ const api = {
         /** Wie weit ihre Pruefung ist und, wenn sie nicht ging, warum. */
         rechtsformStand: import("../shared/radar-ziel").RechtsformStand;
         rechtsformGrund: string | null;
+        /** Ein Import scheiterte daran, dass sich keine Firma dazu bestimmen liess: der Grund. */
+        zuordnungOffen: string | null;
       }>;
       /** Free-Plan: so viele weitere Treffer gibt es, ohne dass sie geliefert werden. */
       gesperrt?: { weitere: number };
@@ -406,6 +408,8 @@ const api = {
       passendeOhneRechtsform?: number;
       /** Davon mit noch ausstehender Pruefung. */
       passendeFormAusstehend?: number;
+      /** Dazu so viele, die passen, sich aber keiner Firma zuordnen liessen. */
+      passendeOhneZuordnung?: number;
       gesamtOffen?: number;
       /** Offene Firmen ohne Punkte, gezaehlt nach Grund. */
       ohnePunkte?: Record<import("../shared/radar-ziel").OhnePunkte, number>;
@@ -426,6 +430,7 @@ const api = {
           transactionId: string | null;
           ohneOrt: string[];
           ohneZuordnung: string[];
+          offene: Array<{ discoveryId: string; name: string; grund: string; auswahl: Array<{ companyId: string; name: string; ort: string | null }> }>;
           hinweise: string[];
         }
       | { error: string }
@@ -452,6 +457,8 @@ const api = {
     warteschlangeIgnorierteZurueck: (): Promise<{ zurueckgeholt: number } | { error: string }> => ipcRenderer.invoke("discovery:warteschlange:ignorierteZurueck"),
     warteschlangeErneut: (discoveryId: string, entscheidung?: "imported" | "dismissed"): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> =>
       ipcRenderer.invoke("discovery:warteschlange:erneut", discoveryId, entscheidung),
+    warteschlangeWaehlen: (discoveryId: string, wahl: import("../shared/radar-warteschlange-types").RadarWahl): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> =>
+      ipcRenderer.invoke("discovery:warteschlange:waehlen", discoveryId, wahl),
     warteschlangeVerwerfen: (discoveryId: string): Promise<import("../shared/radar-warteschlange-types").RadarWarteStand> => ipcRenderer.invoke("discovery:warteschlange:verwerfen", discoveryId),
     onWarteschlange: (cb: (stand: import("../shared/radar-warteschlange-types").RadarWarteStand) => void): (() => void) => {
       const h = (_e: Electron.IpcRendererEvent, stand: import("../shared/radar-warteschlange-types").RadarWarteStand): void => cb(stand);

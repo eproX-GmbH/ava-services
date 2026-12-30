@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { OrgWorkflowRow, WorkflowApproval, WorkflowExecution, WorkflowListEntry, WorkflowProgressFrame, WorkflowTrigger } from "../../../shared/workflow-types";
+import { zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowListEntry, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
 import { ArrowRightIcon, PlayIcon, TriggerIcon } from "../components/workflow-icons";
 
 const TAGE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -72,7 +72,10 @@ export function zeitpunktText(iso: string): string {
   return d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function statusPill(status: string): JSX.Element {
+export function statusPill(status: string, ziel?: WorkflowZiel | null): JSX.Element {
+  // Durchgelaufen, aber weniger als bestellt: nicht gruen (PM-2026-0114).
+  const verfehlt = zielVerfehltText(status, ziel);
+  if (verfehlt) return <span className="pill pill--paused" title={ziel?.hinweis}>{verfehlt}</span>;
   const cls = status === "success" ? "pill--connected" : status === "error" ? "pill--error" : status === "running" ? "pill--polling" : status === "paused" || status === "waiting" ? "pill--paused" : "pill--connecting";
   const label = status === "success" ? "erfolgreich" : status === "error" ? "Fehler" : status === "running" ? "läuft" : status === "paused" ? "wartet auf Freigabe" : status === "waiting" ? "wartet auf Vorgang" : status === "cancelled" ? "abgebrochen" : status;
   return <span className={`pill ${cls}`}>{label}</span>;
@@ -463,7 +466,7 @@ export function Workflows(): JSX.Element {
                   <dd>
                     {w.lastRun ? (
                       <>
-                        {statusPill(w.lastRun.status)}
+                        {statusPill(w.lastRun.status, w.lastRun.ziel)}
                         <span>{zeitpunktText(w.lastRun.startedAt)}</span>
                       </>
                     ) : (

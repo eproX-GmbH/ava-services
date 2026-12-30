@@ -57,11 +57,26 @@ await pruefe("mehrdeutig → offen mit Auswahl, Suchfehler → offen, nichts ohn
   });
   const r = await D.decideCandidates(gw, [k("meyer-technik.de", "Meyer Technik", "Herford"), k("alpha.de", "Alpha GmbH", "Köln")]);
   assert.equal(r.importiert, 0);
-  assert.deepEqual(r.ohneZuordnungIds, ["meyer-technik.de", "alpha.de"]);
+  assert.deepEqual(r.ohneZuordnung, ["Meyer Technik", "Alpha GmbH"]);
+  assert.deepEqual(r.offene.map((o) => [o.discoveryId, o.auswahl.map((a) => a.companyId)]), [["meyer-technik.de", ["A_HRB_1", "A_HRB_2"]], ["alpha.de", []]]);
+  assert.match(r.offene[1].grund, /gerade nicht möglich/);
   assert.ok(r.hinweise.some((h) => /Welche ist es/.test(h)));
   assert.ok(r.hinweise.some((h) => /nicht möglich/.test(h)));
   assert.ok(!gw.aufrufe.some((a) => a.pfad === "/v1/companies/web"));
   assert.ok(!gw.aufrufe.some((a) => a.pfad === "/v1/imports/by-ids"));
+});
+
+await pruefe("Wahl des Nutzers: gewaehlte Registerfirma ohne neuen Abgleich, „keine davon“ ueber die Website", async () => {
+  const gw = gateway({
+    "/v1/companies/web": { companyId: "WEB_AREUS_DE", neu: true },
+    "/v1/imports/by-ids": { transactionId: "tx9" },
+    "/v1/discovery/decisions": (b) => ({ saved: b.decisions.length }),
+  });
+  const r = await D.decideCandidates(gw, [{ ...k("meyer-technik.de", "Meyer Technik", "Herford"), wahl: { companyId: "A_HRB_2", name: "Meyer Technik GmbH" } }, { ...k("areus.de", "Areus Engineering GmbH", "Herrenberg"), wahl: "website" }]);
+  assert.equal(r.importiert, 2);
+  assert.deepEqual(gw.aufrufe.find((a) => a.pfad === "/v1/imports/by-ids").body.companyIds, ["A_HRB_2", "WEB_AREUS_DE"]);
+  assert.ok(!gw.aufrufe.some((a) => a.pfad === "/v1/companies/zuordnen"));
+  assert.deepEqual(r.offene, []);
 });
 
 await pruefe("ohne Namensbezug im Register → Firma ohne Registereintrag ueber die Website", async () => {

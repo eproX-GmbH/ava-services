@@ -29,6 +29,7 @@ check(Z.radarPausiert(50, 50) && !Z.radarPausiert(50, 49) && !Z.radarPausiert(0,
 check(Z.istPassend({ matchScore: 70 }) && !Z.istPassend({ matchScore: 69 }) && !Z.istPassend({ matchScore: null }) && !Z.istPassend({ matchScore: 90, bereitsInAva: true }), "passend: ab 70 Punkten, nicht schon in Meine Firmen");
 const zaehlung = [{ matchScore: 90 }, { matchScore: 70, bereitsInAva: true }, { matchScore: 69, bereitsInAva: true }, { matchScore: 95, bereitsInAva: true, rechtsformOffen: true }, { matchScore: null, bereitsInAva: true }];
 check(zaehlung.filter(Z.istPassend).length === 1 && zaehlung.filter(Z.passtUndBekannt).length === 1, "neue und bereits bekannte passende getrennt gezählt (PM-2026-0077)");
+check(!Z.istPassend({ matchScore: 100, zuordnungOffen: "mehrere" }) && Z.passtOhneZuordnung({ matchScore: 100, zuordnungOffen: "mehrere" }) && !Z.passtOhneZuordnung({ matchScore: 60, zuordnungOffen: "mehrere" }) && !Z.passtOhneZuordnung({ matchScore: 100 }), "nicht zuordenbare zählen nicht für das Ziel (PM-2026-0114)");
 check(Z.radarZiel(-1) === 50 && Z.radarZiel("x") === 50 && Z.radarZiel(1e9) === Z.RADAR_ZIEL_MAX && Z.radarZiel(12.7) === 12, "unsinnige Werte werden begrenzt");
 const HEUTE = Z.radarTag(new Date());
 const tag = (o: object) => ({ tag: HEUTE, suchen: 1, leer: 0, profil: "x", ...o });
