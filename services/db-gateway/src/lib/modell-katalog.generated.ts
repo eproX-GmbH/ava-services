@@ -115,8 +115,19 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   },
   {
     "provider": "openai",
+    "id": "gpt-6.3-astra",
+    "label": "GPT-6.3 Astra (frontier, neu)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1050000,
+    "costClass": "high",
+    "recommended": false,
+    "tier": 4
+  },
+  {
+    "provider": "openai",
     "id": "gpt-6.2-astra",
-    "label": "GPT-6.2 Astra (frontier, neu)",
+    "label": "GPT-6.2 Astra",
     "tools": true,
     "vision": true,
     "contextWindow": 1050000,
@@ -127,7 +138,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-6.2-sol",
-    "label": "GPT-6.2 Sol (neu)",
+    "label": "GPT-6.2 Sol",
     "tools": true,
     "vision": true,
     "contextWindow": 1050000,
@@ -171,7 +182,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-6.1-terra",
-    "label": "GPT-6.1 Terra (neu)",
+    "label": "GPT-6.1 Terra",
     "tools": true,
     "vision": true,
     "contextWindow": 1050000,
@@ -240,7 +251,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
     "label": "GPT-5.5",
     "tools": true,
     "vision": true,
-    "contextWindow": 1000000,
+    "contextWindow": 1050000,
     "costClass": "mid",
     "recommended": false,
     "tier": 4
@@ -281,7 +292,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-5.4-nano",
-    "label": "GPT-5.4 nano (läuft aus)",
+    "label": "GPT-5.4 nano (endet 01.04.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 400000,
@@ -292,7 +303,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-4.1",
-    "label": "GPT-4.1 (läuft aus)",
+    "label": "GPT-4.1 (endet 14.01.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -303,7 +314,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-4.1-mini",
-    "label": "GPT-4.1 mini (läuft aus)",
+    "label": "GPT-4.1 mini (endet 14.01.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -314,7 +325,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-4o",
-    "label": "GPT-4o (läuft aus)",
+    "label": "GPT-4o (endet 14.01.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 128000,
@@ -325,7 +336,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "openai",
     "id": "gpt-4o-mini",
-    "label": "GPT-4o mini (läuft aus)",
+    "label": "GPT-4o mini (endet 14.01.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 128000,
@@ -336,7 +347,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "anthropic",
     "id": "claude-fable-5-2",
-    "label": "Claude Fable 5.2 (frontier, neu)",
+    "label": "Claude Fable 5.2 (frontier)",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -352,6 +363,17 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
     "vision": true,
     "contextWindow": 1000000,
     "costClass": "high",
+    "recommended": false,
+    "tier": 4
+  },
+  {
+    "provider": "anthropic",
+    "id": "claude-opus-5-6",
+    "label": "Claude Opus 5.6 (neu)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1000000,
+    "costClass": "mid",
     "recommended": false,
     "tier": 4
   },
@@ -390,13 +412,24 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   },
   {
     "provider": "anthropic",
+    "id": "claude-sonnet-5-6",
+    "label": "Claude Sonnet 5.6 (neu)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1000000,
+    "costClass": "mid",
+    "recommended": true,
+    "tier": 4
+  },
+  {
+    "provider": "anthropic",
     "id": "claude-sonnet-5-5",
     "label": "Claude Sonnet 5.5",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
     "costClass": "mid",
-    "recommended": true,
+    "recommended": false,
     "tier": 4
   },
   {
@@ -446,7 +479,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "anthropic",
     "id": "claude-haiku-5-5",
-    "label": "Claude Haiku 5.5 (neu, günstig)",
+    "label": "Claude Haiku 5.5 (günstig)",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -479,7 +512,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "anthropic",
     "id": "claude-opus-4-5",
-    "label": "Claude Opus 4.5 (läuft aus)",
+    "label": "Claude Opus 4.5 (endet 22.01.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 200000,
@@ -490,7 +523,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "google",
     "id": "gemini-4-carbon",
-    "label": "Gemini 4 Carbon (frontier, neu)",
+    "label": "Gemini 4 Carbon (frontier)",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -501,7 +534,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "google",
     "id": "gemini-4-neon",
-    "label": "Gemini 4 Neon (neu)",
+    "label": "Gemini 4 Neon",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -511,13 +544,24 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   },
   {
     "provider": "google",
+    "id": "gemini-helium",
+    "label": "Gemini Helium (neu)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1048576,
+    "costClass": "cheap",
+    "recommended": true,
+    "tier": 3
+  },
+  {
+    "provider": "google",
     "id": "gemini-4-hydrogen",
-    "label": "Gemini 4 Hydrogen (neu)",
+    "label": "Gemini 4 Hydrogen",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
     "costClass": "cheap",
-    "recommended": true,
+    "recommended": false,
     "tier": 3
   },
   {
@@ -611,7 +655,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "mistral",
     "id": "mistral-medium-latest",
-    "label": "Mistral Medium 3.5 (läuft aus)",
+    "label": "Mistral Medium 3.5 (endet 30.04.2027)",
     "tools": true,
     "vision": true,
     "contextWindow": 262000,
@@ -690,7 +734,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
     "id": "deepseek-v4-flash",
     "label": "DeepSeek V4 Flash (alter Name)",
     "tools": true,
-    "vision": false,
+    "vision": true,
     "contextWindow": 1000000,
     "costClass": "cheap",
     "recommended": false,
@@ -699,7 +743,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "xai",
     "id": "grok-4.7",
-    "label": "Grok 4.7 (frontier, neu)",
+    "label": "Grok 4.7 (frontier)",
     "tools": true,
     "vision": true,
     "contextWindow": 500000,
@@ -732,7 +776,7 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   {
     "provider": "qwen",
     "id": "qwen4-max",
-    "label": "Qwen4 Max (neu)",
+    "label": "Qwen4 Max",
     "tools": true,
     "vision": true,
     "contextWindow": 1000000,
@@ -753,13 +797,35 @@ export const MODELL_KATALOG: readonly ModellKatalogEintrag[] = [
   },
   {
     "provider": "qwen",
-    "id": "qwen3.8-flash",
-    "label": "Qwen3.8 Flash (günstig)",
+    "id": "qwen3.7-plus",
+    "label": "Qwen3.7 Plus (ausgewogen)",
     "tools": true,
-    "vision": false,
+    "vision": true,
     "contextWindow": 1000000,
     "costClass": "cheap",
     "recommended": false,
     "tier": 2
+  },
+  {
+    "provider": "qwen",
+    "id": "qwen3.8-flash",
+    "label": "Qwen3.8 Flash (günstig)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1000000,
+    "costClass": "cheap",
+    "recommended": false,
+    "tier": 2
+  },
+  {
+    "provider": "qwen",
+    "id": "qwen4-35b-a3b",
+    "label": "Qwen4 35B (sehr günstig, neu)",
+    "tools": true,
+    "vision": true,
+    "contextWindow": 1000000,
+    "costClass": "cheap",
+    "recommended": false,
+    "tier": 1
   }
 ];

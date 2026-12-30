@@ -1,7 +1,7 @@
 // O4 — Modell-Preise fuer das Metering (USD je 1 Mio. Tokens).
 // Kopie von packages/ai-provider/src/pricing.ts (das Paket ist nicht als
 // Gateway-Dependency veroeffentlicht). Bei Aenderungen beide pflegen.
-// Schaetzwerte, Stand 2026-12-04.
+// Schaetzwerte, Stand 2026-12-30.
 
 interface ModelPricing {
   provider: string;
@@ -58,9 +58,9 @@ const PRICING: readonly ModelPricing[] = [
   { provider: "anthropic", modelIdPrefix: "claude-opus-4-6", inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
   { provider: "anthropic", modelIdPrefix: "claude-opus-4-7", inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
   { provider: "anthropic", modelIdPrefix: "claude-opus-4-8", inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
-  { provider: "google", modelIdPrefix: "gemini-3.8-flash", inputPerMTok: 0.75, outputPerMTok: 3.75, cacheReadPerMTok: 0.075 },
+  { provider: "google", modelIdPrefix: "gemini-3.8-flash", inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.15 },
   { provider: "google", modelIdPrefix: "gemini-3.7-flash", inputPerMTok: 0.75, outputPerMTok: 3.75, cacheReadPerMTok: 0.075 },
-  { provider: "google", modelIdPrefix: "gemini-3.6-flash", inputPerMTok: 0.75, outputPerMTok: 3.75, cacheReadPerMTok: 0.075 },
+  { provider: "google", modelIdPrefix: "gemini-3.6-flash", inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.15 },
   { provider: "google", modelIdPrefix: "gemini-3.5-flash-lite", inputPerMTok: 0.3, outputPerMTok: 2.5, cacheReadPerMTok: 0.03 },
   { provider: "google", modelIdPrefix: "gemini-3.5-flash", inputPerMTok: 1.5, outputPerMTok: 9, cacheReadPerMTok: 0.15 },
   { provider: "google", modelIdPrefix: "gemini-3.1-flash-lite", inputPerMTok: 0.25, outputPerMTok: 1.5, cacheReadPerMTok: 0.025 },
@@ -76,7 +76,7 @@ const PRICING: readonly ModelPricing[] = [
   // Normalstufe gerechnet), Claude Fable 5.2 / Haiku 5.5 (Haiku: Preis bis
   // 100 k Prompt, darueber 0,50 / 2,50), Gemini 4, xAI, DeepSeek (Spitzen-
   // tarif, ausserhalb halbiert) und Qwen (international). Gemini 3.8 / 3.6
-  // Flash kosten ab 2027-01-01 1,50 / 7,50 — dann hier anheben.
+  // Flash kosten ab 2027-01-01 1,50 / 7,50 (am 2026-12-30 angehoben).
   { provider: "openai", modelIdPrefix: "gpt-6.2-astra", inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4 },
   { provider: "openai", modelIdPrefix: "gpt-6.2-sol", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
   { provider: "openai", modelIdPrefix: "gpt-6.1-terra", inputPerMTok: 1, outputPerMTok: 5, cacheReadPerMTok: 0.05 },
@@ -99,10 +99,20 @@ const PRICING: readonly ModelPricing[] = [
   { provider: "deepseek", modelIdPrefix: "deepseek-flash", inputPerMTok: 0.3, outputPerMTok: 1.2, cacheReadPerMTok: 0.006 },
   { provider: "deepseek", modelIdPrefix: "deepseek-v4-flash", inputPerMTok: 0.3, outputPerMTok: 1.2, cacheReadPerMTok: 0.006 },
   { provider: "deepseek", modelIdPrefix: "deepseek-v4-pro", inputPerMTok: 1.32, outputPerMTok: 3.96, cacheReadPerMTok: 0.044 },
-  { provider: "qwen", modelIdPrefix: "qwen4-max", inputPerMTok: 1.5, outputPerMTok: 4.5 },
-  { provider: "qwen", modelIdPrefix: "qwen3.8-max", inputPerMTok: 2, outputPerMTok: 6 },
-  { provider: "qwen", modelIdPrefix: "qwen3.7-plus", inputPerMTok: 0.4, outputPerMTok: 1.6 },
-  { provider: "qwen", modelIdPrefix: "qwen3.8-flash", inputPerMTok: 0.15, outputPerMTok: 0.47 },
+  { provider: "qwen", modelIdPrefix: "qwen4-max", inputPerMTok: 1.5, outputPerMTok: 4.5, cacheReadPerMTok: 0.15 },
+  { provider: "qwen", modelIdPrefix: "qwen3.8-max", inputPerMTok: 2, outputPerMTok: 6, cacheReadPerMTok: 0.2 },
+  { provider: "qwen", modelIdPrefix: "qwen3.7-plus", inputPerMTok: 0.4, outputPerMTok: 1.6, cacheReadPerMTok: 0.04 },
+  { provider: "qwen", modelIdPrefix: "qwen3.8-flash", inputPerMTok: 0.15, outputPerMTok: 0.47, cacheReadPerMTok: 0.015 },
+  // ---- Rundumschlag 2026-12-30 (Listenpreise der Anbieter, abgerufen am 2026-12-30)
+  // Aufschlaege fuer lange Eingaben (GPT-6.3 Astra ab 272 k doppelt) bildet
+  // die Tabelle nicht ab.
+  { provider: "openai", modelIdPrefix: "gpt-6.3-astra", inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4 },
+  { provider: "anthropic", modelIdPrefix: "claude-opus-5-6", inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
+  { provider: "anthropic", modelIdPrefix: "claude-sonnet-5-6", inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
+  { provider: "google", modelIdPrefix: "gemini-helium", inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.075 },
+  { provider: "mistral", modelIdPrefix: "mistral-5-flash", inputPerMTok: 0.21, outputPerMTok: 0.6, cacheReadPerMTok: 0.025 },
+  { provider: "mistral", modelIdPrefix: "mistral-5-nano", inputPerMTok: 0.105, outputPerMTok: 0.3, cacheReadPerMTok: 0.0125 },
+  { provider: "qwen", modelIdPrefix: "qwen4-35b-a3b", inputPerMTok: 0.06, outputPerMTok: 0.36, cacheReadPerMTok: 0.006 },
 ];
 
 export function findPricing(provider: string, modelId: string): ModelPricing | null {

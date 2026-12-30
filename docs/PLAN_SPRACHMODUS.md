@@ -456,3 +456,16 @@ Leitfaeden Live / WebRTC / Sitzungen / Delegation, Abkuendigungen, Preise).
     `languages[]`), `gpt-4o-transcribe` als Rueckfall bei HTTP 400/404
     (`main/app/transkription.ts`). Die Feldschreibweise `languages[]` folgt
     den anderen Listenfeldern der API-Referenz und ist nicht live geprueft.
+
+### Nachtrag 2026-12-30: GPT Live 1.2
+
+Stand der OpenAI-Dokumentation vom 2026-12-30 (Changelog, Modellseite
+`gpt-live-1.2`, Leitfaden Live).
+
+- `gpt-live-1.2` (seit 2026-12-18): Endpunkt `POST /v1/live/sessions`,
+  Client-Delegation und Preis fuer Sprache (0,05 $/Min, Standby 0,02 $) wie 1.1.
+  Neu: Bild aus der Kamera (0,07 $/Min, nutzt AVA nicht), weitere Stimmen,
+  `session.speech_eagerness` (`low`/`medium`/`high`).
+- Umgesetzt: `LIVE_MODELL = "gpt-live-1.2"`, bei HTTP 400/404 einmal
+  `gpt-live-1.1`, danach wie bisher die Realtime-Fassung. Nicht mit einer
+  echten Sitzung geprueft (kostet Geld).

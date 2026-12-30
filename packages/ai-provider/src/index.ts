@@ -162,7 +162,7 @@ export function getLLM(): LanguageModel {
       const pxA = proxyOpts("anthropic");
       if (pxA) {
         const client = createAnthropic({ apiKey: pxA.apiKey, baseURL: pxA.baseURL, headers: pxA.headers, fetch: pxA.fetch });
-        return client(model ?? "claude-sonnet-4-6");
+        return client(model ?? "claude-sonnet-5-6");
       }
       const subscriptionToken = process.env.ANTHROPIC_AUTH_TOKEN;
       if (subscriptionToken && subscriptionToken.length > 0) {
@@ -171,12 +171,12 @@ export function getLLM(): LanguageModel {
           headers: { "x-api-key": "" },
           fetch: makeAnthropicOAuthFetch(globalThis.fetch, subscriptionToken),
         });
-        return client(model ?? "claude-sonnet-4-6");
+        return client(model ?? "claude-sonnet-5-6");
       }
       const client = createAnthropic({
         apiKey: requireEnv("ANTHROPIC_API_KEY"),
       });
-      return client(model ?? "claude-sonnet-4-6");
+      return client(model ?? "claude-sonnet-5-6");
     }
     case "google": {
       const px = proxyOpts("google");
@@ -186,7 +186,7 @@ export function getLLM(): LanguageModel {
         headers: px?.headers,
         fetch: px?.fetch,
       });
-      return client(model ?? "gemini-4-hydrogen");
+      return client(model ?? "gemini-helium");
     }
     case "mistral": {
       const px = proxyOpts("mistral");
@@ -376,8 +376,8 @@ const DEFAULT_LLM_MODEL: Record<string, string> = {
   // 2026-12-04: gpt-4o-mini laeuft aus (2027-01-14), gemini-2.5-pro ist seit
   // 2026-12-01 abgeschaltet → Katalog-Empfehlungen als Rueckfall.
   openai: "gpt-6-luna",
-  anthropic: "claude-sonnet-4-6",
-  google: "gemini-4-hydrogen",
+  anthropic: "claude-sonnet-5-6",
+  google: "gemini-helium",
   mistral: "mistral-large-latest",
   // v0.1.219 — qwen3:8b ersetzt das alte qwen2.5:3b. Siehe Kommentar
   // in getLLM() für die Begründung (3B war für Tool-Calls zu schwach).

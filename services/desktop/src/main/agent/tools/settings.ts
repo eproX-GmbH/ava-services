@@ -157,7 +157,7 @@ export function buildSettingsTools(deps: SettingsToolDeps): Tool[] {
         model: {
           type: "string",
           description:
-            "Optional model id for this provider (e.g. 'llama3.2:3b', 'gpt-6-luna', 'claude-sonnet-5-5', 'gemini-3.8-flash', 'mistral-large-latest').",
+            "Optional model id for this provider (e.g. 'llama3.2:3b', 'gpt-6-luna', 'claude-sonnet-5-6', 'gemini-helium', 'mistral-large-latest').",
         },
       },
       required: ["kind"],

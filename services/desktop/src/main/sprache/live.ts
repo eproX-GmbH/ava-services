@@ -1,10 +1,9 @@
 // Sprachmodus — GPT Live statt Realtime API (2026-09-25).
 //
-// 2026-12-04: gpt-live-1.1 (seit 2026-11-19; bessere mehrsprachige
-// Aussprache, stabilerer Akzent, genauere Transkription) ist das
-// Standardmodell. Endpunkt, Sitzungsformat, Ereignisse und Preis sind
-// gleich. gpt-live-1 ist abgekuendigt (Abschaltung 2027-06-01) und bleibt
-// bis dahin Rueckfall, falls ein Konto 1.1 noch nicht annimmt.
+// 2026-12-30: gpt-live-1.2 (seit 2026-12-18) ist das Standardmodell. Endpunkt,
+// Sitzungsformat und Preis fuer Sprache sind gleich; neu sind Bild aus der
+// Kamera (nutzt AVA nicht) und weitere Stimmen. gpt-live-1.1 bleibt Rueckfall,
+// falls ein Konto 1.2 noch nicht annimmt (gpt-live-1 endet am 2027-06-01).
 //
 // GPT Live ist OpenAIs aktuelles Sprachmodell: eine Stimme, die Denken und
 // Werkzeuge an ein Backend delegiert — bei uns an den Chat-Orchestrator
@@ -19,9 +18,9 @@ import type { LlmProviderManager } from "../agent/providers/manager";
 import type { SpracheStimme } from "../../shared/types";
 import { liveInstruktionen } from "./instruktionen";
 
-export const LIVE_MODELL = "gpt-live-1.1";
-/** Vorgaenger, nur als Rueckfall bei HTTP 400/404 (Abschaltung 2027-06-01). */
-export const LIVE_MODELL_RUECKFALL = "gpt-live-1";
+export const LIVE_MODELL = "gpt-live-1.2";
+/** Vorgaenger, nur als Rueckfall bei HTTP 400/404. */
+export const LIVE_MODELL_RUECKFALL = "gpt-live-1.1";
 
 export interface LiveSitzung {
   sessionId: string;

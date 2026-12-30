@@ -300,10 +300,24 @@ const OPENAI_LLM: CatalogEntry[] = [
   // gpt-5 / -mini / -nano / -pro und o3 (2026-12-11). "laeuft aus" im Label:
   // gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini (datierte Fassungen enden
   // 2027-01-14), gpt-5.4-nano (2027-04-01).
+  // Rundumschlag 2026-12-30 (/models/gpt-6.3-astra, /changelog, /deprecations):
+  // GPT-6.3 Astra (seit 2026-12-11, Preis wie 6.2: 8 $ / 40 $, ab 272 k
+  // Eingabe 16 $ / 60 $) ist das Flaggschiff. Weitere 6.3-Stufen gibt es nicht.
+  // gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini enden samt undatierter Namen am
+  // 2027-01-14; das Datum steht jetzt im Label.
+  {
+    provider: "openai",
+    id: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra (frontier, neu)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_050_000 },
+    costClass: "high",
+    tier: 4,
+  },
   {
     provider: "openai",
     id: "gpt-6.2-astra",
-    label: "GPT-6.2 Astra (frontier, neu)",
+    label: "GPT-6.2 Astra",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_050_000 },
     costClass: "high",
@@ -312,7 +326,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-6.2-sol",
-    label: "GPT-6.2 Sol (neu)",
+    label: "GPT-6.2 Sol",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_050_000 },
     costClass: "mid",
@@ -348,7 +362,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-6.1-terra",
-    label: "GPT-6.1 Terra (neu)",
+    label: "GPT-6.1 Terra",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_050_000 },
     costClass: "cheap",
@@ -410,7 +424,7 @@ const OPENAI_LLM: CatalogEntry[] = [
     id: "gpt-5.5",
     label: "GPT-5.5",
     role: "llm",
-    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
+    capabilities: { tools: true, vision: true, contextWindow: 1_050_000 },
     costClass: "mid",
     tier: 4,
   },
@@ -445,7 +459,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-5.4-nano",
-    label: "GPT-5.4 nano (läuft aus)",
+    label: "GPT-5.4 nano (endet 01.04.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 400_000 },
     costClass: "cheap",
@@ -455,7 +469,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-4.1",
-    label: "GPT-4.1 (läuft aus)",
+    label: "GPT-4.1 (endet 14.01.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "mid",
@@ -464,7 +478,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-4.1-mini",
-    label: "GPT-4.1 mini (läuft aus)",
+    label: "GPT-4.1 mini (endet 14.01.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "cheap",
@@ -473,7 +487,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-4o",
-    label: "GPT-4o (läuft aus)",
+    label: "GPT-4o (endet 14.01.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 128_000 },
     costClass: "mid",
@@ -482,7 +496,7 @@ const OPENAI_LLM: CatalogEntry[] = [
   {
     provider: "openai",
     id: "gpt-4o-mini",
-    label: "GPT-4o mini (läuft aus)",
+    label: "GPT-4o mini (endet 14.01.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 128_000 },
     costClass: "cheap",
@@ -562,10 +576,18 @@ const ANTHROPIC_LLM: CatalogEntry[] = [
   // claude-opus-4-5 endet am 2027-01-22. Fable 5.2 prueft bei jedem Konto,
   // ob zurueckgespielte thinking-Bloecke zum Verlauf passen; der Desktop-
   // Agent spielt keine thinking-Bloecke zurueck, das greift hier nicht.
+  // Rundumschlag 2026-12-30: Opus 5.6 und Sonnet 5.6 (seit 2026-12-21) zum
+  // Preis der 5.5er (4 $ / 20 $ und 2 $ / 10 $). Sonnet 5.6 ist die neue
+  // Empfehlung. Beide: Denken immer an, erzwungene Werkzeugwahl, temperature
+  // und Prefill geben 400. Das regelt @ai-sdk/anthropic ab 2.0.118; aeltere
+  // Fassungen kennen die Claude-5-Reihe nicht (4.096 Ausgabe-Token, erzwungene
+  // Werkzeugwahl bei strukturierten Antworten) → Paket nicht zuruecksetzen.
+  // Opus 5.6 verlangt 30 Tage Datenspeicherung bei Anthropic: Konten mit
+  // Zero Data Retention bekommen 400 und nehmen Opus 5.5.
   {
     provider: "anthropic",
     id: "claude-fable-5-2",
-    label: "Claude Fable 5.2 (frontier, neu)",
+    label: "Claude Fable 5.2 (frontier)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "high",
@@ -578,6 +600,15 @@ const ANTHROPIC_LLM: CatalogEntry[] = [
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "high",
+    tier: 4,
+  },
+  {
+    provider: "anthropic",
+    id: "claude-opus-5-6",
+    label: "Claude Opus 5.6 (neu)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
+    costClass: "mid",
     tier: 4,
   },
   {
@@ -609,13 +640,23 @@ const ANTHROPIC_LLM: CatalogEntry[] = [
   },
   {
     provider: "anthropic",
+    id: "claude-sonnet-5-6",
+    label: "Claude Sonnet 5.6 (neu)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
+    costClass: "mid",
+    tier: 4,
+    recommended: true,
+  },
+  {
+    provider: "anthropic",
     id: "claude-sonnet-5-5",
     label: "Claude Sonnet 5.5",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "mid",
     tier: 4,
-    recommended: true,
+    // bis 2026-12-30 die Empfehlung; abgeloest durch claude-sonnet-5-6.
   },
   {
     provider: "anthropic",
@@ -657,7 +698,7 @@ const ANTHROPIC_LLM: CatalogEntry[] = [
   {
     provider: "anthropic",
     id: "claude-haiku-5-5",
-    label: "Claude Haiku 5.5 (neu, günstig)",
+    label: "Claude Haiku 5.5 (günstig)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "cheap",
@@ -687,7 +728,7 @@ const ANTHROPIC_LLM: CatalogEntry[] = [
   {
     provider: "anthropic",
     id: "claude-opus-4-5",
-    label: "Claude Opus 4.5 (läuft aus)",
+    label: "Claude Opus 4.5 (endet 22.01.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 200_000 },
     costClass: "high",
@@ -723,10 +764,14 @@ const GOOGLE_LLM: CatalogEntry[] = [
   // gemini-2.5-pro und gemini-2.5-flash (2026-12-01, Umleitung auf 3.8 Flash
   // bzw. 3.5 Flash-Lite), gemini-3.5-flash (Umleitung auf 3.6 Flash),
   // gemini-3.7-flash (steht weder in der Modell- noch in der Preisliste).
+  // Rundumschlag 2026-12-30: Gemini Helium (seit 2026-12-18, Kennung ohne „4“)
+  // ist der Nachfolger von Hydrogen zum selben Preis (1,50 $ / 7,50 $) und
+  // Googles Empfehlung fuer den Alltag. 3.8 und 3.6 Flash kosten ab
+  // 2027-01-01 dasselbe; beide Preistabellen sind darauf angehoben.
   {
     provider: "google",
     id: "gemini-4-carbon",
-    label: "Gemini 4 Carbon (frontier, neu)",
+    label: "Gemini 4 Carbon (frontier)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "mid",
@@ -735,7 +780,7 @@ const GOOGLE_LLM: CatalogEntry[] = [
   {
     provider: "google",
     id: "gemini-4-neon",
-    label: "Gemini 4 Neon (neu)",
+    label: "Gemini 4 Neon",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "mid",
@@ -744,13 +789,23 @@ const GOOGLE_LLM: CatalogEntry[] = [
   },
   {
     provider: "google",
+    id: "gemini-helium",
+    label: "Gemini Helium (neu)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_048_576 },
+    costClass: "cheap",
+    tier: 3,
+    recommended: true,
+  },
+  {
+    provider: "google",
     id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen (neu)",
+    label: "Gemini 4 Hydrogen",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "cheap",
     tier: 3,
-    recommended: true,
+    // bis 2026-12-30 die Empfehlung; abgeloest durch gemini-helium.
   },
   {
     provider: "google",
@@ -850,6 +905,10 @@ const GOOGLE_EMBED: CatalogEntry[] = [
 // 2027-04-30, Nachfolger Large 4). Entfernt: pixtral-large-latest (Ende
 // 2026-05-31), devstral-medium-latest (2026-07-31), codestral-latest
 // (2026-12-31, kein Nachfolger genannt).
+// 2026-12-30: Mistral 5 Flash und 5 Nano gibt es seit 2026-12-17 nur als
+// Public Preview: kein Widerspruch gegen Datensammlung, keine Garantie auf die
+// Endfassung. AVA verarbeitet Personendaten, deshalb erst mit der
+// allgemeinen Freigabe aufnehmen (die Preise stehen schon in pricing.ts).
 const MISTRAL_LLM: CatalogEntry[] = [
   {
     provider: "mistral",
@@ -864,7 +923,7 @@ const MISTRAL_LLM: CatalogEntry[] = [
   {
     provider: "mistral",
     id: "mistral-medium-latest",
-    label: "Mistral Medium 3.5 (läuft aus)",
+    label: "Mistral Medium 3.5 (endet 30.04.2027)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 262_000 },
     costClass: "mid",
@@ -944,7 +1003,7 @@ const DEEPSEEK_LLM: CatalogEntry[] = [
     id: "deepseek-v4-flash",
     label: "DeepSeek V4 Flash (alter Name)",
     role: "llm",
-    capabilities: { tools: true, vision: false, contextWindow: 1_000_000 },
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "cheap",
     tier: 2,
   },
@@ -957,7 +1016,7 @@ const XAI_LLM: CatalogEntry[] = [
   {
     provider: "xai",
     id: "grok-4.7",
-    label: "Grok 4.7 (frontier, neu)",
+    label: "Grok 4.7 (frontier)",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 500_000 },
     costClass: "mid",
@@ -992,7 +1051,7 @@ const QWEN_LLM: CatalogEntry[] = [
   {
     provider: "qwen",
     id: "qwen4-max",
-    label: "Qwen4 Max (neu)",
+    label: "Qwen4 Max",
     role: "llm",
     capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "mid",
@@ -1009,14 +1068,36 @@ const QWEN_LLM: CatalogEntry[] = [
     tier: 4,
     // bis 2026-12-04 die Empfehlung; abgeloest durch qwen4-max.
   },
+  // 2026-12-30 (/vision, /qwen-function-calling, /model-pricing): Qwen3.7 Plus
+  // (ausgewogen, 0,40 $ / 1,60 $) und Qwen4 35B (0,06 $ / 0,36 $) ergaenzt; beide
+  // und Qwen3.8 Flash verstehen Bilder und Werkzeuge.
+  {
+    provider: "qwen",
+    id: "qwen3.7-plus",
+    label: "Qwen3.7 Plus (ausgewogen)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
+    costClass: "cheap",
+    tier: 2,
+  },
   {
     provider: "qwen",
     id: "qwen3.8-flash",
     label: "Qwen3.8 Flash (günstig)",
     role: "llm",
-    capabilities: { tools: true, vision: false, contextWindow: 1_000_000 },
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
     costClass: "cheap",
     tier: 2,
+  },
+  {
+    provider: "qwen",
+    id: "qwen4-35b-a3b",
+    label: "Qwen4 35B (sehr günstig, neu)",
+    role: "llm",
+    capabilities: { tools: true, vision: true, contextWindow: 1_000_000 },
+    costClass: "cheap",
+    tier: 1,
+    // vorsichtig auf C eingestuft, bis ein Vergleich vorliegt.
   },
 ];
 

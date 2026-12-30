@@ -2698,3 +2698,54 @@ Brief gegen den Simulator auf dem Rechner, der Brief auch gegen den Simulator im
 
 **Noch nicht erprobt:** Joyces echte AVA mit Simulator und echtem Gateway; das echte CompLeadly (Werkzeugnamen und
 Aufbau der Rückmeldung sind dort nur teilweise belegt) und das echte Versendio.
+
+## Radar-Übernahme stand still (PM-2026-0114/0115, Patrick 30.12.) – B38, mit v0.1.1030
+
+**Befund:** Der Radar meldete „Ziel erreicht: 74 passende Firmen warten“, aber weder der Workflow („die besten 20“) noch
+der Import von Hand übernahm eine davon. Der Workflow-Lauf hieß trotzdem „erfolgreich“.
+
+**Ursache:** Drei Stellen hielten sich gegenseitig fest.
+
+| Stelle | Vorher | Jetzt |
+|---|---|---|
+| Zuordnung im Gateway (`firmen-zuordnung.ts`) | Jede ähnlich geschriebene Firma irgendwo im Land machte einen Treffer „mehrdeutig“ (Areus Engineering, Herrenberg, gegen Artus GmbH, Bad Wörishofen). Solche Treffer wurden auch nie über ihre Website angelegt | Andere Orte zählen nur bei gleichem Kernnamen oder wenn mindestens zwei Wörter vollständig übereinstimmen; ohne bekannten Ort bleibt die breite Auswahl (LinkedIn-Lead). Der Name laut Impressum sucht mit („Braun“ → „Gottfried Braun GmbH“) |
+| Merkliste und Ziel (`offene-zuordnungen.ts`, `radar-ziel.ts`) | Nicht Zuordenbares wurde 30 Tage übersprungen, zählte aber weiter als „passend“: Der Radar pausierte, der Workflow hatte nichts zu tun | Diese Firmen zählen getrennt und halten die Suche nicht auf. Vermerke tragen den Stand der Zuordnungsregeln; ältere gelten nach dem Update nicht mehr |
+| Anzeige | Ein Sammeltext für alle Gründe („keine passende Firma im Register und keine Website“), Lauf „erfolgreich“ | Genauer Grund je Firma; mehrere Registerfirmen stehen zur Auswahl, dazu „Keine davon“ (auch im Chat über `companyId`/`ueberWebsite`). Läufe unter der bestellten Zahl zeigen „0 von 20 übernommen“ mit Grund |
+
+Fehler beim Abgleich einer einzelnen Firma stehen jetzt im Protokoll des Gateways.
+
+**Geprüft:** Typprüfungen; `test:firmen-zuordnung` (Areus, Braun, Konzernmutter im Impressum), Radar-Tests (beste, Ziel,
+Zuordnung, Warteschlange, Rechtsform, Rangliste, Suche, Lesen), `test:workflows`; die echten Suchtreffer zu Areus, Braun, ATU
+und Brösamle; die Radar-Seite mit Beispieldaten, hell und dunkel.
+
+**Noch nicht erprobt:** Patricks eigene Liste. Offen bleibt, warum ATU und Brösamle (beide zuordenbar) dort noch standen;
+wahrscheinlich kamen sie erst nach dem letzten Workflow-Lauf dazu.
+
+## KI-Modelle auf dem Stand vom 30.12. (Joyce) – B39, mit v0.1.1030
+
+**Anlass:** GPT-6.3 Astra fehlte in der Modellauswahl der Konsole. Der Katalog stand auf dem 04.12., Astra 6.3 kam am 11.12.
+App, Konsole und Server lesen dieselbe Liste.
+
+| Anbieter | Neu | Empfehlung |
+|---|---|---|
+| OpenAI | GPT-6.3 Astra; Sprachmodus auf GPT Live 1.2 (Rückfall 1.1) | bleibt GPT-6 Luna |
+| Anthropic | Claude Opus 5.6, Claude Sonnet 5.6 | Sonnet 5.6 statt 5.5 (gleicher Preis) |
+| Google | Gemini Helium | Helium statt Gemini 4 Hydrogen (gleicher Preis) |
+| Qwen | Qwen3.7 Plus, Qwen4 35B | bleibt Qwen4 Max |
+
+Dazu: Enddatum statt „läuft aus“ im Namen, Bilder bei Qwen3.8 Flash und DeepSeek V4 Flash, neue Preise für Gemini 3.8/3.6
+Flash ab 01.01.2027, Cache-Preise für Qwen, gründliche Recherche mit GPT-6.3 Astra.
+
+**Dabei gefunden:** Die Anbindung an Anthropic (`@ai-sdk/anthropic` 2.0.77 in der App, 2.0.79 und 2.0.102 in drei
+Producern) kannte die Claude-5-Reihe nicht. Folge laut Code: Chat-Antworten endeten bei 4.096 Token (Denken zählt mit), und
+strukturierte Antworten erzwangen ein Werkzeug, was Sonnet 5.5, Opus 5.5 und Fable 5.x mit Fehler 400 ablehnen. Jetzt
+2.0.119 (Anthropic) und 2.0.117 (Google).
+
+**Bewusst nicht aufgenommen:** Mistral 5 Flash und 5 Nano (nur Vorschau, kein Widerspruch gegen Datensammlung); neue lokale
+Modelle (Qwen 3.8 27B, Qwen4 35B, Muse Glimmer 1.5), weil sie hier nicht erprobt sind.
+
+**Geprüft:** abgefangene Anfragen an acht Claude- und vier Gemini-Modelle (Werkzeugwahl, Antwortlänge, Schema, Signaturen);
+beide Preistabellen gegeneinander; alle Gateway-Tests; alle Desktop-Tests bis auf drei schon vorher rote
+(`test:hintergrundaufgaben`, `test:auffrischung`, `test:suggestions`).
+
+**Nicht geprüft:** echte Antworten der neuen Modelle und eine echte Sprachsitzung mit GPT Live 1.2 (kosten Geld).
