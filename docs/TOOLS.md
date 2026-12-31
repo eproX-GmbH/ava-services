@@ -4,7 +4,7 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-29
+Stand: 2026-12-31
 Anzahl Tools: 362
 
 ## Firmen (34)
@@ -1533,7 +1533,7 @@ _Parameter:_ keine.
 _Datei:_ `services/desktop/src/main/agent/tools/discovery.ts`
 
 Speichert Entscheidungen zu Kandidaten. Genau EINE von vier Angaben:
-- decisions: einzelne Kandidaten; 'imported' startet EINEN Bulk-Import (eine Transaktion, volle Pipeline) fuer alle gewaehlten Firmen, 'dismissed' blendet sie dauerhaft aus. Es koennen WENIGER Firmen entstehen als Kandidaten gewaehlt sind: ohne eindeutige Registerfirma bleibt ein Kandidat offen, zwei koennen dieselbe Firma sein.
+- decisions: einzelne Kandidaten; 'imported' startet EINEN Bulk-Import (eine Transaktion, volle Pipeline) fuer alle gewaehlten Firmen, 'dismissed' blendet sie dauerhaft aus. Es koennen WENIGER Firmen entstehen als Kandidaten gewaehlt sind: ohne eindeutige Registerfirma bleibt ein Kandidat offen, zwei koennen dieselbe Firma sein. offene nennt dazu je Firma den Grund und die auswahl moeglicher Registerfirmen: Leg sie dem Nutzer vor und ruf danach mit seiner companyId (oder ueberWebsite) noch einmal auf.
 - beste: die besten offenen Kandidaten in einer festen Zahl NEUER Firmen ('die besten 5', 'jeden Morgen 10', '5 GmbHs'). Ordnet erst zu, laesst Doppelte und schon vorhandene Firmen weg und rueckt nach, bis die Zahl stimmt. Immer nehmen, wenn der Nutzer eine ANZAHL nennt, im Chat wie im Workflow; dann braucht es vorher weder discovery_candidates noch einen Filter. Sind es weniger als gewuenscht, sagt hinweis, warum; uebersprungen nennt je Treffer den Grund.
 - auswahl: ALLE offenen Kandidaten nach Score, Rechtsform, Bekanntheit oder dem Grund fuer einen fehlenden Score auf einmal importieren oder ignorieren ('ignoriere alle unter 50 Punkten' = aktion dismissed, scoreBis 49; 'importiere alle GmbHs ab 80, die ich noch nicht habe'). Grenzen einschliesslich: 'ueber 79' ist scoreVon 80. Gilt fuer die ganze Liste, nicht nur die gelieferten Zeilen. Kandidaten ohne Score sind nur mit ohneScore dabei ('ignoriere alle mit nicht erreichbarer Website' = ohneScore [website_nicht_erreichbar]; Zahlen je Grund: ohneScoreGruende in discovery_candidates); solche, die noch auf ihre Bewertung warten, nie. Die Rueckfrage mit Zahl und Beispielen stellt das Werkzeug selbst. Importe hoechstens
 
@@ -1713,7 +1713,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
 
-Liefert den Verlauf der Übergaben an die Heute-Liste in einem Zeitraum (Standard: die letzten 7 Tage), neueste zuerst. Je Übergabe: Zeitpunkt (am), Person, Firma, Workflow und Lauf (oder Chat), status (angelegt = neu, aufgefrischt = stand schon offen auf der Liste, also kein Doppel, wieder_offen, uebersprungen mit grund) und der heutige Stand (heute, heuteText): offen, spaeter, erledigt, verworfen, abgelaufen, entfallen, ausgeblendet, unbekannt; auch Personen, die längst abgehakt, verschoben oder entfernt sind. `zaehler` und `jeLauf` fassen alles im Zeitraum zusammen, auch wenn ergebnisse gekürzt ist (gesamt nennt die volle Zahl). Nutze es bei „wer kam letzte Woche auf die Liste“, „was wurde aus den Kandidaten von Montag“, „welche Personen hat der Workflow übergeben“, „warum fehlt X auf der Liste“ (suche). Läufe ohne Übergabe stehen hier nicht; die zeigt workflow_laeufe. Die Heute-Liste selbst (heute_liste) kennt nur, was jetzt dran ist.
+Liefert den Verlauf der Übergaben an die Heute-Liste in einem Zeitraum (Standard: die letzten 7 Tage), neueste zuerst. Je Übergabe: Zeitpunkt (am), Person, Firma, Workflow und Lauf (oder Chat), status (angelegt = neu, aufgefrischt = stand schon offen auf der Liste, also kein Doppel, wieder_offen, uebersprungen mit grund) und der heutige Stand (heute, heuteText): offen, spaeter, erledigt, verworfen, abgelaufen, entfallen, ausgeblendet, unbekannt; auch Personen, die längst abgehakt, verschoben oder entfernt sind. `zaehler` und `jeLauf` fassen alles im Zeitraum zusammen, auch wenn ergebnisse gekürzt ist (gesamt nennt die volle Zahl). Nutze es bei „wer kam letzte Woche auf die Liste“, „was wurde aus den Kandidaten von Montag“, „welche Personen hat der Workflow übergeben“, „warum fehlt X auf der Liste“ (suche). Übersprungene mit dem Grund „Die Firma steht nicht in „Meine Firmen““ können bis Version 0.1.1030 zu Unrecht ausgelassen worden sein, weil die Kontaktrecherche noch lief: Will der Nutzer sie nachholen, setze sie mit heute_vormerken auf die Liste (Anlass aus dem Lauf); Doppel erkennt das Werkzeug selbst. Läufe ohne Übergabe stehen hier nicht; die zeigt workflow_laeufe. Die Heute-Liste selbst (heute_liste) kennt nur, was jetzt dran ist.
 
 _Parameter:_ keine.
 
@@ -2163,7 +2163,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/linkedin-profil-aktivitaet.ts`
 
-Holt einmalig die letzten oeffentlichen Reaktionen (Likes) und Kommentare GENAU EINER Person ueber den Anbieter Apify. Die Person kommt NICHT auf die Watchlist, andere Personen werden nicht geprueft, die Automatik bleibt, wie sie ist. Braucht die Profil-URL (linkedin.com/in/…); ist sie unbekannt, erst contact_linkedin_lookup. Kostet je Lauf und Eintrag; die Rueckfrage mit Hoechstpreis und Limit stellt das Werkzeug selbst, also vorher nicht zusaetzlich fragen. GRENZEN, die du VOR einer Zusage nennst: nur Oeffentliches; das Datum ist das des Beitrags, nicht der Reaktion; ein Ausschnitt ohne Gewaehr fuer Vollstaendigkeit oder Reihenfolge; selbst verfasste Beitraege der Person liefert der Abruf nicht. Beim Zusammenfassen Reaktionen und Kommentare GETRENNT auffuehren, je Beitrag Thema, Link und Datum; ein Like ist keine Zustimmung zu jedem Satz und kein Beleg fuer Kaufinteresse. Fuer dauerhaftes Beobachten: linkedin_watchlist_add.
+Holt einmalig die letzten oeffentlichen Reaktionen (Likes) und Kommentare GENAU EINER Person ueber den Anbieter Apify. Die Person kommt NICHT auf die Watchlist, andere Personen werden nicht geprueft, die Automatik bleibt, wie sie ist. Braucht die Profil-URL (linkedin.com/in/…); ist sie unbekannt, erst contact_linkedin_lookup. Kostet je Lauf und Eintrag; die Rueckfrage mit Hoechstpreis und Limit stellt das Werkzeug selbst, also vorher nicht zusaetzlich fragen. GRENZEN, die du VOR einer Zusage nennst: nur Oeffentliches; das Datum ist das des Beitrags, nicht der Reaktion; ein Ausschnitt ohne Gewaehr fuer Vollstaendigkeit oder Reihenfolge; selbst verfasste Beitraege der Person liefert der Abruf nicht. Beim Zusammenfassen Reaktionen und Kommentare GETRENNT auffuehren, je Beitrag Thema, Link und Datum; ein Like ist keine Zustimmung zu jedem Satz und kein Beleg fuer Kaufinteresse. Kosten nur so nennen, wie sie im Ergebnis stehen: geschaetzter Preis fuer den Nutzer, nie als abgerechneten Betrag; auf Nachfrage die Berechnung aus dem Ergebnis zeigen. Fuer dauerhaftes Beobachten: linkedin_watchlist_add.
 
 _Parameter:_ keine.
 

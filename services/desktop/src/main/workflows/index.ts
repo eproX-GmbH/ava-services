@@ -21,6 +21,7 @@ import {
 } from "../../shared/workflow-types";
 import { WorkflowStore, validateDefinition, type ValidationProblem } from "./store";
 import { feldHinweise } from "./feld-hinweise";
+import { wachVermerken } from "../transaction-pipeline";
 import { WorkflowRunner } from "./runner";
 import { ablaufLage } from "./lage";
 import { HEUTE_ABLAEUFE_LEER, HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe } from "../../shared/heute-types";
@@ -767,6 +768,7 @@ export class WorkflowService {
   }
 
   private async tick(): Promise<void> {
+    wachVermerken();
     if (!this.deps.isSignedIn() || !this.deps.featureEnabled()) return;
     await this.continueWaitingAll();
     const now = Date.now();

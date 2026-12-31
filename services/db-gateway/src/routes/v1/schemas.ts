@@ -721,6 +721,9 @@ export const PipelineCellShape = z
     attempts: z.number().int().nonnegative().optional(),
     nextRetryAt: z.string().nullable().optional(),
     giveUpAt: z.string().nullable().optional(),
+    // PM-2026-0122: Wiederholt AVA den gescheiterten Schritt noch von selbst (lib/wiederholung.ts)?
+    firstFailureAt: z.string().nullable().optional(),
+    wiederholungGeplant: z.boolean().optional(),
     // v0.1.459 — Fehlertext der EntityProgress-Zeile. Erlaubt dem
     // Renderer, Reaper-Timeouts ("Zeitüberschreitung…") orange statt
     // rot zu markieren (gleiches Muster wie companies-matrix).

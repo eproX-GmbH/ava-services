@@ -13,7 +13,7 @@
 
 import * as yup from "yup";
 import type { WorkflowAufraeumen, WorkflowImporte } from "../../shared/workflow-types";
-import { bewertePipeline, fetchPipeline } from "../transaction-pipeline";
+import { bewertePipeline, fetchPipeline, WIEDERHOLUNG_FRIST_EINZELN_MS } from "../transaction-pipeline";
 
 export const AUFRAEUMEN_FRIST_TAGE = 7;
 const SEITE = 200;
@@ -123,7 +123,7 @@ export async function vorgangsLage(importe: WorkflowImporte, request: Gateway): 
   const laeuft = new Set<string>();
   for (const v of importe.vorgaenge) {
     try {
-      const b = bewertePipeline(await fetchPipeline(request, v.id));
+      const b = bewertePipeline(await fetchPipeline(request, v.id), undefined, { fristMs: WIEDERHOLUNG_FRIST_EINZELN_MS });
       lage.firmenJeVorgang.set(v.id, b.firmen.map((f) => f.companyId));
       for (const f of b.firmen) (f.vollstaendig && (f.state === "completed" || f.state === "failed") ? lage.fertig : laeuft).add(f.companyId);
       lage.offen += Math.max(0, b.gesamt - b.firmen.length);

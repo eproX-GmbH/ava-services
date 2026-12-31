@@ -12,7 +12,7 @@
 // dem Tages-Deckel. Ausnahme `settings.autonomous` („laeuft selbststaendig“,
 // Joyce 2026-11-09): alles ohne Rueckfrage, auch Loeschendes, ohne Deckel.
 
-import { bewertePipeline, fetchPipeline, type VorgangsBefund } from "../transaction-pipeline";
+import { bewertePipeline, fetchPipeline, gescheitertText, WIEDERHOLUNG_FRIST_ALLE_MS, WIEDERHOLUNG_FRIST_EINZELN_MS, type VorgangsBefund } from "../transaction-pipeline";
 import { PIPELINE_STAGES, STAGE_LABELS, downstreamNodes, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../shared/workflow-dependencies";
 import { randomUUID } from "node:crypto";
 import { zielVerfehltText, type WorkflowWaiting } from "../../shared/workflow-types";
@@ -55,6 +55,8 @@ const MAX_SUBWORKFLOW_DEPTH = 3;
 /** So lange gilt der gemerkte Stand von „Meine Firmen“ innerhalb eines Import-Schritts (aufraeumen.ts). */
 const BESTAND_ALT_MS = 60_000;
 const APPROVAL_TIMEOUT_MS = 48 * 3600_000;
+/** Einzeln weitergegebene Firmen halten niemanden auf und duerfen laenger auf Wiederholungen warten. */
+const wartefrist = (sammeln: boolean): { fristMs: number } => ({ fristMs: sammeln ? WIEDERHOLUNG_FRIST_ALLE_MS : WIEDERHOLUNG_FRIST_EINZELN_MS });
 /** Beginn des Fehlertexts, wenn die Mail-Obergrenze je Tag erreicht ist (Meldung nur einmal je Tag). */
 export const MAIL_CAP_FEHLER = "Tages-Obergrenze für Mails erreicht";
 
@@ -196,9 +198,11 @@ export class WorkflowRunner {
       this.deps.emit({ kind: "execution-finished", execution: ex });
       return ex;
     }
+    const sammeln = node.parameters.sammeln === true;
+    const stufen = w.stufen.filter((s): s is PipelineStage => (PIPELINE_STAGES as readonly string[]).includes(s));
     let befund: VorgangsBefund;
     try {
-      befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, w.transactionId), w.stufen.filter((s): s is PipelineStage => (PIPELINE_STAGES as readonly string[]).includes(s)));
+      befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, w.transactionId), stufen, wartefrist(sammeln));
     } catch {
       return null; // Gateway gerade nicht erreichbar — naechster Tick
     }
@@ -206,7 +210,6 @@ export class WorkflowRunner {
     const fristAbgelaufen = Date.now() > Date.parse(w.bis);
     // „Alle abwarten“ (sammeln): bis zum Abschluss oder zur Frist geht KEINE Firma weiter,
     // danach alle auf einmal: die Folge-Schritte laufen genau einmal ueber die ganze Liste.
-    const sammeln = node.parameters.sammeln === true;
     const neu = sammeln && !befund.abgeschlossen && !fristAbgelaufen ? [] : befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
     const offenFirmen = befund.firmen.filter((f) => !f.stufenFertig).length + Math.max(0, befund.gesamt - befund.firmen.length);
     const fertigAnzeige = sammeln ? befund.firmen.filter((f) => f.stufenFertig).length : w.weitergegeben.length;
@@ -224,6 +227,7 @@ export class WorkflowRunner {
         vollstaendig: f.vollstaendig,
         fehlgeschlageneStufen: f.fehlgeschlageneStufen,
         fehler: f.fehler,
+        wirdWiederholt: f.wiederholungStufen,
         gewarteteStufen: w.stufen,
         transactionId: w.transactionId,
         verarbeitung: { gesamt: befund.gesamt, fertig: befund.profilFertig, fehler: befund.profilFehlgeschlagen, offen: befund.profilOffen, teilfehler: befund.teilfehler },
@@ -233,11 +237,13 @@ export class WorkflowRunner {
     const weitergegeben = [...bereits, ...neu.map((f) => f.companyId)];
     const fertigJetzt = befund.abgeschlossen || fristAbgelaufen;
     const warten: WorkflowWaiting | null = fertigJetzt ? null : { ...w, weitergegeben, fertig: weitergegeben.length, offen: offenFirmen };
-    const hinweis = fertigJetzt
+    const gescheitert = gescheitertText(neu, stufen);
+    const hinweisStand = fertigJetzt
       ? fristAbgelaufen && !befund.abgeschlossen
         ? `Frist abgelaufen: ${neu.length} Firmen weitergegeben, ${offenFirmen} bleiben offen — Lauf endet.`
         : `Letzte ${neu.length} Firmen weitergegeben — alle ${befund.gesamt} verarbeitet.`
       : `${neu.length} weitere Firmen weitergegeben, ${offenFirmen} warten noch.`;
+    const hinweis = gescheitert ? `${hinweisStand} ${gescheitert}` : hinweisStand;
     // Als erledigt gelten nur Nodes VOR dem Warten-Node; die Folge-Schritte
     // laufen fuer die neuen Firmen erneut (sie haben aus frueheren Durchgaengen
     // bereits Ausgaben, duerfen aber nicht als "fertig" uebersprungen werden).
@@ -778,7 +784,7 @@ export class WorkflowRunner {
       }
       const firma = befund.firmen.find((f) => f.companyId === companyId);
       if (!firma) return; // Firma nicht Teil des Vorgangs
-      if (firma.stufenFertig) {
+      if (firma.stufenFertig || (firma.nurNochWiederholung && Date.now() - start > DEPENDENCY_WAIT_MS)) {
         for (const s of offen) ctx.stufenFertig.add(s);
         if (gewartet && ctx.company) {
           // Kontext neu laden: die gewarteten Daten sind jetzt da (oder endgueltig nicht).
@@ -1064,6 +1070,8 @@ export class WorkflowRunner {
           const w = waitStages(ctx.def, node, (id) => this.deps.getDefinition(id));
           const maxDays = Math.min(60, Math.max(0.01, Number(resolveValue(node.parameters.maxDays, wctx) ?? WAIT_MAX_DAYS_DEFAULT)));
           const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+          // „Alle abwarten“: nichts weitergeben, bis der Vorgang abgeschlossen oder die Frist um ist.
+          const sammeln = node.parameters.sammeln === true;
           const zuItems = (firmen: VorgangsBefund["firmen"], b: VorgangsBefund, dryRun: boolean): WorkflowItem[] =>
             firmen.map((f, i) => ({
               json: {
@@ -1072,6 +1080,7 @@ export class WorkflowRunner {
                 vollstaendig: f.vollstaendig,
                 fehlgeschlageneStufen: f.fehlgeschlageneStufen,
                 fehler: f.fehler,
+                wirdWiederholt: f.wiederholungStufen,
                 gewarteteStufen: w.stufen,
                 transactionId: txId,
                 verarbeitung: { gesamt: b.gesamt, fertig: b.profilFertig, fehler: b.profilFehlgeschlagen, offen: b.profilOffen, teilfehler: b.teilfehler, ...(dryRun ? { dryRun: true } : {}) },
@@ -1080,7 +1089,7 @@ export class WorkflowRunner {
             }));
           let befund: VorgangsBefund;
           try {
-            befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, txId), w.stufen);
+            befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, txId), w.stufen, wartefrist(sammeln));
           } catch (err) {
             throw new Error(`Vorgang ${txId} nicht abrufbar: ${err instanceof Error ? err.message : String(err)}`);
           }
@@ -1097,11 +1106,11 @@ export class WorkflowRunner {
           const seit = ctx.warten?.node === node.name ? ctx.warten.seit : new Date().toISOString();
           const bis = ctx.warten?.node === node.name ? ctx.warten.bis : new Date(Date.parse(seit) + maxDays * 86_400_000).toISOString();
           const fristAbgelaufen = Date.now() > Date.parse(bis);
-          // „Alle abwarten“: nichts weitergeben, bis der Vorgang abgeschlossen oder die Frist um ist.
-          const sammeln = node.parameters.sammeln === true;
           const neu = sammeln && !befund.abgeschlossen && !fristAbgelaufen ? [] : befund.firmen.filter((f) => f.stufenFertig && !bereits.has(f.companyId));
           const weitergegeben = [...bereits, ...neu.map((f) => f.companyId)];
           const offenFirmen = befund.firmen.filter((f) => !f.stufenFertig).length + Math.max(0, befund.gesamt - befund.firmen.length);
+          const gescheitert = gescheitertText(neu, w.stufen);
+          if (run && gescheitert) (run.hinweise ??= []).push(gescheitert);
           if (befund.abgeschlossen || fristAbgelaufen) {
             ctx.warten = null;
             if (run) (run.hinweise ??= []).push(gewartet, fristAbgelaufen && !befund.abgeschlossen ? `Frist von ${maxDays} Tagen abgelaufen: ${offenFirmen} Firmen offen — Lauf endet mit den fertigen Firmen.` : `Alle ${befund.gesamt} Firmen verarbeitet.`);
@@ -1244,7 +1253,7 @@ export class WorkflowRunner {
       const id = t.id ?? t.transactionId;
       if (!id) continue;
       try {
-        const befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, id), stufen);
+        const befund = bewertePipeline(await fetchPipeline(this.deps.gatewayRequest, id), stufen, { fristMs: 0 });
         const fertig = befund.firmen.filter((f) => f.stufenFertig && f.state === "completed");
         if (fertig.length > 0) return { transactionId: id, firmen: fertig.slice(0, PROBE_FIRMEN) };
       } catch {

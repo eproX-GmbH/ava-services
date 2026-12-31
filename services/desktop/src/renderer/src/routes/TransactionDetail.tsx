@@ -45,6 +45,7 @@ interface PipelineCell {
   attempts?: number;
   nextRetryAt?: string | null;
   giveUpAt?: string | null;
+  wiederholungGeplant?: boolean;
   /** v0.1.459 — Fehlertext der EntityProgress-Zeile; erlaubt die
    *  orange Timeout-Markierung (gleiches Muster wie AllCompanies). */
   errorMessage?: string | null;
@@ -622,7 +623,7 @@ function CellDot({ cell }: { cell: PipelineCell }) {
         )}`;
       }
     } else {
-      retryLabel = "Fehlgeschlagen";
+      retryLabel = cell.wiederholungGeplant ? "Wird automatisch wiederholt" : "Fehlgeschlagen";
     }
     // Small attempt-count badge — only after the second failure so the
     // matrix isn't noisy on first-time hiccups.

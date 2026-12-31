@@ -88,7 +88,7 @@ assert.equal(leer.status, "abgebrochen"); assert.equal(leer.grund, "leer");
 assert.equal(abgebrochen.length, abbruecheVorher, "leerer Vorgang: nichts im Gateway abzubrechen");
 for (let i = 0; i < 3 && !gemeldet.some((g) => g.conv === "convLeer"); i++) await aufgaben.takt();
 const mLeer = gemeldet.find((g) => g.conv === "convLeer");
-assert.ok(mLeer); assert.match(mLeer.text, /keine einzige zugeordnete Firma/); assert.match(mLeer.text, /country AT oder UK/);
+assert.ok(mLeer); assert.match(mLeer.text, /keine einzige zugeordnete Firma/); assert.match(mLeer.text, /country AT, CH, UK, NO oder FI/);
 
 // 4) × = nicht mehr verfolgen, kein Abbruch im Gateway
 tx.t3 = { zuletzt: new Date().toISOString(), schritte: [{ c: "D", p: "website", state: "pending" }] };
@@ -102,4 +102,9 @@ writeFileSync(join(ordner, "alt.json"), JSON.stringify([{ ...a, id: "x1", status
 const alt = new HintergrundAufgaben({ gateway, datei: join(ordner, "alt.json"), melden: () => true });
 assert.deepEqual(alt.alle().map((x) => x.status), ["abgebrochen", "nicht_verfolgt"]);
 assert.ok(!meldungsText(a).includes("undefined"));
+// Vorlaeufige Fehler sind als solche benannt (PM-2026-0122)
+const st = { total: 15, fertig: 15, abgeschlossen: 6, fehlgeschlagen: 9, inWiederholung: 5, uebersprungen: 0, laufend: 0, offeneSchritte: 0, letztesLebenszeichen: null, fehlerBeispiele: [] };
+const basisText = { id: "x", conversationId: "c", transactionId: "t", titel: "Import", quelle: "q", gestartet: Date.now() - 60_000, beendet: Date.now(), status: "fertig" };
+assert.match(meldungsText({ ...basisText, stand: st }), /mit Fehler 9 \(davon 5 vorläufig: AVA wiederholt diese Schritte von selbst\)/);
+assert.doesNotMatch(meldungsText({ ...basisText, stand: { ...st, inWiederholung: 0 } }), /vorläufig:/);
 console.log("Hintergrundaufgaben-Tests ok");

@@ -16,6 +16,7 @@ import {
 import { GRUND_KEINE_WEBSITE, RETRY_DISPATCH, STAGE_TO_SERVICE, retryAusgang } from "../../lib/retry-ziele";
 import { erzwingen } from "../../lib/verflechtungen";
 import { heldSubset, isHeld } from "../../lib/company-holds";
+import { wirdWiederholt } from "../../lib/wiederholung";
 import { istKurzwegVorgang, kurzwegZellen } from "../../lib/kurzweg-vorgang";
 import { hiddenTransactionSubset } from "../../lib/company-tombstones";
 import { activeShareFor, istMitgliedDerOrganisation, listShares, copyEntityProgress } from "../../lib/org-shares";
@@ -532,6 +533,13 @@ transactionsRouter.openapi(entitiesRoute, async (c) => {
 
 // ---- GET /v1/transactions/:transactionId/fortschritt -----------------------
 // Hintergrundaufgaben (docs/PLAN_HINTERGRUNDAUFGABEN.md, Stufe 2, 2026-10-03):
+/** Ausgesetzte Firmen unter den gescheiterten Schritten; ohne Antwort gilt keine als ausgesetzt. */
+async function ausgesetzteFirmen(pool: ReturnType<typeof getGatewayPool>, zeilen: Array<{ companyId: string; state: string }>): Promise<Set<string>> {
+  const gescheitert = [...new Set(zeilen.filter((r) => r.state === "failed").map((r) => r.companyId))];
+  if (gescheitert.length === 0) return new Set();
+  return heldSubset(pool, gescheitert).catch(() => new Set<string>());
+}
+
 // Stand auf SCHRITT-Ebene. Die Firmenliste oben aggregiert "schlimmster
 // Zustand zuerst" und zeigt eine Firma als failed, sobald EIN Schritt
 // scheitert, auch wenn andere noch laufen. Fuer "fertig?" zaehlt hier nur:
@@ -553,6 +561,7 @@ const fortschrittRoute = createRoute({
             firmen: z.number(),
             firmenFertig: z.number(),
             firmenMitFehler: z.number(),
+            firmenInWiederholung: z.number(),
             schritte: z.object({ gesamt: z.number(), offen: z.number(), abgeschlossen: z.number(), fehlgeschlagen: z.number(), uebersprungen: z.number() }),
             letztesLebenszeichen: z.string().nullable(),
             fehlerBeispiele: z.array(z.object({ companyId: z.string(), producer: z.string(), meldung: z.string() })),
@@ -569,10 +578,12 @@ transactionsRouter.openapi(fortschrittRoute, async (c) => {
   const { transactionId } = c.req.valid("param");
   await assertTransactionOwnershipById(c, transactionId);
   const pool = getGatewayPool();
-  const res = await pool.query<{ companyId: string; producer: string; state: string; errorMessage: string | null; updatedAt: Date }>(
-    `SELECT "companyId", producer, state, "errorMessage", "updatedAt" FROM "EntityProgress" WHERE "transactionId" = $1`,
+  const res = await pool.query<{ companyId: string; producer: string; state: string; errorMessage: string | null; updatedAt: Date; giveUpAt: Date | null }>(
+    `SELECT "companyId", producer, state, "errorMessage", "updatedAt", "giveUpAt" FROM "EntityProgress" WHERE "transactionId" = $1`,
     [transactionId],
   );
+  const ausgesetzt = await ausgesetzteFirmen(pool, res.rows);
+  const inWiederholung = new Set(res.rows.filter((r) => wirdWiederholt(r, ausgesetzt.has(r.companyId))).map((r) => r.companyId));
   // Gleiche Ableitungen wie Firmenmatrix und Pipeline-Ansicht:
   //  - Profil/Kontakt laufen nur bei gefundener Website. Website failed/
   //    skipped und eigene Zeile pending → skipped (sonst ewig "offen").
@@ -628,6 +639,7 @@ transactionsRouter.openapi(fortschrittRoute, async (c) => {
       firmen: jeFirma.size,
       firmenFertig,
       firmenMitFehler,
+      firmenInWiederholung: inWiederholung.size,
       schritte,
       letztesLebenszeichen: zuletzt ? (zuletzt instanceof Date ? zuletzt.toISOString() : String(zuletzt)) : null,
       fehlerBeispiele,
@@ -1146,7 +1158,9 @@ transactionsRouter.openapi(pipelineRoute, async (c) => {
   type RetryRow = {
     producer: string;
     companyId: string;
+    state: string;
     attempts: number;
+    firstFailureAt: Date | null;
     nextRetryAt: Date | null;
     giveUpAt: Date | null;
     errorMessage: string | null;
@@ -1155,24 +1169,29 @@ transactionsRouter.openapi(pipelineRoute, async (c) => {
     string,
     {
       attempts: number;
+      firstFailureAt: string | null;
       nextRetryAt: string | null;
       giveUpAt: string | null;
+      wiederholungGeplant: boolean;
       errorMessage: string | null;
     }
   >();
   try {
     const pool = getGatewayPool();
     const res = await pool.query<RetryRow>(
-      `SELECT producer, "companyId", "attempts", "nextRetryAt", "giveUpAt", "errorMessage"
+      `SELECT producer, "companyId", state, "attempts", "firstFailureAt", "nextRetryAt", "giveUpAt", "errorMessage"
        FROM "EntityProgress"
        WHERE "transactionId" = $1`,
       [transactionId],
     );
+    const ausgesetzt = await ausgesetzteFirmen(pool, res.rows);
     for (const r of res.rows) {
       retryByKey.set(`${r.producer}:${r.companyId}`, {
         attempts: r.attempts ?? 0,
+        firstFailureAt: r.firstFailureAt ? r.firstFailureAt.toISOString() : null,
         nextRetryAt: r.nextRetryAt ? r.nextRetryAt.toISOString() : null,
         giveUpAt: r.giveUpAt ? r.giveUpAt.toISOString() : null,
+        wiederholungGeplant: wirdWiederholt(r, ausgesetzt.has(r.companyId)),
         errorMessage: r.errorMessage ?? null,
       });
     }
@@ -1207,8 +1226,10 @@ transactionsRouter.openapi(pipelineRoute, async (c) => {
     return {
       ...cell,
       attempts: r.attempts,
+      firstFailureAt: r.firstFailureAt,
       nextRetryAt: r.nextRetryAt,
       giveUpAt: r.giveUpAt,
+      wiederholungGeplant: cell.state === "failed" && r.wiederholungGeplant,
       errorMessage: r.errorMessage,
     };
   };

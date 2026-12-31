@@ -17,6 +17,9 @@ export interface PipelineCell {
   state: StageState;
   errorMessage?: string | null;
   updatedAt?: string | null;
+  firstFailureAt?: string | null;
+  /** Gescheitert, aber AVA versucht es von selbst noch einmal. */
+  wiederholungGeplant?: boolean;
 }
 export interface PipelineRow {
   companyId: string;
@@ -32,6 +35,46 @@ export interface PipelineSnapshot {
 
 const TERMINAL = new Set<StageState>(["completed", "failed", "skipped"]);
 
+/**
+ * Wie lange ein gescheiterter Schritt als offen gilt, solange AVA ihn noch wiederholt
+ * (PM-2026-0122), gerechnet ab dem ersten Fehler. Kurz, wo eine Firma alle anderen aufhaelt.
+ */
+export const WIEDERHOLUNG_FRIST_ALLE_MS = 6 * 3600_000;
+export const WIEDERHOLUNG_FRIST_EINZELN_MS = 24 * 3600_000;
+/** Nach Neustart oder Ruhezustand bekommt jeder Schritt diese Zeit fuer einen weiteren Versuch. */
+const NACHFRIST_MS = 3600_000;
+const LUECKE_MS = 30 * 60_000;
+
+let zuletztWach = Date.now();
+let wiederDaSeit = zuletztWach;
+
+/** Vom Minutentakt gerufen: Eine Luecke heisst, AVA war aus oder der Rechner schlief. */
+export function wachVermerken(jetzt = Date.now()): void {
+  if (jetzt - zuletztWach > LUECKE_MS) wiederDaSeit = jetzt;
+  zuletztWach = jetzt;
+}
+
+export interface WiederholungsFrist {
+  fristMs?: number;
+  jetzt?: number;
+  wiederDaSeit?: number;
+}
+
+/** Stufen, die erst laufen, wenn die genannte Stufe gelingt; bis dahin meldet das Gateway sie als uebersprungen. */
+const HAENGT_AN: Partial<Record<Stage, Stage[]>> = {
+  companyProfile: ["website"],
+  companyContact: ["website"],
+  companyEmail: ["website", "companyContact"],
+};
+
+function wartetAufWiederholung(cell: PipelineCell | undefined, frist: WiederholungsFrist): boolean {
+  if (cell?.state !== "failed" || !cell.wiederholungGeplant) return false;
+  const jetzt = frist.jetzt ?? Date.now();
+  const seit = Date.parse(cell.firstFailureAt ?? cell.updatedAt ?? "");
+  if (Number.isNaN(seit)) return false;
+  return jetzt - seit < (frist.fristMs ?? WIEDERHOLUNG_FRIST_ALLE_MS) || jetzt - (frist.wiederDaSeit ?? wiederDaSeit) < Math.min(NACHFRIST_MS, frist.fristMs ?? NACHFRIST_MS);
+}
+
 export interface FirmenBefund {
   companyId: string;
   /** Zustand des Firmenprofils (massgeblich). */
@@ -42,8 +85,12 @@ export interface FirmenBefund {
   fehler: Partial<Record<Stage, string>>;
   /** Alle geforderten Stufen im Endzustand? */
   stufenFertig: boolean;
-  /** Geforderte Stufen, die noch laufen. */
+  /** Geforderte Stufen, die noch laufen oder noch einmal versucht werden. */
   offeneStufen: Stage[];
+  /** Gescheiterte Stufen, die AVA von selbst wiederholt (auch nach Ablauf der Wartefrist). */
+  wiederholungStufen: Stage[];
+  /** Nichts laeuft mehr; offen ist die Firma nur, weil noch Wiederholungen kommen. */
+  nurNochWiederholung: boolean;
 }
 
 export interface VorgangsBefund {
@@ -58,11 +105,13 @@ export interface VorgangsBefund {
   teilfehler: Partial<Record<Stage, number>>;
   /** Beispiel-Fehlermeldung je Stufe. */
   beispiele: Partial<Record<Stage, string>>;
+  /** Firmen mit mindestens einer Stufe, die AVA von selbst wiederholt. */
+  inWiederholung: number;
   firmen: FirmenBefund[];
 }
 
 /** @param stufen Geforderte Stufen (Default: Firmenprofil). Abschluss = alle im Endzustand. */
-export function bewertePipeline(p: PipelineSnapshot, stufen: Stage[] = [KEY_STAGE]): VorgangsBefund {
+export function bewertePipeline(p: PipelineSnapshot, stufen: Stage[] = [KEY_STAGE], frist: WiederholungsFrist = {}): VorgangsBefund {
   const unavailable = new Set(p.unavailableStages ?? []);
   const keyVerfuegbar = !unavailable.has(KEY_STAGE);
   const gefordert = stufen.filter((s) => !unavailable.has(s));
@@ -70,22 +119,30 @@ export function bewertePipeline(p: PipelineSnapshot, stufen: Stage[] = [KEY_STAG
     const cells = r.cells;
     const key = cells[KEY_STAGE];
     const fehlgeschlagen: Stage[] = [];
+    const wiederholung: Stage[] = [];
     const fehler: Partial<Record<Stage, string>> = {};
+    const wartet = (s: Stage): boolean => !unavailable.has(s) && wartetAufWiederholung(cells[s], frist);
+    const offen = (s: Stage): boolean => {
+      const cell = cells[s];
+      if (!cell || !TERMINAL.has(cell.state) || wartet(s)) return true;
+      return cell.state === "skipped" && !cell.errorMessage && (HAENGT_AN[s] ?? []).some(wartet);
+    };
     let alleFertig = true;
     for (const [stage, cell] of Object.entries(cells) as Array<[Stage, PipelineCell | undefined]>) {
       if (!cell || unavailable.has(stage)) continue;
-      if (!TERMINAL.has(cell.state)) alleFertig = false;
+      if (offen(stage)) alleFertig = false;
       if (cell.state === "failed") {
         fehlgeschlagen.push(stage);
+        if (cell.wiederholungGeplant) wiederholung.push(stage);
         if (cell.errorMessage) fehler[stage] = cell.errorMessage;
       }
     }
     // Operator 2026-09-09: "uebersprungen" (bereits verarbeitet / keine Daten
     // vorhanden) gilt als erfolgreich — Workflows machen direkt weiter.
-    const roh: StageState = keyVerfuegbar ? (key?.state ?? "pending") : alleFertig ? (fehlgeschlagen.length > 0 ? "failed" : "completed") : "pending";
+    const roh: StageState = keyVerfuegbar ? (offen(KEY_STAGE) && key && TERMINAL.has(key.state) ? "pending" : (key?.state ?? "pending")) : alleFertig ? (fehlgeschlagen.length > 0 ? "failed" : "completed") : "pending";
     const state: StageState = roh === "skipped" ? "completed" : roh;
-    const offeneStufen = gefordert.filter((s) => !TERMINAL.has(cells[s]?.state ?? "pending"));
-    return { companyId: r.companyId, state, vollstaendig: alleFertig, fehlgeschlageneStufen: fehlgeschlagen, fehler, stufenFertig: offeneStufen.length === 0, offeneStufen };
+    const offeneStufen = gefordert.filter(offen);
+    return { companyId: r.companyId, state, vollstaendig: alleFertig, fehlgeschlageneStufen: fehlgeschlagen, fehler, stufenFertig: offeneStufen.length === 0, offeneStufen, wiederholungStufen: wiederholung, nurNochWiederholung: offeneStufen.length > 0 && offeneStufen.every((s) => TERMINAL.has(cells[s]?.state ?? "pending")) };
   });
   const teilfehler: Partial<Record<Stage, number>> = {};
   const beispiele: Partial<Record<Stage, string>> = {};
@@ -108,8 +165,29 @@ export function bewertePipeline(p: PipelineSnapshot, stufen: Stage[] = [KEY_STAG
     vollstaendig: firmen.filter((f) => f.vollstaendig).length,
     teilfehler,
     beispiele,
+    inWiederholung: firmen.filter((f) => f.wiederholungStufen.length > 0).length,
     firmen,
   };
+}
+
+/** Welche Firmen mit gescheiterten Stufen weitergehen, getrennt nach „wird wiederholt“ und „endgueltig“; null = keine. */
+export function gescheitertText(firmen: FirmenBefund[], stufen: Stage[]): string | null {
+  const zeile = (f: FirmenBefund, passt: (s: Stage) => boolean): string | null => {
+    const s = f.fehlgeschlageneStufen.filter((x) => stufen.includes(x) && passt(x));
+    return s.length > 0 ? `${f.companyId} (${s.map((x) => STAGE_LABELS[x] ?? x).join(", ")})` : null;
+  };
+  const liste = (passt: (f: FirmenBefund, s: Stage) => boolean): string[] => firmen.map((f) => zeile(f, (s) => passt(f, s))).filter((x): x is string => x !== null);
+  const endgueltig = liste((f, s) => !f.wiederholungStufen.includes(s));
+  const weiter = liste((f, s) => f.wiederholungStufen.includes(s));
+  const teile = [
+    endgueltig.length > 0 ? `Endgültig gescheitert: ${kuerzen(endgueltig)}.` : null,
+    weiter.length > 0 ? `Trotz Wiederholungen noch nicht gelungen: ${kuerzen(weiter)}. AVA versucht es weiter, dieser Lauf wartet nicht länger darauf.` : null,
+  ].filter(Boolean);
+  return teile.length > 0 ? teile.join(" ") : null;
+}
+
+function kuerzen(liste: string[]): string {
+  return liste.length > 20 ? `${liste.slice(0, 20).join(", ")} und ${liste.length - 20} weitere` : liste.join(", ");
 }
 
 /** Technische Fehlertexte (Selenium/Chrome) fuer Nutzer lesbar machen. */
@@ -128,6 +206,7 @@ export function beschreibeBefund(b: VorgangsBefund): { headline: (name: string) 
   zeilen.push(`Firmen: ${b.gesamt} · Profil fertig ${b.profilFertig}${b.profilFehlgeschlagen ? ` · Profil fehlgeschlagen ${b.profilFehlgeschlagen}` : ""}${b.profilOffen ? ` · offen ${b.profilOffen}` : ""}${b.vollstaendig < b.gesamt ? ` · alle Stufen fertig ${b.vollstaendig}` : ""}.`);
   if (teil.length > 0) {
     zeilen.push("Teilfehler: " + teil.map(([s, n]) => `${STAGE_LABELS[s] ?? s} ${n}/${b.gesamt}`).join(" · "));
+    if (b.inWiederholung > 0) zeilen.push(`Bei ${b.inWiederholung} ${b.inWiederholung === 1 ? "Firma" : "Firmen"} versucht AVA es von selbst noch einmal.`);
     for (const [s] of teil.slice(0, 2)) {
       const bsp = b.beispiele[s];
       if (bsp) zeilen.push(`${STAGE_LABELS[s] ?? s}: ${lesbarerFehler(bsp)}`);

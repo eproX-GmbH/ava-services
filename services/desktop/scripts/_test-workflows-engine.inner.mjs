@@ -511,6 +511,78 @@ console.log("Warten mit „alle abwarten“: erst weiter, wenn alle Firmen ferti
   check(ex3.status === "success" && gesendet().length === 1, `fertiger Vorgang laeuft ohne Pause durch: ${ex3.status} ${JSON.stringify(gesendet())}`);
 }
 
+console.log("Gescheiterte Schritte, die AVA noch wiederholt (PM-2026-0122)");
+{
+  const { bewertePipeline, beschreibeBefund, wachVermerken, WIEDERHOLUNG_FRIST_ALLE_MS, WIEDERHOLUNG_FRIST_EINZELN_MS } = await load("../src/main/transaction-pipeline.ts");
+  const H = 3600_000;
+  const jetzt = Date.now();
+  const vor = (ms) => new Date(jetzt - ms).toISOString();
+  const cell = (state, mehr = {}) => ({ state, errorCount: 0, ...mehr });
+  // Zeitwaechter: gescheitert, kein nextRetryAt, nicht aufgegeben.
+  const zeit = (seitMs) => cell("failed", { errorMessage: "Zeitüberschreitung: kein Lebenszeichen", nextRetryAt: null, giveUpAt: null, firstFailureAt: vor(seitMs), wiederholungGeplant: true });
+  const aus = cell("failed", { errorMessage: "Kein Registereintrag gefunden", giveUpAt: vor(0), firstFailureAt: vor(0), wiederholungGeplant: false });
+  const rowFor = (id, mehr = {}) => ({ companyId: id, cells: { masterData: cell("completed"), structuredContent: cell("completed"), companyPublication: cell("completed"), website: cell("completed"), companyProfile: cell("completed"), companyContact: cell("completed"), companyEmail: cell("completed"), ...mehr } });
+  const stand = (...rows) => ({ transactionId: "tx_stream", totalCompanies: rows.length, stages: [], unavailableStages: [], rows });
+  const lange = { jetzt, wiederDaSeit: jetzt - 48 * H };
+  const register = ["companyProfile", "structuredContent"];
+  const eine = (mehr, stufen, frist) => bewertePipeline(stand(rowFor("a", mehr)), stufen, { ...lange, ...frist }).firmen[0];
+
+  const f1 = eine({ structuredContent: zeit(H) }, register);
+  check(!f1.stufenFertig && f1.offeneStufen.join() === "structuredContent" && f1.nurNochWiederholung && !f1.vollstaendig, `Zeitüberschreitung mit geplanter Wiederholung ist offen: ${JSON.stringify(f1)}`);
+  const f2 = eine({ structuredContent: aus }, register);
+  check(f2.stufenFertig && f2.vollstaendig && f2.wiederholungStufen.length === 0, "endgültiger Fehler ist fertig, wie bisher");
+  check(eine({ structuredContent: cell("failed", { errorMessage: "Zeitüberschreitung" }) }, register).stufenFertig, "Gateway ohne Angabe zur Wiederholung: wie bisher fertig");
+  check(eine({ structuredContent: zeit(H) }).stufenFertig, "nicht geforderte Stufe hält nicht auf");
+  check(eine({ structuredContent: zeit(WIEDERHOLUNG_FRIST_ALLE_MS + 1) }, register).stufenFertig, "nach 6 Stunden hält die Firma die anderen nicht mehr auf");
+  check(!eine({ structuredContent: zeit(WIEDERHOLUNG_FRIST_ALLE_MS + 1) }, register, { fristMs: WIEDERHOLUNG_FRIST_EINZELN_MS }).stufenFertig, "einzeln weitergegeben: Geduld bis 24 Stunden");
+  check(eine({ structuredContent: zeit(WIEDERHOLUNG_FRIST_EINZELN_MS + 1) }, register, { fristMs: WIEDERHOLUNG_FRIST_EINZELN_MS }).stufenFertig, "danach endet das Warten, auch wenn endlos wiederholt wird");
+  check(!eine({ structuredContent: zeit(60 * H) }, register, { wiederDaSeit: jetzt - 10 * 60_000 }).stufenFertig, "nach einem Wochenende bekommt der Schritt noch einen Versuch");
+  check(eine({ structuredContent: zeit(60 * H) }, register, { wiederDaSeit: jetzt - 2 * H }).stufenFertig, "die Nachfrist endet nach einer Stunde");
+  check(eine({ structuredContent: zeit(1000) }, register, { fristMs: 0, wiederDaSeit: jetzt }).stufenFertig, "Frist 0 (Probelauf): nie warten");
+  const f3 = eine({ website: zeit(H), companyProfile: cell("skipped"), companyContact: cell("skipped") }, ["companyProfile"]);
+  check(f3.state === "pending" && f3.offeneStufen.join() === "companyProfile", `Profil hängt an der Website, die noch wiederholt wird: ${JSON.stringify(f3)}`);
+  check(eine({ website: zeit(H), companyProfile: cell("skipped", { errorMessage: "Bereits verarbeitet" }) }, ["companyProfile"]).state === "completed", "ein begründet übersprungenes Profil bleibt fertig");
+  const b = bewertePipeline(stand(rowFor("a", { companyProfile: zeit(H) }), rowFor("b")), undefined, lange);
+  check(!b.abgeschlossen && b.profilFehlgeschlagen === 0 && b.profilOffen === 1 && b.inWiederholung === 1, `Vorgang gilt noch nicht als fertig: ${JSON.stringify({ ...b, firmen: undefined })}`);
+  const text = beschreibeBefund(bewertePipeline(stand(rowFor("a", { structuredContent: zeit(H) }), rowFor("b")), undefined, lange)).zeilen.join(" | ");
+  check(/Bei 1 Firma versucht AVA es von selbst noch einmal/.test(text), `Meldung sagt, dass wiederholt wird: ${text}`);
+
+  // Ruhezustand: der Minutentakt setzt aus, danach laeuft die Nachfrist neu an.
+  wachVermerken(jetzt + 3 * H);
+  const wach = (seit) => bewertePipeline(stand(rowFor("a", { structuredContent: zeit(60 * H) })), register, { jetzt: seit }).firmen[0].stufenFertig;
+  check(!wach(jetzt + 3 * H + 60_000) && wach(jetzt + 5 * H), "nach einer Lücke im Takt läuft die Nachfrist neu an");
+
+  for (const sammeln of [false, true]) {
+    calls.length = 0;
+    const nodes = [
+      { id: "n0", position: [0, 0], name: "Start", type: "trigger", parameters: {} },
+      { id: "n1", position: [200, 0], name: "Importieren", type: "transform", parameters: { fields: { transactionId: "{{ 'tx_stream' }}" } } },
+      { id: "n2", position: [400, 0], name: "Warten", type: "wait", parameters: { transactionId: "{{ $json.transactionId }}", bis: register, sammeln } },
+      { id: "n3", position: [600, 0], name: "Senden", type: "tool", mode: "perItem", confirmed: true, parameters: { tool: "telegram_send_message", args: { text: "{{ $json.companyId }}:{{ $json.fehlgeschlageneStufen.length }}" } } },
+    ];
+    const conn = { Start: { main: [[{ node: "Importieren", index: 0 }]] }, Importieren: { main: [[{ node: "Warten", index: 0 }]] }, Warten: { main: [[{ node: "Senden", index: 0 }]] } };
+    const def = mkDef(`wf_wdh_${sammeln}`, { name: "Wiederholung", description: "", nodes, connections: conn, trigger: { kind: "manual" }, variables: {}, origin: { kind: "manual" }, settings: { scope: "none" } });
+    const gesendet = () => calls.filter((c) => c.name === "telegram_send_message").map((c) => c.args.text).sort().join(",");
+    const art = sammeln ? "alle abwarten" : "einzeln";
+    globalThis.__streamPipeline = stand(rowFor("s1"), rowFor("s2", { structuredContent: zeit(H) }), rowFor("s3", { structuredContent: aus }));
+    const ex1 = await runner.run(def, { trigger: "manual" });
+    check(ex1.status === "waiting" && ex1.waiting.offen === 1, `${art}: Lauf wartet auf die Wiederholung statt Erfolg zu melden: ${ex1.status} ${JSON.stringify(ex1.waiting)}`);
+    check(gesendet() === (sammeln ? "" : "s1:0,s3:1"), `${art}: bis dahin weitergegeben: ${gesendet()}`);
+    globalThis.__streamPipeline = stand(rowFor("s1"), rowFor("s2", { structuredContent: cell("in_progress") }), rowFor("s3", { structuredContent: aus }));
+    check((await runner.continueWaiting(def, executions.get(ex1.id))) === null, `${art}: während der Wiederholung passiert nichts`);
+    globalThis.__streamPipeline = stand(rowFor("s1"), rowFor("s2"), rowFor("s3", { structuredContent: aus }));
+    const ex2 = await runner.continueWaiting(def, executions.get(ex1.id));
+    check(ex2?.status === "success" && gesendet() === "s1:0,s2:0,s3:1", `${art}: jede Firma genau einmal, die späte mit Ergebnis: ${ex2?.status} ${gesendet()}`);
+    const hinweise = Object.values(ex2.nodeRuns).flat().flatMap((r) => r.hinweise ?? []).join(" ");
+    check(/Endgültig gescheitert: s3 \(Handelsregister\)/.test(hinweise) && !/s2 \(/.test(hinweise), `${art}: Bericht nennt den endgültigen Fall: ${hinweise}`);
+    check((await runner.continueWaiting(def, executions.get(ex1.id))) === null, `${art}: danach kein weiterer Durchgang`);
+  }
+  globalThis.__streamPipeline = stand(rowFor("s1", { structuredContent: zeit(72 * H + 3 * H) }));
+  const spaet = bewertePipeline(globalThis.__streamPipeline, register, lange).firmen;
+  const { gescheitertText } = await load("../src/main/transaction-pipeline.ts");
+  check(/Trotz Wiederholungen noch nicht gelungen: s1 \(Handelsregister\)/.test(gescheitertText(spaet, register)), `nach Ablauf der Frist offen benannt: ${gescheitertText(spaet, register)}`);
+}
+
 console.log("Leere Eingabe: Tool-/KI-/Warten-Node ueberspringen statt Fehler");
 {
   calls.length = 0;

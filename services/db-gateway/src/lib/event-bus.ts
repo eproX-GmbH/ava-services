@@ -12,6 +12,55 @@ import { logger } from "./logger";
 import { laufFehler } from "./research-lauf";
 import { getGatewayPool } from "./producer-pools";
 
+/** Fortschrittsmeldung eines Dienstes in EntityProgress uebernehmen. */
+export const FORTSCHRITT_SQL = `INSERT INTO "EntityProgress"
+         ("transactionId", "companyId", producer, state, "errorMessage",
+          "updatedAt", "createdAt", "giveUpAt", "firstFailureAt")
+       VALUES ($1, $2, $3, $4, $5, $7::timestamptz, NOW(),
+         /* Operator 2026-09-09: dauerhafte Fehler nicht automatisch wiederholen
+          * (nur Zeitueberschreitung/nicht erreichbar/Rate-Limit/5xx). */
+         CASE WHEN $4 = 'failed' AND NOT (COALESCE($5, '') ~* $6) THEN NOW() ELSE NULL END,
+         CASE WHEN $4 = 'failed' THEN NOW() ELSE NULL END)
+       ON CONFLICT ("transactionId", "companyId", producer) DO UPDATE
+       SET state = EXCLUDED.state,
+           "errorMessage" = EXCLUDED."errorMessage",
+           "updatedAt" = EXCLUDED."updatedAt",
+           "giveUpAt" = CASE
+             WHEN EXCLUDED.state = 'failed' AND NOT (COALESCE(EXCLUDED."errorMessage", '') ~* $6) THEN NOW()
+             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
+             ELSE "EntityProgress"."giveUpAt"
+           END,
+           "firstFailureAt" = CASE
+             WHEN EXCLUDED.state = 'failed' THEN COALESCE("EntityProgress"."firstFailureAt", NOW())
+             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
+             ELSE "EntityProgress"."firstFailureAt"
+           END
+       /* 2026-10-15 — die Seed-Zeile (pending) traegt die Zeit des Seedings,
+        * nicht eines Ereignisses. Antwortet ein Producer schneller als das
+        * Seeding (WEB-Firma: Publikation meldet in 1 ms "uebersprungen"),
+        * ist sein Zeitstempel aelter als die Seed-Zeile und wurde als
+        * veraltet verworfen — die Stufe blieb ewig "offen" (Classic Car
+        * Ranch). Ueber pending darf jedes Ereignis schreiben. */
+       WHERE ("EntityProgress".state = 'pending'
+              /* Gleicher Wettlauf beim Neustart: die Route setzt optimistisch
+               * in_progress mit NOW(), der Producer hat seine Endmeldung
+               * schon eine Millisekunde vorher abgesetzt. Ein Endzustand
+               * ueber einem offenen Zustand gilt immer. */
+              OR (EXCLUDED.state IN ('completed', 'failed', 'skipped')
+                  AND "EntityProgress".state NOT IN ('completed', 'failed', 'skipped'))
+              OR EXCLUDED."updatedAt" > "EntityProgress"."updatedAt")
+         /* v0.1.80 — never regress a terminal state. The
+          * company-evaluation producer publishes one in_progress per
+          * inbound slice (8 listeners). Both the in_progress event and
+          * the matching persist event ride different AMQP queues with
+          * different depths; a stale in_progress can land AFTER the
+          * sibling persist has already painted the cell completed,
+          * locking it on yellow forever. Refusing in_progress writes
+          * over an existing completed/failed/skipped row makes the
+          * progress channel idempotent regardless of arrival order. */
+         AND ("EntityProgress".state NOT IN ('completed', 'failed', 'skipped')
+              OR EXCLUDED.state IN ('completed', 'failed', 'skipped'))`;
+
 // EntityProgress write helper, isolated here so the event-bus can
 // persist incoming transaction.progress states alongside the SSE
 // dispatch. Without this, producer-side failures (state="failed"
@@ -60,47 +109,7 @@ async function writeEntityProgressFromEvent(
   try {
     const pool = getGatewayPool();
     await pool.query(
-      `INSERT INTO "EntityProgress"
-         ("transactionId", "companyId", producer, state, "errorMessage",
-          "updatedAt", "createdAt", "giveUpAt")
-       VALUES ($1, $2, $3, $4, $5, $7::timestamptz, NOW(),
-         /* Operator 2026-09-09: dauerhafte Fehler nicht automatisch wiederholen
-          * (nur Zeitueberschreitung/nicht erreichbar/Rate-Limit/5xx). */
-         CASE WHEN $4 = 'failed' AND NOT (COALESCE($5, '') ~* $6) THEN NOW() ELSE NULL END)
-       ON CONFLICT ("transactionId", "companyId", producer) DO UPDATE
-       SET state = EXCLUDED.state,
-           "errorMessage" = EXCLUDED."errorMessage",
-           "updatedAt" = EXCLUDED."updatedAt",
-           "giveUpAt" = CASE
-             WHEN EXCLUDED.state = 'failed' AND NOT (COALESCE(EXCLUDED."errorMessage", '') ~* $6) THEN NOW()
-             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
-             ELSE "EntityProgress"."giveUpAt"
-           END
-       /* 2026-10-15 — die Seed-Zeile (pending) traegt die Zeit des Seedings,
-        * nicht eines Ereignisses. Antwortet ein Producer schneller als das
-        * Seeding (WEB-Firma: Publikation meldet in 1 ms "uebersprungen"),
-        * ist sein Zeitstempel aelter als die Seed-Zeile und wurde als
-        * veraltet verworfen — die Stufe blieb ewig "offen" (Classic Car
-        * Ranch). Ueber pending darf jedes Ereignis schreiben. */
-       WHERE ("EntityProgress".state = 'pending'
-              /* Gleicher Wettlauf beim Neustart: die Route setzt optimistisch
-               * in_progress mit NOW(), der Producer hat seine Endmeldung
-               * schon eine Millisekunde vorher abgesetzt. Ein Endzustand
-               * ueber einem offenen Zustand gilt immer. */
-              OR (EXCLUDED.state IN ('completed', 'failed', 'skipped')
-                  AND "EntityProgress".state NOT IN ('completed', 'failed', 'skipped'))
-              OR EXCLUDED."updatedAt" > "EntityProgress"."updatedAt")
-         /* v0.1.80 — never regress a terminal state. The
-          * company-evaluation producer publishes one in_progress per
-          * inbound slice (8 listeners). Both the in_progress event and
-          * the matching persist event ride different AMQP queues with
-          * different depths; a stale in_progress can land AFTER the
-          * sibling persist has already painted the cell completed,
-          * locking it on yellow forever. Refusing in_progress writes
-          * over an existing completed/failed/skipped row makes the
-          * progress channel idempotent regardless of arrival order. */
-         AND ("EntityProgress".state NOT IN ('completed', 'failed', 'skipped')
-              OR EXCLUDED.state IN ('completed', 'failed', 'skipped'))`,
+      FORTSCHRITT_SQL,
       [
         payload.transactionId,
         payload.companyId,

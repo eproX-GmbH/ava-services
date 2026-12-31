@@ -33,6 +33,7 @@
     "test:eigener-lauf": "node scripts/test-eigener-lauf.mjs",
     "test:kurzweg-vorgang": "node scripts/test-kurzweg-vorgang.mjs",
     "test:schritt-wartet": "node scripts/test-schritt-wartet.mjs",
+    "test:wiederholung": "node scripts/test-wiederholung.mjs",
     "test:retry-ziele": "node scripts/test-retry-ziele.mjs",
     "test:entscheider-nachholen": "node scripts/test-entscheider-nachholen.mjs",
     "test:ausgeschieden": "node scripts/test-ausgeschieden.mjs",

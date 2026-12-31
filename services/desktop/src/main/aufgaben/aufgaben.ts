@@ -40,6 +40,8 @@ export interface AufgabenStand {
   abgeschlossen: number;
   /** Firmen mit mindestens einem fehlgeschlagenen Schritt. */
   fehlgeschlagen: number;
+  /** Davon Firmen, deren gescheiterte Schritte AVA von selbst wiederholt. */
+  inWiederholung?: number;
   uebersprungen: number;
   /** Firmen mit mindestens einem offenen Schritt. */
   laufend: number;
@@ -100,6 +102,7 @@ type FortschrittAntwort = {
   firmen: number;
   firmenFertig: number;
   firmenMitFehler: number;
+  firmenInWiederholung?: number;
   schritte: { gesamt: number; offen: number; abgeschlossen: number; fehlgeschlagen: number; uebersprungen: number };
   letztesLebenszeichen: string | null;
   fehlerBeispiele: Array<{ companyId: string; producer: string; meldung: string }>;
@@ -117,6 +120,7 @@ export async function transaktionsStand(gateway: GatewayClient, transactionId: s
     fertig: f.firmenFertig,
     abgeschlossen: fertigOhneFehler,
     fehlgeschlagen: f.firmenMitFehler,
+    inWiederholung: f.firmenInWiederholung ?? 0,
     uebersprungen: 0,
     laufend: Math.max(0, f.firmen - f.firmenFertig),
     offeneSchritte: f.schritte.offen,
@@ -143,12 +147,12 @@ export function meldungsText(a: HintergrundAufgabe): string {
     ? `${MELDUNG_PRAEFIX} abgebrochen] ${a.titel} (Transaktion ${a.transactionId}) kam ${Math.round(STILLSTAND_MS / 60_000)} Minuten lang gar nicht weiter und wurde nach ${dauerMin} Min. mit Fehler abgebrochen.`
     : `${MELDUNG_PRAEFIX} abgeschlossen] ${a.titel} (Transaktion ${a.transactionId}) ist nach ${dauerMin} Min. fertig.`;
   const zahlen = s
-    ? `Firmen: ${s.total}, ohne Fehler fertig ${s.abgeschlossen}${s.fehlgeschlagen > 0 ? `, mit Fehler ${s.fehlgeschlagen}` : ""}${s.laufend > 0 ? `, noch offen ${s.laufend}` : ""}.`
+    ? `Firmen: ${s.total}, ohne Fehler fertig ${s.abgeschlossen}${s.fehlgeschlagen > 0 ? `, mit Fehler ${s.fehlgeschlagen}${s.inWiederholung ? ` (davon ${s.inWiederholung} vorläufig: AVA wiederholt diese Schritte von selbst)` : ""}` : ""}${s.laufend > 0 ? `, noch offen ${s.laufend}` : ""}.`
     : "";
   const fehler = s && s.fehlerBeispiele.length > 0 ? ` Fehlerbeispiele: ${s.fehlerBeispiele.map((f) => `${f.companyId ?? "?"}: ${f.meldung}`).join(" | ")}.` : "";
   const auftrag = a.status === "abgebrochen"
     ? " Sag dem Nutzer kurz, dass und wo die Verarbeitung stehen geblieben ist (lies bei Bedarf transaction_errors), nenne die wahrscheinliche Ursache und biete an, die betroffenen Schritte neu anzustossen (retry_stage). Nicht von dir aus neu starten."
-    : " Melde dem Nutzer jetzt von dir aus das Ergebnis: knapp, mit den wichtigsten Erkenntnissen zu den Firmen (lies sie bei Bedarf mit company_get bzw. transaction_entities nach), nenne Fehlschlaege und schlage einen sinnvollen naechsten Schritt vor.";
+    : " Melde dem Nutzer jetzt von dir aus das Ergebnis: knapp, mit den wichtigsten Erkenntnissen zu den Firmen (lies sie bei Bedarf mit company_get bzw. transaction_entities nach), nenne Fehlschlaege (vorlaeufige nicht als endgueltig darstellen) und schlage einen sinnvollen naechsten Schritt vor.";
   return `${kopf} ${zahlen}${fehler}${auftrag}`;
 }
 
