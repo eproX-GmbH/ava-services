@@ -70,14 +70,44 @@ export function laengstes(teileListe: string[]): string {
   return [...teileListe].sort((a, b) => b.length - a.length)[0] ?? "";
 }
 
+/**
+ * Uebliche Schreibvarianten desselben Vornamens auf eine Form bringen (PM-2026-0112): Günter/Günther,
+ * Stefan/Stephan, Klaus/Claus, Matthias/Mathias, Detlef/Detlev, Sylvia/Silvia. Nur feste Regeln,
+ * kein Schreibabstand: Jan und Jana, Lena und Lina, René und Renée, Michele und Michelle bleiben
+ * verschieden. Nur fuer Vornamen; bei Nachnamen (Meyer/Meier) ist die Schreibweise der Unterschied.
+ * Zwillinge: services/desktop/src/shared/personen-name.ts, ava-app/src/lib/personen-name.ts,
+ * master-data/src/application/germany/verflechtungen/personenname.ts.
+ */
+export function vornamenForm(wort: string): string {
+  if (wort.length < 3) return wort;
+  return wort
+    .replace(/th/g, "t")
+    .replace(/ph/g, "f")
+    .replace(/ck/g, "k")
+    .replace(/c(?!h)/g, "k")
+    .replace(/y/g, "i")
+    .replace(/v$/, "f")
+    .replace(/dt$/, "d")
+    .replace(/(.{3,}a)h$/, "$1")
+    .replace(/([bdfgkmnprst])\1/g, "$1")
+    .replace(/ll(?!e$)/g, "l");
+}
+
 export interface NamensTraeger {
   teile: string[];
   geburtsdatum: string | null;
 }
 
+/** Steht dieser Namensteil auch auf der anderen Seite? Vornamen auch in einer ueblichen Schreibvariante. */
+function teilDabei(wort: string, andere: string[], hauptNach: string): boolean {
+  if (andere.includes(wort)) return true;
+  return wort !== hauptNach && andere.some((x) => x !== hauptNach && vornamenForm(x) === vornamenForm(wort));
+}
+
 /**
  * Passen zwei Namen zusammen? „gleich“ = dieselben Teile; „teil“ = der kuerzere Name steckt
- * ganz im laengeren (Rufname, zweiter Vorname) und der Nachname stimmt. Geburtsdaten
+ * ganz im laengeren (Rufname, zweiter Vorname) und der Nachname stimmt; Vornamen duerfen dabei
+ * eine uebliche Schreibvariante sein (Günter Zimmer = Günther Stephan Zimmer). Geburtsdaten
  * entscheiden: gleich = sicher, verschieden = nein, eines fehlt = moeglich.
  */
 export function personenVergleich(register: NamensTraeger & { hauptNach: string }, anderer: NamensTraeger): "sicher" | "moeglich" | "nein" {
@@ -88,7 +118,7 @@ export function personenVergleich(register: NamensTraeger & { hauptNach: string 
   let teil = false;
   if (!gleich && a.length >= 2 && b.length >= 2 && register.hauptNach && b.includes(register.hauptNach)) {
     const [klein, gross] = a.length <= b.length ? [a, b] : [b, a];
-    teil = klein.every((x) => gross.includes(x));
+    teil = klein.every((x) => teilDabei(x, gross, register.hauptNach));
   }
   if (!gleich && !teil) return "nein";
   if (register.geburtsdatum && anderer.geburtsdatum) return register.geburtsdatum === anderer.geburtsdatum ? "sicher" : "nein";
@@ -151,7 +181,7 @@ export function personenWiderspruch(register: NamensTraeger & { hauptNach: strin
  * mit Zweitnamen ("Michael Erwin Basler" im Register, "Michael Basler" bei LinkedIn). Beim
  * Zweitnamen muessen ERSTER Vorname und Nachname uebereinstimmen: "Heinrich Hemmen" ist nicht
  * "Markus Heinrich Hemmen" (Vater und Sohn). Mindestens zwei Namensteile, damit "Meier" nicht
- * jeden Meier trifft.
+ * jeden Meier trifft. Uebliche Schreibvarianten eines Vornamens stoeren nicht (vornamenForm).
  */
 export function gleicherName(a: string | null | undefined, b: string | null | undefined): boolean {
   const ta = namensTeileGeordnet(a);
@@ -160,8 +190,10 @@ export function gleicherName(a: string | null | undefined, b: string | null | un
   if (ta.join(" ") === tb.join(" ")) return true;
   if (ta.length < 2 || tb.length < 2) return false;
   if ([...ta].sort().join(" ") === [...tb].sort().join(" ")) return true;
-  if (ta[0] !== tb[0] || ta[ta.length - 1] !== tb[tb.length - 1]) return false;
-  const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  if (ta[ta.length - 1] !== tb[tb.length - 1]) return false;
+  const [va, vb] = [ta.slice(0, -1).map(vornamenForm), tb.slice(0, -1).map(vornamenForm)];
+  if (va[0] !== vb[0]) return false;
+  const [kurz, lang] = va.length <= vb.length ? [va, vb] : [vb, va];
   return kurz.every((t) => lang.includes(t));
 }
 

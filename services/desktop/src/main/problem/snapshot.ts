@@ -9,6 +9,7 @@ import AdmZip from "adm-zip";
 import { paths } from "../../core/platform";
 import { getLogDir, getMainLogPath } from "../file-logger";
 import { producerLogBuffer } from "../producer-log-buffer";
+import { absturzberichte, sitzungenLesen } from "../sitzungen";
 
 export interface SnapshotDeps {
   gateway: { request<T>(path: string, init?: { signal?: AbortSignal; query?: Record<string, string | number> }): Promise<T> };
@@ -123,6 +124,20 @@ export async function snapshotErstellen(deps: SnapshotDeps, opt: SnapshotOptione
     add(`producer-${producer}.log`, zeilen.map((z) => `${new Date(z.ts).toISOString()} ${z.stream} ${z.text}`).join("\n"));
   }
 
+  // Fruehere Sitzungen: Wann endete AVA, und wie? Nach einem Absturz steht das nicht im Protokoll oben.
+  add(
+    "sitzungen.txt",
+    [
+      "Starts und Enden",
+      sicherSync(() => sitzungenLesen(getLogDir()), "") || "(noch keine Aufzeichnung)\n",
+      "Absturzberichte der letzten 7 Tage",
+      sicherSync(() => absturzberichte(Date.now() - 7 * 86_400_000), [] as string[]).join("\n") || "(keine)",
+      "",
+      "Wächter",
+      sicherSync(() => logTail(join(getLogDir(), "ava-watchdog.log"), 64 * 1024), "") || "(kein Protokoll)",
+    ].join("\n"),
+  );
+
   // Hintergrund und Verarbeitung
   add("hintergrund.json", JSON.stringify({ aufgaben: sicherSync(() => deps.aufgaben(), []) }, null, 2));
   const matrix = auth.signedIn ? await sicher(() => deps.gateway.request<{ companies?: unknown[] }>("/v1/companies/matrix", { query: { pageNumber: 1, pageSize: 20 } }), null) : null;
@@ -156,6 +171,7 @@ export function snapshotInhaltBeschreibung(): Array<{ datei: string; was: string
     { datei: "uebersicht.json", was: "App-Version, System, Anmeldung (ohne Zugangsdaten), Organisation, Plan und Kontingent, Erreichbarkeit des Servers" },
     { datei: "modell.json", was: "Gewählter Anbieter und Modell, Stand von Ollama (ohne Schlüssel)" },
     { datei: "ava-main.log", was: "Protokoll der App (letzte 2 MB), Schlüssel und Tokens maskiert" },
+    { datei: "sitzungen.txt", was: "Wann AVA gestartet und beendet wurde, dazu Zeitpunkt und Art von Abstürzen" },
     { datei: "producer-*.log", was: "Protokolle der Verarbeitungsschritte dieser Sitzung" },
     { datei: "hintergrund.json", was: "Laufende und zuletzt beendete Hintergrundaufgaben" },
     { datei: "verarbeitung.json", was: "Stand der letzten 20 Firmen aus Meine Firmen" },

@@ -32,6 +32,7 @@
     "test:stufen-stand": "node scripts/test-stufen-stand.mjs",
     "test:eigener-lauf": "node scripts/test-eigener-lauf.mjs",
     "test:kurzweg-vorgang": "node scripts/test-kurzweg-vorgang.mjs",
+    "test:schritt-wartet": "node scripts/test-schritt-wartet.mjs",
     "test:retry-ziele": "node scripts/test-retry-ziele.mjs",
     "test:entscheider-nachholen": "node scripts/test-entscheider-nachholen.mjs",
     "test:ausgeschieden": "node scripts/test-ausgeschieden.mjs",
@@ -46,7 +47,8 @@
     "test:firma-nach-website": "node scripts/test-firma-nach-website.mjs",
     "test:firmen-logos": "node scripts/test-firmen-logos.mjs",
     "test:stammdaten-vergleich": "node scripts/test-stammdaten-vergleich.mjs",
-    "test:openapi": "node scripts/test-openapi.mjs"
+    "test:openapi": "node scripts/test-openapi.mjs",
+    "test:kontakte-fehlen": "node scripts/test-kontakte-fehlen.mjs"
   },
   "dependencies": {
     "@ava/event": "^1.1.40",

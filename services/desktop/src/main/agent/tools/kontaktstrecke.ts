@@ -12,7 +12,9 @@ import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, streckeErkl
 import { wegeText, type LeadWege } from "../../kontaktstrecke/lead-wege";
 import { leadsDerFirma, type StreckenLeadMitVerlauf } from "../../../shared/kontaktstrecke-ansicht";
 import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
+import { postanschrift } from "../../../shared/adresse";
 import { namenTrennen } from "../../../shared/personen-name";
+import { landAusCompanyId, type RegisterLand } from "../../../shared/register-land";
 import { ANRUF_ERGEBNISSE, ANTWORT_KLASSEN, LEAD_STATUS, SPERR_ARTEN, STUFEN_BEDARF, WIRKUNGEN, type KontaktAktivitaet, type KontaktLead, type ZufuhrErgebnis, type Kontaktstrecke, type LeadStatus, type StreckenStufe } from "../../../shared/kontaktstrecke-types";
 import { ablaeufeFuerStrecke, entwurfsart, heuteBerlin } from "../../kontaktstrecke/stufen-workflows";
 import { DokumentAblage } from "../../dokument/ablage";
@@ -1195,19 +1197,39 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     preview: (r) => ("error" in r ? `Fehler: ${String(r.error)}` : (r as { ausgelassen?: boolean }).ausgelassen ? "ausgelassen" : "in der Prüfliste"),
   });
 
+  /**
+   * Postanschrift der Firma. Bei deutschen Firmen tragen die Stammdaten weder Strasse noch PLZ, sie
+   * stehen nur im Registerblatt; andere Laender liefern sie mit den Stammdaten. Genommen wird die
+   * erste vollstaendige Quelle, nie eine Mischung aus beiden. Null = keine Quelle ist vollstaendig.
+   * Ein Fehler beim Abruf (Netz, Server) ist kein Befund und wird durchgereicht: Sonst liesse AVA
+   * die Stufe fuer immer aus, obwohl es die Anschrift gibt.
+   */
+  async function firmenAnschrift(lead: KontaktLead, signal: AbortSignal): Promise<{ firma: string; strasse: string; plz: string; ort: string; land: string } | null> {
+    const lies = async (pfad: string): Promise<Record<string, unknown> | null> => {
+      try {
+        return await deps.gateway.request<Record<string, unknown>>(pfad, { signal });
+      } catch (err) {
+        if (/^gateway 404\b/.test(err instanceof Error ? err.message : String(err))) return null;
+        throw err;
+      }
+    };
+    const s = (f: Record<string, unknown> | null, k: string): string => (typeof f?.[k] === "string" ? (f[k] as string).trim() : "");
+    const pfad = `/v1/companies/${encodeURIComponent(lead.companyId)}`;
+    const stamm = await lies(pfad);
+    const land = s(stamm, "country") || landAusCompanyId(lead.companyId);
+    const teile = (f: Record<string, unknown> | null) =>
+      f && postanschrift({ street: s(f, "street"), houseNumber: s(f, "houseNumber"), zipCode: s(f, "zipCode"), city: s(f, "city") || s(f, "location") }, land as RegisterLand);
+    const ausStamm = teile(stamm);
+    const blatt = ausStamm ? null : await lies(`${pfad}/structured-content`);
+    const adresse = ausStamm ?? teile(blatt);
+    const firma = s(blatt, "name") || s(stamm, "name") || lead.companyName || "";
+    return adresse && firma ? { firma, ...adresse, land } : null;
+  }
+
   /** Anschrift fuer das Fensterfeld: Firma, ggf. Person, Strasse, PLZ Ort. Null, wenn etwas davon fehlt. */
   async function ladeAnschrift(lead: KontaktLead, signal: AbortSignal): Promise<string[] | null> {
-    try {
-      const f = await deps.gateway.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(lead.companyId)}`, { signal });
-      const s = (k: string): string => (typeof f[k] === "string" ? (f[k] as string).trim() : "");
-      const name = s("legalName") || s("name") || lead.companyName || "";
-      const strasse = [s("street"), s("houseNumber")].filter(Boolean).join(" ");
-      const ort = [s("zipCode"), s("city") || s("location")].filter(Boolean).join(" ");
-      if (!name || !strasse || !s("zipCode") || !(s("city") || s("location"))) return null;
-      return [name, ...(lead.personName ? [lead.personName] : []), strasse, ort];
-    } catch {
-      return null;
-    }
+    const a = await firmenAnschrift(lead, signal);
+    return a && [a.firma, ...(lead.personName ? [lead.personName] : []), a.strasse, ...(a.land === "UK" ? [a.ort, a.plz] : [`${a.plz} ${a.ort}`])];
   }
 
   const ablaeufe = defineTool({
@@ -1268,18 +1290,10 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
 
   /** Anschrift in Feldern (fuer die Uebergabe an einen Dienst). */
   async function ladeAdressfelder(lead: KontaktLead, signal: AbortSignal): Promise<Record<string, string> | null> {
-    try {
-      const f = await deps.gateway.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(lead.companyId)}`, { signal });
-      const s = (k: string): string => (typeof f[k] === "string" ? (f[k] as string).trim() : "");
-      const firma = s("legalName") || s("name") || lead.companyName || "";
-      const strasse = [s("street"), s("houseNumber")].filter(Boolean).join(" ");
-      const ort = s("city") || s("location");
-      if (!firma || !strasse || !s("zipCode") || !ort) return null;
-      const { vorname, nachname } = namenTrennen(lead.personName);
-      return { firma, strasse, plz: s("zipCode"), ort, land: s("country") || "DE", ...(vorname ? { vorname } : {}), ...(nachname ? { nachname } : {}) };
-    } catch {
-      return null;
-    }
+    const a = await firmenAnschrift(lead, signal);
+    if (!a) return null;
+    const { vorname, nachname } = namenTrennen(lead.personName);
+    return { ...a, ...(vorname ? { vorname } : {}), ...(nachname ? { nachname } : {}) };
   }
 
   const freigeben = defineTool({

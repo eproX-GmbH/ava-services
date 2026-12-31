@@ -5,6 +5,7 @@ import { streamSSE } from "hono/streaming";
 import { requireScope } from "../../middleware/auth";
 import { callUpstream } from "../../lib/upstream";
 import { transactionProgressBus } from "../../lib/event-bus";
+import { schrittWartet } from "../../lib/schritt-wartet";
 import { getGatewayPool } from "../../lib/producer-pools";
 import {
   KeineWebsiteFehler,
@@ -80,7 +81,7 @@ const TransactionProgressEvent = z
     tenantId: z.string(),
     service: z.string(),
     companyId: z.string(),
-    state: z.enum(["completed", "failed", "skipped", "in_progress"]),
+    state: z.enum(["completed", "failed", "skipped", "pending", "in_progress"]),
     errorMessage: z.string().optional(),
     updatedAt: z.string(),
   })
@@ -1641,6 +1642,7 @@ transactionsRouter.openapi(retryRoute, async (c) => {
     }
   }
 
+  const angestossenAm = new Date();
   const dispatched = await Promise.all(
     targets.map(async (target) => {
       const producerStage = target.stage;
@@ -1739,61 +1741,15 @@ transactionsRouter.openapi(retryRoute, async (c) => {
   // Was aus dem Versand folgt (lib/retry-ziele.ts): "laeuft" nur, wenn ein Ausloeser unterwegs ist.
   const ausgang = retryAusgang(stage, dispatched);
 
-  // Optimistic SSE: flip the requested stage's matrix cell to `in_progress`
-  // immediately so the user sees their click register. The producer chain
-  // emits the terminal completed/failed event later via AMQP through the
-  // normal path. Without this, the cell sits on its prior failed state
-  // until the user navigates away and back (the snapshot fetch on remount
-  // is what was making the dot finally turn green). See DESKTOP_DATA_FLOW.md
-  // §6.2.
-  //
-  // Only synthesize when at least one upstream accepted the dispatch. If
-  // every producer 4xx'd, the row never starts running, so claiming
-  // in_progress would lie to the client.
+  // Der Klick soll sofort sichtbar sein, ohne etwas zu behaupten: Der Auftrag steht in der Reihe
+  // des Dienstes ("wartet"). "Laeuft" meldet der Dienst selbst, sobald er ihn annimmt
+  // (lib/schritt-wartet.ts). Nur wenn mindestens ein Ausloeser unterwegs ist.
   if (ausgang.art === "angestossen") {
-    const auth = c.get("auth");
-    transactionProgressBus.publishLocal({
-      transactionId,
-      tenantId: auth.tenantId,
-      service: STAGE_TO_SERVICE[stage],
-      companyId,
-      // The published `@ava/event@1.1.38` types omit "in_progress"
-      // (only completed/failed/skipped). The runtime accepts any
-      // string and the gateway is the only consumer of this synthetic
-      // event (re-emitted to SSE clients); cast through `as never` so
-      // TS doesn't widen the union for downstream type-flow.
-      state: "in_progress" as never,
-      updatedAt: new Date().toISOString(),
-    });
-    // Also flip the persisted EntityProgress row to in_progress so a
-    // matrix snapshot fetch on remount (no SSE subscription yet) shows
-    // the correct yellow dot instead of the prior run's red. Without
-    // this, the user leaves /transactions, comes back, and sees the
-    // stale failed state until the producer's terminal event lands.
-    // Conflict-update only when the existing row is in a terminal
-    // state — never overwrite a fresher in_progress from a concurrent
-    // producer at handler entry.
     try {
-      const pool = getGatewayPool();
-      await pool.query(
-        `INSERT INTO "EntityProgress"
-           ("transactionId", "companyId", producer, state, "errorMessage",
-            "updatedAt", "createdAt")
-         VALUES ($1, $2, $3, 'in_progress', NULL, NOW(), NOW())
-         ON CONFLICT ("transactionId", "companyId", producer) DO UPDATE
-         SET state = 'in_progress',
-             "errorMessage" = NULL,
-             "updatedAt" = NOW()
-         WHERE "EntityProgress".state IN ('completed', 'failed', 'skipped', 'pending')`,
-        [transactionId, companyId, STAGE_TO_SERVICE[stage]],
-      );
+      await schrittWartet({ transactionId, tenantId: c.get("auth").tenantId, companyId, service: STAGE_TO_SERVICE[stage], angestossenAm });
     } catch (err) {
-      // Non-fatal: SSE event above already nudged any subscribed
-      // client. The next persist event will rewrite the row anyway.
-      logger.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        "retry endpoint failed to persist in_progress",
-      );
+      // Non-fatal: the next progress event will rewrite the row anyway.
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "retry endpoint failed to persist pending");
     }
   } else if (ausgang.art === "ohne_website") {
     // Profil oder Kontakte ohne Website: Die Stufe kann nicht laufen. Eine gescheiterte oder

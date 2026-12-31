@@ -367,6 +367,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "status (angelegt = neu, aufgefrischt = stand schon offen auf der Liste, also kein Doppel, wieder_offen, uebersprungen mit grund) und der heutige Stand (heute, heuteText): offen, spaeter, erledigt, verworfen, abgelaufen, entfallen, ausgeblendet, unbekannt; " +
       "auch Personen, die längst abgehakt, verschoben oder entfernt sind. `zaehler` und `jeLauf` fassen alles im Zeitraum zusammen, auch wenn ergebnisse gekürzt ist (gesamt nennt die volle Zahl). " +
       "Nutze es bei „wer kam letzte Woche auf die Liste“, „was wurde aus den Kandidaten von Montag“, „welche Personen hat der Workflow übergeben“, „warum fehlt X auf der Liste“ (suche). " +
+      "Übersprungene mit dem Grund „Die Firma steht nicht in „Meine Firmen““ können bis Version 0.1.1030 zu Unrecht ausgelassen worden sein, weil die Kontaktrecherche noch lief: Will der Nutzer sie nachholen, setze sie mit heute_vormerken auf die Liste (Anlass aus dem Lauf); Doppel erkennt das Werkzeug selbst. " +
       "Läufe ohne Übergabe stehen hier nicht; die zeigt workflow_laeufe. Die Heute-Liste selbst (heute_liste) kennt nur, was jetzt dran ist.",
     parameters: {
       type: "object",

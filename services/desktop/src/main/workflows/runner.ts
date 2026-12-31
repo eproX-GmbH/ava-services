@@ -35,7 +35,7 @@ import type {
 import type { WorkflowStore, WorkflowState } from "./store";
 import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
 import { versandStreng } from "../agent/versand";
-import { resultToItems } from "./runner-items";
+import { resultToItems, uebersprungeneAus, uebersprungenHinweise, type Uebersprungen } from "./runner-items";
 import { engstelleText, ersteEngstelle } from "./engstelle";
 import { AUFRAEUMEN_WERKZEUG, liefertVorschau, mitWorkflowLauf, prueftDoppelSelbst } from "./lauf-kontext";
 import { AUFRAEUMEN_FRIST_TAGE, aufraeumText, bestandMerken, bringtFirmen, raeumeAuf, vorgaengeAus, vorgangsLage, type AufraeumDeps } from "./aufraeumen";
@@ -1433,6 +1433,7 @@ export class WorkflowRunner {
 
     // Vollmacht fuer Schreib-Nodes.
     const level = this.effectiveLevel(ctx, node, kind);
+    const ausgelassen: Uebersprungen[] = [];
     const isMail = toolName === "mail_send" || toolName === "mail_reply" || toolName === "mail_forward";
 
     const runOnce = async (ectx: ExpressionContext, pairedIndex: number, keyValue: string | null, argsVorlage: unknown = argsTemplate): Promise<WorkflowItem[]> => {
@@ -1448,6 +1449,7 @@ export class WorkflowRunner {
             if (err instanceof Error && err.message === "aborted") throw err;
             vorschau = { error: err instanceof Error ? err.message : String(err) };
           }
+          ausgelassen.push(...uebersprungeneAus(vorschau));
           return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, vorschau, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
         }
         return [{ json: { dryRun: true, tool: toolName, args: args as Record<string, unknown>, ...(keyValue ? { key: keyValue } : {}) }, pairedItem: { item: pairedIndex } }];
@@ -1486,6 +1488,7 @@ export class WorkflowRunner {
       }
       if (keyValue) processed.add(keyValue);
       const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+      ausgelassen.push(...uebersprungeneAus(result));
       const diag: string[] = [];
       const out = resultToItems(result, outputPath, pairedIndex, diag);
       if (run) {
@@ -1532,6 +1535,10 @@ export class WorkflowRunner {
         const run = ctx.execution.nodeRuns[node.name]?.at(-1);
         if (run) run.error = `${uebersprungen} bereits verarbeitete Items uebersprungen`;
       }
+    }
+    if (ausgelassen.length > 0) {
+      const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+      if (run) (run.hinweise ??= []).push(...uebersprungenHinweise(ausgelassen));
     }
     if (skipProcessed) ctx.state.processedKeys[node.name] = [...processed];
     return out;

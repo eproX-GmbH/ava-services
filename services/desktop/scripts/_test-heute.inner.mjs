@@ -958,6 +958,23 @@ console.log("Verlauf und Festhalten (PM-2026-0097, PM-2026-0093)");
     assert.ok([e.kanal, ...e.weitereKanaele].some((k) => k.art === "linkedin"));
     assert.ok(!d.liste().eintraege.some((x) => x.signalArt !== "vorgemerkt"));
   });
+  await pruefe("Import laeuft noch (PM-2026-0106): Lead kommt auf die Liste und bekommt seinen Weg, sobald die Kontakte da sind", async () => {
+    let antwort = { firmenkontakt: {}, personen: [], ehemalige: [], nochKeine: true };
+    const { d, zeit } = dienst([meldung({})], { kontakte: async () => antwort });
+    const r = await d.vormerken([{ companyId: "F1", personName: "Hans Chef", anlass: "GGF" }], WF);
+    assert.equal(r[0].status, "angelegt");
+    await d.abgleichen();
+    assert.equal(d.liste().eintraege.find((x) => x.signalArt === "vorgemerkt").person.name, "Hans Chef");
+    assert.ok(d.liste().wartend >= 2, "auch die Meldung zur Firma bleibt");
+    // Derselbe Workflow noch einmal: kein Doppel.
+    assert.equal((await d.vormerken([{ companyId: "F1", personName: "Hans Chef", anlass: "GGF" }], WF))[0].status, "aufgefrischt");
+    antwort = kontakte;
+    zeit.jetzt = JETZT + 11 * 60_000;
+    await d.abgleichen();
+    const e = d.liste().eintraege.filter((x) => x.signalArt === "vorgemerkt");
+    assert.equal(e.length, 1);
+    assert.notEqual(e[0].kanal.art, "keiner");
+  });
   await pruefe("festhalten sichert auch Anrufe aus Meldungen; ohne lesbare Kontakte sagt es nein", async () => {
     let antwort = kontakte;
     const { d, zeit } = dienst([meldung({})], { kontakte: async () => antwort });

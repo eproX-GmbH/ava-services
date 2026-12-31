@@ -17,14 +17,19 @@
 //   * dieselbe Firma wird fruehestens nach 6 Stunden erneut angestossen, nach drei Anstoessen
 //     ohne neuen Stand nur noch einmal am Tag (Gedaechtnis im Prozess, z. B. aeltere Producer).
 //
+// Fehlt einem Nutzer keine Liste mehr, liest derselbe Takt die Amtsdauer der Geschaeftsfuehrung nach
+// (amtsdauer-nachholung.ts, PM-2026-0107).
+//
 // Der Anstoss nimmt den Kurzweg der Verflechtungen (nur Register und Liste, keine Folge-Producer)
 // mit zweck "nachholung": ohne Kontingent (die Firmen sind schon im Bestand, gelesen werden nur
 // Register und Liste), nicht im Zaehler der Kontaktstrecke, und sie werden nicht ein zweites Mal
 // in die Firmenliste genommen. Kein LLM im Gateway: hier laufen nur Auswahl und Anstoss.
 
 import type pg from "pg";
+import { amtsdauerAuswahl, firmenOhneAmtsdauer } from "./amtsdauer-nachholung";
 import { versionVergleich } from "./kanal";
 import { logger } from "./logger";
+import { getProducerPool } from "./producer-pools";
 import { masterData } from "./register-jobs";
 import { KEINE_GILT_AB, kurzwegAnstossen, type Anstoss } from "./verflechtungen";
 
@@ -86,11 +91,13 @@ export interface NachholAbhaengigkeiten {
   /** null = master-data kennt den Stand-Endpunkt noch nicht (aelterer Stand). `neuerLeser`: auch ueberholte KEINE. */
   offeneListen: (companyIds: string[], neuerLeser: boolean) => Promise<Array<{ companyId: string; stand: ListenStand }> | null>;
   anstossen: (p: Parameters<typeof kurzwegAnstossen>[0]) => Promise<Anstoss>;
+  /** Firmen ohne Amtsdauer der Leitung (amtsdauer-nachholung.ts); fehlt sie, holt der Takt nur Listen. */
+  ohneAmtsdauer?: (companyIds: string[], hoechstens: number) => Promise<string[]>;
   jetzt?: () => Date;
   log?: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void };
 }
 
-export type NachholBericht = { nutzer: number; kandidaten: number; angestossen: number; geparkt: number; unbekannt: number; masterDataAlt: boolean };
+export type NachholBericht = { nutzer: number; kandidaten: number; angestossen: number; geparkt: number; unbekannt: number; masterDataAlt: boolean; amtsdauer?: number };
 
 /** Hat diese App-Version den Leser nach LESER_STAND? Unbekannte Version: nein. */
 export function hatNeuenLeser(version: string | null | undefined): boolean {
@@ -137,8 +144,29 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
     if (rest <= 0) break;
     try {
       if (!(await d.verflechtungenErlaubt(u.tenantId))) continue;
-      const ids = [...new Set(await d.bestand(u.actorId))].filter((id) => /^[A-Z0-9]+_HRB_/.test(id) && !gesehen.has(id) && !istGesperrt(gedaechtnis.get(id), t));
-      if (ids.length === 0) continue;
+      const bestand = [...new Set(await d.bestand(u.actorId))];
+      const ids = bestand.filter((id) => /^[A-Z0-9]+_HRB_/.test(id) && !gesehen.has(id) && !istGesperrt(gedaechtnis.get(id), t));
+      // Fehlende Listen zuerst. Eine gescheiterte Lesung haelt die Amtsdauer nicht auf, eine nie
+      // gelesene schon: Dann laeuft meist noch ein Import.
+      const amtsdauer = async (): Promise<void> => {
+        if (!d.ohneAmtsdauer) return;
+        const firmen = await amtsdauerAuswahl(d.ohneAmtsdauer, bestand.filter((id) => !gesehen.has(id)), gedaechtnis, t);
+        if (firmen.length === 0) return;
+        for (const id of firmen) gesehen.add(id);
+        const a = await d.anstossen({
+          tenantId: u.tenantId,
+          userId: u.actorId,
+          transaction: { id: nachholVorgang(u.actorId, jetzt), name: NACHHOL_VORGANG_NAME },
+          companyIds: firmen,
+          marker: ["bestelldatum", "ohne-gesellschafterliste"],
+          zweck: "nachholung",
+        });
+        bericht.amtsdauer = (bericht.amtsdauer ?? 0) + a.angestossen.length;
+      };
+      if (ids.length === 0) {
+        await amtsdauer();
+        continue;
+      }
       const gefragt = new Set(ids);
       const neuerLeser = hatNeuenLeser(u.version);
       bericht.nutzer++;
@@ -155,6 +183,7 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
       kandidaten.sort((a, b) => (a.stand ? Date.parse(a.stand.geprueftAt) : 0) - (b.stand ? Date.parse(b.stand.geprueftAt) : 0));
       const auswahl = kandidaten.slice(0, Math.min(NACHHOL_JE_NUTZER, rest)).map((k) => k.companyId);
       bericht.kandidaten += kandidaten.length;
+      if (!kandidaten.some((k) => k.stand === null)) await amtsdauer();
       if (auswahl.length === 0) continue;
       for (const id of auswahl) {
         gesehen.add(id);
@@ -234,10 +263,11 @@ export async function nachholTakt(pool: pg.Pool): Promise<NachholBericht> {
         bestandDesNutzers(pool, actorId, async (userIds) => (await masterData<{ rows?: Array<{ userId: string; companyId: string }> }>("POST", "/internal/transactions/companies-by-users", { userIds })).rows ?? []),
       offeneListen: offeneListenAusMasterData,
       anstossen: kurzwegAnstossen,
+      ohneAmtsdauer: (ids, hoechstens) => firmenOhneAmtsdauer(getProducerPool("structured-content"), ids, hoechstens),
     },
     gedaechtnisProzess,
   );
   if (r.masterDataAlt) logger.warn("[gesellschafterlisten] master-data ohne Stand-Endpunkt, Nachholung ausgesetzt");
-  else if (r.angestossen || r.geparkt || r.unbekannt) logger.info(r, "[gesellschafterlisten] Nachholung");
+  else if (r.angestossen || r.geparkt || r.unbekannt || r.amtsdauer) logger.info(r, "[gesellschafterlisten] Nachholung");
   return r;
 }

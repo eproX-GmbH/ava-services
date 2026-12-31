@@ -69,6 +69,19 @@ const STAGE_TO_PRODUCER: Record<Stage, string> = {
   companyEmail: "company-email",
 };
 
+/**
+ * Welche Stufe muss abgeschlossen sein, bevor diese ueberhaupt einen Auftrag bekommt? Eine
+ * wartende Website-Stufe ist kein Fehler, solange das Register derselben Firma noch aussteht:
+ * Den Ausloeser sendet erst das Register.
+ */
+const VORGAENGER: Partial<Record<Stage, Stage>> = {
+  website: "structuredContent",
+  companyProfile: "website",
+  companyContact: "website",
+  companyEmail: "companyContact",
+};
+const ENDZUSTAENDE = new Set(["completed", "failed", "skipped"]);
+
 /** Sanity bound: ignore transactions older than this. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Don't double-launch a row that just started transitioning. */
@@ -92,6 +105,42 @@ const STALE_IN_PROGRESS_RESTART_MS = 15 * 60 * 1000;
  * 03.10.: alle 15 Minuten Neustart, eine Stunde lang).
  */
 const MAX_AUTO_NEUSTARTS = 2;
+/**
+ * Warten ist kein Haengen (Befund 2026-12-31, PM-2026-0117: Import mit 30 Firmen).
+ *
+ * Ein Dienst arbeitet eine Firma nach der anderen ab; die uebrigen Auftraege liegen in seiner
+ * Warteschlange beim Broker (bis zu sechs Stunden, auch ueber einen Neustart der App). Bis
+ * v0.1.1030 galt jeder wartende Schritt nach 60 Sekunden als haengend: Sieben Minuten nach dem
+ * Import startete dieser Durchlauf zwei Dienste neu und stiess 209 Schritte doppelt an, alle
+ * 15 Minuten wieder. Jede Firma lief dadurch mehrfach, und wartende Schritte endeten als
+ * "Zeitueberschreitung".
+ *
+ * Neu angestossen wird jetzt nur, wenn der zustaendige Dienst laeuft und nachweislich nichts mehr
+ * tut (`producerRuhig`), kein Schritt dieser Stufe ein frisches Lebenszeichen hat und die Stufe
+ * davor abgeschlossen ist. Erst dann ist der Auftrag wirklich verloren gegangen.
+ */
+export const RUHIG_NACH_MS = 10 * 60 * 1000;
+/** So lange nach seinem Start gilt ein Dienst nie als ruhig: Er holt erst seine Auftraege ab. */
+export const ANLAUF_MS = 5 * 60 * 1000;
+
+/**
+ * Zeilen, die ein Dienst auch ohne Auftrag schreibt (Start, Verbindung zum Broker, Beenden).
+ * Alles andere entsteht nur bei der Arbeit an einer Firma.
+ */
+const LEERLAUF_ZEILE =
+  /Application running at|Create new client for|Bound queue|\] subscribed|gebunden an|\[di\]|ChromeDriver \S+ matches|\[AMQP\]|AMQP getrennt|SIGTERM|Port \d+: (erreichbar|gesperrt)|\[gateway-token\]/i;
+
+/** Zeigt diese Ausgabe eines Dienstes, dass er gerade an einem Auftrag arbeitet? */
+export function zeigtArbeit(ausgabe: string): boolean {
+  return ausgabe.split("\n").some((z) => z.trim().length > 0 && !LEERLAUF_ZEILE.test(z));
+}
+
+/** Laeuft der Dienst und tut er seit einer Weile nichts mehr? Laeuft er nicht, ist die Antwort nein. */
+export function istRuhig(p: { bereit: boolean; bereitSeit: number | null; letzteArbeit: number | null }, jetzt: number = Date.now()): boolean {
+  if (!p.bereit || p.bereitSeit === null) return false;
+  if (jetzt - p.bereitSeit < ANLAUF_MS) return false;
+  return jetzt - Math.max(p.letzteArbeit ?? 0, p.bereitSeit) >= RUHIG_NACH_MS;
+}
 
 /** Zaehler je (Transaktion, Firma, Schritt); optional auf Platte. */
 export class NeustartZaehler {
@@ -165,6 +214,11 @@ export interface ResumeStuckStagesDeps {
   restartProducer?: (producerName: string) => Promise<void>;
   /** Begrenzung automatischer Neuanstoesse je Schritt (2026-10-03). */
   neustartZaehler?: NeustartZaehler;
+  /**
+   * Tut dieser Dienst nachweislich nichts mehr (siehe `istRuhig`)? Nur dann werden seine offenen
+   * Schritte neu angestossen; sonst warten sie in seiner Reihe.
+   */
+  producerRuhig: (producerName: string) => boolean;
 }
 
 export interface ResumeStuckStagesResult {
@@ -173,6 +227,8 @@ export interface ResumeStuckStagesResult {
   failed: number;
   restartedProducers: string[];
   byStage: Partial<Record<Stage, number>>;
+  /** Offene Schritte, deren Dienst noch arbeitet: bleiben in der Reihe. */
+  wartend: number;
 }
 
 function pickTxId(t: TxRow): string | null {
@@ -210,6 +266,7 @@ export async function resumeStuckStages(
     failed: 0,
     restartedProducers: [],
     byStage: {},
+    wartend: 0,
   };
   /** Producer, die eine zu-lange-in_progress-Stage besitzen → Restart. */
   const staleProducers = new Set<string>();
@@ -254,8 +311,12 @@ export async function resumeStuckStages(
     transactionId: string;
     companyId: string;
     stage: Stage;
+    /** Schritt stand auf "laeuft" und schweigt seit mindestens 15 Minuten. */
+    stehen: boolean;
   }
-  const jobs: ResumeJob[] = [];
+  const kandidaten: ResumeJob[] = [];
+  /** Stufen mit mindestens einem frischen Lebenszeichen: Der Dienst arbeitet. */
+  const lebendig = new Set<Stage>();
 
   for (const tx of txs) {
     const transactionId = pickTxId(tx);
@@ -280,40 +341,55 @@ export async function resumeStuckStages(
       for (const stage of RESUMABLE_STAGES) {
         const cell = row.cells[stage];
         if (!isStuck(cell)) continue;
+        const zuletzt = cell?.updatedAt ? Date.parse(cell.updatedAt) : NaN;
+        // Laufender Schritt mit Lebenszeichen innerhalb von 15 Min.: arbeitet,
+        // nicht anfassen (sonst doppelter Lauf).
+        if (cell?.state === "in_progress" && !Number.isNaN(zuletzt) && now - zuletzt < STALE_IN_PROGRESS_RESTART_MS) {
+          lebendig.add(stage);
+          continue;
+        }
         // 60s guard: if the row is currently transitioning don't
         // double-launch it. Skipped naturally for `pending` cells
         // with no updatedAt.
         if (cell && isRecentlyUpdated(cell, now)) continue;
-        // Laufender Schritt mit Lebenszeichen innerhalb von 15 Min.: arbeitet,
-        // nicht anfassen (sonst doppelter Lauf).
-        if (cell && cell.state === "in_progress") {
-          const ts = cell.updatedAt ? Date.parse(cell.updatedAt) : NaN;
-          if (!Number.isNaN(ts) && now - ts < STALE_IN_PROGRESS_RESTART_MS) continue;
-        }
-        const zKey = `${transactionId}:${companyId}:${stage}`;
-        if (deps.neustartZaehler && deps.neustartZaehler.anzahl(zKey) >= MAX_AUTO_NEUSTARTS) {
-          // Genug versucht: der Gateway-Zeitwaechter beendet den Schritt
-          // mit Fehler, statt dass er endlos neu startet.
-          continue;
-        }
-        // v0.1.360 — Stage hängt lange in `in_progress`? Dann ist der
-        // Producer vermutlich verklemmt (lebt, konsumiert aber kein AMQP
-        // mehr). Owner-Producer für einen Restart vormerken — sonst holt
-        // niemand das gleich re-dispatchte Event ab.
-        if (cell && cell.state === "in_progress" && cell.updatedAt) {
-          const ts = Date.parse(cell.updatedAt);
-          if (!Number.isNaN(ts) && now - ts >= STALE_IN_PROGRESS_RESTART_MS) {
-            staleProducers.add(STAGE_TO_PRODUCER[stage]);
-          }
-        }
-        jobs.push({ transactionId, companyId, stage });
+        // Die Stufe davor steht noch aus: Diese hat noch gar keinen Auftrag bekommen.
+        const davor = VORGAENGER[stage];
+        if (cell?.state === "pending" && davor && !ENDZUSTAENDE.has(row.cells[davor]?.state ?? "pending")) continue;
+        kandidaten.push({ transactionId, companyId, stage, stehen: cell?.state === "in_progress" && !Number.isNaN(zuletzt) });
       }
     }
   }
 
+  // Erst nach dem ganzen Durchgang entscheiden: Ein Lebenszeichen in einem anderen Vorgang zeigt,
+  // dass der Dienst arbeitet und die uebrigen Auftraege nur in seiner Reihe stehen.
+  const ruhig = new Map<Stage, boolean>();
+  const darf = (stage: Stage): boolean => {
+    let r = ruhig.get(stage);
+    if (r === undefined) ruhig.set(stage, (r = !lebendig.has(stage) && deps.producerRuhig(STAGE_TO_PRODUCER[stage])));
+    return r;
+  };
+  const jobs: ResumeJob[] = [];
+  for (const k of kandidaten) {
+    if (!darf(k.stage)) {
+      result.wartend += 1;
+      continue;
+    }
+    if (deps.neustartZaehler && deps.neustartZaehler.anzahl(`${k.transactionId}:${k.companyId}:${k.stage}`) >= MAX_AUTO_NEUSTARTS) {
+      // Genug versucht: der Gateway-Zeitwaechter beendet den Schritt
+      // mit Fehler, statt dass er endlos neu startet.
+      continue;
+    }
+    // Steht der Schritt auf "laeuft" und tut der Dienst nichts mehr, ist er verklemmt (lebt,
+    // konsumiert aber kein AMQP mehr): vor dem Neuanstoss neu starten, sonst holt niemand das
+    // Ereignis ab (v0.1.360).
+    if (k.stehen) staleProducers.add(STAGE_TO_PRODUCER[k.stage]);
+    jobs.push(k);
+  }
+
   if (jobs.length === 0) {
     log.info(
-      `scanned ${result.transactionsScanned} transaction(s); no stuck stages to resume`,
+      `scanned ${result.transactionsScanned} transaction(s); no stuck stages to resume` +
+        (result.wartend > 0 ? `, ${result.wartend} Schritt(e) warten in der Reihe` : ""),
     );
     return result;
   }

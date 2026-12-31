@@ -118,14 +118,25 @@ export class LlmProviderManager extends EventEmitter {
   /** Letzte bekannte Kurzfassung der ChatGPT-Verbindung (sync fuer das Bundle). */
   private planZusammenfassung: { flow: "plan"; email: string | null; modell: string | null; planScope: boolean; token: string | null } | null = null;
 
+  /** Woran sich die ChatGPT-Verbindung erkennen laesst, ohne das wechselnde Token. */
+  private planKennung(): string {
+    const z = this.planZusammenfassung;
+    return z ? JSON.stringify([z.flow, z.email, z.modell, z.planScope]) : "";
+  }
+
   constructor(supervisor: OllamaSupervisor) {
     super();
     this.store = ProviderConfigStore.shared();
     // Die Kurzfassung kommt asynchron; erst danach weiss der Status, ob das Abo der Zugang ist.
     void this.planZusammenfassungLaden().then(() => this.recompute());
     this.store.on("openaiSubscriptionTokenChanged", () => {
+      // Der stuendliche Refresh tauscht nur das Token; die Dienste holen es je Anfrage selbst.
+      // `configChanged` startet sie neu und gehoert nur zu einer wirklich anderen Verbindung.
+      // (Befund 2026-12-31, PM-2026-0117: seit dem 16.12. startete jeder Refresh alle Dienste neu,
+      // mitten in laufenden Importen.)
+      const vorher = this.planKennung();
       void this.planZusammenfassungLaden().then(() => {
-        this.emit("configChanged");
+        if (this.planKennung() !== vorher) this.emit("configChanged");
         this.recompute();
       });
     });

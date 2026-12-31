@@ -12,11 +12,11 @@ fragen:
 schlagworte: [geschäftsführer, geschäftsführung, vorstand, leitung, prokurist, handelsregister, officers, directors, rollen, management, alter, dauer, seit wann]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wer ist Geschäftsführer dieser Firma laut Register?", label: "Geschäftsführung zeigen" }
-stand: 2026-12-28
+stand: 2026-12-31
 ---
 Frag mich „Wer führt die Firma?“. Ich nenne dir die Geschäftsführung aus dem Registerinhalt und ergänze, was ich auf der Website gefunden habe. In der App steht das auf der Firmenseite im Reiter Personen unter „Laut Handelsregister“.
 
-Auf der Karte jeder Person stehen, soweit belegt, Alter, „Geschäftsführer seit …“, „Gesellschafter seit …“ und der Anteil. Alter und Dauer rechne ich jeden Tag neu. Gemeint ist der Beginn der Rolle in genau dieser Gesellschaft laut Register, nicht der Eintritt ins Unternehmen. „Seit mindestens“ heißt: Der früheste Nachweis ist so alt, der wirkliche Beginn kann davor liegen. Was ich nicht belegen kann, lasse ich weg. Die Quelle je Angabe findest du an der Karte unter „Datenschutz & Herkunft“.
+Auf der Karte jeder Person stehen, soweit belegt, Alter, „Geschäftsführer seit …“, „Gesellschafter seit …“ und der Anteil. Alter und Dauer rechne ich jeden Tag neu. Gemeint ist der Beginn der Rolle in genau dieser Gesellschaft laut Register, nicht der Eintritt ins Unternehmen. „Seit mindestens“ heißt: Der früheste Nachweis ist so alt, der wirkliche Beginn kann davor liegen. Den Beginn lese ich aus dem chronologischen Abdruck. Den hole ich im Hintergrund nach, sobald keine Gesellschafterliste mehr aussteht; bei frisch aufgenommenen Firmen kann die Dauer deshalb zunächst fehlen. Was ich nicht belegen kann, lasse ich weg. Die Quelle je Angabe findest du an der Karte unter „Datenschutz & Herkunft“.
 
 Je Land unterschiedlich:
 - Deutschland: Geschäftsführer und Vorstand aus dem Handelsregister.

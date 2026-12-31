@@ -605,6 +605,21 @@ if (!PGlite) {
     assert.deepEqual([[...stand.vorhanden], [...stand.kuerzlichGelesen]], [[], []]);
     assert.deepEqual([...(await K.rolleFehltImBestand(["A_HRB_1", "B_HRB_2", "C_HRB_3"], q))].sort(), ["A_HRB_1", "B_HRB_2"]);
   });
+  await pruefe("PM-2026-0117: Stammkapital ab 100 Mio. EUR passt nach der Erweiterung, Werte bleiben, zweiter Lauf harmlos", async () => {
+    const setze = (id, v) => db.query(`UPDATE "StructuredContent" SET "shareCapital" = $2 WHERE "companyId" = $1`, [id, v]);
+    const typ = async () => (await db.query(`SELECT numeric_precision AS p, numeric_scale AS s FROM information_schema.columns WHERE table_name = 'StructuredContent' AND column_name = 'shareCapital'`)).rows[0];
+    await setze("A_HRB_1", "25564.59");
+    await assert.rejects(setze("B_HRB_2", "150000000.00"), /overflow/);
+    // Gelingt es nicht (Sperre), wirft es nicht und wird beim naechsten Mal erneut versucht.
+    let gewarnt = 0;
+    assert.equal(await P.ensureStammkapitalFeld({ query: async () => { throw new Error("canceling statement due to lock timeout"); } }, { warn: () => { gewarnt++; } }), false);
+    assert.equal(gewarnt, 1);
+    assert.equal(await P.ensureStammkapitalFeld(q), true);
+    assert.equal(await P.ensureStammkapitalFeld({ query: async () => { throw new Error("kein zweiter Lauf"); } }), true);
+    assert.deepEqual(await typ(), { p: 18, s: 2 });
+    await setze("B_HRB_2", "150000000.00");
+    assert.deepEqual((await db.query(`SELECT "shareCapital"::text AS k FROM "StructuredContent" WHERE "companyId" IN ('A_HRB_1','B_HRB_2') ORDER BY "companyId"`)).rows.map((r) => r.k), ["25564.59", "150000000.00"]);
+  });
   // Die Schalter "Spalten schon angelegt" stehen nach den Attrappen oben auf wahr; hier muessen
   // die Anweisungen wirklich laufen. Deshalb dieselben Anweisungen, die oben aufgezeichnet wurden.
   for (const ddl of alleAnweisungen.filter((x) => /^(ALTER|DO)\b/.test(x))) await db.query(ddl);

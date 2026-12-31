@@ -11,11 +11,11 @@ schlagworte: [linkedin, likes, geliked, reaktionen, kommentare, aktivität, einm
 aktionen:
   - { art: chat_vorschlag, ziel: "Sieh einmal nach, was mein Ansprechpartner auf LinkedIn zuletzt geliked und kommentiert hat.", label: "LinkedIn-Aktivität ansehen" }
 gilt_fuer: [alle]
-stand: 2026-12-29
+stand: 2026-12-31
 ---
 Nenn mir die Person, am besten mit der Adresse ihres LinkedIn-Profils, zum Beispiel „Was hat linkedin.com/in/anna-meier zuletzt geliked?“. Ich rufe dann einmal ihre letzten öffentlichen Reaktionen und Kommentare ab, normalerweise bis zu 10 von jeder Art, auf Wunsch bis zu 50. Du bekommst je Beitrag Thema, Link und Datum, Likes und Kommentare getrennt.
 
-Vorher sage ich dir, was der Abruf höchstens kostet und was in deinem Monatslimit für die LinkedIn-Beobachtung noch übrig ist. Reicht das Limit nicht, rufe ich nichts ab.
+Vorher sage ich dir, was der Abruf höchstens kostet und was in deinem Monatslimit für die LinkedIn-Beobachtung noch übrig ist. Reicht das Limit nicht, rufe ich nichts ab. Danach nenne ich einen geschätzten Preis mit der Rechnung dazu: ein fester Betrag je Abruf plus die gelieferten Einträge. Abgerechnet wird der tatsächliche Verbrauch; er steht unter Einstellungen → Plan & Abrechnung.
 
 Die Person kommt dabei nicht auf die Watchlist, und niemand sonst wird geprüft. Willst du dauerhaft mitbekommen, was sie macht, setz sie auf die Watchlist.
 

@@ -127,7 +127,8 @@ export type StreckenZaehler = Partial<Record<LeadStatus, number>>;
 
 /** Gespeicherte Kontaktwege zu einem Lead (main/kontaktstrecke/lead-wege.ts). */
 export interface LeadKontaktwege {
-  stand: "ok" | "nicht_im_bestand" | "nicht_abrufbar";
+  /** noch_keine = Firma in „Meine Firmen“, Kontakte noch nicht recherchiert. */
+  stand: "ok" | "noch_keine" | "nicht_im_bestand" | "nicht_abrufbar";
   /** Der gespeicherte Kontakt, aus dem die Wege stammen; null = keiner zugeordnet. */
   personId: string | null;
   kontaktName: string | null;

@@ -1011,6 +1011,33 @@ export async function ensureMerkhilfeSchema(q: { query: (q: string, p?: unknown[
   merkhilfeSchemaBereit = true;
 }
 
+/**
+ * Feld "Stammkapital" auf 18 Stellen erweitern (PM-2026-0117). DECIMAL(10,2) endet bei
+ * 99.999.999,99: Der Registerinhalt von Firmen ab 100 Mio. EUR (T-Systems International) liess sich
+ * nicht speichern, die Registerstufe endete mit "numeric field overflow". Mehr Stellen bei gleichen
+ * Nachkommastellen aendern nur den Katalog, die Zeilen bleiben unberuehrt. Kurze Sperrfrist wie oben;
+ * gelingt es nicht, wird weiter gespeichert und beim naechsten Ereignis erneut versucht.
+ */
+let stammkapitalFeldBereit = false;
+export async function ensureStammkapitalFeld(q: { query: (q: string, p?: unknown[]) => Promise<unknown> }, log: Pick<typeof logger, "warn"> = logger): Promise<boolean> {
+  if (stammkapitalFeldBereit) return true;
+  try {
+    await q.query(
+      `DO $$ BEGIN
+         IF EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = current_schema() AND table_name = 'StructuredContent' AND column_name = 'shareCapital' AND numeric_precision < 18) THEN
+           SET LOCAL lock_timeout = '3s';
+           ALTER TABLE "StructuredContent" ALTER COLUMN "shareCapital" TYPE DECIMAL(18,2);
+         END IF;
+       END $$`,
+    );
+    stammkapitalFeldBereit = true;
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, "structured-content: Feld Stammkapital noch nicht erweitert");
+  }
+  return stammkapitalFeldBereit;
+}
+
 /** ISO-Tag (JJJJ-MM-TT) aus einem Ereignis, nur wenn plausibel (1900 bis morgen); sonst null. */
 export function plausiblerTag(v: unknown, jetzt: number = Date.now()): string | null {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
@@ -1256,6 +1283,8 @@ export async function schreibeStructuredContent(
   ctx: { runId: string | null; tenantId: string | null },
 ): Promise<boolean> {
   const { runId, tenantId } = ctx;
+  // Vor der Transaktion: sie haelt sonst schon eine Sperre auf StructuredContent.
+  await ensureStammkapitalFeld(pool, log);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

@@ -19,6 +19,11 @@
 
 const AUFFRISCHUNG_MS = 4 * 60_000;
 const MIN_ABSTAND_MS = 30_000;
+// So oft schaut der Timer nach, ob eine Abholung faellig ist. Ein Timer ueber die vollen vier
+// Minuten steht im Ruhezustand still: Nach dem Aufwachen war das Token laengst abgelaufen, und bis
+// zum naechsten Takt lehnte das Gateway jeden Aufruf ab (Befund 2026-12-31). Schlaegt eine Abholung
+// fehl, kommt der naechste Versuch ebenfalls nach 30 Sekunden statt nach vier Minuten.
+const TAKT_MS = 30_000;
 
 let timer: NodeJS.Timeout | null = null;
 let zuletzt = 0;
@@ -68,8 +73,8 @@ export function startGatewayTokenAuffrischung(log?: (m: string) => void): void {
   if (timer || !gatewayTokenDienstAktiv()) return;
   void gatewayTokenHolen().then((t) => log?.(`[gateway-token] Auffrischung aktiv (${t ? "Token erhalten" : "kein Token"})`));
   timer = setInterval(() => {
-    void gatewayTokenHolen();
-  }, AUFFRISCHUNG_MS);
+    void gatewayTokenAktuell();
+  }, TAKT_MS);
   timer.unref?.();
 }
 

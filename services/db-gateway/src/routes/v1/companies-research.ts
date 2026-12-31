@@ -16,7 +16,7 @@ import { getGatewayPool } from "../../lib/producer-pools";
 import { ErrorShape } from "./schemas";
 import { publishStructuredContentRetry } from "../../lib/retry-publish";
 import { isHeld } from "../../lib/company-holds";
-import { transactionProgressBus } from "../../lib/event-bus";
+import { schrittWartet } from "../../lib/schritt-wartet";
 import { logger } from "../../lib/logger";
 import { LAUF_STALE_MS } from "../../lib/research-lauf";
 
@@ -79,6 +79,7 @@ companiesResearchRouter.openapi(startRoute, async (c) => {
   else if (await isHeld(pool, companyId)) grund = "Die Verarbeitung dieser Firma ist pausiert.";
   if (grund || !transactionId) return c.json({ angestossen: false, grund, transactionId }, 200);
 
+  const angestossenAm = new Date();
   try {
     await publishStructuredContentRetry({
       stage: "website", transactionId, companyId, userId: auth.actorId,
@@ -89,17 +90,7 @@ companiesResearchRouter.openapi(startRoute, async (c) => {
     if (e instanceof HTTPException) return c.json({ angestossen: false, grund: "Zur Firma fehlen die Registerdaten (Anschrift) — ohne Ort keine Recherche.", transactionId }, 200);
     throw e;
   }
-  transactionProgressBus.publishLocal({
-    transactionId, tenantId: auth.tenantId, service: "website", companyId,
-    state: "in_progress" as never, updatedAt: new Date().toISOString(),
-  });
-  await pool.query(
-    `INSERT INTO "EntityProgress" ("transactionId","companyId",producer,state,"errorMessage","updatedAt","createdAt")
-     VALUES ($1,$2,'website','in_progress',NULL,NOW(),NOW())
-     ON CONFLICT ("transactionId","companyId",producer) DO UPDATE
-       SET state = 'in_progress', "errorMessage" = NULL, "updatedAt" = NOW()`,
-    [transactionId, companyId],
-  );
+  await schrittWartet({ transactionId, tenantId: auth.tenantId, companyId, service: "website", angestossenAm });
   await pool.query(
     `INSERT INTO "CompanyResearchLauf" ("id","tenantId","actorId","companyId","transactionId","feature","stufe") VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [cuid(), auth.tenantId, auth.actorId, companyId, transactionId, feature, stufe],

@@ -14,6 +14,7 @@
 
 import type { WatchlistEntry } from "../linkedin/watchlist/store";
 import type { KontaktLead } from "../../shared/kontaktstrecke-types";
+import { gleicherName } from "../../shared/personen-name";
 import type { StreckenClient } from "./client";
 
 export const BEOBACHTUNG_MAX = 500;
@@ -54,16 +55,22 @@ export function namensWoerter(name: string): string[] {
     .filter((w) => w.length > 1 && !["dr", "prof", "herr", "frau", "dipl", "ing", "mba"].includes(w));
 }
 
-/** Passt ein Kontaktname zum Ansprechpartner des Leads? Alle Namensteile des Leads muessen vorkommen. */
+/** Passt ein Kontaktname zum Ansprechpartner des Leads? Dieselbe Regel wie ueberall, oder alle Namensteile des Leads kommen vor. */
 export function gleichePerson(leadName: string, kontaktName: string): boolean {
+  if (gleicherName(leadName, kontaktName)) return true;
   const a = namensWoerter(leadName);
   const b = new Set(namensWoerter(kontaktName));
   return a.length >= 2 && a.every((w) => b.has(w));
 }
 
+const OHNE_PROFIL_MS = 60 * 60_000;
+
 export class StreckenBeobachtung {
-  /** Profil je Lead; null = nachgesehen, keins bekannt (bis zum naechsten Programmstart). */
-  private readonly profile = new Map<string, string | null>();
+  /**
+   * Profil je Lead; url null = nachgesehen, keins bekannt. Das gilt nur eine Stunde: Waehrend eines
+   * Imports kommen die Kontakte oft erst spaeter (PM-2026-0106), ein Neustart war dafuer noetig.
+   */
+  private readonly profile = new Map<string, { url: string | null; am: number }>();
   private laeuft: Promise<BeobachtungErgebnis> | null = null;
 
   constructor(private readonly deps: BeobachtungDeps) {}
@@ -93,10 +100,11 @@ export class StreckenBeobachtung {
         for (const lead of items) {
           if (soll.size >= BEOBACHTUNG_MAX) break;
           if (!lead.personName) continue;
-          let url = this.profile.get(lead.id);
-          if (url === undefined) {
+          const gemerkt = this.profile.get(lead.id);
+          let url = gemerkt?.url ?? null;
+          if (!gemerkt || (!url && Date.now() - gemerkt.am > OHNE_PROFIL_MS)) {
             url = await this.deps.profil(lead.companyId, lead.personName).catch(() => null);
-            this.profile.set(lead.id, url);
+            this.profile.set(lead.id, { url, am: Date.now() });
           }
           if (!url) {
             erg.ohneProfil += 1;

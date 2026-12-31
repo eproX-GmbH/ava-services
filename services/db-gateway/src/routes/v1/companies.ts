@@ -1457,7 +1457,8 @@ companiesRouter.openapi(contactsRoute, async (c) => {
       [companyId],
     );
     if (companyRes.rowCount === 0) {
-      throw new HTTPException(404, { message: "not_found" });
+      const { warumKeineKontakte } = await import("../../lib/kontakte-fehlen");
+      throw new HTTPException(404, { message: await warumKeineKontakte(getGatewayPool(), c.get("auth").actorId, companyId) });
     }
     const company = companyRes.rows[0];
 

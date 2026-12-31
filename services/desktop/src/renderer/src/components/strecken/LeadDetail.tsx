@@ -26,6 +26,7 @@ export function PersonLink({ lead, wege }: { lead: KontaktLead; wege?: LeadKonta
 function Kontaktwege({ lead, wege }: { lead: KontaktLead; wege: LeadKontaktwege | undefined }): JSX.Element {
   if (!wege) return <Laedt text="Kontaktwege laden …" />;
   if (wege.stand === "nicht_im_bestand") return <p className="strecken-leise">Kontaktdaten zeigt AVA nur zu Firmen aus „Meine Firmen“.</p>;
+  if (wege.stand === "noch_keine") return <p className="strecken-leise">Zu dieser Firma sind noch keine Kontakte recherchiert. Sobald sie da sind, stehen sie hier.</p>;
   if (wege.stand === "nicht_abrufbar") return <p className="strecken-leise">Die Kontakte sind gerade nicht abrufbar.</p>;
   return (
     <>
@@ -287,6 +288,10 @@ export function LeadDetail({
             <dd>{strecke.name}</dd>
           </div>
         )}
+        <div>
+          <dt>Aufgenommen am</dt>
+          <dd>{zeitText(lead.createdAt) || "–"}</dd>
+        </div>
         <div>
           <dt>Zuständig</dt>
           <dd>{lead.zustaendigName || "–"}</dd>

@@ -123,6 +123,7 @@
     "test:firmenseite": "../../node_modules/.bin/tsx scripts/test-firmenseite.mts",
     "test:kontakt-suche": "node scripts/test-kontakt-suche.mjs",
     "test:externe-links": "node scripts/test-externe-links.mjs",
+    "test:unerwartetes-ende": "../../node_modules/.bin/tsx scripts/test-unerwartetes-ende.mts",
     "test:watchlist-migration": "node scripts/test-watchlist-migration.mjs"
   },
   "dependencies": {

@@ -232,6 +232,30 @@ await pruefe("nur HRB, zuerst ohne Stand, dann aeltester Fehler; Deckel je Nutze
   assert.deepEqual(x.anstoesse[0], { tenantId: "t1", userId: "u1", transaction: { id: "gesellschafterlisten:u1:2026-12", name: "Gesellschafterlisten nachholen" }, companyIds: ["C_HRB_3", "D_HRB_4"], zweck: "nachholung" });
   assert.deepEqual(r, { nutzer: 1, kandidaten: 3, angestossen: 2, geparkt: 0, unbekannt: 0, masterDataAlt: false });
 });
+await pruefe("Amtsdauer (PM-2026-0107): erst wenn keine Liste mehr fehlt, nur HRB, danach 24 Stunden Ruhe", async () => {
+  const lauf = async (offen, g = new Map(), jetzt = JETZT) => {
+    const x = nachholAbh({ bestand: { u1: ["A_HRB_1", "B_HRA_2", "C_HRB_3"] }, offen });
+    const gefragt = [];
+    x.d.jetzt = () => jetzt;
+    x.d.ohneAmtsdauer = async (ids, n) => { gefragt.push(ids); return ids.slice(0, n); };
+    const r = await N.gesellschafterlistenNachholen(x.d, g);
+    return { r, gefragt, anstoesse: x.anstoesse, g };
+  };
+  // Eine nie gelesene Liste (laufender Import) hat Vorrang.
+  const import_ = await lauf({ A_HRB_1: null });
+  assert.deepEqual([import_.gefragt, import_.anstoesse.map((a) => a.companyIds)], [[], [["A_HRB_1"]]]);
+  // Nichts fehlt: Abdruck mit eigenem Marker, ohne Gesellschafterliste, ohne Kontingent.
+  const frei = await lauf({});
+  assert.deepEqual(frei.gefragt, [["A_HRB_1", "C_HRB_3"]]);
+  assert.deepEqual(frei.anstoesse, [{ tenantId: "t1", userId: "u1", transaction: { id: "gesellschafterlisten:u1:2026-12", name: "Gesellschafterlisten nachholen" }, companyIds: ["A_HRB_1", "C_HRB_3"], marker: ["bestelldatum", "ohne-gesellschafterliste"], zweck: "nachholung" }]);
+  assert.equal(frei.r.amtsdauer, 2);
+  // Kam kein Abdruck, fragt der Takt nicht jede Stunde.
+  assert.deepEqual((await lauf({}, frei.g)).anstoesse, []);
+  assert.equal((await lauf({}, frei.g, new Date(JETZT.getTime() + 25 * 3_600_000))).anstoesse.length, 1);
+  // Eine gescheiterte Lesung haelt sie nicht auf.
+  const fehler = await lauf({ A_HRB_1: stand("FEHLER", "KI-Lesung fehlgeschlagen: Rate limit", 30) });
+  assert.equal(fehler.anstoesse.length, 2);
+});
 await pruefe("dauerhafte Fehler und UNSICHER werden nicht nachgeholt", () => {
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "UNSICHER: Kopf passt nicht", 10)), true);
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB", 10)), true);
@@ -343,6 +367,28 @@ if (!PGlite) {
 } else {
   const db = new PGlite();
   const q = { query: async (text, params) => { const r = await db.query(text, params ?? []); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  await pruefe("firmenOhneAmtsdauer: nur Leitung ohne Datum, frischer Stand, Abdruck nicht schon gelesen; neueste zuerst", async () => {
+    const eigen = new PGlite();
+    const e = { query: async (text, params) => ({ rows: (await eigen.query(text, params ?? [])).rows }) };
+    const AM = await import("../src/lib/amtsdauer-nachholung.ts");
+    const basis = `CREATE TABLE "StructuredContent" ("companyId" TEXT PRIMARY KEY, "updatedAt" TIMESTAMPTZ NOT NULL);
+      CREATE TABLE "ManagingDirector" (id SERIAL PRIMARY KEY, "companyId" TEXT NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW());`;
+    await eigen.exec(basis);
+    await eigen.exec(`INSERT INTO "StructuredContent" VALUES ('OHNE_SPALTEN_HRB_1', NOW()); INSERT INTO "ManagingDirector" ("companyId") VALUES ('OHNE_SPALTEN_HRB_1');`);
+    assert.deepEqual(await AM.firmenOhneAmtsdauer(e, ["OHNE_SPALTEN_HRB_1"], 5), ["OHNE_SPALTEN_HRB_1"]);
+    await eigen.exec(`ALTER TABLE "StructuredContent" ADD "abdruckGelesenAm" TIMESTAMPTZ; ALTER TABLE "ManagingDirector" ADD "bestelltAm" DATE, ADD "bestelltSpaetestens" DATE, ADD rolle TEXT;
+      INSERT INTO "StructuredContent" VALUES ('ALT_HRB_1', NOW() - interval '2 days', NULL), ('NEU_HRB_2', NOW() - interval '1 hour', NULL), ('BELEGT_HRB_3', NOW(), NOW()), ('GELESEN_HRB_4', NOW(), NOW()),
+        ('PROKURA_HRB_5', NOW(), NULL), ('VERALTET_HRB_6', NOW() - interval '40 days', NULL), ('NACHZUEGLER_HRB_7', NOW() - interval '3 days', NOW() - interval '5 days'), ('LANGEHER_HRB_8', NOW() - interval '4 days', NOW() - interval '45 days');
+      INSERT INTO "ManagingDirector" ("companyId", "createdAt", "bestelltAm", "bestelltSpaetestens", rolle) VALUES
+        ('ALT_HRB_1', NOW() - interval '2 days', NULL, NULL, 'Geschäftsführer(in)'), ('NEU_HRB_2', NOW(), '2010-01-01', NULL, 'Geschäftsführer(in)'), ('NEU_HRB_2', NOW(), NULL, NULL, 'Geschäftsführer(in)'),
+        ('BELEGT_HRB_3', NOW(), '2010-01-01', NULL, NULL), ('BELEGT_HRB_3', NOW(), NULL, '2005-01-01', NULL), ('GELESEN_HRB_4', NOW() - interval '1 day', NULL, NULL, 'Geschäftsführer(in)'),
+        ('PROKURA_HRB_5', NOW(), NULL, NULL, 'Prokurist(in)'), ('VERALTET_HRB_6', NOW() - interval '40 days', NULL, NULL, NULL), ('NACHZUEGLER_HRB_7', NOW() - interval '3 days', NULL, NULL, NULL), ('LANGEHER_HRB_8', NOW() - interval '60 days', NULL, NULL, NULL);`);
+    const alle = ["ALT_HRB_1", "NEU_HRB_2", "BELEGT_HRB_3", "GELESEN_HRB_4", "PROKURA_HRB_5", "VERALTET_HRB_6", "NACHZUEGLER_HRB_7", "LANGEHER_HRB_8"];
+    assert.deepEqual(await AM.firmenOhneAmtsdauer(e, alle, 10), ["NEU_HRB_2", "ALT_HRB_1", "NACHZUEGLER_HRB_7", "LANGEHER_HRB_8"]);
+    assert.deepEqual(await AM.firmenOhneAmtsdauer(e, alle, 1), ["NEU_HRB_2"]);
+    assert.deepEqual(await AM.firmenOhneAmtsdauer(e, [], 1), []);
+    await eigen.close();
+  });
   await db.exec(`
     CREATE TABLE "NutzerAktivitaet" ("actorId" TEXT PRIMARY KEY, "tenantId" TEXT, geraet TEXT NOT NULL DEFAULT 'Desktop', version TEXT, "appZuletztAt" TIMESTAMPTZ(6));
     INSERT INTO "NutzerAktivitaet" ("actorId", "tenantId", version, "appZuletztAt") VALUES

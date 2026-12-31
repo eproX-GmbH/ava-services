@@ -27,6 +27,7 @@
 
 import { app } from "electron";
 import { lifecycle, paths } from "../core/platform";
+import { sitzungNotieren } from "./sitzungen";
 import {
   appendFileSync,
   createWriteStream,
@@ -240,9 +241,11 @@ export function initFileLogger(): void {
   // record of the second it stopped ticking, surfaced into THIS boot's
   // log. Then start our own 2s tick.
   heartbeatPath = join(logDir, HEARTBEAT_BASENAME);
+  let vorigesLebenszeichen: string | null = null;
   try {
     if (existsSync(heartbeatPath)) {
       const prev = readFileSync(heartbeatPath, "utf8").trim();
+      vorigesLebenszeichen = prev || null;
       if (prev) {
         writeLine(
           "INFO ",
@@ -253,6 +256,7 @@ export function initFileLogger(): void {
   } catch {
     /* ignore */
   }
+  sitzungNotieren(logDir, { version: paths().version(), pid: process.pid, lebenszeichen: vorigesLebenszeichen });
   // v0.1.485 — Event-Loop-Stall-Detektor huckepack auf dem Heartbeat:
   // feuert der 2s-Timer erst nach >10s, war der Main-Loop so lange
   // blockiert (oder das System schlief — dann steht direkt davor der
@@ -286,6 +290,12 @@ export function initFileLogger(): void {
     quitting = true;
     markHeartbeatQuit();
     writeLineSync("INFO ", `[quit] before-quit begin (v${paths().version()} pid=${process.pid})`);
+  });
+  // app.exit() ueberspringt before-quit (Neustart nach Kontowechsel, Notausgang). Auch das ist ein
+  // gewolltes Ende; ohne Marke hielte es der Waechter fuer einen Absturz und startete AVA neu.
+  process.on("exit", () => {
+    quitting = true;
+    markHeartbeatQuit();
   });
   app.on("will-quit", () => writeLineSync("INFO ", "[quit] will-quit"));
   // v0.1.626 — Breadcrumbs zwischen "before-quit handlers done" und will-quit:

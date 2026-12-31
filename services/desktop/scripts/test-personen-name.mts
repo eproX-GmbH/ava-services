@@ -13,6 +13,15 @@ const faelle: Array<[string, string, N0.NamensTreffer]> = [
   ["Till Oliver Scheurle", "Till P. Scheurle", "nein"],
   ["Max Erwin Müller", "Max Josef Müller", "nein"],
   ["T. Florian Scheurle", "Florian Scheurle", "moeglich"],
+  // PM-2026-0112/0113: Register „Günter“, Kontakt „Günther“, Liste „Günther Stephan“.
+  ["Günter Zimmer", "Günther Zimmer", "gleich"],
+  ["Günter Zimmer", "Günther Stephan Zimmer", "gleich"],
+  ["Zimmer, Günther", "Günter Zimmer", "gleich"],
+  ["Stefan Zimmer", "Stephan Zimmer", "gleich"],
+  ["Jan Zimmer", "Jana Zimmer", "nein"],
+  ["René Zimmer", "Renée Zimmer", "nein"],
+  ["Michele Zimmer", "Michelle Zimmer", "nein"],
+  ["Karl Meyer", "Karl Meier", "nein"],
   ["Timo Florian Scheurle", "T. Florian Scheurle", "gleich"],
   ["T. Scheurle", "Till Scheurle", "moeglich"],
   ["Maximilian Thilo Schröder", "Maximilian Schröder", "gleich"],
@@ -48,6 +57,11 @@ pruefe("verschiedene Profile: Namensvettern werden nicht vermischt", () => {
   const z = [{ id: "a", name: "Michael Müller", li: "https://www.linkedin.com/in/mm1" }, { id: "b", name: "Michael Müller", li: "https://www.linkedin.com/in/mm2" }];
   assert.deepEqual(ids(N.ordneZu(z, "Michael Müller", von)), ["", "a,b"]);
   assert.deepEqual(ids(N.ordneZu([z[0]!, { ...z[1]!, name: "Michael K. Müller" }], "Michael K. Müller", von)), ["b", "a"]);
+});
+pruefe("Günter und Günther mit verschiedenen Profilen: nur der genau gleich geschriebene", () => {
+  const z = [{ id: "a", name: "Günther Zimmer", li: "https://www.linkedin.com/in/g1" }, { id: "b", name: "Günter Zimmer", li: "https://www.linkedin.com/in/g2" }];
+  assert.deepEqual(ids(N.ordneZu(z, "Günter Zimmer", von)), ["b", "a"]);
+  assert.deepEqual(ids(N.ordneZu([z[0]!], "Günter Zimmer", von)), ["a", ""]);
 });
 pruefe("nur moeglich: zum Pruefen", () => {
   assert.deepEqual(ids(N.ordneZu([{ id: "a", name: "Florian Scheurle" }], "T. Florian Scheurle", von)), ["", "a"]);

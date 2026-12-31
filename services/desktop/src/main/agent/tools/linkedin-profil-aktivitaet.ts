@@ -50,6 +50,29 @@ export function hoechstpreisCents(stand: Stand | null, arten: readonly Art[], an
   return summe;
 }
 
+/**
+ * Was der Abruf kostet, nachvollziehbar (PM-2026-0111): Aus "kostenEtwa: 0,29 €" wurde im Chat eine
+ * Summe ohne Grundlage. Jetzt steht dabei, was sie ist, woraus sie sich ergibt und wo der
+ * abgerechnete Betrag steht. null ohne Preisliste.
+ */
+export function kostenAngabe(stand: Stand | null, laeufe: Array<{ art: Art; eintraege: number }>): Record<string, unknown> | null {
+  if (stand?.imVertrag) return { hinweis: "LinkedIn-Abrufe sind im Vertrag deiner Organisation enthalten; ein Einzelpreis fällt nicht an." };
+  const teile: string[] = [];
+  let summe = 0;
+  for (const l of laeufe) {
+    const p = stand?.preise.find((x) => x.schluessel === (l.art === "reaktionen" ? "PROFILE_REACTIONS" : "PROFILE_COMMENTS"));
+    if (!p) return null;
+    const cents = p.centsJeLauf + Math.ceil((p.centsJe1000 * l.eintraege) / 1000);
+    summe += cents;
+    teile.push(`${l.art === "reaktionen" ? "Reaktionen" : "Kommentare"}: ${euro(p.centsJeLauf)} je Abruf + ${l.eintraege} gelieferte Einträge zu ${euro(p.centsJe1000)} je 1.000 = ${euro(cents)}`);
+  }
+  return {
+    geschaetzterPreis: euro(summe),
+    berechnung: teile,
+    hinweis: "Geschätzter Preis für dich, noch nicht der abgerechnete Betrag. Abgerechnet wird nach dem tatsächlichen Verbrauch; er steht unter Einstellungen → Plan & Abrechnung.",
+  };
+}
+
 /** Fehler des Anbieters oder des Limits in Worten fuer den Nutzer. */
 function fehlerText(err: unknown): string {
   const t = err instanceof Error ? err.message : String(err);
@@ -85,6 +108,7 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
       "GRENZEN, die du VOR einer Zusage nennst: nur Oeffentliches; das Datum ist das des Beitrags, nicht der Reaktion; ein Ausschnitt ohne Gewaehr fuer Vollstaendigkeit oder Reihenfolge; " +
       "selbst verfasste Beitraege der Person liefert der Abruf nicht. " +
       "Beim Zusammenfassen Reaktionen und Kommentare GETRENNT auffuehren, je Beitrag Thema, Link und Datum; ein Like ist keine Zustimmung zu jedem Satz und kein Beleg fuer Kaufinteresse. " +
+      "Kosten nur so nennen, wie sie im Ergebnis stehen: geschaetzter Preis fuer den Nutzer, nie als abgerechneten Betrag; auf Nachfrage die Berechnung aus dem Ergebnis zeigen. " +
       "Fuer dauerhaftes Beobachten: linkedin_watchlist_add.",
     parameters: {
       type: "object",
@@ -133,8 +157,10 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
           prompt: [
             `LinkedIn-Aktivität einmalig abrufen?\n${wer}`,
             `Die letzten öffentlichen ${was}, höchstens ${anzahl}${arten.length > 1 ? " je Art" : ""}. Die Person kommt nicht auf die Watchlist.`,
-            hoechstens !== null
-              ? `Kosten: höchstens ${euro(hoechstens)}${stand?.uebrigCents != null && !stand.imVertrag ? `, übrig im Monatslimit sind ${euro(stand.uebrigCents)}` : ""}.`
+            stand?.imVertrag
+              ? "Kosten: im Vertrag deiner Organisation enthalten."
+              : hoechstens !== null
+              ? `Kosten: geschätzt höchstens ${euro(hoechstens)}, abgerechnet wird nach Verbrauch${stand?.uebrigCents != null ? `, übrig im Monatslimit sind ${euro(stand.uebrigCents)}` : ""}.`
               : "Der Abruf kostet nach Verbrauch; der genaue Preis ist gerade nicht abrufbar.",
           ].join("\n\n"),
           confirmValue: "abrufen",
@@ -152,6 +178,7 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
       const actors: Record<Art, string> = { reaktionen: cfg.reactionsActorId || APIFY_DEFAULT_ACTORS.reactionsActorId, kommentare: cfg.commentsActorId || APIFY_DEFAULT_ACTORS.commentsActorId };
       const bauen = deps.anbieter ?? buildApifyProvider;
       let eintraege = 0;
+      const jeLauf: Array<{ art: Art; eintraege: number }> = [];
       const hinweise: string[] = [];
       const ergebnis: Partial<Record<Art, Array<Record<string, unknown>>>> = {};
       await Promise.all(
@@ -163,6 +190,7 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
               signal: AbortSignal.any([c.signal, AbortSignal.timeout(LAUF_MS)]),
             });
             eintraege += r.kosteneinheiten;
+            jeLauf.push({ art, eintraege: r.kosteneinheiten });
             const gesehen = new Set<string>();
             const liste = r.signals.filter((s) => {
               const k = `${s.targetPostUrl}|${s.commentText ?? ""}`;
@@ -181,15 +209,14 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
       );
       if (eintraege > 0) store.addMonthItems(eintraege);
       if (arten.every((a) => !ergebnis[a])) return { error: hinweise.join(" ") };
-      const etwa = hoechstpreisCents(stand, arten.filter((a) => ergebnis[a]), 0);
-      const jeEintrag = stand?.preise.find((p) => p.schluessel === "PROFILE_REACTIONS")?.centsJe1000 ?? 0;
+      const kosten = kostenAngabe(stand, jeLauf);
       return {
         profil,
         ...(ergebnis.reaktionen ? { reaktionen: ergebnis.reaktionen } : {}),
         ...(ergebnis.kommentare ? { kommentare: ergebnis.kommentare } : {}),
         ...(hinweise.length > 0 ? { hinweise } : {}),
         grenzen: "Nur Öffentliches und nur ein Ausschnitt; beitragVom ist das Datum des Beitrags, nicht der Reaktion. Selbst verfasste Beiträge der Person sind nicht enthalten.",
-        verbrauch: { eintraege, ...(etwa !== null ? { kostenEtwa: euro(etwa + Math.ceil((jeEintrag * eintraege) / 1000)) } : {}) },
+        verbrauch: { eintraege, ...(kosten ? { kosten } : {}) },
         watchlist: "unverändert",
       };
     },

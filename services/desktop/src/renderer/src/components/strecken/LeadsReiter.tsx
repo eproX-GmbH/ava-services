@@ -8,7 +8,7 @@ import { LEAD_STATUS, type KontaktLead, type Kontaktstrecke, type LeadStatus } f
 import { gross, statusText, type LeadKontaktwege } from "../../../../shared/kontaktstrecke-ansicht";
 import { KontaktWegeKurz } from "../KontaktWege";
 import { LeadDetail, PersonLink } from "./LeadDetail";
-import { Fehler, FirmaLink, Laedt, Leer, abText, datumText, fehlerText, grundText, heuteIso, hole, naechsterSchritt, useAbruf, wertText } from "./gemeinsam";
+import { Fehler, FirmaLink, Laedt, Leer, abText, datumText, fehlerText, grundText, heuteIso, hole, naechsterSchritt, useAbruf, wertText, zeitText } from "./gemeinsam";
 
 const SEITE = 100;
 type Filter = LeadStatus | "alle";
@@ -44,6 +44,7 @@ function SchrittZelle({ lead, strecke, heute }: { lead: KontaktLead; strecke: Ko
 function WegeZelle({ wege }: { wege: LeadKontaktwege | undefined }): JSX.Element {
   if (!wege) return <span className="strecken-leise">…</span>;
   if (wege.stand === "nicht_im_bestand") return <span className="strecken-leise" title="Kontaktdaten zeigt AVA nur zu Firmen aus „Meine Firmen“.">Firma nicht in „Meine Firmen“</span>;
+  if (wege.stand === "noch_keine") return <span className="strecken-leise">noch keine Kontakte recherchiert</span>;
   if (wege.stand === "nicht_abrufbar") return <span className="strecken-leise">gerade nicht abrufbar</span>;
   return <KontaktWegeKurz kanaele={wege.kanaele} />;
 }
@@ -170,6 +171,7 @@ export function LeadsReiter({
                     <th>Kontaktwege</th>
                     <th>Stand</th>
                     <th>Nächster Schritt</th>
+                    <th className="strecken-neben" title="Seit wann der Lead in dieser Strecke ist">Aufgenommen am</th>
                     <th className="strecken-zahl strecken-neben" title="Bewertung nach den Kriterien der Strecke, 0 bis 100">
                       Bewertung
                     </th>
@@ -208,6 +210,7 @@ export function LeadsReiter({
                       <td>
                         <SchrittZelle lead={l} strecke={strecke} heute={heute} />
                       </td>
+                      <td className="strecken-neben strecken-nowrap">{zeitText(l.createdAt)}</td>
                       <td className="strecken-zahl strecken-neben">{wertText(l.score)}</td>
                       <td className="strecken-zahl strecken-neben">{wertText(l.interesse)}</td>
                       <td className="strecken-neben strecken-nowrap">{l.zustaendigName || <span className="strecken-leise">–</span>}</td>

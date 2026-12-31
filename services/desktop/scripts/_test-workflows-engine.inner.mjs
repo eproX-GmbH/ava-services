@@ -718,6 +718,12 @@ console.log("Auf die Heute-Liste: heute_vormerken je Person (Umsetzungskatalog B
   const dritter = await hRunner.run(def, { trigger: "manual" });
   const s = (dritter.nodeRuns["Auf die Heute-Liste"]?.at(-1)?.output?.[0] ?? []).map((i) => i.json.status);
   check(dritter.status === "success" && anrufe().length === 2 && s.filter((x) => x === "uebersprungen").length === 1, `Erledigtes kommt beim naechsten Lauf nicht wieder: ${JSON.stringify(s)}`);
+  // PM-2026-0121: Uebersprungenes steht mit Anzahl, Person und Grund am Schritt, die Ausgabe bleibt je Person ein Item.
+  const hinweise = (r) => (r.nodeRuns["Auf die Heute-Liste"]?.at(-1)?.hinweise ?? []).filter((h) => /übersprungen/.test(h));
+  check(hinweise(dritter).length === 1 && /^Ein Eintrag übersprungen \(Hans Chef, Beta AG\): \S/.test(hinweise(dritter)[0]), `Hinweis am Lauf: ${JSON.stringify(hinweise(dritter))}`);
+  check(s.length === 3 && hinweise(echt).length === 0, `ohne Uebersprungenes kein Hinweis, Ausgabe unveraendert: ${s.length} ${JSON.stringify(hinweise(echt))}`);
+  const probe2 = await hRunner.run(def, { trigger: "test", dryRun: true });
+  check(hinweise(probe2).length === 1, `auch der Trockenlauf nennt es: ${JSON.stringify(hinweise(probe2))}`);
 }
 
 console.log("Trockenlauf schreibt nie, auch wenn der Katalog ein Werkzeug als lesend fuehrt");

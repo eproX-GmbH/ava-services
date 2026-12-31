@@ -29,8 +29,9 @@ export class LeadWege {
     if (this.gelesen.size > 500) this.gelesen.clear();
     const k = this.quelle(companyId).catch(() => null);
     this.gelesen.set(companyId, { am: this.jetzt(), k });
-    // Ein Fehlschlag gilt nicht zehn Minuten lang.
-    if ((await k) === null) this.gelesen.delete(companyId);
+    // Ein Fehlschlag gilt nicht zehn Minuten lang, „noch nicht recherchiert“ auch nicht.
+    const r = await k;
+    if (r === null || (r !== "nicht_im_bestand" && r.nochKeine)) this.gelesen.delete(companyId);
     return k;
   }
 
@@ -60,6 +61,7 @@ export function wegeZuLead(l: LeadFuerWege, k: KontakteFuerHeute | "nicht_im_bes
   const leer: LeadKontaktwege = { stand: "ok", personId: null, kontaktName: null, kanaele: [], firma: null, vielleicht: [] };
   if (!k) return { ...leer, stand: "nicht_abrufbar" };
   if (k === "nicht_im_bestand") return { ...leer, stand: "nicht_im_bestand" };
+  if (k.nochKeine) return { ...leer, stand: "noch_keine" };
   const w = wegFuerVorgemerkt({ personId: l.personId ?? null, name: l.personName ?? null, rolle: null, kanaele: [] }, k);
   // Ohne genannte Person waehlt erst die Pruefung den Ansprechpartner: nur die Zentrale zeigen.
   if (!l.personId && !l.personName) return { ...leer, firma: w.firma, kanaele: w.firma.telefon ? [{ art: "zentrale", wert: w.firma.telefon }] : [] };
@@ -72,6 +74,7 @@ export function wegeZuLead(l: LeadFuerWege, k: KontakteFuerHeute | "nicht_im_bes
 export function wegeText(w: LeadKontaktwege | undefined): Record<string, unknown> | string {
   if (!w || w.stand === "nicht_abrufbar") return "gerade nicht abrufbar";
   if (w.stand === "nicht_im_bestand") return "unbekannt: Die Firma steht nicht in „Meine Firmen“.";
+  if (w.stand === "noch_keine") return "noch keine: Die Firma steht in „Meine Firmen“, ihre Kontakte sind noch nicht recherchiert.";
   const wert = (art: string): string | null => w.kanaele.find((x) => x.art === art)?.wert ?? null;
   const mail = w.kanaele.find((x) => x.art === "mail");
   return {

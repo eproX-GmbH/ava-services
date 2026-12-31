@@ -56,6 +56,19 @@ export function adressZeilen(a: RegisterAdresse, land: RegisterLand): string[] {
   return [[t(a.street), t(a.houseNumber)].filter(Boolean).join(" "), [t(a.zipCode), t(a.city)].filter(Boolean).join(" ")].filter(Boolean);
 }
 
+/**
+ * Anschrift in Feldern für Post (Brief, Übergabe an einen Briefdienst) aus EINER Quelle; null, wenn
+ * Straße, PLZ oder Ort fehlen. Eine Straße ohne Hausnummer ist zulässig („Am Markt“).
+ */
+export function postanschrift(a: RegisterAdresse, land: RegisterLand): { strasse: string; plz: string; ort: string } | null {
+  const t = (x?: string | null) => (typeof x === "string" ? x.trim() : "");
+  let q = { street: t(a.street), houseNumber: t(a.houseNumber), zipCode: t(a.zipCode), city: t(a.city) };
+  if (land === "UK") q = ukAdresseTeilen([[q.houseNumber, q.street].filter(Boolean).join(" "), q.city, q.zipCode].filter(Boolean).join(", "));
+  if (!q.street || !q.zipCode || !q.city) return null;
+  const strasse = (land === "UK" ? [q.houseNumber, q.street] : [q.street, q.houseNumber]).filter(Boolean).join(" ");
+  return { strasse, plz: q.zipCode, ort: q.city };
+}
+
 /** Suchtext für Google Maps: Zeilen plus Landesname, damit gleichnamige Orte nicht verwechselt werden. */
 export function kartenSuche(zeilen: string[], land: RegisterLand): string | null {
   const teile = zeilen.map((z) => z.trim()).filter(Boolean);

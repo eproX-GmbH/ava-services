@@ -173,7 +173,9 @@ const gemeldet: any[] = [];
 const gatewayBrief: any = {
   request: async (pfad: string, o: any = {}) => {
     if (pfad === "/v1/kontaktstrecke/leads/firma/DE_B") return { lead: leadBrief, vorhanden: null, strecke: lang, aktivitaeten: [{ id: "ka_e", leadId: "kl_b", companyId: "DE_B", kanal: "brief", ereignis: "entwurf", stufe: "brief", zeitpunkt: "2026-12-21T08:00:00.000Z", erfasstVon: "ava", actorId: "ben", daten: { dokumentId: dok.id } }] };
-    if (pfad === "/v1/companies/DE_B") return { legalName: "B GmbH", street: "Hauptstraße", houseNumber: "5", zipCode: "32756", city: "Detmold", country: "DE" };
+    // Wie in echt: Bei deutschen Firmen fuehren die Stammdaten keine Strasse und keine PLZ, nur das Registerblatt.
+    if (pfad === "/v1/companies/DE_B") return { companyId: "DE_B", name: "B GmbH", location: "Detmold", country: "DE", legalForm: null, street: null, zipCode: null };
+    if (pfad === "/v1/companies/DE_B/structured-content") return { companyId: "DE_B", name: "B GmbH", street: "Hauptstraße", houseNumber: "5", zipCode: "32756", city: "Detmold" };
     if (pfad === "/v1/kontaktstrecke/leads/kl_b/aktivitaeten") { gemeldet.push(o.body); return { aktivitaet: { id: "ka_x", zeitpunkt: "2026-12-21T09:00:00.000Z" }, lead: { ...leadBrief, stand: { ...leadBrief.stand, brief: { ...leadBrief.stand.brief, ...(o.body.ereignis === "uebergeben" ? { erledigtAm: "2026-12-21" } : {}) } } }, neu: true, fortschritt: { stufe: "brief", wirkung: null, hinweis: null, gesperrt: false } }; }
     throw new Error(`gateway 404: unbekannt ${pfad}`);
   },
@@ -224,6 +226,59 @@ r = await frei.run(frei.parseArgs({ companyId: "DE_B" }), tctx("strecke_freigebe
 check(/kein Dienst verbunden/.test(r.error) && r.dokumentId === dok.id && gemeldet.length === 0, "ohne Briefdienst: klare Meldung, nichts festgehalten");
 r = await frei.run(frei.parseArgs({ companyId: "DE_B", stufe: "opener" }), tctx("strecke_freigeben"));
 check(/führst du selbst aus/.test(r.error), "Schritt des Menschen lässt sich nicht „freigeben“");
+
+console.log("Anschrift für den Brief");
+{
+  // Formen wie im Betrieb: Antwort je Quelle, null = 404, Text = Fehler beim Abruf.
+  const NF = "gateway 404: not_found Nicht gefunden: Die Firma ist nicht in deinem Pool oder die ID stimmt nicht.";
+  const lauf1 = async (companyId: string, stamm: any, blatt: any, optional = false) => {
+    const strecke1 = { ...lang, stufen: lang.stufen.map((x: any) => (x.id === "brief" ? { ...x, optional } : x)) };
+    const lead1 = { ...leadA, id: "kl_an", companyId, companyName: "Name aus dem Lead", personName: "Dr. Bea Berg", stand: { opener: { faelligAb: "2026-12-14", erledigtAm: "2026-12-14" }, brief: { faelligAb: "2026-12-21" } } };
+    const pfade: string[] = []; const geschrieben: any[] = []; const versand: any[] = [];
+    const aus = (x: any) => { if (x === null) throw new Error(NF); if (typeof x === "string") throw new Error(x); return x; };
+    const gw: any = {
+      request: async (pfad: string, o: any = {}) => {
+        if (pfad.startsWith("/v1/companies/")) pfade.push(pfad);
+        if (pfad === `/v1/kontaktstrecke/leads/firma/${companyId}`) return { lead: lead1, vorhanden: null, strecke: strecke1, aktivitaeten: [] };
+        if (pfad === "/v1/kontaktstrecke/sperren/pruefen") return { gesperrt: false, sperren: [], lead: null };
+        if (pfad === `/v1/companies/${companyId}`) return aus(stamm);
+        if (pfad === `/v1/companies/${companyId}/structured-content`) return aus(blatt);
+        if ((o.method ?? "GET") !== "GET") { geschrieben.push({ pfad, ...o.body }); return { aktivitaet: { id: "ka_y", zeitpunkt: "2026-12-21T09:00:00.000Z" }, lead: lead1, neu: true, fortschritt: { stufe: "brief", wirkung: null, hinweis: null, gesperrt: false } }; }
+        throw new Error(`gateway 404: unbekannt ${pfad}`);
+      },
+    };
+    const dienst = { ...vorlagenDienst, run: async (x: any) => { versand.push(x); return { gesendet: true, bereitsVorhanden: false, vorgang: { id: "kv_9", zustand: "uebergeben", beleg: "job_9" } }; }, parameters: { ...vorlagenDienst.parameters, properties: { ...vorlagenDienst.parameters.properties, land: {} } } };
+    const t: any[] = buildKontaktstreckeTools({ gateway: gw, werkzeuge: () => [dienst] });
+    const rufe1 = (name: string, a: any) => { const w = t.find((x) => x.name === name); return w.run(w.parseArgs(a), tctx(name)); };
+    const begonnen: any = await rufe1("strecke_stufe_beginnen", { companyId, stufe: "brief" });
+    const beimBeginnen = geschrieben.splice(0);
+    const frei1: any = await rufe1("strecke_freigeben", { companyId, stufe: "brief", vorlageId: "v1" });
+    return { begonnen, beimBeginnen, frei: frei1, beimFreigeben: geschrieben, versand, pfade };
+  };
+  const deStamm = { companyId: "DE_X", name: "Alter Name GmbH", location: "Lemgo", country: "DE", street: null, zipCode: null };
+  const deBlatt = { companyId: "DE_X", name: "Neuer Name GmbH", street: "Lagesche Straße", houseNumber: "15", zipCode: "32657", city: "Bad Salzuflen" };
+
+  let x = await lauf1("DE_X", deStamm, deBlatt);
+  check(x.begonnen.weiter === true && JSON.stringify(x.begonnen.anschrift) === JSON.stringify(["Neuer Name GmbH", "Dr. Bea Berg", "Lagesche Straße 15", "32657 Bad Salzuflen"]) && x.beimBeginnen.length === 0, "deutsche Firma: Anschrift samt Ort und Name aus dem Registerblatt, Stufe wird nicht ausgelassen");
+  const v = x.versand[0] ?? {};
+  check(x.frei.versendet === true && v.firma === "Neuer Name GmbH" && v.strasse === "Lagesche Straße 15" && v.plz === "32657" && v.ort === "Bad Salzuflen" && v.land === "DE" && v.vorname === "Bea" && v.nachname === "Berg", "dieselbe Anschrift geht an den Briefdienst");
+
+  x = await lauf1("CH_CHE1", { name: "Alpen AG", location: "Zürich", country: "CH", street: "Bahnhofstrasse 1", zipCode: "8001" }, "darf nicht gelesen werden");
+  check(JSON.stringify(x.begonnen.anschrift) === JSON.stringify(["Alpen AG", "Dr. Bea Berg", "Bahnhofstrasse 1", "8001 Zürich"]) && x.versand[0]?.land === "CH" && !x.pfade.some((q) => q.endsWith("/structured-content")), "vollständige Stammdaten (Schweiz): gelten weiter, das Registerblatt wird nicht gebraucht");
+  x = await lauf1("UK_02605313", { name: "SAMPLE LIMITED", location: "England", country: "UK", street: "1 Finway Road, Hemel Hempstead, Hertfordshire", zipCode: "HP2 7PT" }, null);
+  check(JSON.stringify(x.begonnen.anschrift) === JSON.stringify(["SAMPLE LIMITED", "Dr. Bea Berg", "1 Finway Road", "Hemel Hempstead", "HP2 7PT"]) && x.versand[0]?.ort === "Hemel Hempstead", "britische Firma: „England“ ist kein Ort");
+
+  x = await lauf1("DE_X", deStamm, { ...deBlatt, houseNumber: "" });
+  check(x.begonnen.anschrift?.[2] === "Lagesche Straße", "Straße ohne Hausnummer reicht");
+  x = await lauf1("DE_X", { ...deStamm, street: "Alte Straße 1" }, { ...deBlatt, street: "" });
+  check(x.begonnen.weiter === false && x.begonnen.pruefliste === true && /vollständige Anschrift/.test(x.begonnen.grund) && /vollständige Anschrift/.test(x.frei.error) && x.versand.length === 0, "keine Quelle für sich vollständig: nichts zusammengewürfelt, Lead in der Prüfliste, kein Versand");
+  x = await lauf1("DE_X", deStamm, null, true);
+  check(x.begonnen.ausgelassen === true && x.beimBeginnen[0]?.ereignis === "uebersprungen" && x.versand.length === 0, "kein Registerblatt, Stufe optional: wird ausgelassen");
+  for (const [was, stamm, blatt] of [["Registerblatt", deStamm, "gateway 502: bad gateway"], ["Stammdaten", "Server nicht erreichbar (ECONNRESET) — GET /v1/companies/DE_X.", deBlatt]] as const) {
+    x = await lauf1("DE_X", stamm, blatt, true);
+    check(x.begonnen.weiter === false && typeof x.begonnen.error === "string" && !x.begonnen.ausgelassen && x.beimBeginnen.length === 0 && typeof x.frei.error === "string" && x.beimFreigeben.length === 0 && x.versand.length === 0, `Abruf gestört (${was}): Stufe bleibt fällig, nichts ausgelassen, nichts versendet`);
+  }
+}
 
 console.log("Abläufe je Stufe");
 const { ablaeufeFuerStrecke, entwurfsart } = await load("../src/main/kontaktstrecke/stufen-workflows.ts");

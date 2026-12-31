@@ -26,6 +26,7 @@ import { Umzug, wendeUmzugAn } from "./umzug/umzug";
 import { GEBUNDENES_KONTO, kontoAbweisung } from "./konto-bindung";
 import { buildUmzugTools } from "../main/agent/tools/umzug";
 import { buildInstanzenTools } from "../main/agent/tools/instanzen";
+import { GatewayAblehnungen } from "../main/gateway-token-ablehnung";
 import { PlanTokenServer } from "../main/auth/plan-token-server";
 import { meldeAbgeleiteteAdressen } from "../main/contacts/email-muster/rueckmeldung";
 import { radarActivity } from "../main/discovery/activity";
@@ -303,33 +304,14 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     gatewayUrl: GATEWAY_URL,
   });
 
-  // One-shot guard for the producer-resume sweep. Fires from whichever of
-  // the two boot paths reaches "auth signed-in + producers spawning" first;
-  // the loser of the race short-circuits.
-  let resumeSweepDispatched = false;
-  function maybeRunResumeSweep(): void {
-    if (resumeSweepDispatched) return;
-    if (!auth.getStatus().signedIn) return;
-    resumeSweepDispatched = true;
-    void resumeStuckStages({ gateway: gatewayClient, neustartZaehler: neustartZaehler() }).catch((err) => {
-      console.warn(
-        "[producer-resume] sweep rejected:",
-        err instanceof Error ? err.message : err,
-      );
-    });
-  }
-
   // v0.1.218 — Periodischer Resume-Sweep, läuft alle 15 Min. solange
-  // die App offen ist + ein Nutzer angemeldet ist. Vorher nur einmal
-  // beim Boot — wenn ein Producer mid-Session crashte und in_progress
-  // hängen blieb, bekam der Nutzer den Stuck-Status erst beim
-  // nächsten App-Neustart frei. Der 60s-recent-update-Guard in
-  // `resumeStuckStages` verhindert Doppel-Trigger laufender Stages.
+  // die App offen ist + ein Nutzer angemeldet ist.
   //
-  // 15 Min. Intervall ist Kompromiss: lang genug, dass typische
-  // Producer-Stage-Laufzeiten (Sekunden bis ~5 Min.) durch sind und
-  // kein False-Positive feuert; kurz genug, dass ein Crash maximal
-  // 15 Min. „stuck-Pille" auf der Matrix sichtbar bleibt.
+  // Seit 2026-12-31 (PM-2026-0117) ohne eigenen Durchlauf beim Start: Die Auftraege einer
+  // beendeten App liegen weiter in der Warteschlange beim Broker, und die Dienste holen sie nach
+  // dem Start selbst ab. Ein Anstoss beim Start liess jede offene Firma doppelt laufen. Verloren
+  // gegangene Auftraege findet der naechste Takt, sobald ein Dienst nichts mehr tut
+  // (producer-resume.ts, `istRuhig`).
   const PERIODIC_RESUME_INTERVAL_MS = 15 * 60 * 1000;
   // Begrenzung automatischer Neuanstoesse je Schritt (docs/PLAN_HINTERGRUNDAUFGABEN.md, Stufe 2).
   let neustartZaehlerInstanz: NeustartZaehler | null = null;
@@ -345,10 +327,10 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       void resumeStuckStages({
         gateway: gatewayClient,
         neustartZaehler: neustartZaehler(),
+        producerRuhig: (name: string) => producers.find((p) => p.getStatus().name === name)?.istRuhig() ?? false,
         // v0.1.360 — verklemmte Producer (lange in_progress) neu starten,
         // damit ein frischer AMQP-Consumer das re-dispatchte Event abholt.
-        // Behebt „Pipeline komplett eingefroren". Nur im periodischen Sweep
-        // (beim Boot starten die Producer ohnehin frisch).
+        // Behebt „Pipeline komplett eingefroren".
         restartProducer: async (name: string) => {
           const sup = producers.find((p) => p.getStatus().name === name);
           if (!sup) return;
@@ -411,21 +393,12 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
           );
         });
       }
-      // Resume stuck stages once per process (see producer-resume.ts).
-      // Fires either from the postgres.start() chain (silent-restore
-      // case where auth was signed-in before producers spawned) or
-      // from this branch (fresh sign-in via the auth UI). The guard
-      // ensures only one of those paths actually dispatches.
-      maybeRunResumeSweep();
-      // v0.1.218 — danach läuft der Sweep alle 15 Min. weiter, damit
-      // mid-Session-Crashes (STRUKTUR/PUBLIKATION Stage stuck in
-      // in_progress) ohne App-Neustart frei werden.
+      // v0.1.218 — Sweep alle 15 Min., damit mid-Session-Crashes
+      // (STRUKTUR/PUBLIKATION Stage stuck in in_progress) ohne
+      // App-Neustart frei werden (see producer-resume.ts).
       startPeriodicResumeSweep();
     } else {
       cachedCredentials = null;
-      // Allow a future sign-in within the same process to re-run the
-      // sweep — stages might have gotten stuck while signed out.
-      resumeSweepDispatched = false;
       stopPeriodicResumeSweep();
       for (const p of producers) {
         void p.stop();
@@ -979,7 +952,10 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // docs/PLAN_CHATGPT_ABO_UEBERALL.md (E1): Loopback-Token-Dienst fuer Producer.
   // Derselbe Dienst liefert unter /gateway-token das Keycloak-Token des Nutzers,
   // damit lange Producer-Laeufe nicht am 15-Minuten-Token scheitern (Patrick 2026-11-03).
-  const planTokenServer = new PlanTokenServer(() => providers.planTokenFuerProducer(), () => auth.getAccessToken());
+  // Mindestens sechs Minuten gueltig: Die Dienste holen das Token alle vier Minuten. Bis v0.1.1030
+  // durfte es beim Abholen schon fast abgelaufen sein (60 s Rest); bis zur naechsten Abholung lehnte
+  // das Gateway dann jeden Aufruf ab (PM-2026-0117).
+  const planTokenServer = new PlanTokenServer(() => providers.planTokenFuerProducer(), () => auth.getAccessToken(6 * 60_000));
   void planTokenServer.start().catch((err) => console.warn("[chatgpt-plan] Token-Dienst nicht gestartet:", err));
 
   // v0.1.466 — Plan-Tier-Cache (Radar-Staffelung). Synchron lesbar fuer
@@ -2745,6 +2721,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // Anmeldung erneut versuchen, statt den Nutzer zur Maske zu schicken.
     setTimeout(() => void auth.retryRestore("resume").catch(() => undefined), 8_000);
     writeLineSync("INFO ", "[power] resume begin");
+    for (const p of producers) p.nachRuhezustand();
     console.log("[power] resume — re-arming services in 3s");
     setTimeout(() => {
       // v0.1.532 — Telegram-Eingang wieder starten (Konfiguration entscheidet).
@@ -3876,10 +3853,12 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // `gatewayAuthError` for that case. We respond by force-refreshing the
   // Keycloak access token (ignoring the lead-time window — the producer's
   // captured token can be stale even when main's local expiresAt still
-  // looks valid) and scheduling a credential cycle so every producer
-  // re-spawns with a fresh PRODUCER_GATEWAY_TOKEN via buildEnv().
+  // looks valid). The producer fetches it itself; only if the gateway keeps
+  // rejecting it, this one producer is restarted (gateway-token-ablehnung.ts).
+  const gatewayAblehnungen = new GatewayAblehnungen();
   async function handleProducerGatewayAuthError(args: {
     producerName: string;
+    sicher?: boolean;
   }): Promise<void> {
     if (gatewayAuthRecoveryInFlight) return;
     if (!auth.getStatus().signedIn) {
@@ -3888,6 +3867,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       );
       return;
     }
+    const folge = gatewayAblehnungen.folge(args.producerName, { sicher: args.sicher === true, tokenDienst: planTokenServer.gatewayEndpunkt() !== null });
+    if (folge === "abwarten") return;
     gatewayAuthRecoveryInFlight = true;
     audit({
       actorType: "producer",
@@ -3927,10 +3908,12 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         );
         return;
       }
-      // Fresh token in hand — cycle producers so they re-spawn with the
-      // new PRODUCER_GATEWAY_TOKEN. scheduleCredentialCycle is debounced
-      // (500ms) and idempotent.
-      scheduleCredentialCycle(`gateway-401(${args.producerName})`);
+      if (folge !== "neustart") return;
+      const sup = producers.find((p) => p.getStatus().name === args.producerName);
+      if (!sup) return;
+      console.warn(`[providers] Gateway lehnt das Token von ${args.producerName} weiter ab — starte diesen Dienst neu`);
+      await sup.stop();
+      if (auth.getStatus().signedIn) await sup.start();
     } finally {
       gatewayAuthRecoveryInFlight = false;
     }
@@ -3967,8 +3950,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       },
     );
     // v0.1.338 — gateway-token (PRODUCER_GATEWAY_TOKEN) 401 recovery.
-    p.on("gatewayAuthError", (args: { producerName: string }) => {
-      void handleProducerGatewayAuthError(args);
+    p.on("gatewayAuthError", (args: { producerName: string; sicher?: boolean }) => {
+      void handleProducerGatewayAuthError(args).catch((err) => console.warn(`[providers] Reaktion auf Gateway-401 von ${args.producerName} fehlgeschlagen:`, err));
     });
     // ChatGPT-Abo: Kontingent erschoepft → Producer wartet (E5); hier nur sichtbar machen.
     p.on("planLimit", (args: { producerName: string; status: number | null; versuch: number | null; warteSekunden: number | null }) => {
@@ -4904,16 +4887,6 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
                 );
               });
             }
-          }
-          // Resume sweep for stages stuck in pending / in_progress from
-          // a prior crash, update, or mid-pipeline app close. Fires
-          // here for the silent-restore case (auth already signed-in
-          // when producers spawn). The auth-status branch fires it
-          // for the fresh-sign-in case. The one-shot guard inside
-          // maybeRunResumeSweep keeps it to a single dispatch per
-          // process. See producer-resume.ts for full rationale.
-          if (process.env.AVA_DISABLE_PRODUCERS !== "1") {
-            maybeRunResumeSweep();
           }
         })
         .catch((err) => {

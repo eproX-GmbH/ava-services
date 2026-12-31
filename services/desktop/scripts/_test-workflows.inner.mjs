@@ -11,7 +11,7 @@ const load = async (p) => {
 const { evaluate, resolveValue, referencedNodeNames } = await load("../src/main/workflows/expressions.ts");
 const { compileConversation } = await load("../src/main/workflows/compiler.ts");
 const { validateDefinition, parseDefinition } = await load("../src/main/workflows/store.ts");
-const { resultToItems } = await load("../src/main/workflows/runner-items.ts");
+const { resultToItems, uebersprungeneAus, uebersprungenHinweise } = await load("../src/main/workflows/runner-items.ts");
 
 const failures = [];
 function assert(cond, msg) {
@@ -89,6 +89,15 @@ assert(resultToItems({ data: { rows: [{ a: 1 }] } }, "data.rows", 0).length === 
   const c = resultToItems({ hinweis: "keine offenen", candidates: [] }, undefined, 0, h3);
   if (c.length !== 0 || !h3.some((x) => /leere Liste „candidates“ — keine offenen/.test(x))) throw new Error("leere Liste: " + JSON.stringify(h3));
   console.log("  ok  outputPath-Fallback + Diagnose");
+}
+
+{
+  // PM-2026-0121: zehn Eintraege, zwei Gruende; fremde Listen und fehlende Gruende zaehlen nicht.
+  const nicht = "Die Firma steht nicht in „Meine Firmen“.";
+  const eintraege = [...Array.from({ length: 7 }, (_, i) => ({ status: "uebersprungen", companyName: `Firma ${i + 1}`, person: null, grund: nicht })), { status: "uebersprungen", companyId: "c9", person: "Erika Beispiel", grund: "Die Firma ruht." }, { status: "angelegt", grund: "x" }, { status: "uebersprungen" }];
+  const h = uebersprungenHinweise(uebersprungeneAus({ hinweise: ["y"], eintraege }));
+  assert(h.length === 2 && h[0] === `7 Einträge übersprungen (Firma 1; Firma 2; Firma 3; Firma 4; Firma 5; …): ${nicht}` && h[1] === "Ein Eintrag übersprungen (Erika Beispiel, c9): Die Firma ruht.", `Uebersprungenes je Grund: ${JSON.stringify(h)}`);
+  assert(uebersprungeneAus(null).length === 0 && uebersprungeneAus({ vorgaenge: ["t1"] }).length === 0 && uebersprungeneAus("x").length === 0, "ohne Uebersprungenes nichts");
 }
 
 {

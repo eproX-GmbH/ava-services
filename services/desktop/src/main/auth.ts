@@ -493,15 +493,20 @@ export class Auth extends EventEmitter {
   /** Returns a token guaranteed-valid for at least REFRESH_LEAD_MS. The
    *  preload bridge calls this on every gateway request so renderer code
    *  never sees a near-expired token. */
-  async getAccessToken(): Promise<string | null> {
+  async getAccessToken(mindestensMs: number = REFRESH_LEAD_MS): Promise<string | null> {
     if (!this.status.signedIn || !this.status.accessToken) return null;
-    if (this.status.expiresAt && this.status.expiresAt - Date.now() < REFRESH_LEAD_MS) {
+    // Nie mehr verlangen, als ein frisches Token hergibt, sonst wuerde jeder Aufruf erneuern.
+    const vorlauf = Math.max(REFRESH_LEAD_MS, Math.min(mindestensMs, this.tokenLebensdauerMs * 0.6));
+    if (this.status.expiresAt && this.status.expiresAt - Date.now() < vorlauf) {
       const refreshToken = await this.loadRefreshToken();
       if (refreshToken) {
         try {
           await this.exchangeRefreshToken(refreshToken);
         } catch (err) {
           console.warn("auth: on-demand refresh failed:", (err as Error).message);
+          // Vorzeitig erneuert und nur gescheitert, weil gerade das Netz fehlt: Das bisherige Token
+          // gilt noch, niemand muss sich neu anmelden.
+          if (!(err instanceof AuthRejectedError) && this.status.expiresAt && this.status.expiresAt - Date.now() > 5_000) return this.status.accessToken;
           this.setStatus(SIGNED_OUT);
           return null;
         }
@@ -688,7 +693,22 @@ export class Auth extends EventEmitter {
     await this.applyTokens(tokens, "interactive");
   }
 
-  private async exchangeRefreshToken(refreshToken: string): Promise<void> {
+  /** Laufender Tausch: Sechs Dienste fragen gleichzeitig nach einem Token, getauscht wird einmal. */
+  private laufenderTausch: { token: string; p: Promise<void> } | null = null;
+  /** Gueltigkeit des zuletzt ausgestellten Access-Tokens. */
+  private tokenLebensdauerMs = 15 * 60_000;
+
+  private exchangeRefreshToken(refreshToken: string): Promise<void> {
+    // Nur derselbe Schluessel wird geteilt: Beim Kontowechsel gehoert der andere zu einem anderen Konto.
+    if (this.laufenderTausch?.token === refreshToken) return this.laufenderTausch.p;
+    const p = this.refreshTokenTauschen(refreshToken).finally(() => {
+      if (this.laufenderTausch?.p === p) this.laufenderTausch = null;
+    });
+    this.laufenderTausch = { token: refreshToken, p };
+    return p;
+  }
+
+  private async refreshTokenTauschen(refreshToken: string): Promise<void> {
     const erwartet = subOf(refreshToken);
     await this.exchangeRefreshTokenInner(refreshToken);
     const erhalten = (this.status.actorId ?? "").slice(0, 8);
@@ -734,6 +754,7 @@ export class Auth extends EventEmitter {
     via: "restore" | "interactive" | "register" = "restore",
   ): Promise<void> {
     const expiresAt = Date.now() + tokens.expires_in * 1000;
+    if (tokens.expires_in > 0) this.tokenLebensdauerMs = tokens.expires_in * 1000;
     // v0.1.151 — cache the id_token for the eventual RP-initiated
     // logout. Keycloak returns a new id_token on every refresh, so
     // overwriting here keeps the cached hint fresh; on the rare path

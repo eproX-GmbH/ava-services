@@ -1,3 +1,4 @@
+import { warumKontakteFehlen } from "../../shared/kontakte-fehlen";
 import { paths } from "../../core/platform";
 // Gateway HTTP client used by agent tools.
 //
@@ -197,8 +198,13 @@ export class GatewayClient {
       // K4 (docs/PLAN_CHAT_DATEIEN_KONTEXT.md): der Fehlertext nennt dem
       // Modell den naechsten Schritt statt nur den Status.
       const pfad = path.split("?")[0] ?? path;
+      const warum = res.status === 404 && pfad.endsWith("/contacts") ? warumKontakteFehlen(message) : null;
       const rat =
-        res.status === 404
+        warum === "noch_keine"
+          ? " Nicht gefunden: Die Firma steht in „Meine Firmen“, ihre Kontakte sind aber noch nicht recherchiert (der Import laeuft noch oder die Kontaktrecherche steht aus). Den Stand zeigt der Verarbeitungsstand der Firma; nicht sagen, die Firma fehle."
+          : warum === "unklar"
+            ? " Nicht gefunden: Zu der Firma gibt es noch keine Kontakte; ob sie in „Meine Firmen“ steht, liess sich gerade nicht feststellen. Spaeter erneut versuchen."
+        : res.status === 404
           ? pfad.startsWith("/v1/companies/")
             ? " Nicht gefunden: Die Firma ist nicht in deinem Pool oder die ID stimmt nicht. Nutze company_search mit dem Namen und die companyId aus dem Treffer."
             : " Nicht gefunden: pruefe die ID; suche das Objekt zuerst ueber das passende Such-Werkzeug."

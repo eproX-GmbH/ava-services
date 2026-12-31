@@ -41,7 +41,7 @@ await fall("genau ein Profil, je Art ein Lauf, getrennt aufgefuehrt, mit Thema, 
 await fall("Rueckfrage nennt Hoechstpreis und Rest; Ablehnen kostet nichts", async () => {
   const a = aufbau({ antwort: "nein" });
   await a.los({ profileUrl: PROFIL });
-  assert.match(a.frage(), /höchstens 10 je Art/); assert.match(a.frage(), /höchstens 0,30\s€, übrig im Monatslimit sind 5,00\s€/); assert.match(a.frage(), /nicht auf die Watchlist/);
+  assert.match(a.frage(), /höchstens 10 je Art/); assert.match(a.frage(), /geschätzt höchstens 0,30\s€, abgerechnet wird nach Verbrauch, übrig im Monatslimit sind 5,00\s€/); assert.match(a.frage(), /nicht auf die Watchlist/);
   assert.deepEqual([a.laeufe.length, a.gezaehlt.length], [0, 0]);
 });
 await fall("nur Likes gefragt: nur dieser Lauf; eigener Beitrag gekennzeichnet", async () => {
@@ -58,7 +58,21 @@ await fall("Limit reicht nicht: vorher gesagt, nichts abgerufen; im Vertrag enth
 await fall("Preis nicht abrufbar: ehrlich gesagt, der Abruf geht trotzdem", async () => {
   const a = aufbau({ stand: null });
   const r = await a.los({ profileUrl: PROFIL });
-  assert.match(a.frage(), /Preis ist gerade nicht abrufbar/); assert.equal(r.reaktionen.length, 2); assert.equal("kostenEtwa" in r.verbrauch, false);
+  assert.match(a.frage(), /Preis ist gerade nicht abrufbar/); assert.equal(r.reaktionen.length, 2); assert.equal("kosten" in r.verbrauch, false);
+});
+await fall("PM-2026-0111: Kosten sind als Schaetzung gekennzeichnet und nachrechenbar", async () => {
+  // Patricks Fall: je Art 0,02 USD Start + 10 x 0,002 USD, 0,92 EUR/USD, Kundenpreis = 4 x Anbieterkosten.
+  const zimmer = [{ schluessel: "PROFILE_REACTIONS", centsJe1000: 736, centsJeLauf: 7 }, { schluessel: "PROFILE_COMMENTS", centsJe1000: 736, centsJeLauf: 7 }];
+  const a = aufbau({ stand: { imVertrag: false, limitCents: null, uebrigCents: null, preise: zimmer }, liefern: (art) => ({ signals: [signal(art, 1)], fehlgeschlagen: [], kosteneinheiten: art === "comment" ? 4 : 10 }) });
+  const k = (await a.los({ profileUrl: PROFIL })).verbrauch.kosten;
+  assert.match(a.frage(), /geschätzt höchstens 0,30\s€, abgerechnet wird nach Verbrauch/);
+  assert.match(k.geschaetzterPreis, /^0,25\s€$/);
+  assert.equal(k.berechnung.length, 2);
+  assert.match(k.berechnung.join(" "), /10 gelieferte Einträge .* 4 gelieferte Einträge/);
+  assert.match(k.hinweis, /noch nicht der abgerechnete Betrag.*Plan & Abrechnung/);
+  const v = aufbau({ stand: { imVertrag: true, limitCents: 100, uebrigCents: 0, preise: zimmer } });
+  const rv = await v.los({ profileUrl: PROFIL });
+  assert.match(v.frage(), /im Vertrag deiner Organisation enthalten/); assert.equal("geschaetzterPreis" in rv.verbrauch.kosten, false);
 });
 await fall("ein Lauf scheitert: das andere Ergebnis bleibt; beide: klarer Fehler", async () => {
   const eins = aufbau({ liefern: (art) => { if (art === "comment") throw new Error("LINKEDIN_LIMIT:linkedin_limit_erreicht: Das Monatslimit ist erreicht."); return { signals: [signal(art, 1)], fehlgeschlagen: [], kosteneinheiten: 1 }; } });

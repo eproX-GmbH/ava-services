@@ -71,6 +71,29 @@ await pruefe("personenVergleich: Geburtsdatum entscheidet, ohne Datum nur moegli
   assert.equal(R.personenVergleich(reg, { teile: R.namensTeile("Stefan Hemmen"), geburtsdatum: "1968-08-05" }), "nein");
 });
 
+await pruefe("PM-2026-0112: Schreibvarianten eines Vornamens sind derselbe Name, aehnliche Vornamen nicht", () => {
+  for (const [a, b] of [["Günter", "Günther"], ["Stefan", "Stephan"], ["Klaus", "Claus"], ["Matthias", "Mathias"], ["Walter", "Walther"], ["Philipp", "Phillip"], ["Detlef", "Detlev"], ["Sylvia", "Silvia"], ["Markus", "Marcus"], ["Sarah", "Sara"], ["Torsten", "Thorsten"], ["Ralf", "Ralph"]]) {
+    assert.ok(R.gleicherName(`${a} Zimmer`, `${b} Zimmer`), `${a}/${b}`);
+  }
+  for (const [a, b] of [["Jan", "Jana"], ["Lena", "Lina"], ["René", "Renée"], ["Michele", "Michelle"], ["Daniele", "Danielle"], ["Erik", "Erich"], ["Mario", "Maria"], ["Gabriel", "Gabriele"], ["Noah", "Noa"], ["Christian", "Christina"], ["Hans", "Johannes"]]) {
+    assert.ok(!R.gleicherName(`${a} Zimmer`, `${b} Zimmer`), `${a}/${b}`);
+  }
+  assert.ok(!R.gleicherName("Karl Meyer", "Karl Meier"), "Nachnamen bleiben genau");
+  assert.ok(!R.gleicherName("Anna Walther", "Anna Walter"));
+});
+await pruefe("PM-2026-0112, Zimmer Group: Register Günter, Liste Günther Stephan, gleiches Geburtsdatum", () => {
+  const reg = { teile: R.namensTeile("Günter", "Zimmer"), geburtsdatum: "1957-12-26", hauptNach: "zimmer" };
+  const liste = (vor, geburtsdatum) => ({ teile: R.namensTeile(vor, "Zimmer"), geburtsdatum });
+  assert.equal(R.personenVergleich(reg, liste("Günther Stephan", "1957-12-26")), "sicher");
+  assert.equal(R.personenWiderspruch(reg, liste("Günther Stephan", "1957-12-26")), null);
+  assert.equal(R.personenVergleich(reg, liste("Günther Stephan", "1931-02-03")), "nein");
+  assert.equal(R.personenVergleich(reg, liste("Günther", null)), "moeglich");
+  assert.equal(R.personenVergleich(reg, liste("Martin Johannes", "1957-12-26")), "nein");
+  // Nachnamen bleiben eine offene Frage, kein Treffer.
+  const meyer = { teile: R.namensTeile("Karl", "Meyer"), geburtsdatum: "1957-12-26", hauptNach: "meyer" };
+  assert.equal(R.personenVergleich(meyer, { teile: R.namensTeile("Karl", "Meier"), geburtsdatum: "1957-12-26" }), "nein");
+});
+
 console.log("Spiegel der Registerrollen nach master-data");
 await pruefe("Prokuristen getrennt, Platzhalter-Datum unbekannt, Gericht keine Person", () => {
   const r = R.registerRollenFuerSpiegel([

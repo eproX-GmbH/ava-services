@@ -42,3 +42,36 @@ export function resultToItems(result: unknown, outputPath: string | undefined, p
   return [{ json: obj, pairedItem: { item: pairedIndex } }];
 }
 
+export interface Uebersprungen {
+  wer: string;
+  grund: string;
+}
+
+/**
+ * Eintraege eines Tool-Ergebnisses, die das Werkzeug selbst ausgelassen hat (status "uebersprungen"
+ * mit grund, z. B. heute_vormerken). Der Schritt gilt trotzdem als erfolgreich; ohne Hinweis am Lauf
+ * fiel das Fehlen niemandem auf (PM-2026-0121).
+ */
+export function uebersprungeneAus(result: unknown): Uebersprungen[] {
+  if (!result || typeof result !== "object") return [];
+  const listen = Array.isArray(result) ? [result] : Object.values(result).filter(Array.isArray);
+  return (listen.flat() as unknown[]).flatMap((x) => {
+    const z = x && typeof x === "object" ? (x as Record<string, unknown>) : {};
+    if (z.status !== "uebersprungen" || typeof z.grund !== "string" || !z.grund) return [];
+    const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+    const firma = text(z.companyName) || text(z.companyId);
+    const person = text(z.person);
+    return [{ wer: person && firma ? `${person}, ${firma}` : person || firma, grund: z.grund }];
+  });
+}
+
+/** Je Grund ein Satz mit Anzahl und den ersten fuenf Namen. */
+export function uebersprungenHinweise(liste: Uebersprungen[]): string[] {
+  const jeGrund = new Map<string, string[]>();
+  for (const u of liste) jeGrund.set(u.grund, [...(jeGrund.get(u.grund) ?? []), u.wer]);
+  return [...jeGrund].map(([grund, alle]) => {
+    const namen = [...new Set(alle.filter(Boolean))];
+    const wer = namen.length > 0 ? ` (${namen.slice(0, 5).join("; ")}${namen.length > 5 ? "; …" : ""})` : "";
+    return `${alle.length === 1 ? "Ein Eintrag" : `${alle.length} Einträge`} übersprungen${wer}: ${grund}`;
+  });
+}

@@ -1,6 +1,8 @@
 // Kontaktstrecke: gespeicherte Kontaktwege zu Leads (PM-2026-0102).
 import assert from "node:assert/strict";
 import * as W0 from "../src/main/kontaktstrecke/lead-wege.ts";
+import * as K0 from "../src/main/contacts/kontakte-lesen.ts";
+const K = ((K0 as any).kontakteLesen ? K0 : (K0 as any).default) as typeof import("../src/main/contacts/kontakte-lesen.ts");
 const W = ((W0 as any).LeadWege ? W0 : (W0 as any).default) as typeof import("../src/main/kontaktstrecke/lead-wege.ts");
 let n = 0;
 const fall = async (name: string, fn: () => void | Promise<void>) => { await fn(); n++; console.log(`  ok  ${name}`); };
@@ -53,5 +55,22 @@ await fall("Kontakt-Kennung zu einem Namen nur bei eindeutiger Zuordnung", async
   const doppelt = { ...kontakte, personen: [...kontakte.personen, { personId: "m2", name: "Maximilian Muster", linkedin: "https://www.linkedin.com/in/anderer" }] };
   assert.equal(await new W.LeadWege(async () => kontakte).personId("F1", "Maximilian Thilo Muster"), "ms");
   assert.equal(await new W.LeadWege(async () => doppelt).personId("F1", "Maximilian Thilo Muster"), null);
+});
+await fall("Firma aufgenommen, Recherche laeuft noch (PM-2026-0106): eigener Stand, und beim naechsten Mal neu gelesen", async () => {
+  let antwort: any = { firmenkontakt: {}, personen: [], ehemalige: [], nochKeine: true };
+  const l = new W.LeadWege(async () => antwort);
+  const eva = [{ id: "l", companyId: "F1", personName: "Eva Kern", personId: null }];
+  const w = (await l.fuer(eva)).l!;
+  assert.equal(w.stand, "noch_keine");
+  assert.match(String(W.wegeText(w)), /noch nicht recherchiert/);
+  antwort = kontakte;
+  assert.equal((await l.fuer(eva)).l!.stand, "ok");
+});
+await fall("404 vom Gateway: Recherche laeuft, nicht im Bestand, unklar", async () => {
+  const lesen = (text: string) => K.kontakteLesen(async () => { throw new Error(text); }, "F1");
+  assert.equal(((await lesen("gateway 404: noch_keine_kontakte Nicht gefunden: Die Firma steht in …")) as any).nochKeine, true);
+  assert.equal(await lesen("gateway 404: not_found Nicht gefunden: Die Firma ist nicht in deinem Pool"), "nicht_im_bestand");
+  assert.equal(await lesen("gateway 404: bestand_unklar Nicht gefunden: …"), null);
+  assert.equal(await lesen("Server nicht erreichbar (ECONNRESET)"), null);
 });
 console.log(`${n} Prüfungen bestanden`);

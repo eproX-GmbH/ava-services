@@ -34,6 +34,8 @@ export const ANRUF_ARTEN: ReadonlySet<AlertKind> = new Set<AlertKind>([
 
 /** Kontakte einer Firma in der kompakten Form (main/agent/tools/kontakte-kompakt.ts). */
 export interface KontakteFuerHeute {
+  /** Die Firma steht in „Meine Firmen“, ihre Kontakte sind aber noch nicht recherchiert (PM-2026-0106). */
+  nochKeine?: boolean;
   firmenkontakt: Record<string, string[]>;
   personen: Array<Record<string, string | string[]>>;
   /**

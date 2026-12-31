@@ -10,6 +10,7 @@ import { producerLogBuffer } from "./producer-log-buffer";
 import { screenshotDirForProducer } from "./producer-screenshots";
 import { resolveProducerDirUnder } from "./producer-dirs";
 import { producerWaechterDatei } from "./producer-waechter";
+import { istRuhig, zeigtArbeit } from "./producer-resume";
 import type { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
@@ -391,8 +392,9 @@ export class ProducerSupervisor extends EventEmitter {
    * We only treat a bare axios 401 as a gateway-token failure — the
    * caller has already ruled out the LLM-provider patterns (which the
    * SDKs surface with their own distinctive strings). main listens via
-   * `gatewayAuthError` and force-refreshes the Keycloak token + cycles
-   * producers so they re-spawn with a fresh `PRODUCER_GATEWAY_TOKEN`.
+   * `gatewayAuthError` and decides (gateway-token-ablehnung.ts): refresh the
+   * token, which the producer fetches itself, and only as a last resort
+   * restart this one producer. `sicher` = the gateway named the reason.
    */
   private detectGatewayAuthError(text: string): void {
     // Drei Schreibweisen, weil die Producer den Gateway unterschiedlich rufen:
@@ -419,10 +421,11 @@ export class ProducerSupervisor extends EventEmitter {
     if (now - this.lastGatewayAuthErrorAt < AUTH_ERROR_DEBOUNCE_MS) return;
     this.lastGatewayAuthErrorAt = now;
     console.warn(
-      `[producer:${this.opts.config.name}] gateway-token 401 detected — requesting forced token refresh + cycle`,
+      `[producer:${this.opts.config.name}] gateway-token 401 detected — requesting forced token refresh`,
     );
     this.emit("gatewayAuthError", {
       producerName: this.opts.config.name,
+      sicher: /\binvalid_token\b/i.test(text),
     });
   }
 
@@ -440,6 +443,19 @@ export class ProducerSupervisor extends EventEmitter {
   }
 
   // ---- Status ---------------------------------------------------------------
+
+  /** Letzte Ausgabe, die Arbeit an einem Auftrag zeigt (producer-resume.ts, `zeigtArbeit`). */
+  private letzteArbeitAt: number | null = null;
+
+  /** Laeuft der Dienst und tut er seit einer Weile nichts mehr? Grundlage der Wiederaufnahme. */
+  istRuhig(): boolean {
+    return istRuhig({ bereit: this.state === "ready", bereitSeit: this.readyAt, letzteArbeit: this.letzteArbeitAt });
+  }
+
+  /** Nach dem Aufwachen des Rechners zaehlt die Zeit im Ruhezustand nicht als Stille. */
+  nachRuhezustand(): void {
+    this.letzteArbeitAt = Date.now();
+  }
 
   getStatus(): ProducerStatus {
     return {
@@ -634,6 +650,7 @@ export class ProducerSupervisor extends EventEmitter {
     //     tab via IPC, see main/index.ts and producer-log-buffer.ts)
     this.child.stdout.on("data", (b: Buffer) => {
       const text = b.toString().trimEnd();
+      if (zeigtArbeit(text)) this.letzteArbeitAt = Date.now();
       console.log(`[${tag}] ${text}`);
       producerLogBuffer.push(this.opts.config.name, "stdout", text);
       // LLM-provider 401 and gateway-token 401 are mutually exclusive

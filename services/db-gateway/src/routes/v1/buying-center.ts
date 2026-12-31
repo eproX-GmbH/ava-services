@@ -47,7 +47,7 @@ import { HERVORHEBUNG_FELD, hervorhebungAusWert } from "../../lib/contact-extrac
 import { BESCHREIBUNG_FELD, SEIT_FELD } from "../../lib/contact-extraction/employee-contact";
 import { publishWebsiteRetry } from "../../lib/retry-publish";
 import { isHeld } from "../../lib/company-holds";
-import { transactionProgressBus } from "../../lib/event-bus";
+import { schrittWartet } from "../../lib/schritt-wartet";
 import { logger } from "../../lib/logger";
 
 export const buyingCenterRouter = new OpenAPIHono();
@@ -1208,18 +1208,9 @@ buyingCenterRouter.openapi(rechercheRoute, async (c) => {
       // Lauf seine Fakten auch schreiben darf.
       await pool.query(`DELETE FROM "ContentFreshness" WHERE "companyId" = $1 AND stage = 'company-contact'`, [bc.companyId]);
       // Fokus-Lauf: Fokuskunden duerfen mehr kosten (Budget, Richter, Personen-Durchgang).
+      const angestossenAm = new Date();
       await publishWebsiteRetry({ stage: "companyContact", transactionId, companyId: bc.companyId, source: c.req.url, userId: wer.actorId, fokus: true });
-      transactionProgressBus.publishLocal({
-        transactionId, tenantId: wer.tenantId, service: "company-contact", companyId: bc.companyId,
-        state: "in_progress" as never, updatedAt: new Date().toISOString(),
-      });
-      await pool.query(
-        `INSERT INTO "EntityProgress" ("transactionId","companyId",producer,state,"errorMessage","updatedAt","createdAt")
-         VALUES ($1,$2,'company-contact','in_progress',NULL,NOW(),NOW())
-         ON CONFLICT ("transactionId","companyId",producer) DO UPDATE
-           SET state = 'in_progress', "errorMessage" = NULL, "updatedAt" = NOW()`,
-        [transactionId, bc.companyId],
-      );
+      await schrittWartet({ transactionId, tenantId: wer.tenantId, companyId: bc.companyId, service: "company-contact", angestossenAm });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.warn({ companyId: bc.companyId, err: msg }, "buying-center: kontaktlauf konnte nicht angestossen werden");

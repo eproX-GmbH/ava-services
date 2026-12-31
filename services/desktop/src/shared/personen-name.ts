@@ -6,7 +6,8 @@
 // zuordnete. Heute-Liste, Reiter „Personen“ und Kontaktstrecken fragen jetzt hier.
 //
 //   gleich    erster Vorname und Nachname stimmen, weitere Vornamen widersprechen sich nicht.
-//             Abkuerzungen („Till O.“ = „Till Oliver“), Titel, Umlaut-Schreibweisen, Bindestriche
+//             Abkuerzungen („Till O.“ = „Till Oliver“), Titel, Umlaut-Schreibweisen, uebliche
+//             Schreibvarianten eines Vornamens („Günter“ = „Günther“), Bindestriche
 //             und die Folge „Nachname, Vorname“ stoeren nicht.
 //   moeglich  der kuerzere Name steckt im laengeren, aber nicht mit dem ersten Vornamen („Florian
 //             Scheurle“ und „T. Florian Scheurle“) oder es gibt nur eine Initiale. Das kann dieselbe
@@ -35,6 +36,28 @@ const falten = (name: string): string =>
 
 /** Müller = Mueller = Muller; „Bauer“ bleibt von „Baur“ verschieden. */
 const lautform = (wort: string): string => wort.replace(/ae/g, "a").replace(/oe/g, "o").replace(/(^|[^aeq])ue/g, "$1u").replace(/ss/g, "s");
+
+/**
+ * Uebliche Schreibvarianten desselben Vornamens auf eine Form bringen (PM-2026-0112): Günter/Günther,
+ * Stefan/Stephan, Klaus/Claus, Matthias/Mathias, Detlef/Detlev, Sylvia/Silvia. Nur feste Regeln,
+ * kein Schreibabstand: Jan und Jana, Lena und Lina, René und Renée, Michele und Michelle bleiben
+ * verschieden. Nur fuer Vornamen; bei Nachnamen (Meyer/Meier) ist die Schreibweise der Unterschied.
+ * Zwilling im Gateway: lib/personen-regel.ts.
+ */
+export function vornamenForm(wort: string): string {
+  if (wort.length < 3) return wort;
+  return wort
+    .replace(/th/g, "t")
+    .replace(/ph/g, "f")
+    .replace(/ck/g, "k")
+    .replace(/c(?!h)/g, "k")
+    .replace(/y/g, "i")
+    .replace(/v$/, "f")
+    .replace(/dt$/, "d")
+    .replace(/(.{3,}a)h$/, "$1")
+    .replace(/([bdfgkmnprst])\1/g, "$1")
+    .replace(/ll(?!e$)/g, "l");
+}
 
 function worte(teil: string): string[] {
   return teil
@@ -116,7 +139,9 @@ export function nameVergleich(a: string | null | undefined, b: string | null | u
   // Ein einzelner Name („Meier“, „Christian“) trifft niemanden sonst.
   if (ta.length < 2 || tb.length < 2 || !ta.some((w) => tb.includes(w))) return "nein";
   if ([...ta].sort().join(" ") === [...tb].sort().join(" ")) return "gleich";
-  const [kurz, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  const [knapp, lang] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  // Vornamen in der Schreibweise des anderen Namens; der Nachname (letztes Wort) bleibt, wie er ist.
+  const kurz = knapp.map((w, i) => (i < knapp.length - 1 ? (lang.slice(0, -1).find((x) => vornamenForm(x) === vornamenForm(w)) ?? w) : w));
   if (kurz.at(-1) === lang.at(-1) && passt(kurz[0]!, lang[0]!)) {
     const mitte = steckenIn(kurz.slice(1, -1), lang.slice(1, -1));
     // Eine blosse Initiale als erster Vorname reicht nur mit einem voll gleichen weiteren Vornamen.
