@@ -34,6 +34,7 @@
 // Sie wurden nicht angesehen. Wer eine Stufe anstossen will, laedt vorher mit dieser Stufe.
 
 import { aktuellTrotzGeteilterSeite, GETEILTE_SEITE_SQL } from "../contact-extraction/geteilte-seite";
+import { vollstaendigeAdresse } from "../website-adresse";
 import { passtZurFirma } from "../firmen-domain";
 import { falten, istKeinePerson, personSchluessel, rechtsformKern } from "../stammdaten-vergleich";
 import { CO_RE, rechtsformAusRegisternamen } from "../rechtsform";
@@ -1038,7 +1039,7 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
       const kf = kontaktFirmen.get(companyId);
       const web = websites.get(companyId);
       const urteil = websiteUrteile.get(companyId);
-      const url = (web?.url ?? "").trim() || (profilUrls.get(companyId)?.url ?? "").trim() || null;
+      const url = vollstaendigeAdresse(web?.url) ?? vollstaendigeAdresse(profilUrls.get(companyId)?.url);
 
       if (url) {
         const urteilTag = datumDe(tagVon(urteil?.judgedAt));

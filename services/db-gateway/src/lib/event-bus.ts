@@ -1,4 +1,4 @@
-import { RETRYABLE_ERROR_SQL_RE } from "./retry-policy";
+import { ANKUENDIGUNG, AUFGEGEBEN, naechsterVersuchSql, RETRYABLE_ERROR_SQL_RE, VERSUCHE_MAX } from "./retry-policy";
 import {
   AMQPClient,
   EventTypeContext,
@@ -12,21 +12,56 @@ import { logger } from "./logger";
 import { laufFehler } from "./research-lauf";
 import { getGatewayPool } from "./producer-pools";
 
-/** Fortschrittsmeldung eines Dienstes in EntityProgress uebernehmen. */
+/** Genug versucht: fuenf Fehlversuche, der erste vor mehr als einem Tag (wie in persist-bus.ts). */
+const GENUG_VERSUCHT = `("EntityProgress"."attempts" + 1 >= ${VERSUCHE_MAX}
+               AND COALESCE("EntityProgress"."firstFailureAt", NOW()) < NOW() - INTERVAL '24 hours')`;
+
+/**
+ * Fortschrittsmeldung eines Dienstes in EntityProgress uebernehmen.
+ *
+ * PM-2026-0123: Gescheiterte Laeufe der Dienste kommen nur hier an, nicht im persist-bus. Bis
+ * 2027-01-01 wurden dabei weder Versuche gezaehlt noch ein naechster Termin gesetzt; ein
+ * wiederholbarer Fehler lief deshalb alle zehn Minuten neu, ohne Ende. Jetzt gelten hier
+ * dieselben Abstaende und dasselbe Ende wie dort (lib/retry-policy.ts).
+ */
 export const FORTSCHRITT_SQL = `INSERT INTO "EntityProgress"
          ("transactionId", "companyId", producer, state, "errorMessage",
-          "updatedAt", "createdAt", "giveUpAt", "firstFailureAt")
+          "updatedAt", "createdAt", "attempts", "lastFailureAt", "nextRetryAt", "giveUpAt", "firstFailureAt")
        VALUES ($1, $2, $3, $4, $5, $7::timestamptz, NOW(),
+         CASE WHEN $4 = 'failed' THEN 1 ELSE 0 END,
+         CASE WHEN $4 = 'failed' THEN NOW() ELSE NULL END,
+         CASE WHEN $4 = 'failed' THEN ${naechsterVersuchSql("$3", "1")} ELSE NULL END,
          /* Operator 2026-09-09: dauerhafte Fehler nicht automatisch wiederholen
           * (nur Zeitueberschreitung/nicht erreichbar/Rate-Limit/5xx). */
          CASE WHEN $4 = 'failed' AND NOT (COALESCE($5, '') ~* $6) THEN NOW() ELSE NULL END,
          CASE WHEN $4 = 'failed' THEN NOW() ELSE NULL END)
        ON CONFLICT ("transactionId", "companyId", producer) DO UPDATE
        SET state = EXCLUDED.state,
-           "errorMessage" = EXCLUDED."errorMessage",
+           /* Nach dem letzten Versuch kuendigt der Text keinen weiteren mehr an. */
+           "errorMessage" = CASE
+             WHEN EXCLUDED.state = 'failed' AND ${GENUG_VERSUCHT}
+               THEN REPLACE(EXCLUDED."errorMessage", '${ANKUENDIGUNG}', '${AUFGEGEBEN}')
+             ELSE EXCLUDED."errorMessage"
+           END,
            "updatedAt" = EXCLUDED."updatedAt",
+           "attempts" = CASE
+             WHEN EXCLUDED.state = 'failed' THEN "EntityProgress"."attempts" + 1
+             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN 0
+             ELSE "EntityProgress"."attempts"
+           END,
+           "lastFailureAt" = CASE
+             WHEN EXCLUDED.state = 'failed' THEN NOW()
+             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
+             ELSE "EntityProgress"."lastFailureAt"
+           END,
+           "nextRetryAt" = CASE
+             WHEN EXCLUDED.state = 'failed' THEN ${naechsterVersuchSql("EXCLUDED.producer", '"EntityProgress"."attempts" + 1')}
+             WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
+             ELSE "EntityProgress"."nextRetryAt"
+           END,
            "giveUpAt" = CASE
              WHEN EXCLUDED.state = 'failed' AND NOT (COALESCE(EXCLUDED."errorMessage", '') ~* $6) THEN NOW()
+             WHEN EXCLUDED.state = 'failed' AND ${GENUG_VERSUCHT} THEN NOW()
              WHEN EXCLUDED.state IN ('completed', 'skipped') THEN NULL
              ELSE "EntityProgress"."giveUpAt"
            END,

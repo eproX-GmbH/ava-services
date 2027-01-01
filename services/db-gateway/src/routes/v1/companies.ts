@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { requireScope } from "../../middleware/auth";
 import { callUpstream } from "../../lib/upstream";
 import { getGatewayPool, getProducerPool } from "../../lib/producer-pools";
+import { vollstaendigeAdresse } from "../../lib/website-adresse";
 import { vorgabeLesen } from "../../lib/website-vorgabe";
 import { logoInhalt, logosFuerListe, logosLesen, type FirmenLogos } from "../../lib/firmen-logos";
 import { leadsZuProfilen, type PersonLead } from "../../lib/linkedin-leads";
@@ -325,7 +326,7 @@ companiesRouter.openapi(profileRoute, async (c) => {
   const payload: z.infer<typeof CompanyProfileShape> = {
     id: row.id,
     profile: row.profile,
-    url: row.url ?? null,
+    url: vollstaendigeAdresse(row.url) ?? row.url ?? null,
     businessPurpose: row.businessPurpose ?? null,
     keywords: keywordsRows.rows.map((r) => r.keyword),
     createdAt: row.createdAt.toISOString(),
@@ -442,7 +443,8 @@ companiesRouter.openapi(websiteRoute, async (c) => {
     companySerp: serpRow.rows[0]
       ? {
           companyId: serpRow.rows[0].companyId,
-          url: serpRow.rows[0].url ?? null,
+          // Aeltere Anlagen ohne Registereintrag tragen nur die Domain (lib/website-adresse.ts).
+          url: vollstaendigeAdresse(serpRow.rows[0].url) ?? serpRow.rows[0].url ?? null,
           companyNickname: serpRow.rows[0].companyNickname ?? null,
           category: serpRow.rows[0].category ?? null,
           latitude: serpRow.rows[0].latitude ?? null,
@@ -929,7 +931,7 @@ companiesRouter.openapi(webFirmaRoute, async (c) => {
      ON CONFLICT ("companyId") DO UPDATE SET url = EXCLUDED.url, "companyNickname" = EXCLUDED."companyNickname", category = EXCLUDED.category,
        latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, address = EXCLUDED.address, phone = EXCLUDED.phone,
        rating = EXCLUDED.rating, "reviewCount" = EXCLUDED."reviewCount", "updatedAt" = EXCLUDED."updatedAt"`,
-    [companyId, e.website, e.name, e.kategorie ?? null, e.lat ?? null, e.lon ?? null, e.adresse ?? null, e.telefon ?? null, e.bewertung ?? null, e.bewertungen ?? null, jetzt],
+    [companyId, vollstaendigeAdresse(e.website) ?? `https://${domain}`, e.name, e.kategorie ?? null, e.lat ?? null, e.lon ?? null, e.adresse ?? null, e.telefon ?? null, e.bewertung ?? null, e.bewertungen ?? null, jetzt],
   );
 
   // Stammdaten-Zeile in structured-content mit Frische: der Producer nimmt

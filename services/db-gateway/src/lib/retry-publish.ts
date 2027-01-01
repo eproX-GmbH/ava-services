@@ -40,6 +40,7 @@ import { getProducerPool } from "./producer-pools";
 import { getContactPrismaClient } from "./contact-prisma";
 import { targetUserRoutingKey } from "./per-user-routing";
 import { loadEnv } from "./env";
+import { vollstaendigeAdresse } from "./website-adresse";
 import { randomUUID } from "node:crypto";
 
 const ALL_PRODUCER_SERVICES = [
@@ -207,12 +208,12 @@ export async function publishWebsiteRetry(opts: {
     `SELECT url FROM "Website" WHERE "companyId" = $1 LIMIT 1`,
     [companyId],
   );
-  if (websiteRes.rowCount === 0 || !websiteRes.rows[0].url) {
+  const url = vollstaendigeAdresse(websiteRes.rows[0]?.url);
+  if (!url) {
     throw new KeineWebsiteFehler(
       `No website (or no URL) for company ${companyId}; cannot retry stage ${stage}`,
     );
   }
-  const url = websiteRes.rows[0].url as string;
   const header = baseHeader(transactionId, companyId, fokus ? `${source}#fokus` : source);
   const env = loadEnv();
   const client = await getGatewayAmqpPublisher();
@@ -321,7 +322,7 @@ export async function publishCompanyEmailRetry(opts: {
       `SELECT url FROM "Website" WHERE "companyId" = $1 LIMIT 1`,
       [companyId],
     );
-    url = res.rows[0]?.url ?? undefined;
+    url = vollstaendigeAdresse(res.rows[0]?.url) ?? undefined;
   } catch {
     /* ohne URL: company-email nimmt die Website aus den Kontaktdaten */
   }

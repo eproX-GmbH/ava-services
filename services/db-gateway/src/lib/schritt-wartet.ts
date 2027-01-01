@@ -29,7 +29,14 @@ export const SCHRITT_WARTET_SQL = `INSERT INTO "EntityProgress"
    ("transactionId", "companyId", producer, state, "errorMessage", "updatedAt", "createdAt")
  VALUES ($1, $2, $3, 'pending', NULL, NOW(), NOW())
  ON CONFLICT ("transactionId", "companyId", producer) DO UPDATE
- SET state = 'pending', "errorMessage" = NULL, "updatedAt" = NOW()
+ SET state = 'pending', "errorMessage" = NULL, "updatedAt" = NOW(),
+     -- War der Schritt aufgegeben, kommt der Anstoss vom Nutzer (die automatische Wiederholung
+     -- laesst solche Zeilen aus): Die Zaehlung beginnt neu, sonst bliebe er nach dem naechsten
+     -- Aussetzer der Quelle fuer immer aufgegeben (PM-2026-0123).
+     "attempts" = CASE WHEN "EntityProgress"."giveUpAt" IS NULL THEN "EntityProgress"."attempts" ELSE 0 END,
+     "firstFailureAt" = CASE WHEN "EntityProgress"."giveUpAt" IS NULL THEN "EntityProgress"."firstFailureAt" ELSE NULL END,
+     "nextRetryAt" = CASE WHEN "EntityProgress"."giveUpAt" IS NULL THEN "EntityProgress"."nextRetryAt" ELSE NULL END,
+     "giveUpAt" = NULL
  WHERE "EntityProgress"."updatedAt" <= $4::timestamptz
    AND ("EntityProgress".state IN ('completed', 'failed', 'skipped', 'pending')
         -- "laeuft" ohne Lebenszeichen seit 15 Minuten: Der Lauf ist tot, der neue Auftrag wartet.

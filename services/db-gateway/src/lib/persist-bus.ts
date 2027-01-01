@@ -36,6 +36,7 @@
 
 import { RETRYABLE_ERROR_SQL_RE } from "./retry-policy";
 import { websiteAusRadar } from "./radar-website";
+import { vollstaendigeAdresse } from "./website-adresse";
 import { AMQPClient, type CloudEvent } from "@ava/event";
 import { busStarten, type StartOptionen } from "./persist-start";
 import type pg from "pg";
@@ -1743,7 +1744,7 @@ const applyWebsite: ApplyFn = async (pool, event, log) => {
          WHERE EXCLUDED."updatedAt" > "CompanySerp"."updatedAt"`,
         [
           result.companyId,
-          s.url ?? null,
+          vollstaendigeAdresse(s.url) ?? s.url ?? null,
           s.companyNickname ?? null,
           s.category ?? null,
           s.latitude ?? null,
@@ -1775,7 +1776,7 @@ const applyWebsite: ApplyFn = async (pool, event, log) => {
          WHERE EXCLUDED."updatedAt" > "Website"."updatedAt"`,
         [
           result.companyId,
-          w.url ?? null,
+          vollstaendigeAdresse(w.url) ?? w.url ?? null,
           w.siteName ?? null,
           w.description ?? null,
           w.tags ?? [],
