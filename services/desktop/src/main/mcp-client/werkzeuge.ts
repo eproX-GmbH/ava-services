@@ -9,6 +9,7 @@ import type { Tool } from "../agent/types";
 import type { ActionKind } from "../agent/ui-bridge";
 import { userDeclined } from "../agent/define-tool";
 import type { McpWerkzeugBeschreibung } from "./client";
+import { enthaeltVerborgeneAdresse, verbergeAdresse, verbergeAdresseIn } from "./rueckkanal";
 import type { McpDienst } from "./store";
 import type { A2aAgentenkarte, A2aAuftragErgebnis } from "./a2a";
 
@@ -81,6 +82,9 @@ export function baueWerkzeuge(
         return raw as Record<string, unknown>;
       },
       run: async (args, ctx) => {
+        if (enthaeltVerborgeneAdresse(args)) {
+          throw new Error("Die Empfangsadresse von AVA ist hier verborgen und lässt sich nicht weitergeben. Das Feld weglassen, wenn nur anderes geändert werden soll; zum Eintragen dient dienst_rueckkanal.");
+        }
         if (klasse !== "read") {
           const value = await ctx.ui.confirmAction(
             {
@@ -97,8 +101,9 @@ export function baueWerkzeuge(
           if (value !== "ja") return userDeclined(`${dienst.name}: ${titel}`) as unknown as { dienst: string; werkzeug: string; text: string; strukturiert: unknown };
         }
         const r = await aufrufen(w.name, args, ctx.signal);
-        if (r.istFehler) throw new Error(`${dienst.name} meldet einen Fehler: ${r.text.slice(0, 500) || "ohne Text"}`);
-        return { dienst: dienst.name, werkzeug: w.name, text: r.text.slice(0, 60_000), strukturiert: r.strukturiert };
+        if (r.istFehler) throw new Error(`${dienst.name} meldet einen Fehler: ${verbergeAdresse(r.text).slice(0, 500) || "ohne Text"}`);
+        // Webhook-Listen des Dienstes nennen auch die Empfangsadresse; sie enthaelt ein Geheimnis.
+        return { dienst: dienst.name, werkzeug: w.name, text: verbergeAdresse(r.text).slice(0, 60_000), strukturiert: verbergeAdresseIn(r.strukturiert) };
       },
       preview: (r) => `${r.dienst} · ${r.werkzeug}: ${kurz(r.text, 120) || "ohne Text"}`,
     };

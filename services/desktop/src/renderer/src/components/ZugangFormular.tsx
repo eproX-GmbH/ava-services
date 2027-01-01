@@ -2,9 +2,9 @@
 // docs/PLAN_LOESUNGSKARTEN.md L6). Gemeinsam fuer Einstellungen → Verbindungen →
 // Weitere Dienste und die sichere Zugangskarte im Chat. Die Werte gehen direkt
 // an den Hauptprozess (verschluesselt im Schluesselbund), nie an das Modell.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { McpDienstAnzeige } from "../../../shared/types";
-import { DIENST_VORLAGEN, adresseEinheitlich, type DienstZugangArt, type ZugangAnfrage } from "../../../shared/dienst-vorlagen";
+import { DIENST_VORLAGEN, adresseEinheitlich, freierDienstName, gleicherDienstName, type DienstZugangArt, type ZugangAnfrage } from "../../../shared/dienst-vorlagen";
 
 type Art = "mcp" | "a2a";
 
@@ -16,11 +16,19 @@ const ZUGANG_TEXT: Record<DienstZugangArt, string> = {
   keine: "Ohne Zugang",
 };
 
+function hostVon(url: string): string {
+  try {
+    return new URL(url.trim()).host;
+  } catch {
+    return url;
+  }
+}
+
 export function ZugangFormular(props: {
   vorbelegung?: ZugangAnfrage | null;
   /** In der Chat-Karte: keine Auswahl der Vorlage, schlanker. */
   kompakt?: boolean;
-  onVerbunden: (d: McpDienstAnzeige) => void;
+  onVerbunden: (d: McpDienstAnzeige, ersetzt: boolean) => void;
   onAbbrechen: () => void;
 }) {
   const [vorlage, setVorlage] = useState<string>("");
@@ -38,6 +46,19 @@ export function ZugangFormular(props: {
   const [scope, setScope] = useState("");
   const [busy, setBusy] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [dienste, setDienste] = useState<McpDienstAnzeige[]>([]);
+  const [doppelt, setDoppelt] = useState<"ersetzen" | "daneben" | null>(null);
+  const gruppe = useId();
+
+  useEffect(() => {
+    let da = true;
+    void window.api.mcpDienste.liste().then((l) => da && setDienste(l), () => undefined);
+    const ab = window.api.mcpDienste.onChanged((l) => setDienste(l));
+    return () => {
+      da = false;
+      ab();
+    };
+  }, []);
 
   const vorlageWaehlen = (id: string) => {
     setVorlage(id);
@@ -64,21 +85,30 @@ export function ZugangFormular(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vb?.vorlage, vb?.name, vb?.url, vb?.art, vb?.zugang]);
 
+  // Gleicher Name, andere Adresse: Der Nutzer entscheidet, was mit dem bestehenden Dienst passiert.
+  // Dieselbe Adresse = der Zugang wird nur erneuert, da gibt es nichts zu fragen.
+  const adresse = adresseEinheitlich(url);
+  const gleichnamig = adresse && !dienste.some((d) => adresseEinheitlich(d.url) === adresse) ? dienste.find((d) => gleicherDienstName(d.name, name)) : undefined;
+  const nameDaneben = gleichnamig ? freierDienstName(name, dienste.map((d) => d.name)) : name;
+  const gleichnamigId = gleichnamig?.id;
+  useEffect(() => setDoppelt(null), [gleichnamigId]);
+
   const verbinden = async () => {
     setBusy(true);
     setFehler(null);
     try {
       const d = await window.api.mcpDienste.hinzufuegen({
-        name,
+        name: gleichnamig && doppelt === "daneben" ? nameDaneben : name,
         url,
         art,
         zugang,
+        ...(gleichnamig && doppelt === "ersetzen" ? { ersetzt: gleichnamig.id } : {}),
         ...(zugang === "zugangscode" ? { zugangscode } : {}),
         ...(zugang === "kopfzeilen" ? { kopfzeilen: Object.fromEntries(kopfzeilen.filter((k) => k.name.trim()).map((k) => [k.name.trim(), k.wert])) } : {}),
         ...(zugang === "anmeldung" ? { benutzer, passwort } : {}),
         ...(zugang === "client" ? { clientId, clientSecret, tokenAdresse, scope } : {}),
       });
-      props.onVerbunden(d);
+      props.onVerbunden(d, Boolean(gleichnamig && doppelt === "ersetzen"));
     } catch (err) {
       setFehler(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(err));
     } finally {
@@ -92,7 +122,7 @@ export function ZugangFormular(props: {
     (zugang === "kopfzeilen" && kopfzeilen.some((k) => k.name.trim() && k.wert.trim())) ||
     (zugang === "anmeldung" && benutzer.trim().length > 0 && passwort.length > 0) ||
     (zugang === "client" && clientId.trim().length > 0 && clientSecret.trim().length > 0 && /^https?:\/\//.test(tokenAdresse.trim()));
-  const kannVerbinden = !busy && name.trim().length >= 2 && /^https?:\/\//.test(url.trim()) && zugangOk;
+  const kannVerbinden = !busy && name.trim().length >= 2 && /^https?:\/\//.test(url.trim()) && zugangOk && (!gleichnamig || doppelt !== null);
   const vorlageInfo = DIENST_VORLAGEN.find((x) => x.id === vorlage);
   // Weicht die Adresse von der Vorlage ab, muss sie sichtbar sein: Dorthin geht der Schlüssel.
   const ausVorlage = Boolean(props.kompakt && vorlageInfo && adresseEinheitlich(url) === adresseEinheitlich(vorlageInfo.url));
@@ -206,6 +236,27 @@ export function ZugangFormular(props: {
             <input type="text" value={scope} onChange={(e) => setScope(e.target.value)} placeholder="z. B. read write" disabled={busy} />
           </label>
         </>
+      )}
+      {gleichnamig && (
+        <fieldset className="dienste-doppelt" disabled={busy}>
+          <legend>
+            „{gleichnamig.name}“ ist schon verbunden ({hostVon(gleichnamig.url)}). Was soll mit dem bisherigen Dienst passieren?
+          </legend>
+          <label>
+            <input type="radio" name={gruppe} checked={doppelt === "ersetzen"} onChange={() => setDoppelt("ersetzen")} />
+            <span>
+              Ersetzen
+              <small className="muted">AVA nutzt nur noch {hostVon(url)}. Workflows laufen mit dem neuen Zugang weiter.</small>
+            </span>
+          </label>
+          <label>
+            <input type="radio" name={gruppe} checked={doppelt === "daneben"} onChange={() => setDoppelt("daneben")} />
+            <span>
+              Daneben behalten
+              <small className="muted">Der neue Dienst heißt „{nameDaneben}“.</small>
+            </span>
+          </label>
+        </fieldset>
       )}
       <div className="dienste-aktionen">
         <button type="button" className="primary" onClick={() => void verbinden()} disabled={!kannVerbinden}>

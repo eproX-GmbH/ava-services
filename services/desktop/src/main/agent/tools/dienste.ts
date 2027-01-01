@@ -5,6 +5,7 @@
 
 import * as yup from "yup";
 import { defineTool } from "../define-tool";
+import { gemeinteDienste } from "../../../shared/dienst-vorlagen";
 import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 
@@ -81,7 +82,59 @@ export function ereignisKurz(e: Ereignis): Record<string, unknown> {
   };
 }
 
-export function buildDiensteTools(ctx: { gateway: GatewayClient }): Tool[] {
+const TYP_TEXT: Record<string, string> = {
+  connection_request_sent: "Kontaktanfrage gesendet",
+  connection_request_accepted: "Kontaktanfrage angenommen",
+  message_sent: "Nachricht gesendet",
+  lead_replied: "Lead hat geantwortet",
+  inmail_sent: "InMail gesendet",
+  profile_visited: "Profil besucht",
+  profile_viewed: "Profil angesehen",
+  lead_exported: "Lead exportiert",
+};
+
+/** Ereignis eines Dienstes in Alltagssprache. */
+export function typText(typ: string | null): string {
+  if (!typ) return "Ereignis";
+  const key = typ.toLowerCase().replace(/[\s.-]+/g, "_");
+  return TYP_TEXT[key] ?? typ.replace(/[_.]+/g, " ");
+}
+
+interface VerbundenerDienst {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+interface Empfang {
+  dienst: string;
+  anzahl: number;
+  zuletztAt: string | null;
+}
+
+/** Warum eine Abfrage leer blieb: sagen, was wirklich da ist, statt Vermutungen aufzuzaehlen. */
+function warumLeer(
+  empfang: Empfang[] | null,
+  args: { dienst?: string; nurUngelesen?: boolean; seit?: string },
+  kurznamen: string[],
+  name: (slug: string) => string | undefined,
+): string {
+  const einrichten = "Einrichten und prüfen: dienst_rueckkanal. Den Stand liefern auch die Werkzeuge des Dienstes.";
+  if (!empfang) return `Keine Ereignisse gefunden. Ob ein Rückkanal eingerichtet ist, ließ sich gerade nicht prüfen (dienste_liste). ${einrichten}`;
+  const stand = (l: Empfang[]): string => l.map((e) => `${name(e.dienst) ? `${name(e.dienst)} (${e.dienst})` : `${e.dienst} (nicht mehr verbunden)`}: ${e.anzahl}${e.zuletztAt ? `, zuletzt ${e.zuletztAt}` : ""}`).join("; ");
+  const gefragt = args.dienst ? empfang.filter((e) => kurznamen.includes(e.dienst)) : empfang;
+  const mitEingang = gefragt.filter((e) => e.anzahl > 0);
+  if (mitEingang.length > 0) {
+    const filter = [args.nurUngelesen ? "nurUngelesen" : "", args.seit ? "seit" : ""].filter(Boolean).join(" und ");
+    return `Mit dieser Auswahl nichts, insgesamt eingegangen sind: ${stand(mitEingang)}.${filter ? ` AVA meldet neue Ereignisse selbst und hakt sie danach ab; ohne ${filter} erneut abfragen.` : ""}`;
+  }
+  if (gefragt.length > 0) return `Der Rückkanal ist eingerichtet, bisher ist nichts eingegangen. ${einrichten}`;
+  const andere = empfang.filter((e) => e.anzahl > 0);
+  if (args.dienst && andere.length > 0) return `Für „${args.dienst}“ ist kein Rückkanal eingerichtet. Ereignisse gibt es bei: ${stand(andere)}. ${einrichten}`;
+  return `${args.dienst ? `Für „${args.dienst}“` : "Es"} ist kein Rückkanal eingerichtet. ${einrichten}`;
+}
+
+export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: () => { liste(): VerbundenerDienst[] } | null }): Tool[] {
   const ereignisse = defineTool({
     name: "dienst_ereignisse",
     summary: "Ereignisse verbundener Dienste (Rückkanal), z. B. 'Lead hat geantwortet' aus CompLeadly; neueste zuerst",
@@ -94,7 +147,7 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient }): Tool[] {
     parameters: {
       type: "object",
       properties: {
-        dienst: { type: "string", description: "Nur dieser Dienst (Kurzname, z. B. compleadly)" },
+        dienst: { type: "string", description: "Nur dieser Dienst (Name oder Kurzname, siehe dienste_liste)" },
         seit: { type: "string", description: "Nur Ereignisse nach diesem Zeitpunkt (ISO-8601)" },
         nurUngelesen: { type: "boolean", description: "Nur noch nicht als gelesen markierte Ereignisse" },
         limit: { type: "integer", description: "Anzahl, Standard 20, höchstens 200" },
@@ -111,23 +164,34 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient }): Tool[] {
       mitRohdaten: yup.boolean().optional(),
     }),
     run: async (args, c) => {
-      const r = await ctx.gateway.request<{ ereignisse: Ereignis[] }>("/v1/dienste/ereignisse", {
-        query: {
-          ...(args.dienst ? { dienst: args.dienst } : {}),
-          ...(args.seit ? { seit: new Date(args.seit).toISOString() } : {}),
-          ...(args.nurUngelesen ? { ungelesen: "1" } : {}),
-          limit: String(args.limit ?? 20),
-        },
-        signal: c.signal,
-      });
-      const liste = r.ereignisse ?? [];
+      const verbunden = ctx.getDienste?.()?.liste() ?? [];
+      const nameVon = (slug: string): string | undefined => verbunden.find((d) => d.slug === slug)?.name;
+      // Abgelegt wird unter dem Kurznamen; gefragt wird oft mit dem Namen oder dem Kurznamen eines
+      // frueheren Eintrags. Die Angabe selbst zaehlt immer mit: Ereignisse entfernter Dienste bleiben lesbar.
+      const kurznamen = args.dienst ? [...new Set([...gemeinteDienste(verbunden, args.dienst).map((d) => d.slug), args.dienst.toLowerCase()])] : [];
+      const limit = args.limit ?? 20;
+      const hole = async (dienst?: string): Promise<Ereignis[]> =>
+        (await ctx.gateway.request<{ ereignisse?: Ereignis[] }>("/v1/dienste/ereignisse", {
+          query: {
+            ...(dienst ? { dienst } : {}),
+            ...(args.seit ? { seit: new Date(args.seit).toISOString() } : {}),
+            ...(args.nurUngelesen ? { ungelesen: "1" } : {}),
+            limit: String(limit),
+          },
+          signal: c.signal,
+        })).ereignisse ?? [];
+      const liste = args.dienst
+        ? (await Promise.all(kurznamen.map((k) => hole(k)))).flat().sort((a, b) => b.empfangenAt.localeCompare(a.empfangenAt)).slice(0, limit)
+        : await hole();
       if (args.gelesenMarkieren && liste.length > 0) {
         await ctx.gateway.request("/v1/dienste/ereignisse/gelesen", { method: "POST", body: { ids: liste.map((e) => e.id) }, signal: c.signal }).catch(() => undefined);
       }
       return {
         anzahl: liste.length,
-        ereignisse: liste.map((e) => ({ ...ereignisKurz(e), ...(args.mitRohdaten ? { nutzlast: e.nutzlast } : {}) })),
-        ...(liste.length === 0 ? { hinweis: "Keine Ereignisse. Entweder ist kein Rückkanal eingerichtet (Einstellungen → Verbindungen → Weitere Dienste) oder es ist nichts passiert; der Stand lässt sich über die Werkzeuge des Dienstes abfragen." } : {}),
+        ereignisse: liste.map((e) => ({ ...ereignisKurz(e), ...(nameVon(e.dienst) ? { dienstName: nameVon(e.dienst) } : {}), ...(args.mitRohdaten ? { nutzlast: e.nutzlast } : {}) })),
+        ...(liste.length === 0
+          ? { hinweis: warumLeer(await ctx.gateway.request<{ empfaenger?: Empfang[] }>("/v1/dienste/webhooks", { signal: c.signal }).then((r) => r.empfaenger ?? [], () => null), args, kurznamen, nameVon) }
+          : {}),
       };
     },
     preview: (r) => `${r.anzahl} Ereignisse`,

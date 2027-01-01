@@ -112,6 +112,7 @@
     "test:strecken-beobachtung": "../../node_modules/.bin/tsx scripts/test-strecken-beobachtung.mts",
     "test:app-strecken": "../../node_modules/.bin/tsx scripts/test-app-strecken.mts",
     "test:dienst-rest": "../../node_modules/.bin/tsx scripts/test-dienst-rest.mts",
+    "test:dienste-verwalten": "../../node_modules/.bin/tsx scripts/test-dienste-verwalten.mts",
     "test:dokument": "../../node_modules/.bin/tsx scripts/test-dokument.mts",
     "test:update-sperre": "../../node_modules/.bin/tsx scripts/test-update-sperre.mts",
     "test:setup-seite": "../../node_modules/.bin/tsx scripts/test-setup-seite.mts",

@@ -251,6 +251,18 @@ export function Chat() {
   // Verbrauch der laufenden Anfrage (live aus den usage-Frames).
   const [laufUsage, setLaufUsage] = useState<import("../../../shared/types").AgentTurnUsage | null>(null);
   const [laufStart, setLaufStart] = useState<number | null>(null);
+  // Kurzname → Name der verbundenen Dienste, damit „Arbeitet mit …“ den Namen aus der App zeigt.
+  const [dienstNamen, setDienstNamen] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let da = true;
+    const setze = (l: Array<{ slug: string; name: string }>) => da && setDienstNamen(Object.fromEntries(l.map((d) => [d.slug, d.name])));
+    void window.api.mcpDienste.liste().then(setze, () => undefined);
+    const ab = window.api.mcpDienste.onChanged(setze);
+    return () => {
+      da = false;
+      ab();
+    };
+  }, []);
   // Werkzeug-Laeufe, die der Nutzer nach dem Zusammenklappen wieder
   // aufgeklappt hat (Schluessel: erste Schritt-Kennung). Nicht persistiert:
   // Beim erneuten Oeffnen eines Chats ist alles zu.
@@ -2222,7 +2234,7 @@ export function Chat() {
                     : (() => {
                         const akt = messages.filter((m) => m.activity);
                         const jetzt = [...akt].reverse().find((m) => m.activity!.status === "running") ?? akt[akt.length - 1];
-                        const was = schrittText(jetzt?.activity?.toolName);
+                        const was = schrittText(jetzt?.activity?.toolName, dienstNamen);
                         return was ? `Denkt nach · ${was} …` : "Denkt nach …";
                       })()
                 }

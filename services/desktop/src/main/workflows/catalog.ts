@@ -25,6 +25,8 @@ const NOT_ALLOWED_RE = new RegExp(
     "^linkedin_connect$", "_freigeben$", "_get_prefs$", "^erlaubnisse$", "^erlaubnisse$",
     // Kontaktstrecke: Einrichten, Entfernen, Einsicht und das Aufheben einer Sperre sind Sache des Menschen.
     "^strecke_(einrichten|entfernen|einsicht|ablaeufe_anlegen|freigeben|vorgaenge)$", "^kontakt_sperre_aufheben$", "^mail_verfolgung$", "^dokument_vorlagen$",
+    // Verbundene Dienste verwaltet der Mensch im Chat oder in den Einstellungen.
+    "^dienste_liste$", "^dienst_(umbenennen|entfernen|rueckkanal)$",
   ].join("|"),
 );
 

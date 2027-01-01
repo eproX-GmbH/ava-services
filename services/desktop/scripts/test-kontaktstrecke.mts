@@ -601,6 +601,18 @@ console.log("Mehrere Personen einer Firma");
   check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T09:02:00.000Z", text: "Bitte löschen Sie meine Daten." }))) && gemeldetD.at(-1).klasse === "widerspruch" && !(await fort(roh("message_sent", eva, { zeit: "2026-12-29T09:03:00.000Z" }))), "nach dem Ende zählt nur noch eine Antwort");
   alleLeads = [lead("a", "Jan Jung", "Muster GmbH")];
   check(!(await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:04:00.000Z", text: "Gerne" }))) && (await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:05:00.000Z", text: "Keine weiteren Nachrichten bitte" }))) && gemeldetD.at(-1).klasse === "widerspruch" && /Eva Berg/.test(md.at(-1).titel), "andere Person derselben Firma: nur ein Widerspruch zählt für die Firma");
+  // PM-2027-0126: Das Profil ist im Bestand bei Firma Alt hinterlegt, der Lead steht bei Firma Neu.
+  alleLeads = [lead("n", "Eva Berg", "Neu GmbH")];
+  const beiAlt = (typ: string, zeit: string, mehr: any = {}, wer: any = {}) => roh(typ, { ...eva, company: "Neu GmbH", ...wer }, { companyId: "DE_Alt GmbH", personId: "p_eva", zeit, ...mehr });
+  check((await fort(beiAlt("connection_request_sent", "2026-12-29T10:00:00.000Z"))) && gemeldetD.at(-1).leadId === "n" && gemeldetD.at(-1).ereignis === "angefragt", "Person mit zwei Firmen: das Profil liegt bei der einen, der Lead bei der anderen");
+  const davor = gemeldetD.length;
+  check(!(await fort(beiAlt("connection_request_accepted", "2026-12-29T10:01:00.000Z", {}, { company: "" }))) && !(await fort(beiAlt("connection_request_accepted", "2026-12-29T10:02:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.length === davor, "… aber nur, wenn die Firma übereinstimmt: ein Namensvetter reicht nicht");
+  alleLeads = [lead("n", "Eva Berg", "Neu GmbH", { personId: "p_eva" })];
+  check((await fort(beiAlt("connection_request_accepted", "2026-12-29T10:03:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.at(-1).leadId === "n", "… oder dieselbe Person laut Kennung");
+  alleLeads = [lead("x", "Jan Jung", "Alt GmbH"), lead("n", "Eva Berg", "Neu GmbH")];
+  check((await fort(beiAlt("lead_replied", "2026-12-29T10:04:00.000Z", { text: "Klingt gut" }))) && gemeldetD.at(-1).leadId === "n" && gemeldetD.at(-1).klasse === "interesse", "… auch wenn die erste Firma einen anderen Lead hat");
+  alleLeads = [lead("m", "Eva Berg", "Alt GmbH"), lead("n", "Eva Berg", "Neu GmbH")];
+  check((await fort(beiAlt("message_sent", "2026-12-29T10:05:00.000Z"))) && gemeldetD.at(-1).leadId === "m", "Lead bei der Firma des Profils geht vor");
 
   console.log("Wächter: Reihenfolge, Wiederholung, Benachrichtigung");
   const { DienstEreignisseWaechter } = await load("../src/main/dienst-ereignisse-waechter.ts");

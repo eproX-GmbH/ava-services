@@ -4,8 +4,8 @@ Auto-generiert von `services/desktop/scripts/generate-tools-md.mjs`.
 NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/main/agent/tools/*.ts`.
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
-Stand: 2026-12-31
-Anzahl Tools: 362
+Stand: 2027-01-01
+Anzahl Tools: 366
 
 ## Firmen (34)
 
@@ -1502,6 +1502,47 @@ _Parameter:_
 - `begriff: string` (required) — Suchbegriff oder Regex
 - `umfeld: integer` — Zeichen vor und nach dem Treffer (Standard 200)
 
+## dienste-verwalten (4)
+
+### `dienst_entfernen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dienste-verwalten.ts`
+
+Entfernt einen verbundenen Dienst: Adresse und Zugang werden auf diesem Rechner gelöscht, seine Funktionen stehen danach nicht mehr zur Verfügung. Das Konto beim Dienst bleibt. AVA fragt den Nutzer jedes Mal, auch wenn sie sonst selbstständig arbeitet. Soll der Dienst nur auf eine andere Adresse oder einen neuen Zugang umgestellt werden, nicht entfernen, sondern zugang_anfordern nutzen.
+
+_Parameter:_
+- `dienst: string` (required) — Name, Kurzname oder Kennung des Dienstes (dienste_liste)
+
+### `dienst_rueckkanal`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dienste-verwalten.ts`
+
+Richtet ein, dass ein verbundener Dienst Ereignisse an AVA meldet (z. B. „Lead hat geantwortet“): legt die Empfangsadresse an, trägt sie über die Webhook-Funktion des Dienstes ein und prüft mit einer Probe, ob etwas ankommt. Ist der Rückkanal schon eingetragen, wird nur geprüft. Geht bei jedem Dienst mit einer solchen Funktion; sie wird selbst gefunden. Nennt der Dienst Pflichtfelder oder Ereignisse, die nicht feststehen, kommt `brauchtAngaben` mit der Beschreibung zurück: dann `ereignisse` bzw. `angaben` danach füllen und noch einmal aufrufen. Die Empfangsadresse ist geheim: Sie wird eingesetzt, ohne dass du sie siehst. Nie erfragen, nie nennen, nie den Nutzer bitten, sie in den Chat zu kopieren.
+
+_Parameter:_
+- `dienst: string` (required) — Name, Kurzname oder Kennung des Dienstes (dienste_liste)
+- `ereignisse: array` — Ereignisse, die der Dienst melden soll, in seiner Schreibweise. Weglassen = sinnvolle Vorgabe
+- `angaben: object` — Weitere Felder der Webhook-Funktion des Dienstes, falls er sie verlangt (ohne Adresse)
+- `funktion: string` — Name der Funktion des Dienstes zum Anlegen eines Webhooks, nur wenn sie nicht selbst gefunden wird
+
+### `dienst_umbenennen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dienste-verwalten.ts`
+
+Ändert den Anzeigenamen eines verbundenen Dienstes. Der Kurzname in den Werkzeugnamen bleibt, damit Workflows und Rückkanal weiterlaufen. AVA fragt vorher nach.
+
+_Parameter:_
+- `dienst: string` (required) — Name, Kurzname oder Kennung des Dienstes (dienste_liste)
+- `name: string` (required) — Der neue Name
+
+### `dienste_liste`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dienste-verwalten.ts`
+
+Listet die Dienste, die der Nutzer unter „Weitere Dienste“ verbunden hat: Name, Kurzname (steht in den Werkzeugnamen mcp_<kurzname>_…), Adresse, ob er erreichbar ist, Zahl der Funktionen und der Stand des Rückkanals. Nutze es, bevor du einen Dienst umbenennst, entfernst oder seinen Rückkanal einrichtest, und immer, wenn unklar ist, welcher Dienst hinter einem Namen steht (gleicher Name, aber andere Adresse).
+
+_Parameter:_ keine.
+
 ## dienste (1)
 
 ### `dienst_ereignisse`
@@ -1511,7 +1552,7 @@ _Datei:_ `services/desktop/src/main/agent/tools/dienste.ts`
 Liest Ereignisse, die verbundene Dienste über ihren Rückkanal an AVA gemeldet haben (z. B. CompLeadly: Kontaktanfrage angenommen, Lead hat geantwortet, Nachricht gesendet). Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte (dann als [Name](company:<id>) verlinken); die Rohdaten stehen in `nutzlast`. Ist für einen Dienst kein Rückkanal eingerichtet (kommt nichts an), den Stand über die Werkzeuge des Dienstes holen (mcp_<dienst>_…). Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt.
 
 _Parameter:_
-- `dienst: string` — Nur dieser Dienst (Kurzname, z. B. compleadly)
+- `dienst: string` — Nur dieser Dienst (Name oder Kurzname, siehe dienste_liste)
 - `seit: string` — Nur Ereignisse nach diesem Zeitpunkt (ISO-8601)
 - `nurUngelesen: boolean` — Nur noch nicht als gelesen markierte Ereignisse
 - `limit: integer` — Anzahl, Standard 20, höchstens 200
@@ -3604,6 +3645,6 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/zugang.ts`
 
-Erfasst den Zugang zu einem Dienst sicher im Chat und verbindet ihn: Der Nutzer sieht eine Eingabekarte, die Werte gehen direkt in den verschlüsselten Speicher, du bekommst nur zurück, ob die Verbindung steht und wie viele Funktionen der Dienst bietet. Nutze es, wenn der Nutzer einen Dienst verbinden will („verbinde dich mit CompLeadly“) oder einen Zugang erneuern muss. Für Close, CompLeadly und Versendio ist alles vorbelegt (`dienst`; `url` nur, wenn der Nutzer ausdrücklich eine andere Adresse nennt), für andere Dienste gib `url` und, falls bekannt, `zugang` an: zugangscode = Schlüssel/Token, kopfzeilen = eigene Kopfzeilen, anmeldung = Benutzername und Passwort, client = OAuth Client-ID/Secret mit Token-Adresse, keine = ohne Zugang. Frage Zugangsdaten NIE im Chat ab und wiederhole sie nie. Nur in der Desktop-App; sonst kommt ein Hinweis zurück, dann `app_oeffnen` bzw. den Weg nennen.
+Erfasst den Zugang zu einem Dienst sicher im Chat und verbindet ihn: Der Nutzer sieht eine Eingabekarte, die Werte gehen direkt in den verschlüsselten Speicher, du bekommst nur zurück, ob die Verbindung steht und wie viele Funktionen der Dienst bietet. Nutze es, wenn der Nutzer einen Dienst verbinden will („verbinde dich mit CompLeadly“) oder einen Zugang erneuern muss. Für Close, CompLeadly und Versendio ist alles vorbelegt (`dienst`; `url` nur, wenn der Nutzer ausdrücklich eine andere Adresse nennt), für andere Dienste gib `url` und, falls bekannt, `zugang` an: zugangscode = Schlüssel/Token, kopfzeilen = eigene Kopfzeilen, anmeldung = Benutzername und Passwort, client = OAuth Client-ID/Secret mit Token-Adresse, keine = ohne Zugang. Ist schon ein Dienst gleichen Namens mit anderer Adresse verbunden, fragt die Karte, ob der neue ihn ersetzt (Kurzname, Workflows und Rückkanal laufen weiter) oder daneben steht; dafür nichts entfernen. Frage Zugangsdaten NIE im Chat ab und wiederhole sie nie. Nur in der Desktop-App; sonst kommt ein Hinweis zurück, dann `app_oeffnen` bzw. den Weg nennen.
 
 _Parameter:_ keine.

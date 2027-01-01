@@ -1971,5 +1971,38 @@
       "heute-liste-kontaktwege",
       "linkedin-profil-finden"
     ]
+  },
+  {
+    "frage": "Welche Dienste hast du gerade verbunden und mit welcher Adresse?",
+    "erwartet": "dienste-verwalten"
+  },
+  {
+    "frage": "Ich hab zwei mal Compleadly drin, welches benutzt du?",
+    "erwartet": "dienste-verwalten"
+  },
+  {
+    "frage": "kannst du den dienst umbenennen",
+    "erwartet": "dienste-verwalten"
+  },
+  {
+    "frage": "richte bitte den rückkanal ein",
+    "erwartet": [
+      "rueckkanal-einrichten",
+      "compleadly-rueckmeldungen"
+    ]
+  },
+  {
+    "frage": "kann AVA den webhook beim dienst selber eintragen",
+    "erwartet": [
+      "rueckkanal-einrichten",
+      "compleadly-rueckmeldungen"
+    ]
+  },
+  {
+    "frage": "entfern den alten compleadly dienst",
+    "erwartet": [
+      "verbindung-trennen",
+      "dienste-verwalten"
+    ]
   }
 ]

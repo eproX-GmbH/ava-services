@@ -12,9 +12,9 @@ schlagworte: [trennen, entfernen, disconnect, widerrufen, löschen, hubspot, clo
 aktionen:
   - { art: app_oeffnen, ziel: crm_verbinden, label: "Verbindungen öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-11-07
+stand: 2027-01-01
 ---
-HubSpot, Close, Notion, Obsidian und Telegram trenne ich auf deinen Wunsch selbst, sag einfach „Trenn HubSpot“. In den Einstellungen geht es so:
+HubSpot, Close, Notion, Obsidian, Telegram und die Weiteren Dienste trenne ich auf deinen Wunsch selbst, sag einfach „Trenn HubSpot“ oder „Entfern CompLeadly“. Bei Weiteren Diensten frage ich jedes Mal vorher und nenne dir die Workflows, die den Dienst nutzen. Meldet er über den Rückkanal an mich, kannst du das gleich mit beenden. In den Einstellungen geht es so:
 
 - CRM: Verbindungen → CRM, an der Karte „Verbindung trennen“. Die Verknüpfungen zwischen AVA-Firmen und CRM-Einträgen bleiben erhalten.
 - Weitere Dienste: an der Karte „Entfernen“. Die Funktionen des Dienstes verschwinden sofort.

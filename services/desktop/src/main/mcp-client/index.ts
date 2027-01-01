@@ -15,11 +15,12 @@ import { versandWerkzeugMelden, versandWerkzeugVergessen } from "../agent/versan
 import { featureEnabled, onOrgPolicyChange } from "../org-policy";
 import { setzeWerkzeugArt } from "../workflows/catalog";
 import { rolleMelden, rolleVergessen } from "../workflows/rollen";
-import { DIENST_VORLAGEN, adresseEinheitlich, nichtFreigeschaltet, restVorlageFuerAdresse, vorlagenAdressen, type DienstVorlage } from "../../shared/dienst-vorlagen";
-import { McpVerbindung, fehlerText, zugangsKopfzeilen } from "./client";
+import { DIENST_VORLAGEN, adresseEinheitlich, freierDienstName, gleicherDienstName, nichtFreigeschaltet, restVorlageFuerAdresse, vorlagenAdressen, type DienstVorlage } from "../../shared/dienst-vorlagen";
+import { McpVerbindung, fehlerText, zugangsKopfzeilen, type McpAufrufErgebnis, type McpWerkzeugBeschreibung } from "./client";
 import { agentenkarteLaden, auftragSenden, auftragStatus } from "./a2a";
 import { REST_MAX_ANTWORT_BYTES, REST_ZEITLIMIT_MS, RestFehler, baueTestAnfrage, basisadresse, geheimnisWerte, ohneGeheimnisse, pruefeRestVorlage, restZugangsKopfzeilen, sende, type DateiQuelle } from "./rest";
 import { baueRestWerkzeuge } from "./rest-werkzeuge";
+import { verbergeAdresse } from "./rueckkanal";
 import { entferneDienst, ladeDienste, neueId, slugAus, speichereDienst, type DienstArt, type McpDienst, type McpGeheimnisse, type McpZugangArt } from "./store";
 import type { VorgangGateway } from "./vorgang";
 import { baueAgentWerkzeuge, baueWerkzeuge, type WerkzeugBau } from "./werkzeuge";
@@ -50,6 +51,8 @@ interface Laufend {
   /** REST: Werkzeuge aus der Vorlage sind angemeldet. */
   restVerbunden?: boolean;
   werkzeugNamen: string[];
+  /** Nur Werkzeugdienste: was der Dienst anbietet, wie er es beschreibt. */
+  funktionen?: McpWerkzeugBeschreibung[];
 }
 
 function artVon(d: McpDienst): DienstArt {
@@ -94,6 +97,11 @@ export interface McpHinzufuegen {
   clientSecret?: string;
   tokenAdresse?: string;
   scope?: string;
+  /**
+   * Kennung eines bestehenden Dienstes, an dessen Stelle dieser tritt: Eintrag und Kurzname
+   * bleiben, damit Workflows und Rueckkanal weiterlaufen; Adresse und Zugang sind neu.
+   */
+  ersetzt?: string;
 }
 
 function pruefeTokenAdresse(a: string | undefined): string {
@@ -192,13 +200,21 @@ export class McpDienste extends EventEmitter {
     const art: DienstArt = restV ? "rest" : args.art === "a2a" ? "a2a" : "mcp";
     // Gleiche Adresse und Art = Zugang erneuern: Eintrag (id, slug, Werkzeugnamen)
     // bleibt, Zugang und Stand werden ersetzt. Kein Doppel-Eintrag.
-    const bisher = [...this.laufend.values()].find((l) => artVon(l.dienst) === art && l.dienst.url === u.toString()) ?? null;
+    // `ersetzt` = der Nutzer stellt einen bestehenden Dienst bewusst auf eine andere Adresse um.
+    const gleicheAdresse = [...this.laufend.values()].find((l) => artVon(l.dienst) === art && l.dienst.url === u.toString()) ?? null;
+    const ersetzt = args.ersetzt ? (this.laufend.get(args.ersetzt) ?? null) : null;
+    if (args.ersetzt && !ersetzt) throw new Error("Der Dienst, der ersetzt werden soll, ist nicht mehr verbunden.");
+    if (ersetzt && gleicheAdresse && gleicheAdresse !== ersetzt) throw new Error(`Diese Adresse ist schon als „${gleicheAdresse.dienst.name}“ verbunden.`);
+    const bisher = ersetzt ?? gleicheAdresse;
+    // Kein Name doppelt: Im Chat muss klar sein, welcher Dienst gemeint ist.
+    const andereNamen = [...this.laufend.values()].filter((l) => l !== bisher).map((l) => l.dienst.name);
+    const nameFrei = !andereNamen.some((n) => gleicherDienstName(n, name));
     const vergeben = new Set([...this.laufend.values()].filter((l) => l !== bisher).map((l) => l.dienst.slug));
     const dienst: McpDienst = {
       id: bisher?.dienst.id ?? neueId(),
       art,
       ...(restV ? { vorlage: restV.id } : {}),
-      name,
+      name: nameFrei ? name : bisher && !andereNamen.some((n) => gleicherDienstName(n, bisher.dienst.name)) ? bisher.dienst.name : freierDienstName(name, andereNamen),
       slug: bisher?.dienst.slug ?? slugAus(name, vergeben),
       url: u.toString(),
       zugang: args.zugang,
@@ -240,6 +256,42 @@ export class McpDienste extends EventEmitter {
     this.laufend.set(dienst.id, l);
     this.emit("aenderung", this.liste());
     return this.anzeige(l);
+  }
+
+  /** Anzeigenamen aendern. Der Kurzname bleibt, damit Workflows und Rueckkanal weiterlaufen. */
+  async umbenennen(id: string, neuerName: string): Promise<McpDienstAnzeige> {
+    const l = this.laufend.get(id);
+    if (!l) throw new Error("Dienst nicht gefunden.");
+    const name = neuerName.trim().slice(0, 60);
+    if (name.length < 2) throw new Error("Bitte einen Namen mit mindestens zwei Zeichen angeben.");
+    const gleich = [...this.laufend.values()].find((x) => x !== l && gleicherDienstName(x.dienst.name, name));
+    if (gleich) throw new Error(`„${gleich.dienst.name}“ heißt schon ein anderer Dienst.`);
+    l.dienst = { ...l.dienst, name };
+    await speichereDienst(l.dienst);
+    // Der Name steht in Beschreibung und Rueckfrage jedes Werkzeugs: neu anmelden.
+    if (l.verbindung && l.funktionen) this.meldeFunktionen(l, l.verbindung, l.funktionen);
+    else if (l.agentVerbunden || l.restVerbunden) await this.verbinde(l);
+    this.emit("aenderung", this.liste());
+    return this.anzeige(l);
+  }
+
+  /** Funktionen eines verbundenen Werkzeugdienstes, wie der Dienst sie beschreibt; leer, wenn er keine nennt. */
+  funktionen(id: string): McpWerkzeugBeschreibung[] {
+    const l = this.laufend.get(id);
+    return l?.verbindung ? [...(l.funktionen ?? [])] : [];
+  }
+
+  /**
+   * Funktion eines Dienstes fuer AVA selbst aufrufen (Rueckkanal einrichten): Das Ergebnis geht
+   * nicht ans Modell. Die Rueckfrage an den Nutzer stellt vorher das aufrufende Werkzeug.
+   */
+  async rufeFunktion(id: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpAufrufErgebnis> {
+    const l = this.laufend.get(id);
+    const v = l?.verbindung;
+    if (!l || !v) throw new Error("Der Dienst ist gerade nicht verbunden.");
+    const r = await this.mitFehlermeldung(l, () => v.aufrufen(name, args, signal));
+    if (r.istFehler) throw new Error(`${l.dienst.name} meldet einen Fehler: ${verbergeAdresse(r.text).slice(0, 500) || "ohne Text"}`);
+    return r;
   }
 
   async entfernen(id: string): Promise<void> {
@@ -378,18 +430,10 @@ export class McpDienste extends EventEmitter {
     try {
       await v.verbinden();
       const beschreibungen = await v.werkzeuge();
-      const gebaut = baueWerkzeuge(l.dienst, beschreibungen, (name, args, signal) => this.mitFehlermeldung(l, () => v.aufrufen(name, args, signal)));
-      for (const n of l.werkzeugNamen) this.deps.registry.unregister(n);
-      l.werkzeugNamen = [];
-      for (const { tool, klasse } of gebaut) {
-        if (this.deps.registry.has(tool.name)) this.deps.registry.unregister(tool.name);
-        this.deps.registry.register(tool);
-        setzeWerkzeugArt(tool.name, klasse);
-        l.werkzeugNamen.push(tool.name);
-      }
+      const anzahl = this.meldeFunktionen(l, v, beschreibungen);
       l.verbindung = v;
-      l.dienst = { ...l.dienst, werkzeuge: gebaut.length, zuletztVerbunden: new Date().toISOString(), fehler: null };
-      this.deps.log?.(`[mcp-dienste] ${l.dienst.name}: ${gebaut.length} Werkzeuge über ${v.art}`);
+      l.dienst = { ...l.dienst, werkzeuge: anzahl, zuletztVerbunden: new Date().toISOString(), fehler: null };
+      this.deps.log?.(`[mcp-dienste] ${l.dienst.name}: ${anzahl} Werkzeuge über ${v.art}`);
       if (this.laufend.has(l.dienst.id)) {
         await speichereDienst(l.dienst).catch(() => undefined);
         this.emit("aenderung", this.liste());
@@ -402,6 +446,14 @@ export class McpDienste extends EventEmitter {
       if (this.laufend.has(l.dienst.id)) this.emit("aenderung", this.liste());
       if (opts.werfen) throw new Error(text);
     }
+  }
+
+  /** Funktionen eines Werkzeugdienstes als AVA-Werkzeuge anmelden; liefert ihre Anzahl. */
+  private meldeFunktionen(l: Laufend, v: McpVerbindung, beschreibungen: McpWerkzeugBeschreibung[]): number {
+    const gebaut = baueWerkzeuge(l.dienst, beschreibungen, (name, args, signal) => this.mitFehlermeldung(l, () => v.aufrufen(name, args, signal)));
+    this.melde(l, gebaut);
+    l.funktionen = beschreibungen;
+    return gebaut.length;
   }
 
   /** A2A: Agentenkarte laden, zwei Werkzeuge registrieren; keine stehende Verbindung. */
@@ -457,14 +509,15 @@ export class McpDienste extends EventEmitter {
       }
       return r;
     } catch (err) {
-      const m = err instanceof Error ? err.message : String(err);
+      // Ein Dienst kann die gesendeten Angaben im Fehler wiederholen, auch die Empfangsadresse.
+      const m = verbergeAdresse(err instanceof Error ? err.message : String(err));
       // REST kennt den Statuscode: nur 401/403 gelten als Zugangsfehler, nie ein
       // Wort im Antworttext. Die Art des Ausgangs bleibt am Fehler erhalten
       // (der Vorgangsschutz beim Versand braucht sie).
       const rest = err instanceof RestFehler ? err : null;
       const zugang = rest ? rest.zugang : /\b(401|403)\b|unauthori|forbidden|invalid[_ ]token|token.*(expired|abgelaufen)|abgelaufen/i.test(m);
       if (zugang) {
-        const text = `Zugang abgelehnt oder abgelaufen (${fehlerText(err)})`;
+        const text = `Zugang abgelehnt oder abgelaufen (${verbergeAdresse(fehlerText(err))})`;
         l.dienst = { ...l.dienst, fehler: text };
         await speichereDienst(l.dienst).catch(() => undefined);
         this.emit("aenderung", this.liste());
@@ -473,7 +526,7 @@ export class McpDienste extends EventEmitter {
         throw rest ? new RestFehler(meldung, rest.art, rest.status) : new Error(meldung);
       }
       if (rest) throw new RestFehler(`${l.dienst.name}: ${m}`, rest.art, rest.status);
-      throw new Error(`${l.dienst.name}: ${fehlerText(err)}`);
+      throw new Error(`${l.dienst.name}: ${verbergeAdresse(fehlerText(err))}`);
     }
   }
 

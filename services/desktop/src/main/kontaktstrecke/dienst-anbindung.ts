@@ -77,6 +77,27 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
   }
 
   async function findeLeads(e: Ereignis, person: string | undefined, firma: string | undefined): Promise<{ lead: KontaktLead | null; firmenLeads: KontaktLead[] }> {
+    const ziel = namensSchluessel(person ?? "");
+    /** Lead ueber alle eigenen: dieselbe Person (Kennung), sonst Name und Firma laut Dienst. `streng` = die Firma muss uebereinstimmen. */
+    const suche = async (status: KontaktLead["status"][], streng: boolean): Promise<KontaktLead | null> => {
+      const leads = await eigeneLeads(status);
+      if (!leads) {
+        log(`[strecke] Ereignis ${e.id} nicht zugeordnet: zu viele Leads für einen Abgleich nur über den Namen.`);
+        return null;
+      }
+      const perId = e.personId ? leads.filter((l) => l.personId === e.personId) : [];
+      // Ein einzelnes Wort („Müller“) reicht ueber alle Leads hinweg nicht.
+      const gleich = ziel.includes(" ") ? leads.filter((l) => l.personName && namensSchluessel(l.personName) === ziel) : [];
+      const sicher = gleich.filter((l) => gleicheFirma(l.companyName, firma) === true);
+      const auswahl = sicher.length === 1 || perId.length === 0 && sicher.length > 0 ? sicher : perId.length > 0 ? perId : streng ? [] : gleich.filter((l) => gleicheFirma(l.companyName, firma) !== false);
+      if (auswahl.length === 1) return auswahl[0]!;
+      if (gleich.length > 0) log(`[strecke] Ereignis ${e.id} passt zu ${gleich.length} Leads gleichen Namens, aber nicht eindeutig; nicht zugeordnet.`);
+      return null;
+    };
+    // Erst laufende Leads; eine Antwort (womoeglich ein Widerspruch) zaehlt auch nach dem Ende.
+    const ueberAlle = async (streng: boolean): Promise<KontaktLead | null> =>
+      (await suche(["aktiv", "pausiert", "pruefliste", "bereit"], streng)) ?? (dienstArt(e.typ) === "antwort" ? await suche(["gestoppt", "abgeschlossen"], streng) : null);
+
     if (e.companyId) {
       let leads: KontaktLead[] = [];
       try {
@@ -86,27 +107,15 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
       }
       const lead = eintragDerPerson(leads, { personId: e.personId ?? null, name: person ?? null }, (l) => l);
       // Ein Lead ohne Ansprechpartner steht fuer die Firma.
-      return { lead: lead ?? (leads.length === 1 && !leads[0]!.personName ? leads[0]! : null), firmenLeads: leads };
+      const hier = lead ?? (leads.length === 1 && !leads[0]!.personName ? leads[0]! : null);
+      if (hier) return { lead: hier, firmenLeads: leads };
+      // Das Gateway nennt zu einem LinkedIn-Profil nur eine Firma. Wer zu zweien gehoert, kann der
+      // Lead der anderen sein; dann entscheiden Person oder Name samt Firma (PM-2027-0126).
+      const anderswo = await ueberAlle(true);
+      return { lead: anderswo, firmenLeads: anderswo ? [anderswo] : leads };
     }
-    const ziel = namensSchluessel(person ?? "");
-    // Ein einzelnes Wort („Müller“) reicht ueber alle Leads hinweg nicht.
     if (!ziel.includes(" ")) return { lead: null, firmenLeads: [] };
-    const suche = async (status: KontaktLead["status"][]): Promise<KontaktLead | null> => {
-      const leads = await eigeneLeads(status);
-      if (!leads) {
-        log(`[strecke] Ereignis ${e.id} nicht zugeordnet: zu viele Leads für einen Abgleich nur über den Namen.`);
-        return null;
-      }
-      const gleich = leads.filter((l) => l.personName && namensSchluessel(l.personName) === ziel);
-      const passend = gleich.filter((l) => gleicheFirma(l.companyName, firma) !== false);
-      const sicher = passend.filter((l) => gleicheFirma(l.companyName, firma) === true);
-      const auswahl = sicher.length > 0 ? sicher : passend;
-      if (auswahl.length === 1) return auswahl[0]!;
-      if (gleich.length > 0) log(`[strecke] Ereignis ${e.id} passt zu ${gleich.length} Leads gleichen Namens, aber nicht eindeutig; nicht zugeordnet.`);
-      return null;
-    };
-    // Erst laufende Leads; eine Antwort (womoeglich ein Widerspruch) zaehlt auch nach dem Ende.
-    const lead = (await suche(["aktiv", "pausiert", "pruefliste", "bereit"])) ?? (dienstArt(e.typ) === "antwort" ? await suche(["gestoppt", "abgeschlossen"]) : null);
+    const lead = await ueberAlle(false);
     return { lead, firmenLeads: lead ? [lead] : [] };
   }
 
@@ -115,6 +124,7 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
     const k = ereignisKurz(e) as { name?: string; firma?: string; linkedin?: string };
     if (!art || !k.linkedin) return false;
     const { lead, firmenLeads } = await findeLeads(e, k.name, k.firma);
+    if (!lead) log(`[strecke] Ereignis ${e.id} (${e.typ}) gehört zu keinem eigenen Lead${e.companyId ? `; das Profil ist bei ${e.companyId} hinterlegt` : ""}.`);
     if (!lead && (art !== "antwort" || firmenLeads.length === 0)) return false;
 
     const zeitpunkt = ereignisZeit(e);

@@ -158,6 +158,8 @@ export interface DienstVorlage {
   hinweis: string;
   tokenAdresse?: string;
   scope?: string;
+  /** Ereignisse, die der Dienst ueber den Rueckkanal melden soll, wenn der Nutzer nichts anderes nennt. */
+  rueckkanalEreignisse?: string[];
   /**
    * Nur bei Diensten ohne eigene Werkzeugschnittstelle: die Aufrufe als Werkzeuge.
    * Zugang dann nur zugangscode (Bearer), kopfzeilen oder anmeldung (Basic).
@@ -284,6 +286,7 @@ export const DIENST_VORLAGEN: DienstVorlage[] = [
     url: "https://mcp.complead.ly/user/mcp",
     zugang: "zugangscode",
     hinweis: "LinkedIn-Sequenzen über dein CompLeadly-Konto. Zugangscode in CompLeadly unter Einstellungen → Eigene KI verbinden anlegen („Neuer Token“) und hier eintragen.",
+    rueckkanalEreignisse: ["connection_request_sent", "connection_request_accepted", "message_sent", "lead_replied"],
   },
   VERSENDIO,
 ];
@@ -292,6 +295,43 @@ export function vorlageFuer(name: string | undefined | null): DienstVorlage | nu
   if (!name) return null;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "");
   return DIENST_VORLAGEN.find((v) => v.id === slug || v.name.toLowerCase().replace(/[^a-z0-9]+/g, "") === slug) ?? null;
+}
+
+/** Heissen zwei Dienste fuer den Nutzer gleich? Gross/klein, Leer- und Satzzeichen zaehlen nicht. */
+export function gleicherDienstName(a: string, b: string): boolean {
+  return namensKern(a) === namensKern(b);
+}
+
+const namensKern = (x: string): string => x.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Welche verbundenen Dienste meint eine Angabe („CompLeadly“, „compleadly“, Kennung)? Gibt es keinen
+ * genau so benannten, zaehlen die nummerierten: „compleadly“ meint „compleadly2“, wenn der erste
+ * Eintrag laengst entfernt ist. Eine Angabe mit Nummer („CompLeadly 2“) wird nie gelockert.
+ */
+export function gemeinteDienste<T extends { id: string; name: string; slug: string }>(liste: readonly T[], angabe: string): T[] {
+  const e = angabe.trim();
+  const kern = namensKern(e);
+  const genau = liste.filter((d) => d.id === e || d.slug === e.toLowerCase() || namensKern(d.name) === kern);
+  if (genau.length > 0 || !kern || /\d$/.test(kern)) return genau;
+  const ohneNummer = (x: string): string => x.replace(/\d+$/, "");
+  return liste.filter((d) => ohneNummer(namensKern(d.name)) === kern || ohneNummer(d.slug) === kern);
+}
+
+/** Gilt ein Ereignis des Dienstes `slug` als eines von `angabe` (z. B. Filter eines Workflows)? Ein genau passender Kurzname geht vor. */
+export function istDienstGemeint(liste: ReadonlyArray<{ id: string; name: string; slug: string }>, angabe: string, slug: string): boolean {
+  const a = angabe.trim().toLowerCase();
+  if (a === slug) return true;
+  if (liste.some((d) => d.slug === a)) return false;
+  return gemeinteDienste(liste, angabe).some((d) => d.slug === slug);
+}
+
+/** Naechster freier Name neben gleichnamigen Diensten: „CompLeadly“ → „CompLeadly 2“. */
+export function freierDienstName(name: string, vergeben: readonly string[]): string {
+  const basis = name.trim().slice(0, 56);
+  let kandidat = basis;
+  for (let n = 2; vergeben.some((v) => gleicherDienstName(v, kandidat)); n++) kandidat = `${basis} ${n}`;
+  return kandidat;
 }
 
 /** Adresse in einheitlicher Schreibweise (ohne Schraegstrich am Ende), "" bei ungueltiger Adresse. */
@@ -339,5 +379,7 @@ export interface ZugangErgebnis {
   name?: string;
   slug?: string;
   werkzeuge?: number;
+  /** true = der neue Zugang ist an die Stelle eines bestehenden Dienstes getreten. */
+  ersetzt?: boolean;
   fehler?: string;
 }

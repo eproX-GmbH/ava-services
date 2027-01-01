@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import type { MithelfenBeitrag } from "../shared/register-delta-types";
 import { SuchblockEmbedder } from "../main/suchblock-embedder";
-import { DienstEreignisseWaechter, dienstName } from "../main/dienst-ereignisse-waechter";
+import { DienstEreignisseWaechter, dienstName, setzeDienstNamen } from "../main/dienst-ereignisse-waechter";
 import { ProblemAbholer } from "../main/problem/abholen";
 import { problemMelden } from "../main/problem/melden";
 import { PersonenAbgleich } from "../main/contacts/personen-abgleich";
@@ -1848,6 +1848,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     // v0.1.576 — Radar-Config per Chat (radar_config).
     hatApifyZugang: async () => Boolean(await resolveApifyAccess()),
     getApifyAccess: resolveApifyAccess,
+    getMcpDienste: () => mcpDienste,
     getWorkflows: () => workflowService,
     getEmailMuster: () => emailMuster,
     getPersonenAbgleich: () => personenAbgleich,
@@ -1962,6 +1963,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   });
   // gateway: Vorgangsschutz fuer alles, was ueber einen Dienst nach aussen geht (kein Doppelversand).
   mcpDienste = new McpDienste({ registry: agentRegistry, log: (m) => console.info(m), gateway: gatewayClient });
+  setzeDienstNamen((slug) => mcpDienste?.liste().find((d) => d.slug === slug)?.name);
   // Kennung eines erzeugten Dokuments (dok-…) → Datei, damit ein Dienst es als PDF bekommt.
   mcpDienste.setzeDateiQuelle(async (verweis) => {
     const ablage = new DokumentAblage();
@@ -3252,6 +3254,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     getTier: () => getTenantTierCached(),
     isSignedIn: () => auth.getStatus().signedIn,
     featureEnabled: () => featureEnabled("workflows"),
+    dienste: () => mcpDienste?.liste() ?? [],
     emit: (frame: WorkflowProgressFrame) => {
       windows().broadcast("workflows:progress", frame);
       // Heute-Liste: offene, entschiedene und verfallene Freigaben sofort nachziehen.

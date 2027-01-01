@@ -100,6 +100,8 @@ export interface ConfirmActionInput {
    * Werkzeugnamen laeuft (eingehende Mail, Relais).
    */
   immerFragen?: boolean;
+  /** Mit `immerFragen`: Grund, wenn niemand gefragt werden kann. Ohne Angabe der Text fuer den Versand. */
+  ohneMensch?: string;
 }
 
 /** Deckt die Vollmacht-Stufe die Wirkungsklasse? Destruktiv: niemals. */
@@ -130,6 +132,9 @@ export interface UiBridgeDeps {
    */
   trockenlauf?: boolean;
 }
+
+/** Loeschendes mit Pflicht zur Rueckfrage, und niemand ist da, der antworten kann. */
+export const LOESCHEN_OHNE_RUECKFRAGE = "Das entfernt etwas endgültig und braucht die Zustimmung des Nutzers, und hier kann gerade niemand gefragt werden. Nichts wurde entfernt. Den Nutzer bitten, es im Chat zu bestätigen.";
 
 /** Fehlertext, wenn ein Werkzeug im Trockenlauf schreiben will und keine Absage anbietet. */
 export const TROCKENLAUF_OHNE_SCHREIBEN = "Im Trockenlauf wird nichts geschrieben; dieser Schritt wurde nicht ausgeführt.";
@@ -209,7 +214,7 @@ export class UiBridge {
     if (input.immerFragen === true || versandStreng(werkzeug)) {
       if (!this.autonomousMode) return this.askChoice(input.prompt, input.options, signal);
       if (this.remoteAsk && input.options.length > 0) return this.remoteAsk.askChoice(input.prompt, input.options, signal);
-      throw new Error(VERSAND_OHNE_RUECKFRAGE);
+      throw new Error(input.ohneMensch ?? VERSAND_OHNE_RUECKFRAGE);
     }
     if (werkzeug && dauerErlaubnis.hat(werkzeug)) {
       this.deps.audit?.({

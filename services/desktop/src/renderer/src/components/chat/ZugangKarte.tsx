@@ -22,7 +22,7 @@ export function ZugangKarte(props: { anfrage: ZugangAnfrage; ergebnis?: ZugangEr
       <ZugangFormular
         vorbelegung={props.anfrage}
         kompakt
-        onVerbunden={(d) => props.onFertig({ verbunden: true, name: d.name, slug: d.slug, werkzeuge: d.werkzeuge })}
+        onVerbunden={(d, ersetzt) => props.onFertig({ verbunden: true, name: d.name, slug: d.slug, werkzeuge: d.werkzeuge, ...(ersetzt ? { ersetzt: true } : {}) })}
         onAbbrechen={() => props.onFertig({ verbunden: false, abgebrochen: true })}
       />
       <p className="muted small zugang-karte__hinweis">

@@ -24,22 +24,25 @@ const REGELN: Array<[RegExp, string]> = [
   [/^(datei_|attachment|excel)/, "Liest die Datei"],
   [/^(web_|website|recherche|research)/, "Recherchiert im Netz"],
   [/^(buying_center)/, "Arbeitet an der Power Map"],
+  [/^(dienste?_|zugang_)/, "Kümmert sich um deine Dienste"],
   [/^(app_oeffnen|navigate)$/, "Legt einen Knopf zur Seite an"],
   [/^(remember|recall_memory|memory)/, "Erinnert sich"],
   [/^(settings_|vorschlaege_|ollama_|voice_|updater_)/, "Passt die Einstellungen an"],
   [/^(ask_user_)/, "Wartet auf deine Antwort"],
 ];
 
-function dienstName(slug: string): string {
+function dienstName(slug: string, namen?: Record<string, string>): string {
+  if (namen?.[slug]) return namen[slug];
   if (slug === "compleadly") return "CompLeadly";
   return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
-export function schrittText(toolName: string | undefined): string | null {
+/** `namen`: Kurzname → Anzeigename der verbundenen Dienste. */
+export function schrittText(toolName: string | undefined, namen?: Record<string, string>): string | null {
   if (!toolName) return null;
   for (const [re, text] of REGELN) {
     const m = re.exec(toolName);
-    if (m) return m[1] && text.includes("$1") ? text.replace("$1", dienstName(m[1])) : text;
+    if (m) return m[1] && text.includes("$1") ? text.replace("$1", dienstName(m[1], namen)) : text;
   }
   return null;
 }

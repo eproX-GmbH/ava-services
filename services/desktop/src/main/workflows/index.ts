@@ -5,6 +5,7 @@ import { argumenteAbbilden, rolleAufloesen, type AufgeloesteRolle } from "./roll
 import { fetchAllTransactionEntities } from "../transaction-entities";
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { LlmProviderManager } from "../agent/providers";
+import { istDienstGemeint } from "../../shared/dienst-vorlagen";
 import type { AutonomyLevel } from "../../shared/types";
 import {
   DEFAULT_WORKFLOW_SETTINGS,
@@ -43,6 +44,8 @@ export interface WorkflowServiceDeps {
   notify: (m: { art: "fertig" | "freigabe" | "fehler"; title: string; body: string; workflowId: string; executionId: string; approvalId?: string; dedupKey?: string }) => void;
   /** Feature-Vorgabe der Organisation. */
   featureEnabled: () => boolean;
+  /** Verbundene Dienste, damit ein Filter den Dienst beim Namen nennen kann. */
+  dienste?: () => Array<{ id: string; name: string; slug: string }>;
   /** Gateway-Lesezugriff fuer dynamische Firmenquellen (Matrix, Vorgaenge). */
   gatewayRequest: <T>(path: string, opts?: { method?: string; body?: unknown }) => Promise<T>;
   /** Heute-Eintraege so sichern, dass sie ohne ihre Firma auskommen (vor dem Ruhen oder Entfernen). */
@@ -668,7 +671,7 @@ export class WorkflowService {
     if (!this.deps.isSignedIn() || !this.deps.featureEnabled()) return;
     for (const w of this.store.list()) {
       if (!w.enabled || w.trigger.kind !== "event" || w.trigger.event !== event) continue;
-      if (w.trigger.filter && !matchesFilter(payload, w.trigger.filter)) continue;
+      if (w.trigger.filter && !matchesFilter(payload, w.trigger.filter, this.deps.dienste?.() ?? [])) continue;
       // Ein Lauf je Firma: das Ereignis muss eine Firma tragen (companyId oder discoveryId).
       const company: CompanyScope | undefined =
         typeof payload.companyId === "string" && payload.companyId
@@ -847,10 +850,10 @@ export class WorkflowService {
   }
 }
 
-function matchesFilter(payload: Record<string, unknown>, filter: Record<string, unknown>): boolean {
+/** `dienste`: verbundene Dienste. Ein Filter nennt den Dienst beim Namen, das Ereignis traegt den Kurznamen („compleadly“ und „compleadly2“). */
+export function matchesFilter(payload: Record<string, unknown>, filter: Record<string, unknown>, dienste: ReadonlyArray<{ id: string; name: string; slug: string }> = []): boolean {
   return Object.entries(filter).every(([k, v]) => {
-    const actual = payload[k];
-    if (Array.isArray(v)) return v.map(String).includes(String(actual));
-    return String(actual) === String(v);
+    const actual = String(payload[k]);
+    return (Array.isArray(v) ? v : [v]).some((soll) => String(soll) === actual || (k === "dienst" && istDienstGemeint(dienste, String(soll), actual)));
   });
 }

@@ -6,7 +6,7 @@
 // abrufbar.
 
 import type { GatewayClient } from "./agent/gateway-client";
-import { ereignisKurz, type Ereignis } from "./agent/tools/dienste";
+import { ereignisKurz, typText, type Ereignis } from "./agent/tools/dienste";
 import { dienstArt } from "./kontaktstrecke/dienst-anbindung";
 import { notifier, windows } from "../core/platform";
 
@@ -19,23 +19,6 @@ const MAX_VERSUCHE = 5;
 function voruebergehend(err: unknown): boolean {
   const m = err instanceof Error ? err.message : String(err);
   return /gateway (401|408|425|429|5\d\d)|nicht erreichbar|not signed in/i.test(m);
-}
-
-const TYP_TEXT: Record<string, string> = {
-  connection_request_sent: "Kontaktanfrage gesendet",
-  connection_request_accepted: "Kontaktanfrage angenommen",
-  message_sent: "Nachricht gesendet",
-  lead_replied: "Lead hat geantwortet",
-  inmail_sent: "InMail gesendet",
-  profile_visited: "Profil besucht",
-  profile_viewed: "Profil angesehen",
-  lead_exported: "Lead exportiert",
-};
-
-function typText(typ: string | null): string {
-  if (!typ) return "Ereignis";
-  const key = typ.toLowerCase().replace(/[\s.-]+/g, "_");
-  return TYP_TEXT[key] ?? typ.replace(/[_.]+/g, " ");
 }
 
 export class DienstEreignisseWaechter {
@@ -126,7 +109,7 @@ export class DienstEreignisseWaechter {
         }
       }
       await this.deps.gateway.request("/v1/dienste/ereignisse/gelesen", { method: "POST", body: { ids: liste.map((e) => e.id) } }).catch(() => undefined);
-      this.deps.log?.(`[dienst-ereignisse] ${liste.length} Ereignisse gemeldet`);
+      this.deps.log?.(`[dienst-ereignisse] ${liste.length} Ereignisse verarbeitet: ${liste.length - uebrig.length} in einer Strecke festgehalten, ${uebrig.length} gemeldet (${[...new Set(liste.map((e) => `${e.dienst}/${e.typ ?? "?"}`))].join(", ")})`);
     } catch (err) {
       this.deps.log?.(`[dienst-ereignisse] ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -135,7 +118,15 @@ export class DienstEreignisseWaechter {
   }
 }
 
+let namen: ((slug: string) => string | undefined) | null = null;
+/** Namen der verbundenen Dienste anschliessen: Ein umbenannter oder zweiter Dienst heisst in Meldungen wie in der App. */
+export function setzeDienstNamen(quelle: ((slug: string) => string | undefined) | null): void {
+  namen = quelle;
+}
+
 export function dienstName(slug: string): string {
+  const name = namen?.(slug);
+  if (name) return name;
   if (slug === "compleadly") return "CompLeadly";
   if (slug === "close") return "Close";
   return slug.charAt(0).toUpperCase() + slug.slice(1);

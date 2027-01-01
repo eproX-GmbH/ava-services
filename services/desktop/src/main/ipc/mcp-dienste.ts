@@ -27,6 +27,7 @@ export function registerMcpDiensteIpc(deps: { mcpDienste: McpDienste }): void {
         clientSecret: text(args?.clientSecret),
         tokenAdresse: text(args?.tokenAdresse),
         scope: text(args?.scope),
+        ersetzt: text(args?.ersetzt),
       }),
   );
   ipcMain.handle("mcp-dienste:pruefen", (_e, id: string) => mcpDienste.pruefen(String(id)));

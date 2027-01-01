@@ -126,8 +126,8 @@ function Rueckkanal({ dienst }: { dienst: McpDienstAnzeige }) {
       )}
       <span className="dienste-rueckkanal__hinweis">
         {istCompleadly
-          ? "In CompLeadly unter Einstellungen → Webhooks eintragen, dort ab Premium. Ohne Rückkanal fragt AVA den Stand über die Werkzeuge ab."
-          : "Beim Dienst als Webhook-Adresse eintragen, wenn er Ereignisse senden kann. Ohne Rückkanal fragt AVA den Stand über die Werkzeuge ab."}
+          ? "Am einfachsten sagst du AVA im Chat „Richte den Rückkanal ein“. Von Hand: in CompLeadly unter Einstellungen → Webhooks eintragen, dort ab Premium."
+          : "Am einfachsten sagst du AVA im Chat „Richte den Rückkanal ein“. Von Hand: beim Dienst als Webhook-Adresse eintragen, wenn er Ereignisse senden kann."}
       </span>
     </div>
   );

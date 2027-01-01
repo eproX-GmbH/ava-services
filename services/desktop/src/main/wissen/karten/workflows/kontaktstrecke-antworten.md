@@ -10,7 +10,7 @@ fragen:
   - stoppt die strecke wenn jemand antwortet
 schlagworte: [antwort, interesse, absage, einwand, später, abwesenheit, stopp, pause, wiedervorlage, strecke endet]
 gilt_fuer: [alle]
-stand: 2026-12-29
+stand: 2027-01-01
 ---
 Eine Antwort ordne ich ein und handle danach:
 
@@ -24,4 +24,4 @@ Eine Antwort ordne ich ein und handle danach:
 
 Laufen mehrere Personen derselben Firma, gilt die Antwort nur für die Person, die geantwortet hat; die anderen laufen weiter. Der Widerspruch ist die Ausnahme: Er hält alle Leads der Firma an. Kann ich eine Antwort keiner Person sicher zuordnen, melde ich mich bei dir, statt zu raten.
 
-Je Strecke lässt sich ändern, was Interesse, Absage, später, Abwesenheit, Einwand und unklar bewirken. Nur der Widerspruch sperrt immer. Antworten erkenne ich selbst, wenn du die Verfolgung im Entwurfs-Postfach eingeschaltet hast. Antworten auf LinkedIn erkenne ich, wenn CompLeadly verbunden und der Rückkanal eingerichtet ist. Sonst sag mir, was geantwortet wurde.
+Je Strecke lässt sich ändern, was Interesse, Absage, später, Abwesenheit, Einwand und unklar bewirken. Nur der Widerspruch sperrt immer. Antworten erkenne ich selbst, wenn du die Verfolgung im Entwurfs-Postfach eingeschaltet hast. Antworten auf LinkedIn erkenne ich, wenn CompLeadly verbunden und der Rückkanal eingerichtet ist; das mache ich auf Zuruf. Sonst sag mir, was geantwortet wurde.

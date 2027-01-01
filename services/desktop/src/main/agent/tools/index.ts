@@ -25,6 +25,7 @@ import type { Tool } from "../types";
 import { buildCompanyTools } from "./companies";
 import { buildResearchLaufTools } from "./research-lauf";
 import { buildDiensteTools } from "./dienste";
+import { buildDiensteVerwaltenTools } from "./dienste-verwalten";
 import { buildKontaktstreckeTools } from "./kontaktstrecke";
 import { StreckenClient } from "../../kontaktstrecke/client";
 import { SperrAbfrage, mitSperrWaechter, sperrenGeaendertMelden, type SperrZiel, type WaechterRegel } from "../../kontaktstrecke/sperr-waechter";
@@ -219,6 +220,8 @@ export function buildReadOnlyRegistry(deps: {
   getRadar: () => import("./discovery").RadarConfigAccess | null;
   /** W1 — Workflow-Service (lazy, entsteht im App-Boot). */
   getWorkflows?: () => import("../../workflows").WorkflowService | null;
+  /** Verbundene Dienste (entstehen nach der Werkzeugliste). */
+  getMcpDienste?: () => import("../../mcp-client").McpDienste | null;
   /** M4 — lokale E-Mail-Ableitung (lazy, entsteht im App-Boot). */
   getEmailMuster?: () => import("../../contacts/email-muster/dienst").EmailMusterDienst | null;
   /** Doppelte Kontakte zusammenführen (main/contacts/personen-abgleich.ts). */
@@ -282,7 +285,8 @@ export function buildReadOnlyRegistry(deps: {
   };
   for (const t of buildCompanyTools(ctx)) registry.register(t);
   for (const t of buildResearchLaufTools({ gateway: deps.gateway })) registry.register(t);
-  for (const t of buildDiensteTools({ gateway: deps.gateway })) registry.register(t);
+  for (const t of buildDiensteTools({ gateway: deps.gateway, getDienste: () => deps.getMcpDienste?.() ?? null })) registry.register(t);
+  for (const t of buildDiensteVerwaltenTools({ gateway: deps.gateway, getDienste: () => deps.getMcpDienste?.() ?? null, getWorkflows: () => deps.getWorkflows?.() ?? null })) registry.register(t);
   // Kontaktstrecke: Werkzeuge und Sperr-Waechter. Jedes Werkzeug, das jemanden anspricht,
   // fragt selbst die Kontaktsperre ab (kein Workflow kann sie umgehen).
   const streckenClient = new StreckenClient(deps.gateway);
@@ -348,7 +352,7 @@ export function buildReadOnlyRegistry(deps: {
   // evaluation_*: Bewertungs-Producer abgeklemmt 2026-10-12 (docs/PLAN_BEWERTUNG_ABKLEMMEN.md).
   for (const t of buildUiTools()) registry.register(t);
   for (const t of buildAppOeffnenTools()) registry.register(t);
-  for (const t of buildZugangTools()) registry.register(t);
+  for (const t of buildZugangTools({ getDienste: () => deps.getMcpDienste?.() ?? null })) registry.register(t);
   // Onboarding O2 — Website fuer die Start-Analyse nachreichen.
   for (const t of buildStartAnalyseTools({ gateway: deps.gateway, icpGesetzt: () => deps.icp.isSet(), vorgabe: () => deps.icp.rechtsformvorgabe(), matchStore: deps.discoveryMatches })) registry.register(t);
   // v0.1.427 — PB3: Lazy-RAG-Suche ueber Jahresabschluss-Bloecke.

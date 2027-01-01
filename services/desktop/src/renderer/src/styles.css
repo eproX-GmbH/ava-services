@@ -9782,6 +9782,12 @@ body.sprachmodus .upstream-banner, body.sprachmodus .tier-banner, body.sprachmod
 .dienste-feld input, .dienste-feld select { width: 100%; max-width: 520px; }
 .dienste-kopfzeile { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; max-width: 520px; }
 .dienste-aktionen { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Gleichnamiger Dienst: ersetzen oder daneben behalten. */
+.dienste-doppelt { display: flex; flex-direction: column; gap: 8px; max-width: 520px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.dienste-doppelt legend { float: left; width: 100%; padding: 0; margin: 0 0 2px; font-size: 13px; }
+.dienste-doppelt label { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+.dienste-doppelt input { flex: none; width: auto; margin: 3px 0 0; }
+.dienste-doppelt small { display: block; font-size: 12px; }
 .dienste-details { margin-top: 10px; }
 .dienste-details code { font-size: 11px; }
 
