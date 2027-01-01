@@ -2503,7 +2503,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       notifications.notifyForAlert(alert);
     }
   };
-  const antwortModell = verfolgungModell(providers, providerConfigStore);
+  const antwortModell = verfolgungModell(providers);
   const rueckkanalDeps: DienstAnbindungDeps = { client: new StreckenClient(gatewayClient), modell: antwortModell, melde: meldeStrecke, dienstName, log: (z) => console.info(z) };
   ereignisZuStrecke = dienstZuStrecke(rueckkanalDeps);
   streckenNachtrag = ereignisNachtrag(rueckkanalDeps);

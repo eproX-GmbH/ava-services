@@ -127,6 +127,7 @@ const openai = agent.get("https://api.openai.com");
 const ABO_TOKEN = "abo-token-0123456789abcdefghijklmnop";
 const SCHLUESSEL = "sk-test-schluessel";
 let planAufrufe = 0;
+let planAnfrage: any = null;
 let planAntwort: () => { status: number; body: string; typ?: string } = () => ({ status: 500, body: "{}" });
 let schluesselAufrufe: Array<{ modell: string | null }> = [];
 const sse = (zeilen: unknown[]) => zeilen.map((z) => `data: ${typeof z === "string" ? z : JSON.stringify(z)}\n\n`).join("");
@@ -151,6 +152,9 @@ openai
     }
     if (!kopf.includes(ABO_TOKEN)) return { statusCode: 401, data: JSON.stringify({ error: { message: `unerwarteter Zugang: ${kopf.slice(0, 200)}` } }) };
     planAufrufe++;
+    try { planAnfrage = JSON.parse(String(o.body ?? "{}")); } catch { planAnfrage = null; }
+    // Wie OpenAI: Ueber das Abo gibt es nur gestreamte Antworten (PM-2027-0130).
+    if (planAnfrage?.stream !== true) return { statusCode: 400, data: JSON.stringify({ detail: "Stream must be set to true" }), responseOptions: { headers: { "content-type": "application/json" } } };
     const a = planAntwort();
     return { statusCode: a.status, data: a.body, responseOptions: { headers: { "content-type": a.typ ?? "application/json" } } };
   })
@@ -221,6 +225,30 @@ console.log("Anbieter: Abo läuft durch");
   check(stand.erfolge === 1, "der Erfolg wird gemeldet (beendet eine Pause)");
 }
 
+console.log("Aufruf ohne Streaming (generateText) über das Abo");
+{
+  const { generateText } = await load("ai");
+  const { createOpenAIPlanModel } = await load("../src/main/agent/providers/openai-subscription-model.ts");
+  const modell = createOpenAIPlanModel({ model: "gpt-6.3-astra", accessToken: ABO_TOKEN });
+  const ruf = (): Promise<any> => leise(() => generateText({ model: modell, system: "Antworte knapp.", prompt: "Sag Hallo", maxRetries: 0 }));
+  planAufrufe = 0; planAnfrage = null;
+  planAntwort = () => ({ status: 200, typ: "text/event-stream", body: antwortStrom("Hallo vom Abo", 5, 2) });
+  const r = await ruf();
+  check(planAufrufe === 1 && planAnfrage?.stream === true && planAnfrage?.store === false, "die Anfrage geht gestreamt und ohne Speicherung raus");
+  check(r.text === "Hallo vom Abo" && r.finishReason === "stop", `der Text kommt vollständig an: „${r.text}“ (${r.finishReason})`);
+  check(r.usage.inputTokens === 5 && r.usage.outputTokens === 2 && r.response.id === "resp_1", "Verbrauch und Kennung der Antwort auch");
+  const fehler = async (): Promise<string> => ruf().then(() => "", (e: any) => String(e?.message ?? e));
+  planAntwort = () => ({ status: 200, typ: "text/event-stream", body: sse([{ type: "response.created", response: { id: "resp_2", created_at: 1, model: "m", service_tier: null } }, { type: "error", sequence_number: 1, error: { type: "server_error", code: "server_error", message: "Modell überlastet", param: null } }]) });
+  const f1 = await fehler();
+  check(f1 === "Modell überlastet", `Fehler mitten in der Antwort kommt als Fehler an: ${f1.slice(0, 120)}`);
+  planAntwort = () => ({ status: 200, typ: "text/event-stream", body: antwortStrom("halbe Antw", 5, 2).split("\n\n").slice(0, 3).join("\n\n") + "\n\n" });
+  const f3 = await fehler();
+  check(f3.includes("brach vor dem Ende ab"), `abgebrochene Antwort gilt nicht als fertig: ${f3.slice(0, 120)}`);
+  planAntwort = kontingentAntwort;
+  const f2 = await fehler();
+  check(f2.length > 0, `erschöpftes Kontingent ist ein Fehler, kein leerer Text: ${f2.slice(0, 120)}`);
+}
+
 // ---- Teil 3: der Manager (Pause merken, Zugang waehlen, Status) ----------------------
 
 console.log("Manager: Zugang, Status und Schlüsselquelle");
@@ -286,6 +314,22 @@ console.log("Manager: Zugang, Status und Schlüsselquelle");
   check(f2.map((x) => x.contentDelta ?? "").join("") === "Hallo vom Schlüssel" && planAufrufe === 1 && schluesselAufrufe.length === 1 && !f2.at(-1)?.errorMessage, "Manager von Ende zu Ende: ein Abo-Abruf, dann die Antwort über den Schlüssel");
   check(m.getStatus().zugang === "schluessel", "danach steht der Status auf dem Schlüssel");
   (m as any).aboErfolgGemeldet();
+
+  // Antworten einordnen (Mail, Rueckkanal der Dienste) laeuft denselben Weg wie der Chat.
+  {
+    const { verfolgungModell } = await load("../src/main/mail-entwurf/verfolgung/modell.ts");
+    const einordnen = verfolgungModell(m);
+    planAntwort = () => ({ status: 200, typ: "text/event-stream", body: antwortStrom('{"klasse":"interesse"}', 5, 2) });
+    planAufrufe = 0; schluesselAufrufe = [];
+    check((await leise(() => einordnen({ system: "Ordne ein.", prompt: "Klingt gut" }))) === '{"klasse":"interesse"}' && planAufrufe === 1 && schluesselAufrufe.length === 0, "Antwort einordnen: über das Abo");
+    planAntwort = kontingentAntwort;
+    console.warn = () => {};
+    const ueberSchluessel = await leise(() => einordnen({ system: "Ordne ein.", prompt: "Klingt gut" }));
+    console.warn = leiseWarn;
+    check(ueberSchluessel === "Hallo vom Schlüssel", "Antwort einordnen: ist das Kontingent erschöpft, über den Schlüssel");
+    (m as any).aboErfolgGemeldet();
+    check((await verfolgungModell({ getStatus: () => ({ ready: false, model: null }), streamChat: () => { throw new Error("darf nicht gerufen werden"); } } as any)({ system: "", prompt: "" })) === null, "ohne bereites Modell: kein Aufruf");
+  }
 
   // Ohne eigenen Schluessel und ohne Organisation: kein anderer Zugang.
   store.clearKey("openai");

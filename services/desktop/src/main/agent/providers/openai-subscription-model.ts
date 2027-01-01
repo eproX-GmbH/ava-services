@@ -10,7 +10,7 @@
 // weg; der Nutzer meldet sich einmal neu an.
 
 import { createOpenAI } from "@ai-sdk/openai";
-import type { LanguageModel } from "ai";
+import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
 import { PLAN_LIMIT_CODE, PLAN_LIMIT_TEXT } from "./abo-rueckfall";
 // Node 20+ undici-fetch bevorzugen (Chromium-net-fetch hat im Hardened-
 // Runtime macOS-Build den bekannten ECONNRESET-Bug bei gestreamten
@@ -161,6 +161,78 @@ function makePlanFetch(baseFetch: typeof fetch, accessToken: string): typeof fet
   }) as typeof fetch;
 }
 
+function fehlerText(e: unknown): string {
+  const o = (e ?? {}) as { message?: unknown; error?: { message?: unknown } };
+  const m = o.error?.message ?? o.message;
+  return typeof m === "string" && m ? m : typeof e === "string" ? e : JSON.stringify(e);
+}
+
+type Gesammelt = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapGenerate"]>>>;
+
+/**
+ * Die Plan-Nutzung nimmt nur gestreamte Aufrufe an (400 „Stream must be set to true“). `generateText`
+ * streamt nicht; damit es trotzdem geht, laeuft auch dieser Aufruf gestreamt und wird hier gesammelt.
+ */
+export const IMMER_GESTREAMT: LanguageModelMiddleware = {
+  async wrapGenerate({ doStream }) {
+    const { stream, request, response } = await doStream();
+    const content: Gesammelt["content"] = [];
+    const offen = new Map<string, { type: "text" | "reasoning"; text: string; providerMetadata?: Gesammelt["providerMetadata"] }>();
+    let warnings: Gesammelt["warnings"] = [];
+    let kopf: Gesammelt["response"] = {};
+    let ende: Pick<Gesammelt, "finishReason" | "usage" | "providerMetadata"> | null = null;
+    const leser = stream.getReader();
+    for (;;) {
+      const { done, value: teil } = await leser.read();
+      if (done) break;
+      switch (teil.type) {
+        case "text-start":
+        case "reasoning-start": {
+          const block = { type: teil.type === "text-start" ? ("text" as const) : ("reasoning" as const), text: "", ...(teil.providerMetadata ? { providerMetadata: teil.providerMetadata } : {}) };
+          offen.set(`${block.type}:${teil.id}`, block);
+          content.push(block);
+          break;
+        }
+        case "text-delta":
+        case "reasoning-delta": {
+          const block = offen.get(`${teil.type === "text-delta" ? "text" : "reasoning"}:${teil.id}`);
+          if (block) block.text += teil.delta;
+          break;
+        }
+        case "text-end":
+        case "reasoning-end": {
+          const block = offen.get(`${teil.type === "text-end" ? "text" : "reasoning"}:${teil.id}`);
+          if (block && teil.providerMetadata) block.providerMetadata = teil.providerMetadata;
+          break;
+        }
+        case "tool-call":
+        case "tool-result":
+        case "file":
+        case "source":
+          content.push(teil);
+          break;
+        case "stream-start":
+          warnings = teil.warnings;
+          break;
+        case "response-metadata": {
+          const { type: _typ, ...rest } = teil;
+          kopf = { ...kopf, ...rest };
+          break;
+        }
+        case "finish":
+          ende = { finishReason: teil.finishReason, usage: teil.usage, ...(teil.providerMetadata ? { providerMetadata: teil.providerMetadata } : {}) };
+          break;
+        case "error":
+          await leser.cancel().catch(() => undefined);
+          throw teil.error instanceof Error ? teil.error : new Error(fehlerText(teil.error));
+      }
+    }
+    // „unknown“ heisst: Der Abschluss der Antwort kam nie an (Abbruch, response.failed). Halbe Antworten gelten nicht.
+    if (!ende || ende.finishReason === "unknown") throw new Error("Die Antwort über das ChatGPT-Abo brach vor dem Ende ab.");
+    return { content, ...ende, warnings, ...(request ? { request } : {}), response: { ...kopf, ...(response?.headers ? { headers: response.headers } : {}) } };
+  },
+};
+
 /** AI-SDK-Modell gegen die oeffentliche Responses API mit dem Plan-Token. */
 export function createOpenAIPlanModel(args: { model: string; accessToken: string }): LanguageModel {
   const client = createOpenAI({
@@ -168,5 +240,5 @@ export function createOpenAIPlanModel(args: { model: string; accessToken: string
     baseURL: OPENAI_PLAN_BASE_URL,
     fetch: makePlanFetch(preferredFetch ?? fetch, args.accessToken),
   });
-  return client.responses(args.model);
+  return wrapLanguageModel({ model: client.responses(args.model), middleware: IMMER_GESTREAMT });
 }
