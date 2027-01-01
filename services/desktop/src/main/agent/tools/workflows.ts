@@ -10,6 +10,7 @@
 // workflow_from_conversation — Tool-Kette dieser Konversation als Entwurf (W2)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { ergebnisText } from "../../workflows/ergebnisfelder";
 import * as yup from "yup";
 import { defineTool, userDeclined } from "../define-tool";
 import type { Tool } from "../types";
@@ -156,7 +157,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     run: async (args) => {
       const def = svc().resolve(args.workflow);
       if (!def) return { error: `Workflow nicht gefunden: ${args.workflow}` };
-      return { workflow: kompakt(def), problems: svc().validate(def), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, args.laeufe ?? 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error, ...offeneVon(e) })) };
+      const feldHinweise = svc().hinweise(def);
+      return { workflow: kompakt(def), problems: svc().validate(def), ...(feldHinweise.length > 0 ? { feldHinweise } : {}), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, args.laeufe ?? 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error, ...offeneVon(e) })) };
     },
   });
 
@@ -213,6 +215,9 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     description:
       "Liefert den Katalog aller Node-Typen fuer Workflows: Logik-Nodes (trigger, filter, if, switch, transform, loop, merge, ai, wait, human, stop, subworkflow) " +
       "und Tool-Nodes ('tool:<name>') mit Parametern, Wirkungsklasse (read/additive/mutating/destructive) und Kostenklasse. Vor workflow_save aufrufen. " +
+      "WELCHE ANGABEN EIN SCHRITT LIEFERT, steht in `liefert` (mit `suche` oder `werkzeuge`): vor dem Bauen mit werkzeuge: [alle geplanten] nachsehen und nur diese Feldnamen verwenden, nie raten. Nennt der Nutzer eine Bedingung (Alter, Umsatz, Ort …), suche das Feld in `liefert` oder den Parameter des Werkzeugs, der genau das tut; gibt es beides nicht, sag es, statt die Bedingung wegzulassen. " +
+      "Ein Tool-Schritt ERSETZT $json durch sein eigenes Ergebnis: Felder frueherer Schritte danach mit $('Schritt').item.json.feld lesen, z. B. nach person_recherche $('Entscheider').item.json.alter. " +
+      "Fehlt eine Angabe (null), ist kein Groessenvergleich erfuellt: Der Eintrag faellt heraus, und der Lauf nennt Name und fehlende Angabe. Keine erfundenen Ersatzwerte ($json.alter ?? 0). " +
       "Expressions: {{ $json.feld }}, {{ $('Node-Name').item.json.feld }}, {{ $input.all() }}, {{ $vars.name }}, {{ $now }}, {{ vorname($json.name) }}, {{ nachname($json.name) }} (trennt einen Namen, ohne Titel). " +
       "Tool-Node: parameters = { tool: '<name>', args: {...}, itemKey?: 'discoveryId' }; Listen im Ergebnis (items, rows, candidates, contacts, …) werden AUTOMATISCH zu Items — outputPath NUR setzen, wenn die Liste unter einem anderen Pfad liegt (falscher outputPath = 0 Items). mode perItem (Default) oder allItems. " +
       "FIRMENBEZUG: Jeder Lauf gilt fuer GENAU EINE Firma; ihr vollstaendiger Kontext (Stammdaten, Profil, Finanzen/Kennzahlen, Handelsregister inkl. Geschaeftsfuehrung, Kontakte, CRM) liegt dem Lauf vor. " +
@@ -226,7 +231,8 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "RADAR „NUR NEUE FIRMEN“: discovery_candidates liefert inMeinerListe (gleichbedeutend bereitsInAva) = steht schon in Meine Firmen; Filter fuer neue Firmen: !$json.inMeinerListe. registerZugeordnet heisst nur, dass das Radar eine Firma im Handelsregister gefunden hat, und taugt NICHT als Filter fuer „neu“. " +
       "RADAR NACH RECHTSFORM: Will der Nutzer nur bestimmte Rechtsformen (z. B. nur GmbHs, weil nur dort ein geschaeftsfuehrender Gesellschafter aus der Gesellschafterliste feststellbar ist), setze sie direkt am Radar-Schritt, bei fester Anzahl discovery_decide mit beste.rechtsformen, sonst discovery_candidates mit args { rechtsformen: ['GmbH'] } (mehrere moeglich, z. B. ['AG','SE']). „GmbH“ ist die reine GmbH, „GmbH & Co. KG“, „UG“ und „gGmbH“ sind eigene Werte. Jede Zeile traegt ausserdem $json.rechtsform (null = nicht erkennbar) fuer eigene Filter-Schritte. Nenne dem Nutzer im Entwurf, welche Rechtsformen der Workflow nimmt. " +
       "GESCHAEFTSFUEHRENDE GESELLSCHAFTER (auch Inhaber, 'GF mit Anteilen', 'Entscheider mit LinkedIn'): IMMER der Schritt tool company_entscheider im Modus perItem mit args { companyId: '{{ $json.companyId }}', nur: 'ggf' }. " +
-      "Er liefert je Person ein Item (name, rolle, anteilGesamtProzent, beherrschend, mittelbarBeteiligt, linkedin = Profiladresse, linkedinSicher, email und telefon = true/false fuer 'vorhanden', hinweise), zusammengefuehrt aus Registerblatt, Gesellschafterliste (auch ueber eine Holding) und Kontakten; NIE company_shareholders und company_contacts in einem ai-Schritt ueber Namen verbinden. " +
+      "ALTERSGRENZE ('unter 60', 'zwischen 40 und 65'): Parameter alterMindestens und alterHoechstens dieses Schritts (unter 60 = alterHoechstens: 59), nicht ein filter auf alter: Nur so zaehlt auch das Geburtsjahr, wenn kein volles Datum bekannt ist. " +
+      "Er liefert je Person ein Item (name, rolle, alter, geburtsjahr, geschaeftsfuehrerSeit und gesellschafterSeit mit datum und mindestens, rolleSeitJahre, anteilGesamtProzent, beherrschend, mittelbarBeteiligt, linkedin = Profiladresse, linkedinSicher, email und telefon = true/false fuer 'vorhanden', abweichung, hinweise), zusammengefuehrt aus Registerblatt, Gesellschafterliste (auch ueber eine Holding) und Kontakten; NIE company_shareholders und company_contacts in einem ai-Schritt ueber Namen verbinden. " +
       "Fehlt dafuer etwas (Gesellschafterliste nie gelesen, Registerabruf ohne Rollen, Liste der Holding), holt der Schritt es SELBST nach und wartet bis zu 5 Minuten je Firma (warteMinuten aendert das, hoechstens 60); kein eigener Schritt zum Nachladen noetig. Nach einem Import gehoert trotzdem der wait-Node davor (WARTEN AUF VERARBEITUNG). Im Trockenlauf liest der Schritt nur und stoesst nichts an. `beherrschend` (mehr als die Haelfte) nur als Zusatz verwenden, nie als Bedingung dafuer, ob jemand geschaeftsfuehrender Gesellschafter ist. " +
       "Steckt die Firma noch in einem Vorgang des Laufs, wartet der Schritt vorher, bis Handelsregister samt Gesellschafterliste und die Kontakte fertig sind. " +
       "Liefert der Schritt fuer eine Firma KEIN Item, steht der Grund im Protokoll des Schritts: entweder ist dort niemand geschaeftsfuehrender Gesellschafter, oder das Urteil steht noch aus (Abruf laeuft, Daten fehlen). Das ist kein 'nein'. " +
@@ -239,14 +245,29 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "(z. B. discovery_candidates, company_search) und ruft einen subworkflow-Node im Modus perItem auf — jeder Sub-Lauf holt sich den vollen Kontext seiner Firma. " +
       "In Node-Parametern duerfen SEMANTISCHE PLATZHALTER stehen, frei benannt, z. B. $kassenbestand, $ansprechpartner_vertrieb, $umsatz_letztes_jahr — sie werden je Lauf per KI aus dem " +
       "Firmen-Kontext nach Bedeutung befuellt. Immer einen Fallback mitgeben: $kassenbestand ?? \"Es liegt KEIN Kassenbestand vor\". Strukturiert: {{ $company }} (Objekt), {{ $context }} (Klartext).",
-    parameters: { type: "object", properties: { suche: { type: "string", description: "Optionaler Filter (Name/Kategorie/Text)" } } },
-    schema: yup.object({ suche: yup.string().trim().optional() }).noUnknown(true),
+    parameters: {
+      type: "object",
+      properties: {
+        suche: { type: "string", description: "Optionaler Filter (Name/Kategorie/Text)" },
+        werkzeuge: { type: "array", items: { type: "string" }, maxItems: 30, description: "Genau diese Werkzeuge, mit allen Ergebnisfeldern (`liefert`), z. B. ['company_entscheider', 'person_recherche']" },
+      },
+    },
+    schema: yup.object({ suche: yup.string().trim().optional(), werkzeuge: yup.array().of(yup.string().trim().min(1).required()).max(30).optional() }).noUnknown(true),
     preview: (r: { eintraege: number }) => `${r.eintraege} Node-Typen`,
     run: async (args) => {
       const all = svc().catalog();
       const q = args.suche?.toLowerCase();
-      const gefiltert = q ? all.filter((e) => `${e.type} ${e.label} ${e.category} ${e.summary}`.toLowerCase().includes(q)) : all;
-      return { eintraege: gefiltert.length, katalog: gefiltert.map((e) => ({ type: e.type, label: e.label, category: e.category, summary: e.summary, actionKind: e.actionKind, costClass: e.costClass, parameters: e.parameters })) };
+      const namen = new Set((args.werkzeuge ?? []).map((w) => (w.startsWith("tool:") ? w : `tool:${w}`)));
+      const gefiltert = namen.size > 0 || q ? all.filter((e) => namen.has(e.type) || (q ? `${e.type} ${e.label} ${e.category} ${e.summary}`.toLowerCase().includes(q) : false)) : all;
+      const fehlen = [...namen].filter((n) => !all.some((e) => e.type === n)).map((n) => n.slice(5));
+      // Die Ergebnisfelder nur gezielt: ueber alle Werkzeuge waeren sie zu viel auf einmal.
+      const mitFeldern = gefiltert.length <= 40;
+      return {
+        eintraege: gefiltert.length,
+        ...(mitFeldern ? {} : { hinweis: "Welche Angaben ein Schritt liefert (`liefert`), steht dabei, wenn du mit werkzeuge oder suche eingrenzt." }),
+        ...(fehlen.length > 0 ? { nichtVerfuegbar: fehlen } : {}),
+        katalog: gefiltert.map((e) => ({ type: e.type, label: e.label, category: e.category, summary: e.summary, actionKind: e.actionKind, costClass: e.costClass, parameters: e.parameters, ...(mitFeldern && e.type.startsWith("tool:") ? { liefert: ergebnisText(e.liefert ?? null) } : {}) })),
+      };
     },
   });
 
@@ -264,7 +285,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
       "Bei vielen Meldungen lieber sammeln: Zeitplan (z. B. taeglich 08:00, scope 'none') → alerts_list(sinceMinutes: 1440, kinds: [...], mode allItems) → ai (Zusammenfassung) → eine mail_send. " +
       "settings.scope: 'company' (Default, Lauf je Firma mit vollem Kontext) oder 'none' (ohne Firmenbezug, z. B. nur Radar starten). " +
       "Nutze semantische Platzhalter mit Fallback ($kassenbestand ?? \"kein Kassenbestand bekannt\") statt fester Feldnamen. Zeigt den Entwurf und fragt vor dem Speichern nach. " +
-      "feldHinweise im Ergebnis blockieren nichts, erklaeren aber leicht missverstandene Felder (z. B. registerZugeordnet statt inMeinerListe): pruefe, ob die Bedingung so gemeint ist, und sag es dem Nutzer.",
+      "feldHinweise im Ergebnis blockieren nichts, aber pruefe jeden: „Die Angabe … gibt es hier nicht“ heisst, der Schritt liest ins Leere; korrigiere das SOFORT mit workflow_update (der Hinweis nennt die vorhandenen Felder und den Schritt, der die Angabe hat), bevor du dem Nutzer den Workflow als fertig meldest. Andere erklaeren leicht missverstandene Felder (z. B. registerZugeordnet statt inMeinerListe): pruefe, ob die Bedingung so gemeint ist, und sag es dem Nutzer.",
     parameters: {
       type: "object",
       required: ["name", "nodes", "connections"],
@@ -429,7 +450,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
           },
           { createdBy: "agent" },
         );
-        return { workflow: kompakt(workflow), problems, ...(hinweise.length ? { feldHinweise: hinweise } : {}), ...(norm.hinweis ? { triggerHinweis: norm.hinweis } : {}), ...(normHinweise.length ? { normalisiert: normHinweise } : {}), hinweis: problems.length > 0 ? "Der Workflow ist gespeichert, kann aber erst laufen, wenn die Hinweise behoben sind (workflow_update)." : "Gespeichert. Mit workflow_run (dryRun=true) testen; unter Vorgaenge → Workflows ansehen." };
+        return { workflow: kompakt(workflow), problems, ...(hinweise.length ? { feldHinweise: hinweise } : {}), ...(norm.hinweis ? { triggerHinweis: norm.hinweis } : {}), ...(normHinweise.length ? { normalisiert: normHinweise } : {}), hinweis: problems.length > 0 ? "Der Workflow ist gespeichert, kann aber erst laufen, wenn die Hinweise behoben sind (workflow_update)." : hinweise.length > 0 ? "Gespeichert, aber zuerst die feldHinweise pruefen und falsche Felder mit workflow_update korrigieren. Danach mit workflow_run (dryRun=true) testen." : "Gespeichert. Mit workflow_run (dryRun=true) testen; unter Vorgaenge → Workflows ansehen." };
       } catch (err) {
         return { error: `${err instanceof Error ? err.message : String(err)} — erhalten: trigger=${JSON.stringify(args.trigger ?? null).slice(0, 200)}, nodes=${nodes.length}` };
       }
@@ -608,8 +629,10 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
         if (args.warten) {
           const ex = await Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), 5 * 60_000))]);
           const enge = ex && !ex.error ? ersteEngstelle(ex, def.nodes) : null;
+          const feldHinweise = args.dryRun ? svc().hinweise(def) : [];
           if (ex)
             return {
+              ...(feldHinweise.length > 0 ? { feldHinweise } : {}),
               execution: {
                 id: ex.id,
                 status: ex.status,

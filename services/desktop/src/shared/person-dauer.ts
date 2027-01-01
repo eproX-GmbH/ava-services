@@ -87,3 +87,31 @@ export function angabenTeile(a: PersonAngaben | null | undefined, heute: Date = 
   if (anteil) teile.push({ art: "anteil", text: `${anteil} ${a.anteilMittelbar ? "mittelbar beteiligt" : "beteiligt"}`, beleg: "Laut Gesellschafterliste" });
   return teile;
 }
+
+/** Altersgrenze in vollen Jahren, beide Seiten einschliesslich. */
+export interface Altersgrenze {
+  mindestens?: number | null;
+  hoechstens?: number | null;
+}
+
+/**
+ * Liegt eine Person in der Altersgrenze? Mit vollem Geburtsdatum (`alter`) genau. Nennt das Register
+ * nur das Jahr, sind zwei Alter moeglich; es zaehlt, wenn beide auf derselben Seite der Grenze liegen
+ * (PM 2027-01-01: Jahrgang 1955 bei "hoechstens 59" ist eindeutig). "offen" = nicht entscheidbar.
+ */
+export function inAltersgrenze(person: { alter?: number | null; geburtsjahr?: number | null }, grenze: Altersgrenze, heute: Date = new Date()): "ja" | "nein" | "offen" {
+  let moeglich: number[];
+  if (typeof person.alter === "number") moeglich = [person.alter];
+  else if (typeof person.geburtsjahr === "number") {
+    const hoechstes = heute.getFullYear() - person.geburtsjahr;
+    moeglich = heute.getMonth() === 11 && heute.getDate() === 31 ? [hoechstes] : [hoechstes - 1, hoechstes];
+  } else return "offen";
+  const passt = moeglich.map((a) => (grenze.mindestens == null || a >= grenze.mindestens) && (grenze.hoechstens == null || a <= grenze.hoechstens));
+  return passt.every(Boolean) ? "ja" : passt.some(Boolean) ? "offen" : "nein";
+}
+
+/** "zwischen 30 und 59 Jahren", "höchstens 59 Jahre", "mindestens 30 Jahre". */
+export function altersgrenzeText(g: Altersgrenze): string {
+  if (g.mindestens != null && g.hoechstens != null) return `zwischen ${g.mindestens} und ${g.hoechstens} Jahren`;
+  return g.hoechstens != null ? `höchstens ${g.hoechstens} Jahre` : `mindestens ${g.mindestens} Jahre`;
+}

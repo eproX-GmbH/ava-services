@@ -32,8 +32,12 @@ export interface CompanyContext {
 const SECTION_MAX_CHARS = 14_000;
 const TOTAL_MAX_CHARS = 70_000;
 
-const COMPANY_SOURCES: Array<{ tool: string; titel: string; key: string }> = [
+const COMPANY_SOURCES: Array<{ tool: string; titel: string; key: string; args?: Record<string, unknown> }> = [
   { tool: "company_get", titel: "Stammdaten", key: "stammdaten" },
+  // Wer entscheidet, mit Alter, Anteil und Beginn (Befund Patrick 2027-01-01: fehlte im Kontext).
+  // Weit vorn, weil KI-Schritte nur den Anfang des Kontexts bekommen.
+  // Nur lesen: Der Kontext stoesst keine Registerabrufe an.
+  { tool: "company_entscheider", titel: "Entscheider und Gesellschafter (Rolle, Alter, Anteil, seit wann)", key: "entscheider", args: { nachholen: false } },
   { tool: "company_profile", titel: "Firmenprofil", key: "profil" },
   { tool: "company_keywords", titel: "Schlagworte", key: "schlagworte" },
   { tool: "company_contacts", titel: "Kontakte und Ansprechpartner", key: "kontakte" },
@@ -69,7 +73,7 @@ export async function buildCompanyContext(
       const tool = registry.get(src.tool);
       if (!tool) continue;
       try {
-        const result = await tool.run(tool.parseArgs({ companyId: scope.companyId }), ctx);
+        const result = await tool.run(tool.parseArgs({ companyId: scope.companyId, ...src.args }), ctx);
         if (result == null) continue;
         json[src.key] = result;
         quellen.push(src.tool);

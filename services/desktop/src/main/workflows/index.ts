@@ -13,6 +13,7 @@ import {
   type OrgWorkflowRow,
   type WorkflowApproval,
   type WorkflowCatalogEntry,
+  type WorkflowErgebnisFelder,
   type WorkflowDefinition,
   type WorkflowEventKind,
   type WorkflowExecution,
@@ -22,6 +23,8 @@ import {
 } from "../../shared/workflow-types";
 import { WorkflowStore, validateDefinition, type ValidationProblem } from "./store";
 import { feldHinweise } from "./feld-hinweise";
+import { feldPruefung } from "./feld-pruefung";
+import { ergebnisFelder } from "./ergebnisfelder";
 import { wachVermerken } from "../transaction-pipeline";
 import { WorkflowRunner } from "./runner";
 import { ablaufLage } from "./lage";
@@ -215,7 +218,12 @@ export class WorkflowService {
 
   /** Hinweise zu leicht missverstandenen Feldern; blockieren den Lauf nicht (siehe feld-hinweise.ts). */
   hinweise(def: WorkflowDefinition): ValidationProblem[] {
-    return feldHinweise(def);
+    return [...feldPruefung(def, (w, outputPath) => this.ergebnisFelder(w, outputPath)), ...feldHinweise(def)];
+  }
+
+  /** Felder, die ein Folgeschritt nach diesem Werkzeug vorfindet; null = nicht bekannt. */
+  private ergebnisFelder(werkzeug: string, outputPath?: string): WorkflowErgebnisFelder | null {
+    return ergebnisFelder(werkzeug, { ...(outputPath ? { outputPath } : {}), schema: this.deps.registry.get(werkzeug)?.ergebnisSchema });
   }
 
   save(input: Parameters<WorkflowStore["save"]>[0], opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[]; hinweise: ValidationProblem[] } {
@@ -238,7 +246,7 @@ export class WorkflowService {
       summary: `Workflow „${workflow.name}“ ${isNew ? "angelegt" : `aktualisiert (v${workflow.version})`}`,
       metadata: { workflowId: workflow.id, nodes: workflow.nodes.length, trigger: workflow.trigger.kind, createdBy: opts.createdBy, problems: problems.length },
     });
-    return { workflow, problems, hinweise: feldHinweise(workflow) };
+    return { workflow, problems, hinweise: this.hinweise(workflow) };
   }
 
   patch(id: string, patch: Partial<WorkflowDefinition>): WorkflowDefinition | null {

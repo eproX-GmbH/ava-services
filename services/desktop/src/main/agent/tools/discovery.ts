@@ -532,7 +532,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): Tool[] {
   });
 
   /** Sammelaktion (PM-2026-0079): zaehlen, fragen, ausfuehren. */
-  async function sammelEntscheiden(a: AuswahlRegel & { aktion: "imported" | "dismissed" }, c: ToolContext): Promise<unknown> {
+  async function sammelEntscheiden(a: AuswahlRegel & { aktion: "imported" | "dismissed" }, c: ToolContext) {
     if (!istVollzugriff(await aktuellerTier(deps.gateway, deps.getTier()))) return { error: "Die Sammelaktion gibt es ab dem Plan Pro (Einstellungen → Abo)." };
     const wunsch = rechtsformenAbgleich(a.rechtsformen ?? []);
     if (wunsch.unbekannt.length > 0) return { error: `Unbekannte Rechtsform: ${wunsch.unbekannt.join(", ")}. Möglich sind: ${RECHTSFORMEN.join(", ")}.` };

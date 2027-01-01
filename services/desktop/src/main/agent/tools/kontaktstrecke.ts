@@ -1096,7 +1096,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
   });
 
   /** Stufe auslassen oder, wenn sie nicht optional ist, den Lead in die Pruefliste legen. */
-  async function lasseAus(lead: KontaktLead, stufe: StreckenStufe, grund: string, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async function lasseAus(lead: KontaktLead, stufe: StreckenStufe, grund: string, signal: AbortSignal): Promise<{ weiter: boolean; ausgelassen?: boolean; pruefliste?: boolean; grund: string; hinweis: string }> {
     if (stufe.optional) {
       await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "uebersprungen", stufe: stufe.id, notiz: grund }, signal);
       return { weiter: false, ausgelassen: true, grund, hinweis: `„${stufe.name}“ wurde ausgelassen; die folgenden Schritte laufen weiter.` };

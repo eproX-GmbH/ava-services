@@ -76,6 +76,7 @@ export function baueWerkzeuge(
       category: `mcp:${dienst.slug}`,
       description,
       parameters,
+      ...(w.outputSchema ? { ergebnisSchema: w.outputSchema } : {}),
       parseArgs: (raw: unknown) => {
         if (raw == null) return {};
         if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Argumente müssen ein Objekt sein.");

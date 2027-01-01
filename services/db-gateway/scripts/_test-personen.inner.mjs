@@ -289,6 +289,33 @@ console.log("Gesellschafter seit: eine Berechnung ueber alle gelesenen Listen");
     assert.equal(a.gesellschafter[1].seit, null);
     assert.deepEqual(a.gelesenListen, ["2024-01-01", "2018-01-01"]);
     assert.deepEqual(S.antwortMitSeit({ stand: { ergebnis: "KEINE", listeDatum: null }, gesellschafter: [] }, []).gelesenListen, []);
+    assert.equal("ehemaligeGesellschafter" in a, false, "niemand ausgeschieden: kein Feld");
+  });
+  await pruefe("Ehemalige: eigenes Feld, zuletzt Ausgeschiedene zuerst, nie unter den Gesellschaftern", () => {
+    const p = (listeDatum, personId, personName, geburtsdatum, mehr = {}) => ({ companyId: "X_HRB_1", listeDatum, typ: "PERSON", personId, personName, geburtsdatum, ...mehr });
+    const f = (listeDatum, text, id, mehr = {}) => ({ companyId: "X_HRB_1", listeDatum, typ: "FIRMA", gesellschafterFirmaText: text, gesellschafterCompanyId: id, ...mehr });
+    const verlauf = [
+      p("2024-01-01", "p1", "Max Muster", "1970-05-05", { nennbetragEur: "25000" }),
+      p("2018-01-01", "p1", "Max Muster", "1970-05-05", { nennbetragEur: "10000" }), p("2018-01-01", "p2", "Eva Weg", "1960-01-01", { nennbetragEur: "15000" }),
+      p("2010-01-01", "p2", "Eva Weg", "1960-01-01", { prozent: "60" }), f("2010-01-01", "Alte Holding GmbH", "ALT_HRB_2", { prozent: "40" }),
+    ];
+    const antwort = S.antwortMitSeit({ stand: { ergebnis: "LISTE", listeDatum: "2024-01-01" }, gesellschafter: [{ typ: "PERSON", personId: "p1", personName: "Max Muster", geburtsjahr: 1970 }] }, verlauf);
+    assert.deepEqual(antwort.ehemaligeGesellschafter, [
+      { typ: "PERSON", name: "Eva Weg", personId: "p2", companyId: null, zuletztInListeVom: "2018-01-01", nichtMehrInListeVom: "2024-01-01", damalsProzent: 60 },
+      { typ: "FIRMA", name: "Alte Holding GmbH", personId: null, companyId: "ALT_HRB_2", zuletztInListeVom: "2010-01-01", nichtMehrInListeVom: "2018-01-01", damalsProzent: 40 },
+    ]);
+    assert.deepEqual(antwort.gesellschafter.map((x) => x.personName), ["Max Muster"]);
+    assert.equal(antwort.gesellschafter[0].seit.datum, "2018-01-01");
+    // Wer wiederkommt, ist heute dabei. Ohne gueltige Liste im Verlauf keine Aussage.
+    assert.deepEqual(S.ehemaligeGesellschafter([p("2024-01-01", "p2", "Eva Weg", "1960-01-01"), p("2018-01-01", "p1", "Max Muster", "1970-05-05"), p("2010-01-01", "p2", "Eva Weg", "1960-01-01")], "2024-01-01").map((x) => x.name), ["Max Muster"]);
+    assert.deepEqual(S.ehemaligeGesellschafter(verlauf, "2025-01-01"), []);
+  });
+  await pruefe("Ehemalige: im Zweifel (ohne Geburtsdatum, andere Schreibweise) gilt jemand als noch dabei, der Vater nicht", () => {
+    const p = (listeDatum, personName, geburtsdatum) => ({ companyId: "X_HRB_1", listeDatum, typ: "PERSON", personId: null, personName, geburtsdatum });
+    const wer = (alt) => S.ehemaligeGesellschafter([p("2024-01-01", "Lars Wellendiek", "1975-03-03"), alt], "2024-01-01").map((x) => x.name);
+    assert.deepEqual(wer(p("2018-01-01", "Lars Wellendiek", null)), []);
+    assert.deepEqual(wer(p("2018-01-01", "Lars Wellerdiek", "1975-03-03")), []);
+    assert.deepEqual(wer(p("2018-01-01", "Lars Wellendiek", "1942-08-01")), ["Lars Wellendiek"]);
   });
 }
 

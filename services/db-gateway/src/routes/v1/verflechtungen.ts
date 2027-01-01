@@ -8,6 +8,8 @@ import { HTTPException } from "hono/http-exception";
 import { requireScope } from "../../middleware/auth";
 import { getGatewayPool } from "../../lib/producer-pools";
 import { FRUEHERE_HOECHSTENS, kontextAnlegen, kontextStand, kontexteVon, listeFaellig, MAX_TIEFE } from "../../lib/verflechtungen";
+import { getMasterDataPool } from "../../lib/discovery";
+import { nachlesenFuer } from "../../lib/fruehere-listen";
 import { ErrorShape } from "./schemas";
 
 export const verflechtungenRouter = new OpenAPIHono();
@@ -131,9 +133,13 @@ const faelligRoute = createRoute({
   tags: [tag],
   summary: "Darf die Gesellschafterliste dieser Firma jetzt gelesen werden? (30-Tage-Sperre, manuell erzwungen)",
   request: { params: z.object({ companyId: z.string().min(3) }) },
-  responses: { 200: { content: { "application/json": { schema: z.object({ faellig: z.boolean(), grund: z.string(), fruehere: z.number().optional(), gelesen: z.array(z.string()).optional() }) } }, description: "Stand" }, ...err },
+  responses: { 200: { content: { "application/json": { schema: z.object({ faellig: z.boolean(), grund: z.string(), fruehere: z.number().optional(), gelesen: z.array(z.string()).optional(), nachlesen: z.object({ hoechstens: z.number(), gelesen: z.array(z.string()), gesellschafter: z.array(z.object({ typ: z.enum(["PERSON", "FIRMA"]), name: z.string() })) }).optional() }) } }, description: "Stand" }, ...err },
 });
 verflechtungenRouter.openapi(faelligRoute, async (c) => {
   auth(c);
-  return c.json(await listeFaellig(getGatewayPool(), c.req.valid("param").companyId), 200);
+  const { companyId } = c.req.valid("param");
+  const f = await listeFaellig(getGatewayPool(), companyId);
+  // Fruehere Listen von selbst nachlesen, sobald die gueltige vorliegt (aeltere Producer ignorieren das Feld).
+  const nachlesen = f.fruehere ? null : await nachlesenFuer(getGatewayPool(), getMasterDataPool(), companyId);
+  return c.json({ ...f, ...(nachlesen ? { nachlesen } : {}) }, 200);
 });

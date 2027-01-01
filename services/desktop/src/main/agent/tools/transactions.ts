@@ -96,7 +96,7 @@ export function buildTransactionTools(ctx: Ctx): Tool[] {
     },
     schema: yup.object({ transactionId: yup.string().trim().min(1).required() }),
     run: async (args, c) => {
-      const data = await gateway.request<{ items?: unknown[] }>(
+      const data = await gateway.request<{ items?: Array<{ id: string; transactionId: string; companyId: string; state: string; finishedAt?: string | null; createdAt: string; updatedAt: string; errorMessage?: string | null }> }>(
         `/v1/transactions/${encodeURIComponent(args.transactionId)}/entities`,
         { signal: c.signal },
       );
@@ -116,7 +116,7 @@ export function buildTransactionTools(ctx: Ctx): Tool[] {
     },
     schema: yup.object({ transactionId: yup.string().trim().min(1).required() }),
     run: async (args, c) => {
-      const data = await gateway.request<{ items?: unknown[] }>(
+      const data = await gateway.request<{ items?: Array<{ id: string; companyId: string; transactionId: string; errorReason: string; createdAt: string; updatedAt: string; service?: string }> }>(
         `/v1/transactions/${encodeURIComponent(args.transactionId)}/errors`,
         { signal: c.signal },
       );

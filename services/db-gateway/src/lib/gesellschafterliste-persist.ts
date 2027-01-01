@@ -21,6 +21,8 @@ export type ListenErgebnisArt = "LISTE" | "KEINE" | "UNSICHER" | "FEHLER";
 
 export interface ListenPersistAbhaengigkeiten {
   masterData: <T>(method: "POST" | "PUT", path: string, body?: unknown) => Promise<T>;
+  /** Abschluss eines Auftrags fuer fruehere Listen festhalten (lib/fruehere-listen.ts). */
+  fruehereGeprueft?: (p: { companyId: string; listen: number; fehler: string | null }) => Promise<void>;
   nachListe: (p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: ListenErgebnisArt }) => Promise<void>;
   log: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void; error: (o: object, m?: string) => void };
 }
@@ -36,6 +38,8 @@ type Ergebnis = {
   format?: string;
   liste?: Record<string, unknown> | null;
   gruende?: string[];
+  /** Abschluss der frueheren Listen (ergebnis GEPRUEFT): so viele wurden gespeichert. */
+  listen?: unknown;
   dokument?: Record<string, unknown>;
 };
 
@@ -79,6 +83,11 @@ export async function gesellschafterlisteUebernehmen(event: Ereignis, d: ListenP
     });
 
   if (istFruehereListe(event)) {
+    if (r.ergebnis === "GEPRUEFT") {
+      const fehler = typeof r.fehler === "string" && r.fehler.trim() ? r.fehler.trim().slice(0, 300) : null;
+      await d.fruehereGeprueft?.({ companyId: r.companyId, listen: Number(r.listen) || 0, fehler });
+      return d.log.info({ companyId: r.companyId, listen: r.listen, fehler }, "[verflechtungen] fruehere Listen geprueft");
+    }
     if (r.ergebnis !== "LISTE" || !r.liste) return d.log.warn({ companyId: r.companyId, listeDatum: r.listeDatum, ergebnis: r.ergebnis }, "[verflechtungen] fruehere Liste ohne Inhalt, verworfen");
     try {
       const { liste } = loeseFirmenAuf(r.liste as { gesellschafter?: Array<Record<string, unknown>> });

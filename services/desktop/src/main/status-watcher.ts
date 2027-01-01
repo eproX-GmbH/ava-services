@@ -141,6 +141,9 @@ export class StatusWatcher {
           neu[gk] = stand;
           if (!stand || alt[gk] === stand) continue;
           if (!alt[gk]) continue; // erste Liste ist kein Wechsel
+          // Dieselbe Liste neu gelesen oder nur aeltere Listen dazugekommen: kein Wechsel. Gemeldet wird
+          // erst eine Liste mit neuerem Datum (Schluessel "<listeDatum>|<Hash>").
+          if (stand.split("|")[0]! <= alt[gk]!.split("|")[0]!) continue;
           if (await this.meldeGesellschafterwechsel(row)) gemeldet++;
         }
       }

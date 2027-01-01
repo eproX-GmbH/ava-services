@@ -76,6 +76,7 @@ import { featureEnabledForEventTenant } from "./policy-guard";
 import { masterData } from "./register-jobs";
 import { nachListe } from "./verflechtungen";
 import { gesellschafterlisteUebernehmen, istFruehereListe } from "./gesellschafterliste-persist";
+import { fruehereVermerken } from "./fruehere-listen";
 import { recordUsage } from "./billing";
 import { tierShouldWrite, type ModelTier } from "./tier";
 
@@ -2526,6 +2527,7 @@ const applyShareholders: ApplyFn = async (_producerPool, event, log) => {
   await gesellschafterlisteUebernehmen(event as { transaction?: unknown; data?: unknown }, {
     masterData,
     nachListe: (p) => nachListe(pool, p),
+    fruehereGeprueft: (p) => fruehereVermerken(pool, p),
     log,
   });
 };

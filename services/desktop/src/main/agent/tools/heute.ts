@@ -482,7 +482,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
 }
 
 /** Ergebnis fuer Chat und Workflow: Zaehler, Hinweise und je Eintrag eine Zeile (wird im Workflow zu Items). */
-function zusammenfassen(ergebnisse: HeuteVormerkErgebnis[], opt: { vorschau: boolean; ausgeblendet: boolean }): Record<string, unknown> {
+function zusammenfassen(ergebnisse: HeuteVormerkErgebnis[], opt: { vorschau: boolean; ausgeblendet: boolean }) {
   const zahl = (s: HeuteVormerkErgebnis["status"]): number => ergebnisse.filter((x) => x.status === s).length;
   const hinweise: string[] = [];
   if (opt.vorschau) hinweise.push("Trockenlauf: Es wurde nichts auf die Heute-Liste gesetzt. So sähe es im echten Lauf aus.");

@@ -34,8 +34,8 @@ export interface ExpressionContext {
   inputItems: Array<{ json: Record<string, unknown> }>;
   /** Ausgabe frueherer Nodes (Name → Items je Ausgang 0), fuer $('Name'). */
   nodeOutput: (name: string) => Array<{ json: Record<string, unknown> }> | undefined;
-  /** Paired-Item-Index frueherer Nodes, falls bekannt (Name → Index). */
-  pairedIndex: (name: string) => number | undefined;
+  /** Der Eintrag eines frueheren Nodes, aus dem dieser entstand, falls bekannt (herkunft.ts). */
+  pairedItem?: (name: string) => { json: Record<string, unknown> } | undefined;
   vars: Record<string, unknown>;
   run: { index: number; executionId: string; workflowName: string; dryRun: boolean };
   /** Firmen-Kontext des Laufs (strukturiert) — $company / $firma. */
@@ -45,7 +45,7 @@ export interface ExpressionContext {
 }
 
 const MAX_STEPS = 20_000;
-const EXPR_RE = /\{\{([\s\S]*?)\}\}/g;
+export const EXPR_RE = /\{\{([\s\S]*?)\}\}/g;
 
 const FORBIDDEN_PROPS = new Set(["__proto__", "constructor", "prototype", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
 
@@ -95,6 +95,17 @@ export function evaluate(source: string, ctx: ExpressionContext): unknown {
   const ast = jsep(source.trim());
   const state = { steps: 0 };
   return evalNode(ast, ctx, state);
+}
+
+/** Syntaxbaum eines Ausdrucks, auch in {{ }} (feld-pruefung.ts). */
+export function ausdruckBaum(source: string): jsep.Expression {
+  const m = /^\s*\{\{([\s\S]*)\}\}\s*$/.exec(source);
+  return jsep((m ? m[1]! : source).trim());
+}
+
+/** Einen Teil des Baums auswerten, mit derselben Schrittgrenze. */
+export function evalKnoten(node: jsep.Expression, ctx: ExpressionContext): unknown {
+  return evalNode(node, ctx, { steps: 0 });
 }
 
 type Node = jsep.Expression;
@@ -164,10 +175,12 @@ function evalNode(node: Node, ctx: ExpressionContext, state: { steps: number }):
         case "!=": return l != r; // eslint-disable-line eqeqeq
         case "===": return l === r;
         case "!==": return l !== r;
-        case "<": return l < r;
-        case "<=": return l <= r;
-        case ">": return l > r;
-        case ">=": return l >= r;
+        // Ohne Angabe ist kein Groessenvergleich erfuellt. In JavaScript zaehlt null als 0: „Alter
+        // hoechstens 59“ liess dadurch alle ohne Altersangabe durch (Befund Patrick 2027-01-01).
+        case "<": return l != null && r != null && l < r;
+        case "<=": return l != null && r != null && l <= r;
+        case ">": return l != null && r != null && l > r;
+        case ">=": return l != null && r != null && l >= r;
         case "in": return typeof r === "object" && r !== null && String(l) in (r as object);
         default:
           throw new Error(`Operator nicht erlaubt: ${b.operator}`);
@@ -290,9 +303,8 @@ function resolveIdentifier(name: string, ctx: ExpressionContext): unknown {
 function nodeRef(name: string, ctx: ExpressionContext): unknown {
   const items = ctx.nodeOutput(name);
   if (!items) throw new Error(`Node „${name}“ hat noch keine Ausgabe (nicht vorher gelaufen?).`);
-  const idx = ctx.pairedIndex(name) ?? ctx.itemIndex;
   return {
-    item: items[Math.min(idx, items.length - 1)] ?? { json: {} },
+    item: ctx.pairedItem?.(name) ?? items[Math.min(ctx.itemIndex, items.length - 1)] ?? { json: {} },
     all: () => items,
     first: () => items[0],
     last: () => items[items.length - 1],

@@ -11,7 +11,12 @@
 //     ihrem Tag beteiligt war, und aeltere Listen koennen ungelesen sein.
 //   * Zugeordnet wird nur sicher (Kennung, oder Name und Geburtsdatum). In Familienfirmen heissen
 //     Vater und Sohn oft gleich; im Zweifel endet die Kette frueher, die Aussage bleibt wahr.
+//
+// Wer nur in aelteren Listen steht, kommt als `ehemaligeGesellschafter` zurueck (Joyce, 2027-01-01):
+// ein eigenes Feld mit eigenem Aufbau, damit niemand sie fuer heutige Gesellschafter haelt. Geflecht,
+// Quoten, Entscheider und Wechsel-Meldungen rechnen ausschliesslich mit der gueltigen Liste.
 
+import { zeilenMitAnteil } from "./gesellschafter-anteil";
 import { geburtsdatumOderNull, laengstes, namensTeile, namensTeileGeordnet, personenVergleich, personenWiderspruch } from "./personen-regel";
 import { falten } from "./stammdaten-vergleich";
 
@@ -36,6 +41,19 @@ export interface VerlaufZeile {
   personGeburtsdatum?: string | null;
   gesellschafterCompanyId?: string | null;
   gesellschafterFirmaText?: string | null;
+  nennbetragEur?: string | number | null;
+  prozent?: string | number | null;
+}
+
+/** Vertrag mit services/desktop/src/shared/gesellschafter-typen.ts. */
+export interface EhemaligerGesellschafter {
+  typ: "PERSON" | "FIRMA";
+  name: string;
+  personId: string | null;
+  companyId: string | null;
+  zuletztInListeVom: string;
+  nichtMehrInListeVom: string;
+  damalsProzent: number | null;
 }
 
 const TAG_RE = /^\d{4}-\d{2}-\d{2}/;
@@ -99,6 +117,53 @@ export function listenDaten(verlauf: ReadonlyArray<VerlaufZeile>): string[] {
   return [...new Set(verlauf.map((z) => (z.listeDatum ?? "").slice(0, 10)).filter((d) => TAG_RE.test(d)))].sort().reverse();
 }
 
+/**
+ * Koennte das derselbe Gesellschafter sein? Weiter gefasst als `gleicherGesellschafter`: Fehlt ein
+ * Geburtsdatum oder weicht die Schreibweise ab, gilt er hier als derselbe. Wer vielleicht noch dabei
+ * ist, darf nicht als ausgeschieden erscheinen.
+ */
+function vielleichtDerselbe(a: VerlaufZeile, b: VerlaufZeile): boolean {
+  if (gleicherGesellschafter(a, b)) return true;
+  if ((a.typ === "PERSON") !== (b.typ === "PERSON")) return false;
+  if (a.typ !== "PERSON") {
+    const [x, y] = [falten(a.gesellschafterFirmaText ?? ""), falten(b.gesellschafterFirmaText ?? "")];
+    return x.length >= 3 && x === y;
+  }
+  const [p, q] = [person(a), person(b)];
+  return personenVergleich(p, q) !== "nein" || personenWiderspruch(p, q) !== null;
+}
+
+/** Wer in einer frueheren Liste stand und in der gueltigen (`bis`) nicht mehr; zuletzt Ausgeschiedene zuerst. */
+export function ehemaligeGesellschafter(verlauf: ReadonlyArray<VerlaufZeile>, bis: string | null | undefined): EhemaligerGesellschafter[] {
+  const grenze = (bis ?? "").slice(0, 10);
+  const von = (d: string) => verlauf.filter((z) => (z.listeDatum ?? "").slice(0, 10) === d);
+  const listen = listenDaten(verlauf).filter((d) => d <= grenze);
+  if (listen[0] !== grenze) return [];
+  const gesehen: VerlaufZeile[] = [...von(grenze)];
+  const out: EhemaligerGesellschafter[] = [];
+  for (let i = 1; i < listen.length; i++) {
+    const neu: VerlaufZeile[] = [];
+    // Mit ausgerechneter Quote, wo die Liste nur Nennbetraege nennt (wie bei der gueltigen).
+    for (const z of zeilenMitAnteil(von(listen[i]!))) {
+      const name = ((z.typ === "PERSON" ? z.personName : z.gesellschafterFirmaText) ?? "").trim();
+      if (!name || gesehen.some((g) => vielleichtDerselbe(g, z)) || neu.some((g) => vielleichtDerselbe(g, z))) continue;
+      neu.push(z);
+      const prozent = z.prozent === null || z.prozent === undefined ? NaN : Number(z.prozent);
+      out.push({
+        typ: z.typ === "PERSON" ? "PERSON" : "FIRMA",
+        name,
+        personId: z.typ === "PERSON" ? (z.personId ?? null) : null,
+        companyId: z.typ === "PERSON" ? null : (z.gesellschafterCompanyId ?? null),
+        zuletztInListeVom: listen[i]!,
+        nichtMehrInListeVom: listen[i - 1]!,
+        damalsProzent: Number.isFinite(prozent) ? prozent : null,
+      });
+    }
+    gesehen.push(...neu);
+  }
+  return out;
+}
+
 /** Alle Zeilen aller gelesenen Listen der Firmen (Index companyId + listeDatum). */
 export const VERLAUF_SQL = `SELECT b."companyId", to_char(b."listeDatum", 'YYYY-MM-DD') AS "listeDatum", b.typ, b."personId", b."personName",
        to_char(b.geburtsdatum, 'YYYY-MM-DD') AS geburtsdatum, p.vorname, p.nachname,
@@ -126,5 +191,6 @@ export function antwortMitSeit<T extends Record<string, unknown>>(antwort: T, ve
     const selbe = gueltig.filter((v) => v.typ === z.typ && (z.typ === "PERSON" ? (z.personId ? v.personId === z.personId : (v.personName ?? "") === (z.personName ?? "")) : z.gesellschafterCompanyId ? v.gesellschafterCompanyId === z.gesellschafterCompanyId : (v.gesellschafterFirmaText ?? "") === (z.gesellschafterFirmaText ?? "")));
     return { ...z, seit: selbe.length > 0 ? gesellschafterSeit((v) => selbe.some((s) => s === v || gleicherGesellschafter(s, v)), verlauf, bis) : null };
   });
-  return { ...antwort, gesellschafter: mitSeit, gelesenListen: listen };
+  const ehemalige = ehemaligeGesellschafter(verlauf, bis);
+  return { ...antwort, gesellschafter: mitSeit, gelesenListen: listen, ...(ehemalige.length > 0 ? { ehemaligeGesellschafter: ehemalige } : {}) };
 }

@@ -157,7 +157,6 @@ function kontext(werte: Record<string, unknown>): ExpressionContext {
     itemIndex: 0,
     inputItems: [{ json: streng }],
     nodeOutput: () => undefined,
-    pairedIndex: () => undefined,
     vars: streng,
     run: { index: 0, executionId: "rechenblatt", workflowName: "Rechenblatt", dryRun: false },
   };

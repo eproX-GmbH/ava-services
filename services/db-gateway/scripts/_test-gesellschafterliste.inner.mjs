@@ -159,7 +159,7 @@ await pruefe("KEINE sperrt nur 7 Tage; ein KEINE vom alten Leser gar nicht (kein
   const anfragen = md({ "/internal/companies/shareholders/due": { companyIds: [] }, "/internal/companies/shareholders/staende": { firmen: [{ companyId: ID, registerType: "HRB", stand: { ergebnis: "KEINE", fehler: null, geprueftAt: "2027-01-10T09:00:00.000Z" } }] } });
   const r = await V.listeFaellig(keinErzwungen, ID);
   assert.equal(r.grund, "letzte Lesung am 10.01.2027 ergab KEINE; erneut ab 17.01.2027 (7-Tage-Sperre)");
-  assert.deepEqual(anfragen[0].body, { companyIds: [ID], aelterAlsTage: 30, keineAelterAlsTage: 7, keineVor: N.LESER_STAND.seit });
+  assert.deepEqual(anfragen[0].body, { companyIds: [ID], aelterAlsTage: 30, keineAelterAlsTage: 7, keineVor: V.KEINE_GILT_AB });
 });
 await pruefe("manueller Start: ohne und mit frueheren Listen", async () => {
   const erzwungen = (fruehere) => ({ query: async () => ({ rows: [{ fruehere }], rowCount: 1 }) });
@@ -188,7 +188,8 @@ await pruefe("offeneListenAusMasterData: Auswahl in master-data, 404 heisst aelt
   assert.deepEqual(await N.offeneListenAusMasterData(["A_HRB_1"]), [{ companyId: "A_HRB_1", registerType: "HRB", stand: null }]);
   assert.deepEqual(anfragen[0].body, { companyIds: ["A_HRB_1"], nurOffen: true, fehlerAelterAlsStunden: 6 });
   await N.offeneListenAusMasterData(["A_HRB_1"], true);
-  assert.equal(anfragen[1].body.keineVor, N.LESER_STAND.seit, "ueberholte KEINE nur beim neuen Leser");
+  assert.equal(anfragen[1].body.keineVor, V.KEINE_GILT_AB, "ueberholte KEINE nur beim neuen Leser");
+  assert.equal(anfragen[1].body.unsicherVor, N.LESER_STAND.seit, "von master-data Verworfenes ebenso");
   md({});
   assert.equal(await N.offeneListenAusMasterData(["A_HRB_1"]), null);
 });
@@ -256,6 +257,31 @@ await pruefe("Amtsdauer (PM-2026-0107): erst wenn keine Liste mehr fehlt, nur HR
   const fehler = await lauf({ A_HRB_1: stand("FEHLER", "KI-Lesung fehlgeschlagen: Rate limit", 30) });
   assert.equal(fehler.anstoesse.length, 2);
 });
+await pruefe("fruehere Listen: erst wenn Listen und Amtsdauer stehen, nur neue App, zwei je Takt, 24 Stunden Ruhe", async () => {
+  const lauf = async ({ offen = {}, amtsdauer = [], version = "0.1.1037", gedaechtnis = new Map() } = {}) => {
+    const anstoesse = [];
+    const gefragt = [];
+    const b = await N.gesellschafterlistenNachholen({
+      aktiveNutzer: async () => [{ actorId: "u1", tenantId: "t1", version }],
+      verflechtungenErlaubt: async () => true,
+      bestand: async () => ["A_HRB_1", "B_HRB_2", "C_HRB_3", "D_HRA_4"],
+      offeneListen: async (ids) => ids.filter((id) => id in offen).map((companyId) => ({ companyId, stand: offen[companyId] })),
+      anstossen: async (p) => { anstoesse.push(p); return { angestossen: p.companyIds, geparkt: [], unbekannt: [] }; },
+      ohneAmtsdauer: async () => amtsdauer,
+      ohneFruehere: async (ids) => { gefragt.push(ids); return ids; },
+      jetzt: () => new Date("2027-02-01T10:00:00Z"),
+      log: { info() {}, warn() {} },
+    }, gedaechtnis);
+    return { b, anstoesse, gefragt, gedaechtnis };
+  };
+  const frei = await lauf();
+  assert.deepEqual(frei.anstoesse.map((a) => [a.companyIds, a.marker, a.zweck]), [[["A_HRB_1", "B_HRB_2"], undefined, "nachholung"]]);
+  assert.deepEqual([frei.gefragt, frei.b.fruehere], [[["A_HRB_1", "B_HRB_2", "C_HRB_3"]], 2]);
+  assert.deepEqual((await lauf({ gedaechtnis: frei.gedaechtnis })).anstoesse.map((a) => a.companyIds), [["C_HRB_3"]], "dieselbe Firma erst nach 24 Stunden wieder");
+  assert.equal((await lauf({ offen: { A_HRB_1: null } })).gefragt.length, 0, "eine fehlende Liste geht vor");
+  assert.equal((await lauf({ amtsdauer: ["A_HRB_1"] })).gefragt.length, 0, "die Amtsdauer geht vor");
+  assert.equal((await lauf({ version: "0.1.1036" })).gefragt.length, 0, "aeltere App kann es nicht");
+});
 await pruefe("dauerhafte Fehler und UNSICHER werden nicht nachgeholt", () => {
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "UNSICHER: Kopf passt nicht", 10)), true);
   assert.equal(N.istDauerhafterFehler(stand("FEHLER", "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB", 10)), true);
@@ -281,13 +307,14 @@ await pruefe("G6: eine Verwerfung von vor dem Stand des Lesers ist fuer den neue
   assert.equal(N.istUeberholteVerwerfung({ ...alt, fehler: "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB" }), false, "nur Verwerfungen");
   assert.equal(N.istUeberholteVerwerfung({ ...alt, ergebnis: "LISTE", fehler: null }), false);
   assert.equal(N.istUeberholteVerwerfung(null), false);
+  assert.equal(N.istUeberholteVerwerfung({ ergebnis: "UNSICHER", fehler: null, geprueftAt: vorStand(38) }), true, "von master-data verworfen");
   assert.equal(N.istDauerhafterFehler(alt), true, "ohne neuen Leser bleibt es dabei");
   assert.equal(N.istDauerhafterFehler(alt, true), false);
   assert.equal(N.istDauerhafterFehler(neu, true), true);
   assert.equal(N.istDauerhafterFehler({ ...alt, fehler: "KI-Modell nicht freigegeben" }, true), true, "andere dauerhafte Fehler bleiben dauerhaft");
 });
 await pruefe("G6: neuer Leser ab der Version aus LESER_STAND; unbekannte Version zaehlt nicht", () => {
-  assert.equal(N.LESER_STAND.version, "0.1.1026", "Stand vom 2026-12-28 (B34); beim Anheben hier mitziehen");
+  assert.equal(N.LESER_STAND.version, "0.1.1037", "Stand vom 2027-01-01 (Registerordner gilt); beim Anheben hier mitziehen");
   for (const v of [N.LESER_STAND.version, VERSION_NEU, `v${VERSION_NEU}`, "0.2.0", "1.0.0"]) assert.equal(N.hatNeuenLeser(v), true, v);
   for (const v of [VERSION_ALT, "0.1.999", "", null, undefined, "Desktop", "abc"]) assert.equal(N.hatNeuenLeser(v), false, String(v));
 });
@@ -437,6 +464,35 @@ if (!PGlite) {
     await db.query(`UPDATE "VerflechtungErzwungen" SET bis = NOW() - interval '1 minute'`);
     await V.erzwingen(q, ID);
     assert.deepEqual(await V.listeFaellig(q, ID, gelesen), { faellig: true, grund: "manuell gestartet" });
+  });
+  const F = await import("../src/lib/fruehere-listen.ts");
+  await db.exec(lies(new URL("../prisma/migrations/20270101_gesellschafterliste_fruehere/migration.sql", import.meta.url), "utf8"));
+  await db.exec(`
+    CREATE TABLE "ShareholderListCheck" ("companyId" TEXT PRIMARY KEY, ergebnis TEXT NOT NULL, "listeDatum" DATE, "geprueftAt" TIMESTAMP NOT NULL);
+    CREATE TABLE "Shareholding" (id SERIAL PRIMARY KEY, "companyId" TEXT NOT NULL, "listeDatum" DATE NOT NULL, typ TEXT NOT NULL, "personName" TEXT, "gesellschafterFirmaText" TEXT);
+    INSERT INTO "ShareholderListCheck" VALUES ('NEU_HRB_1', 'LISTE', '2024-05-05', '2027-01-02'), ('ALT_HRB_2', 'LISTE', '2020-01-01', '2026-11-01'), ('VOLL_HRB_3', 'LISTE', '2024-01-01', '2027-01-03'), ('OHNE_HRB_4', 'KEINE', NULL, '2027-01-03');
+    INSERT INTO "Shareholding" ("companyId", "listeDatum", typ, "personName", "gesellschafterFirmaText") VALUES
+      ('NEU_HRB_1', '2024-05-05', 'PERSON', 'Max Muster', NULL), ('NEU_HRB_1', '2024-05-05', 'FIRMA', NULL, 'Holding GmbH'), ('NEU_HRB_1', '2019-01-01', 'PERSON', 'Karl Alt', NULL),
+      ('ALT_HRB_2', '2020-01-01', 'PERSON', 'Eva Weg', NULL),
+      ('VOLL_HRB_3', '2024-01-01', 'PERSON', 'A', NULL), ('VOLL_HRB_3', '2020-01-01', 'PERSON', 'A', NULL), ('VOLL_HRB_3', '2015-01-01', 'PERSON', 'A', NULL), ('VOLL_HRB_3', '2010-01-01', 'PERSON', 'A', NULL);
+  `);
+  await pruefe("fruehere Listen: was noch zu lesen ist, mit den heutigen Gesellschaftern", async () => {
+    assert.deepEqual(await F.nachlesenFuer(q, q, "NEU_HRB_1"), { hoechstens: 2, gelesen: ["2019-01-01"], gesellschafter: [{ typ: "PERSON", name: "Max Muster" }, { typ: "FIRMA", name: "Holding GmbH" }] });
+    assert.equal(await F.nachlesenFuer(q, q, "VOLL_HRB_3"), null, "drei sind genug");
+    assert.deepEqual(await F.nachlesenFuer(q, q, "UNGELESEN_HRB_9"), { hoechstens: 3, gelesen: [], gesellschafter: [] });
+    assert.equal(await F.nachlesenFuer({ query: async () => { throw new Error("Tabelle fehlt"); } }, q, "NEU_HRB_1"), null, "nicht feststellbar: nicht lesen");
+  });
+  await pruefe("fruehere Listen: Firmen zum Nachholen, erledigt nach dem Abschluss, Fehlversuch nach sieben Tagen erneut", async () => {
+    const alle = ["ALT_HRB_2", "VOLL_HRB_3", "OHNE_HRB_4", "NEU_HRB_1"];
+    assert.deepEqual(await F.firmenOhneFruehere(q, q, alle, 5), ["NEU_HRB_1", "ALT_HRB_2"]);
+    await F.fruehereVermerken(q, { companyId: "NEU_HRB_1", listen: 2, fehler: null });
+    await F.fruehereVermerken(q, { companyId: "ALT_HRB_2", listen: 0, fehler: "Registerportal: Zeitüberschreitung" });
+    assert.deepEqual([await F.firmenOhneFruehere(q, q, alle, 5), await F.nachlesenFuer(q, q, "NEU_HRB_1")], [[], null]);
+    await db.query(`UPDATE "GesellschafterlisteFruehere" SET "geprueftAt" = NOW() - interval '8 days'`);
+    assert.deepEqual(await F.firmenOhneFruehere(q, q, alle, 5), ["ALT_HRB_2"]);
+    await F.fruehereVermerken(q, { companyId: "ALT_HRB_2", listen: 1, fehler: null });
+    await F.fruehereVermerken(q, { companyId: "ALT_HRB_2", listen: 0, fehler: "spaeter" });
+    assert.deepEqual((await db.query(`SELECT listen, fehler FROM "GesellschafterlisteFruehere" WHERE "companyId" = 'ALT_HRB_2'`)).rows, [{ listen: 1, fehler: null }], "ein Fehlversuch nimmt Erledigtes nicht zurueck");
   });
 }
 

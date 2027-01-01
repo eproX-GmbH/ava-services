@@ -2029,5 +2029,32 @@
       "compleadly-rueckmeldungen",
       "kontaktstrecke-antworten"
     ]
+  },
+  {
+    "frage": "nur chefs die jünger als 60 sind sollen durch den workflow kommen",
+    "erwartet": "workflow-altersgrenze"
+  },
+  {
+    "frage": "der workflow hat herrn müller aussortiert obwohl er jung genug ist",
+    "erwartet": "workflow-altersgrenze"
+  },
+  {
+    "frage": "wieso wird beim workflow das geburtsjahr nicht berücksichtigt",
+    "erwartet": "workflow-altersgrenze"
+  },
+  {
+    "frage": "wer ist aus der gmbh als gesellschafter ausgeschieden",
+    "erwartet": "gesellschafter-seit"
+  },
+  {
+    "frage": "liest ava auch alte gesellschafterlisten von selbst",
+    "erwartet": "gesellschafter-seit"
+  },
+  {
+    "frage": "in der gesellschafterliste steht eine andere hrb nummer",
+    "erwartet": [
+      "gesellschafter",
+      "gesellschafterliste-wartet"
+    ]
   }
 ]

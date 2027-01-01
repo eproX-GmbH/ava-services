@@ -4,6 +4,7 @@
 
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { WorkflowCatalogEntry } from "../../shared/workflow-types";
+import { ergebnisFelder } from "./ergebnisfelder";
 
 /**
  * Nie als Node (Operator 2026-09-09: Workflows duerfen nur fachliche
@@ -86,8 +87,7 @@ export function isToolAllowedInWorkflows(name: string): boolean {
   return !NOT_ALLOWED_RE.test(name);
 }
 
-/** Bekannte Listen-Schluessel, unter denen Tools ihre Zeilen liefern. */
-export const OUTPUT_LIST_KEYS = ["items", "rows", "candidates", "companies", "contacts", "results", "records", "entries", "matches", "ergebnisse", "kandidaten", "firmen", "personen", "messages", "alerts", "deals", "owners", "associations", "jeTag", "hits"];
+export { OUTPUT_LIST_KEYS } from "./ergebnisfelder";
 
 export const LOGIC_NODES: WorkflowCatalogEntry[] = [
   { type: "trigger", label: "Start", category: "Ablauf", summary: "Ausloeser des Workflows (manuell, Zeitplan, Ereignis, Chat). Ereignisse: alert.created (neue Meldung; filter { kind: [...] }), radar.newHot, radar.erstlauf (einmalig nach dem ersten Radar-Lauf eines neuen Kontos; ohne Firma), mail.inbound, import.finished, linkedin.lead (neuer Lead aus einem beobachteten Post; Payload leadId, konfidenz, person, firma, discoveryId), dienst.ereignis (Rueckkanal eines verbundenen Dienstes, z. B. CompLeadly „Lead hat geantwortet“; Payload dienst, typ, name, firma, position, linkedin, personId, companyId; filter z. B. { dienst: 'compleadly', typ: 'lead_replied' }) — ein Ereignis = ein Lauf.", parameters: { type: "object", properties: {} }, write: false, actionKind: "read", costClass: "frei" },
@@ -120,6 +120,7 @@ export function buildCatalog(registry: ToolRegistry): WorkflowCatalogEntry[] {
         write: kind !== "read",
         actionKind: kind,
         costClass: toolCostClass(t.name),
+        liefert: ergebnisFelder(t.name, { schema: t.ergebnisSchema }),
       };
     })
     .sort((a, b) => a.category.localeCompare(b.category) || a.type.localeCompare(b.type));

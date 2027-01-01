@@ -946,6 +946,15 @@ model VerflechtungErzwungen {
   fruehere  Int      @default(0)
 }
 
+/// Firmen, deren fruehere Gesellschafterlisten geprueft sind ("Gesellschafter seit",
+/// lib/fruehere-listen.ts). Mit `fehler` wird der Versuch nach einigen Tagen wiederholt.
+model GesellschafterlisteFruehere {
+  companyId  String   @id
+  geprueftAt DateTime @default(now())
+  listen     Int      @default(0)
+  fehler     String?
+}
+
 // ---- Relevanz (docs/PLAN_RELEVANZ.md) --------------------------------------
 // Naehe = wie nah ein Nutzer an einer Firma oder Person dran ist, abgeleitet
 // aus seinem eigenen Verhalten. Streng getrennt nach tenantId UND actorId:

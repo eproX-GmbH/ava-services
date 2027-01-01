@@ -39,6 +39,12 @@ const res = spawnSync(
 if ((res.status ?? 1) !== 0) process.exit(res.status ?? 1);
 
 // v0.1.601 — End-to-End-Test der Engine mit Stub-Tools.
+// Ergebnisfelder aus den Typen: veraltet heisst, AVA kennt neue Felder beim Bauen nicht.
+const felder = spawnSync(process.execPath, [join(here, "generate-ergebnisfelder.mjs"), "--check"], { stdio: "inherit", cwd: root });
+if ((felder.status ?? 1) !== 0) process.exit(felder.status ?? 1);
+const angaben = spawnSync(process.execPath, ["--import", "tsx", join(here, "_test-workflows-felder.inner.mjs")], { stdio: "inherit", cwd: root });
+if ((angaben.status ?? 1) !== 0) process.exit(angaben.status ?? 1);
+
 const engine = spawnSync(
   process.execPath,
   ["--import", "tsx", join(here, "_test-workflows-engine.inner.mjs")],

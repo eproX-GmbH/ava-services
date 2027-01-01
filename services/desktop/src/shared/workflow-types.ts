@@ -330,6 +330,18 @@ export interface WorkflowCatalogEntry {
   outputPath?: string;
   /** Kostenklasse fuer die Schaetzung vor dem Lauf. */
   costClass: "frei" | "kontingent" | "ki" | "extern";
+  /** Felder, die ein Folgeschritt in $json findet; null = nicht bekannt (verbundener Dienst). */
+  liefert?: WorkflowErgebnisFelder | null;
+}
+
+/** Sicht eines Folgeschritts auf das Ergebnis eines Schritts. */
+export interface WorkflowErgebnisFelder {
+  /** Liste im Ergebnis, die in Eintraege aufgeteilt wird; null = das Ergebnis ist ein Eintrag. */
+  liste: string | null;
+  /** Feldname → Art (text, zahl, ja/nein, liste, objekt, |null = kann fehlen). */
+  felder: Record<string, string>;
+  /** Abschliessend? Nur dann laesst sich sagen, dass es ein Feld nicht gibt. */
+  vollstaendig: boolean;
 }
 
 export interface WorkflowListEntry {

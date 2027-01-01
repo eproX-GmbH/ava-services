@@ -52,7 +52,11 @@ export function PersonDetail() {
   const aktuelleRollen = p.rollen.filter((r) => !r.bis);
   const fruehereRollen = p.rollen.filter((r) => r.bis);
   const aktuelleBeteiligungen = p.beteiligungen.filter((b) => b.aktuell);
-  const firmen = new Set([...p.rollen.map((r) => r.companyId), ...p.beteiligungen.map((b) => b.companyId)]);
+  const firmen = new Set([...aktuelleRollen.map((r) => r.companyId), ...aktuelleBeteiligungen.map((b) => b.companyId)]);
+  const frueher = new Set([...p.rollen, ...p.beteiligungen].map((x) => x.companyId).filter((c) => !firmen.has(c)));
+  // Nur in aelteren Listen genannt: heute nicht mehr beteiligt. Juengste Liste je Firma (kommt absteigend).
+  const beteiligtAn = new Set(aktuelleBeteiligungen.map((b) => b.companyId));
+  const ehemalig = p.beteiligungen.filter((b, i, alle) => !beteiligtAn.has(b.companyId) && alle.findIndex((x) => x.companyId === b.companyId) === i);
 
   return (
     <section className="page" style={{ display: "grid", gap: "1.5rem" }}>
@@ -65,6 +69,7 @@ export function PersonDetail() {
         </h2>
         <p className="muted" style={{ margin: 0 }}>
           {[p.geburtsjahr ? `Jahrgang ${p.geburtsjahr}` : null, p.wohnort].filter(Boolean).join(" · ") || "Keine weiteren Angaben"} · verbunden mit {firmen.size} {firmen.size === 1 ? "Firma" : "Firmen"}
+          {frueher.size > 0 ? `, früher mit ${frueher.size} weiteren` : ""}
         </p>
         {(p.namensvarianten ?? []).filter((v) => v !== `${p.vorname} ${p.nachname}`).length > 0 && (
           <p className="muted small" style={{ margin: "0.2rem 0 0" }}>
@@ -143,8 +148,17 @@ export function PersonDetail() {
             </tbody>
           </table>
         )}
-        {p.beteiligungen.some((b) => !b.aktuell) && (
-          <p className="muted small">Ältere Listen: {p.beteiligungen.filter((b) => !b.aktuell).map((b) => `${b.name} (${datum(b.listeDatum)})`).join(", ")}</p>
+        {ehemalig.length > 0 && (
+          <>
+            <h4>Frühere Beteiligungen</h4>
+            <ul className="muted small">
+              {ehemalig.map((b) => (
+                <li key={`${b.companyId}-alt`}>
+                  <FirmaLink {...b} />: früher, zuletzt in der Liste vom {datum(b.listeDatum)}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </article>
     </section>

@@ -31,7 +31,8 @@ export const FRUEHERE_HOECHSTENS = 8;
 /**
  * Stand des Listen-Lesers fuer KEINE (B34, PM-2026-0081): Der Leser vor v0.1.1026 uebersah Listen,
  * die im Registerordner unter Datumsordnern liegen. Ein KEINE von davor gilt deshalb als offen.
- * Gemeinsam mit LESER_STAND (gesellschafterliste-nachholung.ts) anheben.
+ * Nur anheben, wenn der Leser Listen findet, die er vorher uebersah; fuer Verwerfungen gilt LESER_STAND
+ * (gesellschafterliste-nachholung.ts).
  */
 export const KEINE_GILT_AB = "2026-12-31T00:00:00+01:00";
 export const MAX_TIEFE = 6;

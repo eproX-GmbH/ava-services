@@ -10,7 +10,8 @@ import { PERSON_R, WURZEL_ZEICHEN, kurz, knotenGroesse, labelLage, radialLayout,
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gatewayFetch, GatewayError } from "../api/gateway";
-import { beginnBeleg, dauerText, tagText, type Beginn } from "../../../shared/person-dauer";
+import type { EhemaligerGesellschafter } from "../../../shared/gesellschafter-typen";
+import { anteilText, beginnBeleg, dauerText, tagText, type Beginn } from "../../../shared/person-dauer";
 import { FirmaUebernehmen, useIstUebernommen } from "../routes/firma-uebernehmen";
 
 type Knoten = { id: string; typ: "FIRMA" | "PERSON"; name: string; land?: string | null; registerStatus?: string | null; insolvencyStatus?: string | null; geburtsjahr?: number | null; wohnort?: string | null; tiefe: number };
@@ -18,7 +19,7 @@ type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRU
 type Netz = { companyId: string; tiefe: number; knoten: Knoten[]; kanten: Kante[]; abgeschnitten: boolean };
 type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean; seit?: Beginn | null };
 type Stand = { geprueftAt: string; listeDatum: string | null; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; format: string | null; modell: string | null; fehler: string | null; gruende: string[]; dokumentId: number | null };
-type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[]; gelesenListen?: string[] };
+type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[]; gelesenListen?: string[]; ehemaligeGesellschafter?: EhemaligerGesellschafter[] };
 // K4: Angaben laut juengstem Konzernabschluss (Gateway /konzern-angaben).
 type KonzernTochter = { id: number; name: string; sitz: string | null; land: string | null; anteilProzent: number | null; verbundenSeit: string | null; kerngeschaeft: string | null; match: { companyId: string; name: string; location: string | null; stufe?: "sicher" | "unsicher" } | null };
 type KonzernAngaben = { quelle: string | null; jahr: number | null; toechter: KonzernTochter[]; konzernmutter: KonzernTochter | null; geschaeftsfuehrung: Array<{ name: string; status: string; datum: string | null }> };
@@ -354,6 +355,45 @@ function GesellschafterName({ g }: { g: Beteiligung }) {
   );
 }
 
+/** Wer nur in frueheren Listen steht: getrennt von der Tabelle, immer mit „zuletzt in der Liste vom …“. */
+export function FruehereGesellschafter({ items }: { items: EhemaligerGesellschafter[] | undefined }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <>
+      <h4 style={{ marginBottom: "0.2rem" }}>Frühere Gesellschafter</h4>
+      <p className="muted small" style={{ marginTop: 0 }}>Stehen nur in älteren Listen und sind laut der aktuellen Liste nicht mehr beteiligt.</p>
+      <ul className="muted small vf-tabelle">
+        {items.map((e, i) => {
+          const ziel = e.typ === "FIRMA" ? (e.companyId ? `/companies/${encodeURIComponent(e.companyId)}` : null) : e.personId ? `/personen/${encodeURIComponent(e.personId)}` : null;
+          const anteil = anteilText(e.damalsProzent);
+          return (
+            <li key={`${e.name}-${e.zuletztInListeVom}-${i}`}>
+              {ziel ? <Link to={ziel}>{e.name}</Link> : e.name}: früher, zuletzt in der Liste vom {tagText(e.zuletztInListeVom)}
+              {anteil ? ` mit ${anteil}` : ""}, in der Liste vom {tagText(e.nichtMehrInListeVom)} nicht mehr genannt
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** Was beim Lesen auffiel (abweichende Nummer, Summe, Name). Die Liste gilt trotzdem: Sie liegt im Registerordner dieser Firma. */
+export function LeseHinweise({ stand }: { stand: Stand | null }) {
+  if (stand?.ergebnis !== "LISTE" || stand.gruende.length === 0) return null;
+  return (
+    <details className="bc-verlauf small" style={{ margin: "0 0 0.8rem" }}>
+      <summary>Hinweise zur Lesung ({stand.gruende.length})</summary>
+      <p className="muted small" style={{ margin: "0.4rem 0 0" }}>Die Liste liegt im Registerordner dieser Firma und gilt deshalb. Beim Lesen fiel auf:</p>
+      <ul className="muted small">
+        {stand.gruende.map((g, i) => (
+          <li key={i}>{g}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** Eine Tochter: Stammdaten-Treffer verlinkt, Übernehmen wie im Kunden-Reiter. */
 function TochterAktion({ match }: { match: NonNullable<KonzernTochter["match"]> }) {
   const uebernommen = useIstUebernommen(match.companyId);
@@ -465,7 +505,7 @@ function standText(stand: Stand): string {
   // Verworfene Lesung: als UNSICHER gespeichert oder als FEHLER mit Praefix "UNSICHER:".
   if (stand.ergebnis === "UNSICHER" || /^UNSICHER:/.test(grund)) {
     const gruende = stand.gruende.slice(0, 3).join("; ") || grund.replace(/^UNSICHER:\s*/, "") || "Lesung unsicher";
-    return `${stand.listeDatum ? `Die Liste vom ${datum(stand.listeDatum)}` : "Die zuletzt gelesene Liste"} wurde nicht übernommen (${gruende}). Lieber keine Daten als falsche. Beim nächsten Registerlauf wird sie erneut gelesen.`;
+    return `${stand.listeDatum ? `Die Liste vom ${datum(stand.listeDatum)}` : "Die zuletzt gelesene Liste"} ließ sich nicht auswerten (${gruende}). AVA liest sie später erneut.`;
   }
   return `Die Gesellschafterliste konnte am ${datum(stand.geprueftAt)} nicht gelesen werden: ${satz(grund || "ohne Angabe eines Grundes")}${OHNE_AUTOMATIK.test(grund) ? "" : " AVA versucht es automatisch erneut, solange die App läuft."}`;
 }
@@ -475,7 +515,7 @@ function listenText(listen: string[] | undefined): string | null {
   const tage = (listen ?? []).map((d) => tagText(d)).filter((t): t is string => !!t);
   if (tage.length === 0) return null;
   const grund = "„Seit mindestens“ heißt: so weit zurück nennen die gelesenen Listen die Person oder Firma ohne Lücke. Der Beginn kann früher liegen.";
-  return tage.length === 1 ? `Bisher ist nur die Liste vom ${tage[0]} gelesen. ${grund}` : `Gelesene Listen: ${tage.join(", ")}. ${grund}`;
+  return tage.length === 1 ? `Bisher ist nur die Liste vom ${tage[0]} gelesen. Liegen ältere im Registerordner, liest AVA bis zu drei davon im Hintergrund nach. ${grund}` : `Gelesene Listen: ${tage.join(", ")}. ${grund}`;
 }
 
 export function VerflechtungenTab({ id, name }: { id: string; name: string | null }) {
@@ -590,6 +630,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
         {stand && <p className="muted small">{standText(stand)}</p>}
         {/* Ein gueltiger Stand bleibt nach einem gescheiterten Versuch stehen; der Versuch steht als Hinweis daneben. */}
         {stand && (stand.ergebnis === "LISTE" || stand.ergebnis === "KEINE") && stand.fehler && <p className="muted small">{satz(stand.fehler)}</p>}
+        <LeseHinweise stand={stand} />
         {lesenAnbieten && (
           <div style={{ display: "flex", gap: "0.8rem", alignItems: "center", flexWrap: "wrap", margin: "0.4rem 0 0.8rem" }}>
             <button type="button" className="secondary" onClick={() => jetztLesen.mutate()} disabled={jetztLesen.isPending || wartetAufLauf(leseAnstoss, stand)}>
@@ -646,6 +687,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
           // Nur mit Antwort ohne Stand; bei einem Fehler (auch 404) steht der Hinweis schon oben.
           gesellschafter.data && !stand && <p className="muted">{ohneStandHinweis}</p>
         )}
+        <FruehereGesellschafter items={gesellschafter.data?.ehemaligeGesellschafter} />
         {fruehereAnbieten && (
           <div style={{ marginTop: "0.8rem" }}>
             {listenHinweis && <p className="muted small">{listenHinweis}</p>}

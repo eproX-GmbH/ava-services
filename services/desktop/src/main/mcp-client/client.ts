@@ -15,6 +15,8 @@ export interface McpWerkzeugBeschreibung {
   title?: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  /** Aufbau des Ergebnisses, wenn der Dienst ihn nennt. */
+  outputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean; title?: string };
 }
 
@@ -128,6 +130,7 @@ export class McpVerbindung {
           title: t.title,
           description: t.description,
           inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: "object", properties: {} },
+          ...(t.outputSchema && typeof t.outputSchema === "object" ? { outputSchema: t.outputSchema as Record<string, unknown> } : {}),
           annotations: t.annotations as McpWerkzeugBeschreibung["annotations"],
         });
       }

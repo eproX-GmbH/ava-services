@@ -12,7 +12,7 @@ schlagworte: [firmenstatus, insolvenz, insolvenzantrag, löschung, gelöscht, li
 aktionen:
   - { art: app_oeffnen, ziel: meldungen, label: "Meldungen öffnen" }
   - { art: chat_vorschlag, ziel: "Zeig mir meine Meldungen zum Firmenstatus", label: "Statusmeldungen zeigen" }
-stand: 2026-12-25
+stand: 2027-01-01
 ---
 Den Registerstatus deiner aktiven Firmen prüfe ich alle sechs Stunden. Ändert er sich, melde ich es genau einmal:
 
@@ -23,4 +23,4 @@ Betrifft es auf einmal mehr als drei deiner Firmen, etwa bei der ersten Prüfung
 
 Dringende Meldungen kommen auch in Ruhezeiten und unabhängig von der eingestellten Wichtigkeit auf allen eingeschalteten Wegen an. Prüf vor Angebot oder Ansprache die Details in der Firma.
 
-Falls deine Organisation die Verflechtungen freigeschaltet hat, melde ich außerdem einen Gesellschafterwechsel, sobald im Handelsregister eine neue Gesellschafterliste liegt: wer neu ist, wer weg ist, wessen Anteil sich geändert hat. Die erste Liste einer Firma zählt nicht als Wechsel.
+Falls deine Organisation die Verflechtungen freigeschaltet hat, melde ich außerdem einen Gesellschafterwechsel, sobald im Handelsregister eine neue Gesellschafterliste liegt: wer neu ist, wer weg ist, wessen Anteil sich geändert hat. Die erste Liste einer Firma zählt nicht als Wechsel, und auch nicht, wenn ich ältere Listen nachlese.

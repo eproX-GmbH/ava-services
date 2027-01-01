@@ -110,5 +110,16 @@ console.log("Fehler verschlucken keine Wechsel");
   await w.pruefeJetzt();
   check(/ohne Firmenliste/.test(z.protokoll.at(-1).metadata.grund), "anderes Antwortformat fällt auf statt still nichts zu prüfen");
 }
+console.log("Gesellschafterwechsel");
+{
+  const { z, w } = aufbau([firma(1, { gesellschafterStand: "2024-05-05|a" })], { stand: {} });
+  await w.pruefeJetzt();
+  z.firmen = [firma(1, { gesellschafterStand: "2024-05-05|b" })];
+  await w.pruefeJetzt();
+  check(z.gemeldet.length === 0, "dieselbe Liste neu gelesen (ältere Listen inzwischen bekannt): keine Meldung");
+  z.firmen = [firma(1, { gesellschafterStand: "2026-12-01|c" })];
+  await w.pruefeJetzt();
+  check(z.gemeldet.length === 1 && /^Gesellschafterwechsel: Firma 1/.test(z.gemeldet[0].headline), "Liste mit neuerem Datum: eine Meldung");
+}
 console.log(fails ? `\n${fails} Fehler` : "\nalles ok");
 process.exit(fails ? 1 : 0);

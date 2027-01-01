@@ -44,6 +44,8 @@ export interface Tool<TArgs = unknown, TResult = unknown> {
   category?: string;
   /** JSON Schema, surfaced to the model via /api/chat `tools[]`. */
   parameters: Record<string, unknown>;
+  /** JSON-Schema des Ergebnisses, wenn ein verbundener Dienst es nennt (workflows/ergebnisfelder.ts). */
+  ergebnisSchema?: unknown;
   /** Throw on invalid args; orchestrator catches and emits an error frame. */
   parseArgs(raw: unknown): TArgs;
   run(args: TArgs, ctx: ToolContext): Promise<TResult>;

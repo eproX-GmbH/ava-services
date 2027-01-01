@@ -16,6 +16,35 @@ import { isProcessingPaused, PROCESSING_PAUSED_MESSAGE } from "../../processing-
 import { auswerten, domainVon, namenZerlegen, namensBeleg, suchAnfragen, trefferBewerten, zusatzAnfrage, zusatzAnfrageNoetig, type Fund, type SuchTreffer } from "../person-recherche";
 import { ABFRAGE_FEHLER_HOECHSTENS, hatLuecke, NACHFRAGEN_HOECHSTENS, neueLuecke, nochOffen, TAKT_MS, warteFristMs, wartenHinweis, type EntscheiderLuecken } from "../entscheider-warten";
 import { workflowLauf } from "../../workflows/lauf-kontext";
+import type { EntscheiderPerson, EntscheiderStand, GesellschafterAntwort } from "../../../shared/gesellschafter-typen";
+import { altersgrenzeText, inAltersgrenze, type Altersgrenze } from "../../../shared/person-dauer";
+
+/** Person, die eine Altersgrenze nicht erfuellt oder deren Alter dafuer nicht reicht. */
+type AltersAuslassung = { person: string; companyId: string; companyName: string | null; status: "uebersprungen"; grund: string; fehlt?: string };
+
+/** Altersgrenze anwenden; niemand faellt ohne Name und Grund heraus. */
+export function nachAltersgrenze(personen: EntscheiderPerson[], grenze: Altersgrenze, heute: Date = new Date()): { personen: EntscheiderPerson[]; ausgelassen: AltersAuslassung[] } {
+  if (grenze.mindestens == null && grenze.hoechstens == null) return { personen, ausgelassen: [] };
+  const ausgelassen: AltersAuslassung[] = [];
+  const bleiben = personen.filter((p) => {
+    const urteil = inAltersgrenze(p, grenze, heute);
+    if (urteil === "ja") return true;
+    ausgelassen.push({
+      person: p.name,
+      companyId: p.companyId,
+      companyName: p.firma,
+      status: "uebersprungen",
+      ...(urteil === "nein"
+        ? { grund: `Außerhalb der Altersgrenze (${altersgrenzeText(grenze)}).` }
+        : {
+            grund: p.geburtsjahr == null ? "Ohne Altersangabe: Im Register steht kein Geburtsdatum." : `Nur das Geburtsjahr ist bekannt, und es reicht für die Altersgrenze (${altersgrenzeText(grenze)}) nicht aus.`,
+            fehlt: "alter",
+          }),
+    });
+    return false;
+  });
+  return { personen: bleiben, ausgelassen };
+}
 
 /** P10 — Felder des Steckbriefs (Register-Grunddaten), die auch fuer ruhende Firmen sichtbar sind. */
 const STECKBRIEF_FELDER = ["id", "name", "legalName", "legalForm", "registerType", "registerNumber", "districtCourt", "location", "city", "street", "zipCode", "country", "registerStatus", "closedAt", "insolvencyStatus", "insolvencyAt", "uid"] as const;
@@ -180,17 +209,14 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
       "Bei LISTE oder KEINE mit `fehler` ist nur ein spaeterer Leseversuch gescheitert, die Liste bleibt gueltig. Kein `stand` bei einer HRB-Firma = noch nicht gelesen, AVA holt es im Hintergrund nach. " +
       "`seit` je Gesellschafter = Datum der aeltesten gelesenen Liste, seit der er ohne Luecke genannt ist; `mindestens: true` heisst, der wirkliche Beginn kann frueher liegen (so sagen: 'seit mindestens …', nie als Eintrittsdatum). `gelesenListen` nennt die Daten aller gelesenen Listen; " +
-      "ist es nur eine und will der Nutzer weiter zurueck, bietet company_network_deepen mit `fruehereListen` die aelteren an. " +
+      "bis zu drei fruehere Listen liest AVA im Hintergrund von selbst nach; will der Nutzer weiter zurueck oder nicht warten, bietet company_network_deepen mit `fruehereListen` die aelteren an. " +
+      "`ehemaligeGesellschafter` stehen nur in frueheren Listen und sind HEUTE NICHT MEHR beteiligt (`zuletztInListeVom` = juengste gelesene Liste mit ihnen, `nichtMehrInListeVom` = naechste Liste ohne sie, `damalsProzent`): immer ausdruecklich als frueher nennen ('war bis mindestens … Gesellschafter'), nie zu den Gesellschaftern, Quoten oder Entscheidern zaehlen. " +
       "Nur fuer HRB-Firmen; HRA-Firmen haben keine Gesellschafterliste. Wer von den Geschaeftsfuehrern beteiligt ist (auch ueber eine Holding) und welches LinkedIn-Profil dazugehoert, liefert company_entscheider fertig zusammengefuehrt.",
     parameters: { type: "object", properties: { companyId: { type: "string" } }, required: ["companyId"] },
     schema: yup.object({ companyId: yup.string().trim().min(1).required() }).noUnknown(true),
     run: async (args, c) =>
-      gateway.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(args.companyId)}/shareholders`, { signal: c.signal }),
-    preview: (r) => {
-      const g = ((r as { gesellschafter?: unknown[] }).gesellschafter ?? []).length;
-      const st = (r as { stand?: { ergebnis?: string } | null }).stand?.ergebnis ?? "ungeprueft";
-      return `${g} Gesellschafter, Stand ${st}`;
-    },
+      gateway.request<GesellschafterAntwort>(`/v1/companies/${encodeURIComponent(args.companyId)}/shareholders`, { signal: c.signal }),
+    preview: (r) => `${(r.gesellschafter ?? []).length} Gesellschafter, Stand ${r.stand?.ergebnis ?? "ungeprueft"}`,
   });
 
   // Entscheider (Umsetzungskatalog 2026-12-13, B11): Registerblatt, Gesellschafterliste (auch ueber
@@ -202,7 +228,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "Entscheider einer Firma in EINEM Ergebnis: jede Person des Registerblatts mit Rolle (`istOrgan` = Geschaeftsfuehrer, Vorstand, Inhaber; Prokuristen nicht), " +
       "Beteiligung laut Gesellschafterliste (`istGesellschafter` und `anteilProzent` = selbst eingetragen; `mittelbarBeteiligt` und `anteilMittelbarProzent` = ueber eine zwischengeschaltete Firma wie eine Holding, deren Liste AVA durchrechnet; `beteiligt` und `anteilGesamtProzent` = beides zusammen) " +
       "und dem zugeordneten Kontakt (`linkedin` = Profiladresse, `linkedinSicher`, `email` mit `emailStatus`, `telefon`, `position`). `geschaeftsfuehrenderGesellschafter` = Organ UND beteiligt; `beherrschend` = haelt zusammen mehr als die Haelfte (Zusatzangabe, kein Teil des Urteils). " +
-      "`alter` = volle Jahre laut Register; `geschaeftsfuehrerSeit` und `gesellschafterSeit` = Beginn in DIESER Gesellschaft (`mindestens: true` = nur so weit zurueck belegt, 'seit mindestens' sagen). " +
+      "`alter` = volle Jahre laut Register (null, wenn das Register kein volles Geburtsdatum nennt; `geburtsjahr` kann trotzdem bekannt sein); `geschaeftsfuehrerSeit` und `gesellschafterSeit` = Beginn in DIESER Gesellschaft (`mindestens: true` = nur so weit zurueck belegt, 'seit mindestens' sagen). " +
       "`abweichung` = die Gesellschafterliste nennt vermutlich dieselbe Person mit anderem Namen oder Geburtsdatum (`registerName`, `listenName`); dann sind Beteiligung und Quote null: beide Namen nennen und den Nutzer entscheiden lassen, nie selbst gleichsetzen. " +
       "Fehlt fuer das Urteil etwas (Registerblatt ohne Rollen, Gesellschafterliste der Firma oder einer Holding nie gelesen), holt das Werkzeug es SELBST nach und wartet auf das Ergebnis: im Chat kurz, im Workflow-Lauf bis zu 5 Minuten je Firma (`warteMinuten` aendert das, 0 = nicht warten; `nachholen: false` = nur lesen; im Trockenlauf eines Workflows wird nie etwas angestossen). " +
       "`nachgeholt` nennt, was angestossen und was ausgelassen wurde (mit Grund), `wartet` sagt, wenn der Abruf noch laeuft; dann spaeter erneut fragen. Mit `nur: 'ggf'` und ohne Treffer nennt `hinweis`, ob niemand geschaeftsfuehrender Gesellschafter ist oder ob das Urteil noch aussteht. Nur Firmen aus dem Bestand des Nutzers werden nachgeholt. " +
@@ -210,12 +236,15 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "`stand` sagt, ob Register, Gesellschafterliste und Kontakte da sind, laufen oder fehlen; `hinweise` der Firma nennt den naechsten Schritt. " +
       "Fuer Fragen und Workflows zu geschaeftsfuehrenden Gesellschaftern, Inhabern oder 'wer entscheidet und haelt Anteile' IMMER dieses Werkzeug nehmen, statt Register, company_shareholders und company_contacts selbst ueber Namen zu verbinden. " +
       "`nur`: 'ggf' = nur geschaeftsfuehrende Gesellschafter, 'organe' = nur Geschaeftsleitung, sonst alle Personen des Registerblatts. " +
+      "ALTERSGRENZE: `alterMindestens` und `alterHoechstens` (volle Jahre, einschliesslich) statt eines eigenen Filters auf `alter`: Ist nur das Geburtsjahr bekannt, zaehlt es, wenn es fuer die Grenze eindeutig reicht. Wer herausfaellt, steht mit Name und Grund in `ausgelassen`; Personen ohne Altersangabe dem Nutzer nennen. " +
       "Fehlt nur das LinkedIn-Profil einer Person, person_recherche mit ihrem Namen und DIESER Firma aufrufen (nicht mit der Holding: die Person arbeitet bei dieser Firma). Nur deutsche Registerfirmen; die Beteiligung gibt es nur bei HRB-Firmen mit freigeschalteten Verflechtungen.",
     parameters: {
       type: "object",
       properties: {
         companyId: { type: "string" },
         nur: { type: "string", enum: ["alle", "organe", "ggf"], description: "Standard alle" },
+        alterMindestens: { type: "integer", minimum: 0, maximum: 120, description: "Nur Personen ab diesem Alter (volle Jahre)" },
+        alterHoechstens: { type: "integer", minimum: 0, maximum: 120, description: "Nur Personen bis einschliesslich dieses Alters, z. B. 59 fuer 'juenger als 60'" },
         nachholen: { type: "boolean", description: "Standard true: fehlende Registerdaten selbst abrufen. false = nur lesen." },
         warteMinuten: { type: "number", minimum: 0, maximum: 60, description: "So lange auf nachgeholte Daten warten. Standard: im Chat 1,5, im Workflow-Lauf 5." },
       },
@@ -225,12 +254,15 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       .object({
         companyId: yup.string().trim().min(1).required(),
         nur: yup.string().oneOf(["alle", "organe", "ggf"]).optional(),
+        alterMindestens: yup.number().integer().min(0).max(120).optional(),
+        alterHoechstens: yup.number().integer().min(0).max(120).optional(),
         nachholen: yup.boolean().optional(),
         warteMinuten: yup.number().min(0).max(60).optional(),
       })
       .noUnknown(true),
     run: async (args, c) => {
-      type Antwort = { personen?: Array<{ istOrgan?: boolean | null; geschaeftsfuehrenderGesellschafter?: boolean | null }>; luecken?: EntscheiderLuecken } & Record<string, unknown>;
+      type Antwort = { companyId: string; name: string | null; stand: EntscheiderStand; gesellschafterliste: { gelesen: boolean | null; gesellschafter: number | null; quelle: string | null; hinweis: string | null }; personen?: EntscheiderPerson[]; luecken?: EntscheiderLuecken; hinweise: string[] };
+      if (args.alterMindestens != null && args.alterHoechstens != null && args.alterMindestens > args.alterHoechstens) return { error: "Altersgrenze: alterMindestens ist groesser als alterHoechstens." };
       const pfad = `/v1/companies/${encodeURIComponent(args.companyId)}/entscheider`;
       let r = await gateway.request<Antwort>(pfad, { signal: c.signal });
 
@@ -310,7 +342,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       }
 
       const alle = r.personen ?? [];
-      const personen = args.nur === "ggf" ? alle.filter((p) => p.geschaeftsfuehrenderGesellschafter === true) : args.nur === "organe" ? alle.filter((p) => p.istOrgan === true) : alle;
+      const gewaehlt = args.nur === "ggf" ? alle.filter((p) => p.geschaeftsfuehrenderGesellschafter === true) : args.nur === "organe" ? alle.filter((p) => p.istOrgan === true) : alle;
+      const { personen, ausgelassen } = nachAltersgrenze(gewaehlt, { mindestens: args.alterMindestens, hoechstens: args.alterHoechstens });
       // Wer nicht entscheidbar ist, faellt bei 'ggf' nicht still weg: die Zahl steht daneben.
       const offen = alle.filter((p) => p.istOrgan !== false && p.geschaeftsfuehrenderGesellschafter === null).length;
       const wartet = darfNachholen ? wartenHinweis(r.luecken, unterwegs) : null;
@@ -318,7 +351,9 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       // schreibt ihn ins Protokoll des Schritts (runner-items.ts); vorher fiel die Firma still
       // heraus, und "noch nicht entscheidbar" sah aus wie "kein geschaeftsfuehrender Gesellschafter".
       const hinweis =
-        args.nur === "ggf" && personen.length === 0
+        ausgelassen.length > 0 && personen.length === 0
+          ? `${gewaehlt.length === 1 ? "Die gefundene Person fällt" : `Alle ${gewaehlt.length} gefundenen Personen fallen`} wegen der Altersgrenze (${altersgrenzeText({ mindestens: args.alterMindestens, hoechstens: args.alterHoechstens })}) heraus.`
+          : args.nur === "ggf" && personen.length === 0
           ? wartet
             ? `Noch kein Urteil: ${wartet}`
             : offen > 0
@@ -331,6 +366,8 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
         ...r,
         personen,
         ...(hinweis ? { hinweis } : {}),
+        // Eigene Liste mit Name und Grund; der Workflow schreibt sie ins Protokoll (runner-items.ts).
+        ...(ausgelassen.length > 0 ? { ausgelassen } : {}),
         ...(args.nur === "ggf" && offen > 0 ? { nichtEntscheidbar: offen } : {}),
         ...(nachgeholt && (nachgeholt.angestossen.length > 0 || nachgeholt.ausgelassen.length > 0) ? { nachgeholt } : {}),
         ...(wartet ? { wartet } : {}),
@@ -437,7 +474,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     name: "verflechtungen_person",
     description:
       "Person aus Gesellschafterlisten und Geschaeftsfuehrung (Id aus company_network oder company_shareholders, Feld personId): Name, Geburtsjahr, Wohnort, Rollen je Firma (GESCHAEFTSFUEHRER, GESELLSCHAFTER, PROKURIST mit von/bis) und Beteiligungen mit Quote. " +
-      "Zeigt, in welchen Firmen dieselbe Person steckt.",
+      "Zeigt, in welchen Firmen dieselbe Person steckt. Beteiligungen mit `aktuell: false` stammen aus aelteren Listen; gibt es zur selben Firma keine mit `aktuell: true`, ist die Person dort HEUTE NICHT MEHR beteiligt (als frueher nennen). Rollen mit `bis` sind beendet.",
     parameters: { type: "object", properties: { personId: { type: "string" } }, required: ["personId"] },
     schema: yup.object({ personId: yup.string().trim().min(3).required() }).noUnknown(true),
     run: async (args, c) => gateway.request<Record<string, unknown>>(`/v1/verflechtungen/personen/${encodeURIComponent(args.personId)}`, { signal: c.signal }),
@@ -1696,7 +1733,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       ]);
       const domain = domainVon(profil?.url ?? website?.companySerp?.url ?? null);
 
-      const anlegen = async (a: { linkedinUrl: string | null; xingUrl: string | null; belegUrl: string | null; rolle: string | null }): Promise<Record<string, unknown>> => {
+      const anlegen = async (a: { linkedinUrl: string | null; xingUrl: string | null; belegUrl: string | null; rolle: string | null }): Promise<{ angelegt: boolean; abgebrochen?: boolean; personId?: string; neu?: boolean; speicherFehler?: string }> => {
         const wo = a.linkedinUrl ?? a.xingUrl ?? a.belegUrl ?? "";
         const value = await c.ui.confirmAction(
           {

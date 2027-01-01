@@ -18,7 +18,8 @@
 //     ohne neuen Stand nur noch einmal am Tag (Gedaechtnis im Prozess, z. B. aeltere Producer).
 //
 // Fehlt einem Nutzer keine Liste mehr, liest derselbe Takt die Amtsdauer der Geschaeftsfuehrung nach
-// (amtsdauer-nachholung.ts, PM-2026-0107).
+// (amtsdauer-nachholung.ts, PM-2026-0107). Steht auch da nichts mehr an, folgen fruehere Listen der
+// Firmen im Bestand ("Gesellschafter seit", fruehere-listen.ts), nur bei Apps mit dem neuen Leser.
 //
 // Der Anstoss nimmt den Kurzweg der Verflechtungen (nur Register und Liste, keine Folge-Producer)
 // mit zweck "nachholung": ohne Kontingent (die Firmen sind schon im Bestand, gelesen werden nur
@@ -27,6 +28,8 @@
 
 import type pg from "pg";
 import { amtsdauerAuswahl, firmenOhneAmtsdauer } from "./amtsdauer-nachholung";
+import { getMasterDataPool } from "./discovery";
+import { FRUEHERE_JE_NUTZER, firmenOhneFruehere } from "./fruehere-listen";
 import { versionVergleich } from "./kanal";
 import { logger } from "./logger";
 import { getProducerPool } from "./producer-pools";
@@ -77,8 +80,13 @@ const VERWORFEN = /^UNSICHER:/i;
  * Datumsordnern, nimmt eine abweichende Registernummer hin, wenn der Firmenname stimmt, behaelt
  * sicher gelesene Namen ohne Betrag und trennt Beruf und Name. Erstmals gilt der Stand auch fuer
  * KEINE: "keine Liste im Registerordner" von davor wird ebenfalls einmal neu gelesen.
+ *
+ * 2027-01-01 angehoben (Patrick: "wir vertrauen dem Handelsregister"): Ab v0.1.1037 gilt die Liste im
+ * Registerordner der Firma, auch mit abweichender Nummer, anderem Namen oder unpassender Summe. Alles
+ * frueher Verworfene wird einmal neu gelesen, auch was master-data selbst verworfen hat (UNSICHER).
+ * Fuer KEINE hat sich nichts geaendert, dort bleibt es bei KEINE_GILT_AB.
  */
-export const LESER_STAND = { version: "0.1.1026", seit: KEINE_GILT_AB } as const;
+export const LESER_STAND = { version: "0.1.1037", seit: "2027-01-04T00:00:00+01:00" } as const;
 
 export type ListenStand = { ergebnis: string; fehler: string | null; geprueftAt: string } | null;
 export type Gedaechtnis = Map<string, { am: number; mal: number }>;
@@ -93,11 +101,13 @@ export interface NachholAbhaengigkeiten {
   anstossen: (p: Parameters<typeof kurzwegAnstossen>[0]) => Promise<Anstoss>;
   /** Firmen ohne Amtsdauer der Leitung (amtsdauer-nachholung.ts); fehlt sie, holt der Takt nur Listen. */
   ohneAmtsdauer?: (companyIds: string[], hoechstens: number) => Promise<string[]>;
+  /** Firmen, deren fruehere Listen noch niemand geprueft hat (fruehere-listen.ts). */
+  ohneFruehere?: (companyIds: string[], hoechstens: number) => Promise<string[]>;
   jetzt?: () => Date;
   log?: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void };
 }
 
-export type NachholBericht = { nutzer: number; kandidaten: number; angestossen: number; geparkt: number; unbekannt: number; masterDataAlt: boolean; amtsdauer?: number };
+export type NachholBericht = { nutzer: number; kandidaten: number; angestossen: number; geparkt: number; unbekannt: number; masterDataAlt: boolean; amtsdauer?: number; fruehere?: number };
 
 /** Hat diese App-Version den Leser nach LESER_STAND? Unbekannte Version: nein. */
 export function hatNeuenLeser(version: string | null | undefined): boolean {
@@ -107,7 +117,7 @@ export function hatNeuenLeser(version: string | null | undefined): boolean {
 
 /** Verworfene Lesung von vor dem Stand des Lesers: Der neue Leser kann anders urteilen. */
 export function istUeberholteVerwerfung(stand: ListenStand): boolean {
-  if (stand?.ergebnis !== "FEHLER" || !VERWORFEN.test(stand.fehler ?? "")) return false;
+  if (stand?.ergebnis !== "UNSICHER" && (stand?.ergebnis !== "FEHLER" || !VERWORFEN.test(stand.fehler ?? ""))) return false;
   const am = Date.parse(stand.geprueftAt);
   return Number.isFinite(am) && am < Date.parse(LESER_STAND.seit);
 }
@@ -148,10 +158,24 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
       const ids = bestand.filter((id) => /^[A-Z0-9]+_HRB_/.test(id) && !gesehen.has(id) && !istGesperrt(gedaechtnis.get(id), t));
       // Fehlende Listen zuerst. Eine gescheiterte Lesung haelt die Amtsdauer nicht auf, eine nie
       // gelesene schon: Dann laeuft meist noch ein Import.
-      const amtsdauer = async (): Promise<void> => {
-        if (!d.ohneAmtsdauer) return;
-        const firmen = await amtsdauerAuswahl(d.ohneAmtsdauer, bestand.filter((id) => !gesehen.has(id)), gedaechtnis, t);
+      const neuerLeser = hatNeuenLeser(u.version);
+      // Zuletzt, wenn sonst nichts ansteht: fruehere Listen, hoechstens eine Frage je Firma und Tag.
+      const fruehere = async (): Promise<void> => {
+        if (!d.ohneFruehere || !neuerLeser) return;
+        const frei = bestand.filter((id) => /^[A-Z0-9]+_HRB_/.test(id) && !gesehen.has(id) && t - (gedaechtnis.get(`fruehere|${id}`)?.am ?? 0) >= SPERRE_LANG_MS);
+        const firmen = (await d.ohneFruehere(frei, FRUEHERE_JE_NUTZER)).slice(0, FRUEHERE_JE_NUTZER);
         if (firmen.length === 0) return;
+        for (const id of firmen) {
+          gesehen.add(id);
+          gedaechtnis.set(`fruehere|${id}`, { am: t, mal: 1 });
+        }
+        const a = await d.anstossen({ tenantId: u.tenantId, userId: u.actorId, transaction: { id: nachholVorgang(u.actorId, jetzt), name: NACHHOL_VORGANG_NAME }, companyIds: firmen, zweck: "nachholung" });
+        bericht.fruehere = (bericht.fruehere ?? 0) + a.angestossen.length;
+      };
+      const amtsdauer = async (): Promise<void> => {
+        if (!d.ohneAmtsdauer) return fruehere();
+        const firmen = await amtsdauerAuswahl(d.ohneAmtsdauer, bestand.filter((id) => !gesehen.has(id)), gedaechtnis, t);
+        if (firmen.length === 0) return fruehere();
         for (const id of firmen) gesehen.add(id);
         const a = await d.anstossen({
           tenantId: u.tenantId,
@@ -168,7 +192,6 @@ export async function gesellschafterlistenNachholen(d: NachholAbhaengigkeiten, g
         continue;
       }
       const gefragt = new Set(ids);
-      const neuerLeser = hatNeuenLeser(u.version);
       bericht.nutzer++;
       const kandidaten: Array<{ companyId: string; stand: ListenStand }> = [];
       for (let i = 0; i < ids.length && kandidaten.length < NACHHOL_JE_NUTZER; i += BUENDEL) {
@@ -241,7 +264,7 @@ export async function offeneListenAusMasterData(companyIds: string[], neuerLeser
       companyIds,
       nurOffen: true,
       fehlerAelterAlsStunden: NACHHOL_FEHLER_STUNDEN,
-      ...(neuerLeser ? { keineVor: LESER_STAND.seit } : {}),
+      ...(neuerLeser ? { keineVor: KEINE_GILT_AB, unsicherVor: LESER_STAND.seit } : {}),
     });
     return r.firmen ?? [];
   } catch (err) {
@@ -264,10 +287,11 @@ export async function nachholTakt(pool: pg.Pool): Promise<NachholBericht> {
       offeneListen: offeneListenAusMasterData,
       anstossen: kurzwegAnstossen,
       ohneAmtsdauer: (ids, hoechstens) => firmenOhneAmtsdauer(getProducerPool("structured-content"), ids, hoechstens),
+      ohneFruehere: (ids, hoechstens) => firmenOhneFruehere(pool, getMasterDataPool(), ids, hoechstens),
     },
     gedaechtnisProzess,
   );
   if (r.masterDataAlt) logger.warn("[gesellschafterlisten] master-data ohne Stand-Endpunkt, Nachholung ausgesetzt");
-  else if (r.angestossen || r.geparkt || r.unbekannt || r.amtsdauer) logger.info(r, "[gesellschafterlisten] Nachholung");
+  else if (r.angestossen || r.geparkt || r.unbekannt || r.amtsdauer || r.fruehere) logger.info(r, "[gesellschafterlisten] Nachholung");
   return r;
 }

@@ -36,4 +36,22 @@ pruefe("Unbekanntes fehlt einzeln, 0 Prozent ist keine Beteiligung", () => {
   assert.deepEqual(P.angabenTeile({ alter: null, anteilProzent: 0 }, heute), []);
   assert.deepEqual(P.angabenTeile({ alter: 58, geschaeftsfuehrerSeit: b("2010-01-15"), anteilProzent: 33.333 }, heute).map((t) => t.text), ["58 Jahre", "Geschäftsführer seit 16 Jahren", "33,33 % beteiligt"]);
 });
+pruefe("Altersgrenze mit vollem Geburtsdatum: genau, Grenzen eingeschlossen", () => {
+  const u = (alter: number, g: object) => P.inAltersgrenze({ alter }, g, heute);
+  assert.deepEqual([u(59, { hoechstens: 59 }), u(60, { hoechstens: 59 }), u(30, { mindestens: 30 }), u(29, { mindestens: 30, hoechstens: 59 })], ["ja", "nein", "ja", "nein"]);
+});
+pruefe("Altersgrenze nur mit Geburtsjahr: zaehlt, wenn es eindeutig reicht", () => {
+  // Am 28.12.2026 ist Jahrgang 1967 58 oder 59, Jahrgang 1966 59 oder 60, Jahrgang 1965 60 oder 61.
+  const u = (geburtsjahr: number, g: object, am = heute) => P.inAltersgrenze({ alter: null, geburtsjahr }, g, am);
+  assert.deepEqual([u(1967, { hoechstens: 59 }), u(1966, { hoechstens: 59 }), u(1965, { hoechstens: 59 })], ["ja", "offen", "nein"]);
+  assert.deepEqual([u(1996, { mindestens: 30 }), u(1995, { mindestens: 30 })], ["offen", "ja"]);
+  // Am letzten Tag des Jahres hatte jeder Jahrgang Geburtstag.
+  assert.equal(u(1966, { hoechstens: 59 }, new Date(2026, 11, 31)), "nein");
+  assert.equal(u(1966, { hoechstens: 60 }, new Date(2026, 11, 31)), "ja");
+});
+pruefe("Altersgrenze ohne Angabe: offen, nie stillschweigend drin oder draussen", () => {
+  assert.equal(P.inAltersgrenze({}, { hoechstens: 59 }, heute), "offen");
+  assert.equal(P.altersgrenzeText({ mindestens: 30, hoechstens: 59 }), "zwischen 30 und 59 Jahren");
+  assert.equal(P.altersgrenzeText({ mindestens: 30 }), "mindestens 30 Jahre");
+});
 console.log(`person-dauer: ${n} Pruefungen bestanden`);

@@ -36,7 +36,10 @@ import type {
 import type { WorkflowStore, WorkflowState } from "./store";
 import { isToolAllowedInWorkflows, toolActionKind } from "./catalog";
 import { versandStreng } from "../agent/versand";
-import { resultToItems, uebersprungeneAus, uebersprungenHinweise, type Uebersprungen } from "./runner-items";
+import { filterHinweise, namenKlammer, resultToItems, uebersprungeneAus, uebersprungenHinweise, werIst, type Aussortiert, type Uebersprungen } from "./runner-items";
+import { fehlendeAngaben } from "./feld-pruefung";
+import { Herkunft, personImEintrag } from "./herkunft";
+import { istEinEintrag, merkeErgebnisFelder } from "./ergebnisfelder";
 import { engstelleText, ersteEngstelle } from "./engstelle";
 import { AUFRAEUMEN_WERKZEUG, liefertVorschau, mitWorkflowLauf, prueftDoppelSelbst } from "./lauf-kontext";
 import { AUFRAEUMEN_FRIST_TAGE, aufraeumText, bestandMerken, bringtFirmen, raeumeAuf, vorgaengeAus, vorgangsLage, type AufraeumDeps } from "./aufraeumen";
@@ -457,7 +460,7 @@ export class WorkflowRunner {
       execution,
       signal: abort.signal,
       nodeOutputs: new Map(),
-      pairedFrom: new Map(),
+      herkunft: new Herkunft(),
       state,
       depth,
       mailsSent: 0,
@@ -471,6 +474,7 @@ export class WorkflowRunner {
       importe: opts.importe ?? execution.importe ?? null,
       itemKontexte: new Map(),
       itemPlatzhalter: new Map(),
+      ohneAngabe: new Map(),
       freigegebeneSchritte: new Set(),
       zeitlimit,
     };
@@ -493,6 +497,7 @@ export class WorkflowRunner {
         const c = opts.continueAt;
         for (const [name, outs] of opts.resumeFrom.doneOutputs) ctx.nodeOutputs.set(name, outs);
         ctx.nodeOutputs.set(c.node, [c.items]);
+        ctx.herkunft.ausGespeichertem(def, ctx.nodeOutputs);
         const now = new Date().toISOString();
         (execution.nodeRuns[c.node] ??= []).push({ startedAt: now, finishedAt: now, status: "success", inputItems: 0, outputItems: [c.items.length], output: [truncateItems(c.items)], hinweise: [c.hinweis] });
         this.deps.emit({ kind: "node-finished", executionId: execution.id, workflowId: def.id, node: c.node, run: execution.nodeRuns[c.node]!.at(-1)! });
@@ -507,6 +512,7 @@ export class WorkflowRunner {
         // Ausgaben werden an die Nachfolger geliefert; der unterbrochene Node
         // (Warten) laeuft neu an.
         for (const [name, outs] of opts.resumeFrom.doneOutputs) ctx.nodeOutputs.set(name, outs);
+        ctx.herkunft.ausGespeichertem(def, ctx.nodeOutputs);
         await this.runGraph(ctx, new Set(def.nodes.map((n) => n.name)), [], null, opts.resumeFrom.doneOutputs);
       } else {
         const start =
@@ -726,13 +732,14 @@ export class WorkflowRunner {
       const onError = node.onError ?? "stop";
       if (ctx.signal.aborted || msg === "aborted") throw err;
       if (onError === "continue") outputs = [inputItems];
-      else if (onError === "errorOutput") outputs = [[], inputItems.map((it) => ({ json: { ...it.json, error: msg }, pairedItem: it.pairedItem }))];
+      else if (onError === "errorOutput") outputs = [[], inputItems.map((it, i) => ({ json: { ...it.json, error: msg }, pairedItem: { item: i } }))];
       else {
         run.finishedAt = new Date().toISOString();
         this.deps.emit({ kind: "node-finished", executionId: execution.id, workflowId: ctx.def.id, node: node.name, run });
         throw new Error(`Node „${node.name}“: ${msg}`);
       }
     }
+    outputs = ctx.herkunft.merken(node.name, inputItems, outputs);
     ctx.nodeOutputs.set(node.name, outputs);
     run.outputItems = outputs.map((o) => o.length);
     run.output = outputs.map((o) => truncateItems(o));
@@ -818,7 +825,7 @@ export class WorkflowRunner {
       itemIndex,
       inputItems: items,
       nodeOutput: (name) => ctx.nodeOutputs.get(name)?.[0],
-      pairedIndex: (name) => this.pairedIndexFor(ctx, node.name, name, item),
+      pairedItem: (name) => ctx.herkunft.von(name, item),
       vars: Object.fromEntries(Object.entries(ctx.def.variables).map(([k, v]) => [k, v.value])),
       run: { index: 0, executionId: ctx.execution.id, workflowName: ctx.def.name, dryRun: ctx.execution.dryRun },
       ...(firma ? { company: firma.json, contextText: firma.text } : {}),
@@ -909,22 +916,6 @@ export class WorkflowRunner {
   }
 
   /** Paired-Item-Kette: Item → Vorgaenger-Item → … bis zum gesuchten Node. */
-  private pairedIndexFor(ctx: RunContext, fromNode: string, targetNode: string, item: WorkflowItem): number | undefined {
-    let node = fromNode;
-    let idx = item.pairedItem?.item;
-    for (let hops = 0; hops < 50; hops++) {
-      const pred = ctx.pairedFrom.get(node);
-      if (!pred) return undefined;
-      if (pred === targetNode) return idx;
-      const predItems = ctx.nodeOutputs.get(pred)?.[0];
-      const predItem = idx !== undefined ? predItems?.[idx] : undefined;
-      idx = predItem?.pairedItem?.item;
-      node = pred;
-      if (idx === undefined) return undefined;
-    }
-    return undefined;
-  }
-
   private async executeNode(
     ctx: RunContext,
     node: WorkflowNode,
@@ -932,12 +923,6 @@ export class WorkflowRunner {
     inputsByIndex: Map<number, WorkflowItem[]>,
     allowed: Set<string>,
   ): Promise<WorkflowItem[][]> {
-    // Paired-Item-Herkunft: der erste Vorgaenger auf Ausgang 0.
-    for (const [from, conn] of Object.entries(ctx.def.connections)) {
-      if ((conn.main ?? []).some((targets) => (targets ?? []).some((t) => t.node === node.name))) {
-        if (!ctx.pairedFrom.has(node.name)) ctx.pairedFrom.set(node.name, from);
-      }
-    }
     // Semantische Platzhalter in den Parametern dieses Nodes befuellen (je Lauf/Firma).
     // v0.1.625 — Ohne feste Firma, aber mit Firmen-Items (nach Warten-Node/Import):
     // Platzhalter je Item aus dem Kontext DIESER Firma fuellen (siehe itemKontext).
@@ -948,7 +933,20 @@ export class WorkflowRunner {
         return [items];
       case "filter": {
         const cond = String(node.parameters.condition ?? "true");
-        const out = items.filter((_, i) => Boolean(this.evalCondition(cond, this.exprContext(ctx, node, items, i))));
+        const aussortiert: Aussortiert[] = [];
+        const durchgelassen: Aussortiert[] = [];
+        const out = items.filter((it, i) => {
+          const ectx = this.exprContext(ctx, node, items, i);
+          const bleibt = Boolean(this.evalCondition(cond, ectx));
+          // Nichts faellt still heraus: Wer und welche Angabe fehlte, steht im Protokoll und im Ergebnis.
+          const fehlt = fehlendeAngaben(cond, ectx).filter((f) => !bleibt || f.ersatz);
+          if (!bleibt || fehlt.length > 0) (bleibt ? durchgelassen : aussortiert).push({ wer: this.werIstEintrag(ctx, it, fehlt), fehlt: fehlt.map((f) => f.feld) });
+          return bleibt;
+        });
+        const h = filterHinweise(node.name, items.length, aussortiert, durchgelassen);
+        const run = ctx.execution.nodeRuns[node.name]?.at(-1);
+        if (run && h.hinweise.length > 0) (run.hinweise ??= []).push(...h.hinweise);
+        if (h.zusammenfassung) ctx.ohneAngabe.set(node.name, h.zusammenfassung);
         return [out.map((it, i) => ({ ...it, pairedItem: { item: items.indexOf(it) } })).map((it) => it)];
       }
       case "if": {
@@ -1200,6 +1198,19 @@ export class WorkflowRunner {
     }
   }
 
+  /** Name eines Eintrags: aus ihm selbst, sonst aus dem Schritt, den die Bedingung liest, sonst aus einem frueheren. */
+  private werIstEintrag(ctx: RunContext, it: WorkflowItem, fehlt: ReadonlyArray<{ schritt: string | null }>): string {
+    const eigen = werIst(it.json);
+    if (eigen && eigen !== it.json.companyId) return eigen;
+    const kette = [...ctx.herkunft.kette(it)];
+    const gelesen = kette.filter((k) => fehlt.some((f) => f.schritt === k.schritt));
+    for (const { item } of [...gelesen, ...kette]) {
+      const w = werIst(item.json);
+      if (w && w !== item.json.companyId) return w;
+    }
+    return eigen;
+  }
+
   private evalCondition(cond: string, ectx: ExpressionContext): unknown {
     const m = /^\s*\{\{([\s\S]*)\}\}\s*$/.exec(cond);
     return evaluate(m ? m[1]! : cond, ectx);
@@ -1235,7 +1246,7 @@ export class WorkflowRunner {
     const doneItems: WorkflowItem[] = [];
     for (let i = 0; i < items.length; i += size) {
       if (ctx.signal.aborted) throw new Error("aborted");
-      const batch = items.slice(i, i + size).map((it, j) => ({ json: it.json, pairedItem: { item: i + j } }));
+      const [batch] = ctx.herkunft.merken(node.name, items, [items.slice(i, i + size).map((it, j) => ({ json: it.json, pairedItem: { item: i + j } }))]) as [WorkflowItem[]];
       const entries = (ctx.def.connections[node.name]?.main?.[0] ?? []).map((t) => ({ node: t.node, index: t.index, items: batch }));
       if (entries.length === 0) {
         doneItems.push(...batch);
@@ -1435,6 +1446,8 @@ export class WorkflowRunner {
     // am ersten Schluessel des Items (companyId) liesse sonst nur eine Person je Firma durch.
     const skipProcessed = kind !== "read" && (prueftDoppelSelbst(toolName) ? node.parameters.skipProcessed === true : node.parameters.skipProcessed !== false);
     const processed = new Set(ctx.state.processedKeys[node.name] ?? []);
+    /** Stand vor diesem Lauf: Frueher sperrte allein die Firma, diese Sperren gelten weiter. */
+    const vorher = new Set(processed);
     // Raeumt der Lauf am Ende auf: den Stand von „Meine Firmen“ vor diesem Import festhalten.
     const importe = !ctx.execution.dryRun && bringtFirmen(toolName) ? ctx.importe : null;
     // Nach einer Freigabe und bei langen Schritten neu: Dazwischen kann der Nutzer selbst Firmen aufnehmen.
@@ -1504,7 +1517,8 @@ export class WorkflowRunner {
       const run = ctx.execution.nodeRuns[node.name]?.at(-1);
       ausgelassen.push(...uebersprungeneAus(result));
       const diag: string[] = [];
-      const out = resultToItems(result, outputPath, pairedIndex, diag);
+      const out = resultToItems(result, outputPath, pairedIndex, diag, istEinEintrag(toolName));
+      merkeErgebnisFelder(toolName, out);
       if (run) {
         run.toolCalls = (run.toolCalls ?? 0) + 1;
         // v0.1.623 — Ergebnis-Form immer protokollieren (Diagnose bei 0 Items).
@@ -1524,12 +1538,13 @@ export class WorkflowRunner {
       const ectx = this.exprContext(ctx, node, items, 0);
       out = await runOnce(ectx, 0, null);
     } else {
-      let uebersprungen = 0;
+      const schonFertig: string[] = [];
       for (let i = 0; i < items.length; i++) {
         if (ctx.signal.aborted) throw new Error("aborted");
-        const key = skipProcessed ? itemKeyOf(items[i]!, itemKey) : null;
-        if (key && processed.has(key)) {
-          uebersprungen++;
+        const fuer = skipProcessed ? itemKeyOf(items[i]!, itemKey) : null;
+        const key = fuer && !itemKey ? mitPerson(fuer, ctx.herkunft, items[i]!) : fuer;
+        if (key && (processed.has(key) || vorher.has(fuer!))) {
+          schonFertig.push(this.werIstEintrag(ctx, items[i]!, []));
           continue;
         }
         // v0.1.625 — je Item: Firmen-Kontext aus dem Item ($company, Platzhalter), wenn der Lauf keine feste Firma hat.
@@ -1545,14 +1560,16 @@ export class WorkflowRunner {
         }
         out.push(...ergebnis);
       }
-      if (uebersprungen > 0) {
+      if (schonFertig.length > 0) {
         const run = ctx.execution.nodeRuns[node.name]?.at(-1);
-        if (run) run.error = `${uebersprungen} bereits verarbeitete Items uebersprungen`;
+        if (run) run.error = `${schonFertig.length === 1 ? "Ein bereits verarbeiteter Eintrag" : `${schonFertig.length} bereits verarbeitete Einträge`} übersprungen${namenKlammer(schonFertig)}`;
       }
     }
     if (ausgelassen.length > 0) {
       const run = ctx.execution.nodeRuns[node.name]?.at(-1);
       if (run) (run.hinweise ??= []).push(...uebersprungenHinweise(ausgelassen));
+      const ohneAngabe = ausgelassen.filter((a) => a.fehlt);
+      if (ohneAngabe.length > 0) ctx.ohneAngabe.set(node.name, `Schritt „${node.name}“: ${uebersprungenHinweise(ohneAngabe).join(" ").replace(/\.$/, "")}`);
     }
     if (skipProcessed) ctx.state.processedKeys[node.name] = [...processed];
     return out;
@@ -1690,6 +1707,8 @@ export class WorkflowRunner {
     if (unvollstaendig) parts.push(unvollstaendig);
     parts.push(`${runs.length} Schritte`);
     if (last) parts.push(`zuletzt „${last[0]}“ (${last[1].at(-1)?.outputItems.reduce((a, b) => a + b, 0) ?? 0} Items)`);
+    // Fehlte fuer eine Entscheidung eine Angabe, gehoert das ins Ergebnis, nicht nur ins Protokoll.
+    parts.push(...[...ctx.ohneAngabe.values()].slice(0, 3));
     if (ctx.mailsSent > 0) parts.push(`${ctx.mailsSent} Mails`);
     if (ctx.aufgeraeumt) parts.push(...ctx.aufgeraeumt);
     if (ctx.execution.waiting?.aufraeumen) parts.push(`räumt neue Firmen auf, sobald alle fertig verarbeitet sind${ctx.execution.waiting.offen ? ` (${ctx.execution.waiting.offen} offen)` : ""}`);
@@ -1709,7 +1728,8 @@ interface RunContext {
   execution: WorkflowExecution;
   signal: AbortSignal;
   nodeOutputs: Map<string, WorkflowItem[][]>;
-  pairedFrom: Map<string, string>;
+  /** Aus welchem Eintrag eines frueheren Schritts ein Eintrag entstand ($('Schritt').item). */
+  herkunft: Herkunft;
   state: WorkflowState;
   depth: number;
   mailsSent: number;
@@ -1736,6 +1756,8 @@ interface RunContext {
   importe?: WorkflowImporte | null;
   /** Ergebnis des Aufraeumens fuer die Zusammenfassung. */
   aufgeraeumt?: string[];
+  /** Schritt → Satz: Eintraege, bei denen fuer die Entscheidung eine Angabe fehlte. */
+  ohneAngabe: Map<string, string>;
   /** Firmennamen fuer Werkzeuge im Lauf (heute_vormerken), je companyId einmal nachgeschlagen. */
   firmenNamen?: Map<string, string | null>;
 }
@@ -1811,6 +1833,22 @@ function itemKeyOf(item: WorkflowItem, key?: string): string | null {
   if (!k) return null;
   const v = item.json[k];
   return v == null ? null : `${k}:${String(v)}`;
+}
+
+/**
+ * Mehrere Personen derselben Firma sind verschiedene Eintraege: Die Sperre sass an der companyId und
+ * liess je Firma nur die erste Person durch (Befund 2027-01-01, Personensuche nach den GGF).
+ */
+function mitPerson(key: string, herkunft: Herkunft, item: WorkflowItem): string {
+  if (!/^(companyId|discoveryId):/.test(key)) return key;
+  const kette = [item, ...[...herkunft.kette(item)].map((k) => k.item)];
+  // Nur so weit zurueck, wie es um dieselbe Firma geht.
+  for (const it of kette) {
+    const person = personImEintrag(it.json);
+    if (person) return `${key}|${person.toLowerCase().replace(/\s+/g, " ")}`;
+    if (it.json.companyId === undefined && it.json.discoveryId === undefined) break;
+  }
+  return key;
 }
 
 function truncateItems(items: WorkflowItem[], max = MAX_STORED_ITEMS): WorkflowItem[] {
