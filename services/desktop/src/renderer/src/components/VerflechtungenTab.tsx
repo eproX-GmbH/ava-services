@@ -15,18 +15,20 @@ import { anteilText, beginnBeleg, dauerText, tagText, type Beginn } from "../../
 import { FirmaUebernehmen, useIstUebernommen } from "../routes/firma-uebernehmen";
 
 type Knoten = { id: string; typ: "FIRMA" | "PERSON"; name: string; land?: string | null; registerStatus?: string | null; insolvencyStatus?: string | null; geburtsjahr?: number | null; wohnort?: string | null; tiefe: number };
-type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRUNG" | "ADRESSE"; prozent?: number | null; nennbetragEur?: number | null; aktuell: boolean; seit?: string | null; bis?: string | null; quelle: string };
+type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRUNG" | "PROKURA" | "REGISTERPERSON" | "ADRESSE"; prozent?: number | null; nennbetragEur?: number | null; aktuell: boolean; seit?: string | null; bis?: string | null; quelle: string };
 type Netz = { companyId: string; tiefe: number; knoten: Knoten[]; kanten: Kante[]; abgeschnitten: boolean };
 type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean; seit?: Beginn | null };
 type Stand = { geprueftAt: string; listeDatum: string | null; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; format: string | null; modell: string | null; fehler: string | null; gruende: string[]; dokumentId: number | null };
 type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[]; gelesenListen?: string[]; ehemaligeGesellschafter?: EhemaligerGesellschafter[] };
 // K4: Angaben laut juengstem Konzernabschluss (Gateway /konzern-angaben).
 type KonzernTochter = { id: number; name: string; sitz: string | null; land: string | null; anteilProzent: number | null; verbundenSeit: string | null; kerngeschaeft: string | null; match: { companyId: string; name: string; location: string | null; stufe?: "sicher" | "unsicher" } | null };
-type KonzernAngaben = { quelle: string | null; jahr: number | null; toechter: KonzernTochter[]; konzernmutter: KonzernTochter | null; geschaeftsfuehrung: Array<{ name: string; status: string; datum: string | null }> };
+type KonzernAngaben = { quelle: string | null; jahr: number | null; toechter: KonzernTochter[]; konzernmutter: KonzernTochter | null };
 type Kontext = { kontext: string; ursprungCompanyId: string; transactionId: string; maxTiefe: number; maxFirmen: number; ohneBremse: boolean; erstelltAt: string; offen: number; erledigt: number };
 
-const ART_LABEL: Record<Kante["art"], string> = { BETEILIGUNG: "Beteiligung", GESCHAEFTSFUEHRUNG: "Geschäftsführung", ADRESSE: "gleiche Adresse" };
-const ART_FARBE: Record<Kante["art"], string> = { BETEILIGUNG: "#00C0A7", GESCHAEFTSFUEHRUNG: "#5b7cfa", ADRESSE: "#b08a00" };
+const ART_LABEL: Record<Kante["art"], string> = { BETEILIGUNG: "Beteiligung", GESCHAEFTSFUEHRUNG: "Geschäftsführung", PROKURA: "Prokura", REGISTERPERSON: "Im Register, Rolle nicht bekannt", ADRESSE: "gleiche Adresse" };
+const ART_FARBE: Record<Kante["art"], string> = { BETEILIGUNG: "#00C0A7", GESCHAEFTSFUEHRUNG: "#5b7cfa", PROKURA: "#a66be0", REGISTERPERSON: "#8a93a3", ADRESSE: "#b08a00" };
+/** Nur anbieten, wenn das Netz sie enthaelt; die uebrigen Arten stehen immer da. */
+const ART_BEI_BEDARF = new Set<Kante["art"]>(["PROKURA", "REGISTERPERSON"]);
 const eur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const datum = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString("de-DE") : "–");
 
@@ -400,8 +402,6 @@ function TochterAktion({ match }: { match: NonNullable<KonzernTochter["match"]> 
   return <FirmaUebernehmen name={match.name} ort={match.location} uebernommen={uebernommen} companyId={match.companyId} kompakt />;
 }
 
-const GF_STATUS: Record<string, string> = { amtierend: "amtierend", ausgeschieden: "ausgeschieden", bestellt: "bestellt" };
-
 function KonzernPanel({ id }: { id: string }) {
   const q = useQuery<KonzernAngaben>({ queryKey: ["company", id, "konzern-angaben"], queryFn: () => gatewayFetch<KonzernAngaben>(`/v1/companies/${id}/konzern-angaben`), retry: false });
   const d = q.data;
@@ -460,19 +460,6 @@ function KonzernPanel({ id }: { id: string }) {
           </table>
         </>
       )}
-      {d.geschaeftsfuehrung.length > 0 && (
-        <>
-          <h4>Geschäftsführung{jahr}</h4>
-          <ul>
-            {d.geschaeftsfuehrung.map((g) => (
-              <li key={g.name}>
-                {g.name} <span className="muted small">({GF_STATUS[g.status] ?? g.status}{g.datum ? ` ${datum(g.datum)}` : ""})</span>
-              </li>
-            ))}
-          </ul>
-          <p className="muted small">Stand des Abschlussjahres, nicht des Registers. Abweichungen zum Handelsregister meldet der Statuswächter.</p>
-        </>
-      )}
     </article>
   );
 }
@@ -499,7 +486,7 @@ function wartetAufLauf(leseAnstoss: number | null, stand: Stand | null | undefin
 
 /** Satz zum Stand der Liste (ohne die Tabelle). */
 function standText(stand: Stand): string {
-  const grund = (stand.fehler ?? "").trim();
+  const grund = (stand.fehler ?? "").replace(/\s*AVA liest die Liste später(?: von selbst)?\.\s*$/, "").trim();
   if (stand.ergebnis === "LISTE") return `Liste vom ${datum(stand.listeDatum)}, gelesen am ${datum(stand.geprueftAt)}${stand.modell ? ` mit ${stand.modell}` : ""}.`;
   if (stand.ergebnis === "KEINE") return `Im Registerordner liegt keine Gesellschafterliste (geprüft am ${datum(stand.geprueftAt)}).`;
   // Verworfene Lesung: als UNSICHER gespeichert oder als FEHLER mit Praefix "UNSICHER:".
@@ -521,7 +508,7 @@ function listenText(listen: string[] | undefined): string | null {
 export function VerflechtungenTab({ id, name }: { id: string; name: string | null }) {
   const qc = useQueryClient();
   const [tiefe, setTiefe] = useState(2);
-  const [arten, setArten] = useState<Set<Kante["art"]>>(new Set(["BETEILIGUNG", "GESCHAEFTSFUEHRUNG", "ADRESSE"]));
+  const [arten, setArten] = useState<Set<Kante["art"]>>(new Set(Object.keys(ART_LABEL) as Kante["art"][]));
   const [ohneBremse, setOhneBremse] = useState(false);
   const [bestaetigen, setBestaetigen] = useState(false);
   const [leseAnstoss, setLeseAnstoss] = useState<number | null>(null);
@@ -536,7 +523,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
     // Nach "Jetzt lesen" den Stand nachladen, bis der Lauf durch ist (Register plus zwei Lesungen).
     refetchInterval: (q) => (wartetAufLauf(leseAnstoss, q.state.data?.stand) ? 20_000 : fruehereAnstoss !== null && Date.now() - fruehereAnstoss < FRUEHERE_MS ? 45_000 : false),
   });
-  const netz = useQuery<Netz>({ queryKey: ["company", id, "network", tiefe], queryFn: () => gatewayFetch<Netz>(`/v1/companies/${id}/network?tiefe=${tiefe}`), retry: false });
+  const netz = useQuery<Netz>({ queryKey: ["company", id, "network", tiefe], queryFn: () => gatewayFetch<Netz>(`/v1/companies/${id}/network?tiefe=${tiefe}&rollen=genau`), retry: false });
   const kontexte = useQuery<{ items: Kontext[] }>({ queryKey: ["company", id, "verflechtungen-kontexte"], queryFn: () => gatewayFetch<{ items: Kontext[] }>(`/v1/verflechtungen/kontexte?companyId=${encodeURIComponent(id)}`), retry: false, refetchInterval: 60_000 });
   const vertiefen = useMutation({
     mutationFn: () => gatewayFetch<{ kontext: string; angestossen: boolean; unbekannt: boolean }>("/v1/verflechtungen/kontexte", { method: "POST", body: { companyId: id, name: name ?? undefined, maxTiefe: 6, ohneBremse } }),
@@ -604,7 +591,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
                 ))}
               </select>
             </label>
-            {(Object.keys(ART_LABEL) as Kante["art"][]).map((a) => (
+            {(Object.keys(ART_LABEL) as Kante["art"][]).filter((a) => !ART_BEI_BEDARF.has(a) || netz.data?.kanten.some((k) => k.art === a)).map((a) => (
               <label key={a} className="small" style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}>
                 <input type="checkbox" checked={arten.has(a)} onChange={() => toggleArt(a)} />
                 <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: ART_FARBE[a] }} />

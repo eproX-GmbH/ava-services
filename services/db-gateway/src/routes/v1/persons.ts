@@ -31,6 +31,7 @@ import { stampObservations } from "../../lib/person-compliance";
 import { firmenWebsite, passtZurFirma } from "../../lib/firmen-domain";
 import { resolveCompanyNames } from "../../lib/company-names";
 import { requireScope } from "../../middleware/auth";
+import { aktuellLautRegister, registerLeitungLaden } from "../../lib/register-leitung";
 import { bestandIds, orteAufloesen } from "./bestandssuche";
 
 export const personsRouter = new OpenAPIHono();
@@ -266,19 +267,24 @@ personsRouter.openapi(
     bedingungen.push(pool ? `NOT (e."companyId" = ANY(${p(ids)}::text[]))` : `e."companyId" = ANY(${p(ids)}::text[])`);
     if (body.firma) bedingungen.push(`c."name" ILIKE ANY(${p(namensVarianten(body.firma))}::text[])`);
     const contact = getProducerPool("company-contact");
-    const roh = await contact.query<{ personId: string; fullName: string; companyId: string; title: string | null; firma: string | null }>(
-      `SELECT p.id AS "personId", p."fullName", e."companyId", e."title", c."name" AS firma
+    const roh = await contact.query<{ personId: string; fullName: string; companyId: string; title: string | null; firma: string | null; isCurrent: boolean; lastSeen: Date }>(
+      `SELECT p.id AS "personId", p."fullName", e."companyId", e."title", c."name" AS firma, e."isCurrent", e."lastSeen"
          FROM "Person" p
-         JOIN "Employment" e ON e."personId" = p.id AND e."isCurrent"
+         JOIN "Employment" e ON e."personId" = p.id
          LEFT JOIN "Company" c ON c.id = e."companyId"
         WHERE ${bedingungen.join(" AND ")}
-        ORDER BY (lower(p."fullName") = lower(${p(body.name)})) DESC, p."fullName"
-        LIMIT 100`,
+        ORDER BY e."isCurrent" DESC, (lower(p."fullName") = lower(${p(body.name)})) DESC, p."fullName"
+        LIMIT 200`,
       params,
     );
+    // Beendete Beschaeftigungen zaehlen nur, wenn das Handelsregister die Person dort als Leitung fuehrt (PM-2027-0135).
+    const beendet = roh.rows.filter((r) => !r.isCurrent).map((r) => r.companyId);
+    const aktuelle = (beendet.length > 0 ? aktuellLautRegister(roh.rows, await registerLeitungLaden(beendet)) : roh.rows).filter((r) => r.isCurrent);
+    const genau = (r: { fullName: string }) => (r.fullName.toLowerCase() === body.name.toLowerCase() ? 0 : 1);
+    aktuelle.sort((a, b) => genau(a) - genau(b) || a.fullName.localeCompare(b.fullName, "de"));
     // Je Person+Firma einmal (mehrere Rollen-Zeilen)
     const gesehen = new Set<string>();
-    let zeilen = roh.rows.filter((r) => {
+    let zeilen = aktuelle.filter((r) => {
       const k = `${r.personId}|${r.companyId}`;
       if (gesehen.has(k)) return false;
       gesehen.add(k);

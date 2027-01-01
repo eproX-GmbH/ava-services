@@ -113,6 +113,8 @@ await pruefe("Bezug aus dem Text aelterer Meldungen erkennt den Abgang", () => {
 });
 await pruefe("Bezug aus dem Heartbeat-Kandidaten", () => {
   assert.deepEqual(B.bezugAusKandidat({ aenderung: "managing-directors", added: ["Neu Chef"], removed: ["Alt Chef"] }).personen.map((p) => p.richtung), ["neu", "weg"]);
+  // Rolle nicht bekannt: keine Behauptung "Geschäftsführung" (PM-2027-0133).
+  assert.deepEqual(B.bezugAusKandidat({ aenderung: "managing-directors", added: ["Neu Chef"], removed: ["Alt Person"], rolleOffen: ["Alt Person"] }).personen.map((p) => p.rolle), ["Geschäftsführung", null]);
   assert.equal(B.bezugAusKandidat({ typ: "employer-changed", person: "X Y" }).personen[0].richtung, "weg");
   assert.equal(B.bezugAusKandidat({ typ: "thema-gefunden" }), null);
 });

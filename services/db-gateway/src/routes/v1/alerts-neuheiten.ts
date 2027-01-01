@@ -40,7 +40,9 @@ import { ladeKopfzahlen, type Kopfzahl } from "../../lib/abschluss-kennzahlen";
 import { beginnFuerTitel, rollenwechselBeleg, schreibweise } from "../../lib/rollenwechsel-beleg";
 import { beginnFuerZeitbezug } from "../../lib/wechsel-zeitbezug";
 import { belegtDieselbeSeite } from "../../lib/contact-extraction/geteilte-seite";
+import { istRegisterSache } from "../../lib/register-leitung";
 import { ErrorShape } from "./schemas";
+import { rollenArtPerson } from "../../lib/register-rolle";
 import { gleicherName } from "../../lib/buying-center-vorschlag";
 
 export const alertsNeuheitenRouter = new OpenAPIHono();
@@ -390,33 +392,39 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
   // Register-Ereignisse (neu bestellte GF) im Fenster. Eine Website, die
   // einen seit Jahren eingetragenen GF "neu" nennt, ist keine Neuigkeit
   // (Befund Joyce 2026-10-23: Justin Rafflenbeul, TradeMax24).
-  const registerGf = new Map<string, Array<{ name: string; bestelltAm: Date | null; bekanntSeit: Date }>>();
+  const registerGf = new Map<string, Array<{ name: string; bestelltAm: Date | null; bekanntSeit: Date; rolleOffen: boolean }>>();
+  let registerLesbar = true;
   try {
     const sc = getProducerPool("structured-content");
     await sc.query(`ALTER TABLE "ManagingDirector" ADD COLUMN IF NOT EXISTS "bestelltAm" DATE`).catch(() => {});
-    const md = await sc.query<{ companyId: string; firstName: string; lastName: string; bestelltAm: Date | null; createdAt: Date }>(
-      `SELECT "companyId", "firstName", "lastName", "bestelltAm", "createdAt" FROM "ManagingDirector" WHERE "companyId" = ANY($1::text[])`,
+    const md = await sc.query<{ companyId: string; firstName: string; lastName: string; bestelltAm: Date | null; createdAt: Date; rolle: string | null; bestelltAmt: string | null }>(
+      `SELECT "companyId", "firstName", "lastName", "bestelltAm", "createdAt", to_jsonb(m)->>'rolle' AS rolle, to_jsonb(m)->>'bestelltAmt' AS "bestelltAmt"
+         FROM "ManagingDirector" m WHERE "companyId" = ANY($1::text[])`,
       [ids],
     );
     for (const r of md.rows) {
+      // Prokura ist kein "im Register als Geschaeftsfuehrer"; eine unbekannte Rolle wird als solche genannt.
+      const art = rollenArtPerson(r, r.companyId);
+      if (art !== null && art !== "organ") continue;
       const name = `${r.firstName ?? ""} ${r.lastName ?? ""}`.replace(/\s+/g, " ").trim();
-      if (name) registerGf.set(r.companyId, [...(registerGf.get(r.companyId) ?? []), { name, bestelltAm: r.bestelltAm, bekanntSeit: r.createdAt }]);
+      if (name) registerGf.set(r.companyId, [...(registerGf.get(r.companyId) ?? []), { name, bestelltAm: r.bestelltAm, bekanntSeit: r.createdAt, rolleOffen: art === null }]);
     }
   } catch (err) {
+    registerLesbar = false;
     logger.warn({ err }, "neuheiten: Register-Geschaeftsfuehrer nicht lesbar (weiter ohne Kontext)");
   }
   const neuBestellt = new Map<string, Array<{ name: string; am: Date }>>();
   try {
-    const ev = await getGatewayPool().query<{ companyId: string; added: Array<{ firstName?: string; lastName?: string }>; removed: Array<{ firstName?: string; lastName?: string }>; createdAt: Date }>(
+    const ev = await getGatewayPool().query<{ companyId: string; added: Array<{ firstName?: string; lastName?: string; rolleOffen?: boolean }>; removed: Array<{ firstName?: string; lastName?: string }>; createdAt: Date }>(
       `SELECT "companyId", added, removed, "createdAt" FROM "ProfileChangeEvent"
         WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors' AND "createdAt" > $2`,
       [ids, new Date(jetzt - ZEITBEZUG_MS)],
     );
     for (const r of ev.rows) {
       // „Gunter“ → „Günter“ ist keine Neubestellung (stammdaten-vergleich.ts).
-      for (const a of gfDiffBereinigen(r.added ?? [], r.removed ?? []).added) {
+      for (const a of gfDiffBereinigen<{ firstName?: string; lastName?: string; rolleOffen?: boolean }>(r.added ?? [], r.removed ?? []).added) {
         const name = `${a.firstName ?? ""} ${a.lastName ?? ""}`.replace(/\s+/g, " ").trim();
-        if (name) neuBestellt.set(r.companyId, [...(neuBestellt.get(r.companyId) ?? []), { name, am: r.createdAt }]);
+        if (name && !a.rolleOffen) neuBestellt.set(r.companyId, [...(neuBestellt.get(r.companyId) ?? []), { name, am: r.createdAt }]);
       }
     }
   } catch (err) {
@@ -427,6 +435,10 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
   for (const s of signale.rows) {
     const typ = SIGNAL_TYPEN[s.type];
     if (!typ) continue;
+    // PM-2027-0135: Ueber Geschaeftsfuehrung und Gesellschafter entscheidet allein das Handelsregister.
+    // Website und LinkedIn melden dazu nichts, und wer die Firma laut Register leitet, ist nicht gegangen.
+    if (typ === "job-changed" && (istRegisterSache(s.before) || istRegisterSache(s.after))) continue;
+    if (typ === "employer-changed" && (!registerLesbar || istRegisterSache(s.title) || (registerGf.get(s.companyId) ?? []).some((g) => gleicherName(g.name, s.fullName)))) continue;
     const kontext: string[] = [];
     const obs = (s.beobachtungen ?? []).map((o) => ({ norm: schreibweise(o.value), am: new Date(o.am).getTime(), lauf: o.lauf, url: o.url, quelle: o.quelle }));
     const signalAm = new Date(s.observedAt).getTime();
@@ -472,7 +484,9 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
         const bestellung = (neuBestellt.get(s.companyId) ?? []).find((b) => gleicherName(b.name, s.fullName!));
         if (registerGfEintrag) {
           const datum = (d: Date | null | undefined) => (d ? new Date(d).toLocaleDateString("de-DE") : null);
-          const seit = registerGfEintrag.bestelltAm
+          const seit = registerGfEintrag.rolleOffen
+            ? `im Registerblatt eingetragen, Rolle nicht bekannt, seit mindestens ${datum(registerGfEintrag.bekanntSeit)}`
+            : registerGfEintrag.bestelltAm
             ? `bestellt am ${datum(registerGfEintrag.bestelltAm)} laut Registerabdruck`
             : `im Register als Geschäftsführer bekannt seit mindestens ${datum(registerGfEintrag.bekanntSeit)}`;
           kontext.push(bestellung
@@ -480,8 +494,8 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
             : `Handelsregister: ${seit}, keine neue Bestellung im Register.`);
           // Website nennt eine Fuehrungsrolle, die das Register laengst kennt: keine Neuigkeit.
           if (!bestellung && GF_ROLLE.test(s.after ?? "")) continue;
-        } else if (GF_ROLLE.test(s.after ?? "") && gfs.length > 0) {
-          kontext.push(`Handelsregister: nicht als Geschäftsführer eingetragen (eingetragen: ${gfs.map((g) => g.name).join(", ")}).`);
+        } else if (GF_ROLLE.test(s.after ?? "") && gfs.some((g) => !g.rolleOffen)) {
+          kontext.push(`Handelsregister: nicht als Geschäftsführer eingetragen (eingetragen: ${gfs.filter((g) => !g.rolleOffen).map((g) => g.name).join(", ")}).`);
         }
       }
     }
@@ -558,6 +572,8 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
     // aktuellen Beginn (seit/startDate aus Website oder LinkedIn) gibt es
     // keine Meldung "neuer Ansprechpartner".
     if (!e.startDate || jetzt - new Date(e.startDate).getTime() > ZEITBEZUG_MS) continue;
+    // Neue Geschaeftsfuehrer und Gesellschafter meldet nur das Register.
+    if (istRegisterSache(e.title)) continue;
     let g = jeFirma.get(e.companyId);
     if (!g) {
       g = { anzahl: 0, personen: [], juengst: e.firstSeen };

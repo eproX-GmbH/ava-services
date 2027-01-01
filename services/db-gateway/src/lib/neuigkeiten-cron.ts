@@ -90,8 +90,9 @@ function zeile(i: NeuheitItem, firma: string): Meldung | null {
       const nachher = wert(i.added[0]);
       const art = "Stammdaten";
       if (i.kind === "managing-directors") {
-        const neu = i.added.map(name).filter(Boolean);
-        const weg = i.removed.map(name).filter(Boolean);
+        const mitRolle = (p: Record<string, unknown>): string => (name(p) && p.rolleOffen === true ? `${name(p)} (Rolle nicht bekannt)` : name(p));
+        const neu = i.added.map(mitRolle).filter(Boolean);
+        const weg = i.removed.map(mitRolle).filter(Boolean);
         const text = [neu.length ? `Neu: ${liste(neu)}.` : "", weg.length ? `Ausgeschieden: ${liste(weg)}.` : ""].filter(Boolean).join(" ");
         return { ...basis, art, titel: "Geschäftsführung geändert", text: `${text} Laut Handelsregister.`, quelleUrl: null };
       }

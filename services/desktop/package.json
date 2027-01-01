@@ -62,6 +62,7 @@
     "test:ansprache": "node scripts/test-ansprache.mjs",
     "test:heute": "node scripts/test-heute.mjs",
     "test:personen-name": "npx tsx scripts/test-personen-name.mts",
+    "test:register-titel": "npx tsx scripts/test-register-titel.mts",
     "test:linkedin-profil": "npx tsx scripts/test-linkedin-profil.mts",
     "test:lead-wege": "npx tsx scripts/test-lead-wege.mts",
     "test:firmen-id": "node scripts/test-firmen-id.mjs",

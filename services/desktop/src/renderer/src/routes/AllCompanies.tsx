@@ -7,6 +7,7 @@ import { useZustandUebersicht, firmaAktivieren, firmaRuhenLassen, vormerkungWide
 import { AktivierenDialog, type AktivierenAnfrage } from "../components/AktivierenDialog";
 import { bestaetigen } from "../components/Bestaetigung";
 import { gatewayFetch } from "../api/gateway";
+import { listeFehlt } from "../lib/stufen-hinweis";
 import { CrmBadgeRow } from "../components/CrmBadge";
 import { FirmenLogoVon, LogoZeile } from "../components/FirmenLogo";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
@@ -556,7 +557,7 @@ export function AllCompanies() {
                     return (
                       <td key={p} className="matrix-cell">
                         <span
-                          className={`dot ${isTimeoutCell(cell) ? "timeout" : STATE_DOT_CLASS[cell.state]}`}
+                          className={`dot ${isTimeoutCell(cell) || listeFehlt(cell.state, cell.errorMessage) ? "timeout" : STATE_DOT_CLASS[cell.state]}`}
                           title={`${PRODUCER_LABEL[p]}: ${isTimeoutCell(cell) ? "Zeitüberschreitung (abgebrochen — kein Datenfehler)" : STATE_LABEL[cell.state]}${cell.updatedAt ? ` (${formatTime(cell.updatedAt)})` : ""}${cell.errorMessage ? `: ${cell.errorMessage}` : ""}`}
                           aria-label={`${PRODUCER_LABEL[p]}: ${STATE_LABEL[cell.state]}`}
                         />

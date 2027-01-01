@@ -20,6 +20,7 @@ import type { Tool } from "../types";
 import type { GatewayClient } from "../gateway-client";
 import type { CrmManager } from "../../crm";
 import type { CrmProvider } from "../../crm/types";
+import { registerTitel, type RegisterRolle } from "../../crm/register-titel";
 import {
   runCrmEnrichment,
   searchHubspotCompanies,
@@ -1721,7 +1722,7 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
      *  ist — der Sync-Tool matcht ihn erst gegen die erlaubten Optionen. */
     industryCandidate?: string;
     /** v0.1.354 — Kontakt-Kandidaten aus structured-content
-     *  (Geschäftsführer) + contacts (Ansprechpartner), dedup-roh. */
+     *  (Registerpersonen) + contacts (Ansprechpartner), dedup-roh. */
     contactCandidates: Array<{
       firstName?: string;
       lastName?: string;
@@ -1792,11 +1793,13 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
           zipCode?: string | null;
           city?: string | null;
           foundingYear?: number | string | null;
-          managingDirectors?: Array<{
-            firstName?: string;
-            lastName?: string;
-            city?: string;
-          }>;
+          managingDirectors?: Array<
+            RegisterRolle & {
+              firstName?: string;
+              lastName?: string;
+              city?: string;
+            }
+          >;
         }>(
           "structured-content",
           `/v1/companies/${encodeURIComponent(avaCompanyId)}/structured-content`,
@@ -1875,17 +1878,19 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
       // Siehe zentralen Beschreibungs-Block weiter unten.
       // Deutsche Handelsregister-Daten ⇒ Land = Deutschland (Default).
       props.country = "Deutschland";
-      // Geschäftsführer → Kontakt-Kandidaten.
+      // Personen des Registerblatts → Kontakt-Kandidaten, jede mit ihrer Rolle
+      // laut Register (auch Prokura). Ohne bekannte Rolle bleibt der Titel leer.
       for (const md of structured.managingDirectors ?? []) {
         const first = str(md.firstName);
         const last = str(md.lastName);
         const full = [first, last].filter(Boolean).join(" ").trim();
         if (full.length > 0) {
+          const titel = registerTitel(md, structured.legalForm);
           contactCandidates.push({
             ...(first ? { firstName: first } : {}),
             ...(last ? { lastName: last } : {}),
             fullName: full,
-            jobTitle: "Geschäftsführer",
+            ...(titel ? { jobTitle: titel } : {}),
             source: "structured-content",
           });
         }
@@ -2005,12 +2010,14 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
       const full =
         nameField ?? [first, last].filter(Boolean).join(" ").trim();
       if (!full || full.length === 0) continue;
-      // Dedup gegen schon erfasste GF (gleicher Name).
-      if (
-        contactCandidates.some(
-          (c) => c.fullName.toLowerCase() === full.toLowerCase(),
-        )
-      ) {
+      // Dedup gegen schon erfasste Registerpersonen (gleicher Name). Nennt das
+      // Register keine Rolle, gilt die Position aus dem Kontakt.
+      const schonDa = contactCandidates.find(
+        (c) => c.fullName.toLowerCase() === full.toLowerCase(),
+      );
+      if (schonDa) {
+        const titel = str(emp.title);
+        if (!schonDa.jobTitle && titel) schonDa.jobTitle = titel;
         continue;
       }
       contactCandidates.push({
@@ -2128,7 +2135,7 @@ export function buildCrmTools(deps: CrmToolDeps): Tool[] {
         includeContacts: {
           type: "boolean",
           description:
-            "Geschäftsführer + Ansprechpartner als Contacts anlegen + verknüpfen. Default true.",
+            "Registerpersonen (Geschäftsführung, Prokura; Titel nach ihrer Rolle im Register, ohne bekannte Rolle leer) + Ansprechpartner als Contacts anlegen + verknüpfen. Default true.",
         },
         rationale: {
           type: "string",

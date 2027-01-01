@@ -23,7 +23,7 @@ export interface ListenPersistAbhaengigkeiten {
   masterData: <T>(method: "POST" | "PUT", path: string, body?: unknown) => Promise<T>;
   /** Abschluss eines Auftrags fuer fruehere Listen festhalten (lib/fruehere-listen.ts). */
   fruehereGeprueft?: (p: { companyId: string; listen: number; fehler: string | null }) => Promise<void>;
-  nachListe: (p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: ListenErgebnisArt }) => Promise<void>;
+  nachListe: (p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: ListenErgebnisArt; fehler?: string | null }) => Promise<void>;
   log: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void; error: (o: object, m?: string) => void };
 }
 
@@ -65,9 +65,9 @@ export async function gesellschafterlisteUebernehmen(event: Ereignis, d: ListenP
   const tenantId = String(data.tenantId ?? "");
   const gesehenAt = data.computedAt;
   const quelleTransactionId = typeof event.transaction === "string" ? event.transaction : null;
-  const rekursion = async (firmen: Firma[], ergebnis: ListenErgebnisArt, ursprungName: string | null) => {
+  const rekursion = async (firmen: Firma[], ergebnis: ListenErgebnisArt, ursprungName: string | null, fehler: string | null = null) => {
     try {
-      await d.nachListe({ tenantId, companyId: r.companyId, ursprungName, quelleTransactionId, firmen, ergebnis });
+      await d.nachListe({ tenantId, companyId: r.companyId, ursprungName, quelleTransactionId, firmen, ergebnis, ...(fehler ? { fehler } : {}) });
     } catch (err) {
       d.log.warn({ companyId: r.companyId, err: (err as Error).message }, "[verflechtungen] Rekursion fehlgeschlagen");
     }
@@ -122,7 +122,7 @@ export async function gesellschafterlisteUebernehmen(event: Ereignis, d: ListenP
         // Nicht einmal der Fehler laesst sich vermerken: an den Bus weitergeben (Protokoll, Vorgang).
         throw new Error(`${(err as Error).message}; Stand FEHLER ebenfalls nicht gespeichert: ${(err2 as Error).message}`);
       }
-      await rekursion([], "FEHLER", null);
+      await rekursion([], "FEHLER", null, grund);
       return;
     }
     d.log.info({ companyId: r.companyId, ergebnis: antwort.ergebnis, firmen: firmen.length, unbekannt: antwort.unbekannteFirmen?.length ?? 0, gruende: antwort.gruende }, "[verflechtungen] Liste uebernommen");
@@ -142,7 +142,7 @@ export async function gesellschafterlisteUebernehmen(event: Ereignis, d: ListenP
     const fehler = typeof r.fehler === "string" && r.fehler.trim() ? r.fehler.trim() : "Lesen fehlgeschlagen (ohne Angabe eines Grundes)";
     await fehlerSpeichern(fehler);
     d.log.info({ companyId: r.companyId, fehler }, "[verflechtungen] Liste nicht gelesen, Stand FEHLER");
-    await rekursion([], "FEHLER", null);
+    await rekursion([], "FEHLER", null, fehler);
     return;
   }
 

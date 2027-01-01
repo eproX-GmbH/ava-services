@@ -3,6 +3,7 @@ import type { JSX } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, X } from "lucide-react";
 import { gatewayFetch } from "../api/gateway";
+import { listeFehlt } from "../lib/stufen-hinweis";
 
 // v0.1.433 — Verarbeitungs-Feed als Slide-in-Panel (von rechts).
 //
@@ -43,6 +44,7 @@ const STATE_LABEL: Record<string, string> = {
 
 function stateDot(item: FeedItem): string {
   if (item.state === "in_progress") return "warn";
+  if (listeFehlt(item.state, item.errorMessage)) return "timeout";
   if (item.state === "completed") return "ok";
   if (item.state === "skipped") return "muted";
   if (
@@ -117,7 +119,7 @@ export function ProcessingFeedPanel({
             : ""}
           {" · "}
           {formatTime(item.updatedAt)}
-          {item.errorMessage && item.state === "failed" && (
+          {item.errorMessage && (item.state === "failed" || listeFehlt(item.state, item.errorMessage)) && (
             <span className="pf-row__err"> — {item.errorMessage.slice(0, 90)}</span>
           )}
         </div>

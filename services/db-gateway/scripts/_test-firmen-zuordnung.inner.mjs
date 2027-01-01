@@ -184,6 +184,10 @@ await pruefe("Website-Persist ohne Treffer: kein Frische-Stempel (persist-bus.we
   const R0 = await import("../src/lib/retry-policy.ts");
   const re = new RegExp((R0.default ?? R0).RETRYABLE_ERROR_SQL_RE.replace(/\\m|\\M/g, "\\b"), "i");
   assert.ok(re.test(t));
+  // PM-2027-0136: hinterlegte Website antwortet gerade nicht.
+  const h = await P.websiteFehlerText("X_HRB_1", "Hinterlegte Website https://firma.de/kontakt nicht erreichbar");
+  assert.equal(h, "Hinterlegte Website https://firma.de/kontakt nicht erreichbar, wird wiederholt");
+  assert.ok(re.test(h));
   assert.ok(re.test("Keine Unternehmenswebseite gefunden, Firmenradar kennt firma.de (wird nachgeholt)"));
   assert.ok(!re.test("Keine Unternehmenswebseite gefunden"));
 });

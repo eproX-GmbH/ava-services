@@ -51,8 +51,9 @@ export function leitungZaehlen(ereignisse: Zaehlbar[], register: { zu: number; a
       if (vorherLeitung && e.gruppeVorher) plus(ab, e.gruppeVorher);
     }
   }
-  zu.set("geschaeftsfuehrung", Math.max(zu.get("geschaeftsfuehrung") ?? 0, register.zu));
-  ab.set("geschaeftsfuehrung", Math.max(ab.get("geschaeftsfuehrung") ?? 0, register.ab));
+  // Geschaeftsfuehrung: nur das Handelsregister zaehlt (PM-2027-0135), nie Website oder LinkedIn.
+  zu.set("geschaeftsfuehrung", register.zu);
+  ab.set("geschaeftsfuehrung", register.ab);
   const gruppen = new Set<Rollengruppe>([...zu.keys(), ...ab.keys()]);
   return [...gruppen]
     .filter((g) => g !== "sonstige")

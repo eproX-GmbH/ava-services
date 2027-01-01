@@ -80,7 +80,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
 
-Stammdaten einer Firma (Name, Register, Anschrift, Land, Rechtsform, USt-Id; `statusWarnung` bei Insolvenz/Loeschung/Liquidation; `land` fasst Land und Register zusammen). Mit `bereiche` holst du in DEMSELBEN Aufruf weitere Abschnitte, statt einzelne company_*-Werkzeuge zu laden: profil (Kurzprofil, Branche), website (Website-Fakten), register (Registerinhalt: Geschaeftsfuehrer, Kapital, Gegenstand), stichworte, publikationen (Jahresabschluesse, kompakt), kontakte (Personen, kompakt), crm (HubSpot-Stand), datenqualitaet, technik (Tech-Stack), insolvenz, linkedin (Signale), gesellschafter (nur DE/HRB), kunden (Kunden/Partner laut Website mit Stammdaten-Treffer), konzern (Toechter, Konzernmutter, Geschaeftsfuehrung laut juengstem Konzernabschluss), stellen (Stellenanzeigen + Leistungen laut Karriereseite, je mit Quelle), expansion (Expansionen, Ausschreibungen, Beschaffung laut Recherche, je mit Quelle), fokus (Befund der Fokus-Themen des Nutzers auf der Website: gefunden/unklar/nicht gefunden mit Zitat und Quelle), fluktuation (Zu- und Abgaenge der Leitung je Bereich in 24 Monaten, Verweildauer der Leitung). Fuer eine Firmenfrage: EIN company_get mit den passenden Bereichen, nicht mehrere Einzelaufrufe. Bei oesterreichischen Firmen gibt es keinen kostenlosen Vollauszug. `verarbeitung` sagt, ob die Firma im Bestand des Nutzers aufbereitet ist (stand fehlt | laeuft | unvollstaendig | vollstaendig, fehlende Stufen, transactionId) und was zu tun ist: bei fehlt SOFORT import_companies, bei unvollstaendig retry_stage, ohne Rueckfrage. Leere Bereiche einer nicht aufbereiteten Firma sind kein Befund.
+Stammdaten einer Firma (Name, Register, Anschrift, Land, Rechtsform, USt-Id; `statusWarnung` bei Insolvenz/Loeschung/Liquidation; `land` fasst Land und Register zusammen). Mit `bereiche` holst du in DEMSELBEN Aufruf weitere Abschnitte, statt einzelne company_*-Werkzeuge zu laden: profil (Kurzprofil, Branche), website (Website-Fakten), register (Registerinhalt: Geschaeftsfuehrer, Kapital, Gegenstand), stichworte, publikationen (Jahresabschluesse, kompakt), kontakte (Personen, kompakt), crm (HubSpot-Stand), datenqualitaet, technik (Tech-Stack), insolvenz, linkedin (Signale), gesellschafter (nur DE/HRB), kunden (Kunden/Partner laut Website mit Stammdaten-Treffer), konzern (Toechter und Konzernmutter laut juengstem Konzernabschluss), stellen (Stellenanzeigen + Leistungen laut Karriereseite, je mit Quelle), expansion (Expansionen, Ausschreibungen, Beschaffung laut Recherche, je mit Quelle), fokus (Befund der Fokus-Themen des Nutzers auf der Website: gefunden/unklar/nicht gefunden mit Zitat und Quelle), fluktuation (Zu- und Abgaenge der Leitung je Bereich in 24 Monaten, Verweildauer der Leitung). Fuer eine Firmenfrage: EIN company_get mit den passenden Bereichen, nicht mehrere Einzelaufrufe. Bei oesterreichischen Firmen gibt es keinen kostenlosen Vollauszug. `verarbeitung` sagt, ob die Firma im Bestand des Nutzers aufbereitet ist (stand fehlt | laeuft | unvollstaendig | vollstaendig, fehlende Stufen, transactionId) und was zu tun ist: bei fehlt SOFORT import_companies, bei unvollstaendig retry_stage, ohne Rueckfrage. Leere Bereiche einer nicht aufbereiteten Firma sind kein Befund.
 
 _Parameter:_ keine.
 
@@ -127,7 +127,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
 
-Firmengeflecht um eine deutsche Firma: Knoten (Firmen, Personen) und Kanten (BETEILIGUNG mit Prozent, GESCHAEFTSFUEHRUNG, ADRESSE) per Breitensuche bis `tiefe` (1 bis 6, Standard 2). Zeigt, wer die Firma haelt, woran sie beteiligt ist und welche Personen mehrere Firmen verbinden. `abgeschnitten` = mehr als 300 Knoten.
+Firmengeflecht um eine deutsche Firma: Knoten (Firmen, Personen) und Kanten (BETEILIGUNG mit Prozent, GESCHAEFTSFUEHRUNG, PROKURA, REGISTERPERSON = im Registerblatt eingetragen, Rolle nicht bekannt, ADRESSE) per Breitensuche bis `tiefe` (1 bis 6, Standard 2). Zeigt, wer die Firma haelt, woran sie beteiligt ist und welche Personen mehrere Firmen verbinden. `abgeschnitten` = mehr als 300 Knoten.
 
 _Parameter:_
 - `companyId: string` (required)
@@ -245,7 +245,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
 
-Firmenhistorie: Personal- und Geschaeftsfuehrungswechsel bei ALLEN Firmen des Nutzers (Firmenliste der Organisation) oder bei einzelnen Firmen (`companyIds`), aus den zentralen Daten (Profile, Website, Register), unabhaengig davon, ob dazu eine Meldung kam. Fuer „Welche neuen Vertriebsleiter gab es in letzter Zeit?“, „Wo hat die Geschaeftsfuehrung gewechselt?“, „Wer hat bei X die IT verlassen?“, „Personalwechsel bei X seit Januar“. Arten: neu (Person neu in der Rolle), verlassen (nicht mehr bei der Firma), wechsel (Aufstieg oder anderer Bereich; reine Umformulierungen zaehlen nicht), geschaeftsfuehrung (Bestellung/Abberufung laut Register oder Abschluss). `gruppen` = Rollenbereiche, `ebene` leitung = Leiter/Head/Director/Chief/VP/Geschaeftsfuehrer. Je Ereignis: person, rolleVorher/rolle, firma (companyId), zeitpunkt mit zeitpunktArt: laut_profil = Datum aus dem Profil; erstmals_gesehen/festgestellt = wann AVA es bemerkt hat (kann Wochen nach dem echten Wechsel liegen); register = Registerangabe. Beleg in url.
+Firmenhistorie: Personal- und Geschaeftsfuehrungswechsel bei ALLEN Firmen des Nutzers (Firmenliste der Organisation) oder bei einzelnen Firmen (`companyIds`), aus den zentralen Daten (Profile, Website, Register), unabhaengig davon, ob dazu eine Meldung kam. Fuer „Welche neuen Vertriebsleiter gab es in letzter Zeit?“, „Wo hat die Geschaeftsfuehrung gewechselt?“, „Wer hat bei X die IT verlassen?“, „Personalwechsel bei X seit Januar“. Arten: neu (Person neu in der Rolle), verlassen (nicht mehr bei der Firma), wechsel (Aufstieg oder anderer Bereich; reine Umformulierungen zaehlen nicht), geschaeftsfuehrung (Bestellung/Abberufung laut Register; zu Geschaeftsfuehrern und Gesellschaftern gibt es nur diese Art, denn darueber entscheidet allein das Handelsregister). `gruppen` = Rollenbereiche, `ebene` leitung = Leiter/Head/Director/Chief/VP/Geschaeftsfuehrer. Je Ereignis: person, rolleVorher/rolle, firma (companyId), zeitpunkt mit zeitpunktArt: laut_profil = Datum aus dem Profil; erstmals_gesehen/festgestellt = wann AVA es bemerkt hat (kann Wochen nach dem echten Wechsel liegen); register = Registerangabe. Beleg in url.
 
 _Parameter:_ keine.
 
@@ -340,7 +340,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/companies.ts`
 
-Person aus Gesellschafterlisten und Geschaeftsfuehrung (Id aus company_network oder company_shareholders, Feld personId): Name, Geburtsjahr, Wohnort, Rollen je Firma (GESCHAEFTSFUEHRER, GESELLSCHAFTER, PROKURIST mit von/bis) und Beteiligungen mit Quote. Zeigt, in welchen Firmen dieselbe Person steckt. Beteiligungen mit `aktuell: false` stammen aus aelteren Listen; gibt es zur selben Firma keine mit `aktuell: true`, ist die Person dort HEUTE NICHT MEHR beteiligt (als frueher nennen). Rollen mit `bis` sind beendet.
+Person aus Gesellschafterlisten und Geschaeftsfuehrung (Id aus company_network oder company_shareholders, Feld personId): Name, Geburtsjahr, Wohnort, Rollen je Firma (GESCHAEFTSFUEHRER, GESELLSCHAFTER, PROKURIST, REGISTERPERSON = Rolle nicht bekannt, nicht als Geschaeftsfuehrung nennen; mit von/bis) und Beteiligungen mit Quote. Zeigt, in welchen Firmen dieselbe Person steckt. Beteiligungen mit `aktuell: false` stammen aus aelteren Listen; gibt es zur selben Firma keine mit `aktuell: true`, ist die Person dort HEUTE NICHT MEHR beteiligt (als frueher nennen). Rollen mit `bis` sind beendet.
 
 _Parameter:_
 - `personId: string` (required)
@@ -1071,7 +1071,7 @@ VOLL-SYNC einer AVA-Firma nach HubSpot in EINEM Schritt — der bevorzugte Weg, 
 _Parameter:_
 - `avaCompanyId: string` (required) — AVA-Master-Data-companyId (via company_search auflösen).
 - `hubspotCompanyId: string` — Optional: bekannte HubSpot-companyId. Wenn weggelassen, sucht das Tool nach Dubletten (Name/Domain) und legt sonst neu an.
-- `includeContacts: boolean` — Geschäftsführer + Ansprechpartner als Contacts anlegen + verknüpfen. Default true.
+- `includeContacts: boolean` — Registerpersonen (Geschäftsführung, Prokura; Titel nach ihrer Rolle im Register, ohne bekannte Rolle leer) + Ansprechpartner als Contacts anlegen + verknüpfen. Default true.
 - `rationale: string` — Optionale 1-Satz-Begründung für den Confirm-Dialog.
 
 ### `crm_update_hubspot_${SINGULAR[objectType]}`

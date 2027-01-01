@@ -11,8 +11,10 @@ export function bezugAusKandidat(payload: Record<string, unknown>): AlertBezug |
   const personen: AlertBezug["personen"] = [];
   // Geschaeftsfuehrer-Wechsel laut Register oder Konzernabschluss.
   if (payload["aenderung"] === "managing-directors") {
-    for (const n of Array.isArray(payload["added"]) ? payload["added"] : []) if (str(n)) personen.push({ name: str(n)!, rolle: "Geschäftsführung", richtung: "neu" });
-    for (const n of Array.isArray(payload["removed"]) ? payload["removed"] : []) if (str(n)) personen.push({ name: str(n)!, rolle: "Geschäftsführung", richtung: "weg" });
+    const offen = Array.isArray(payload["rolleOffen"]) ? payload["rolleOffen"] : [];
+    const rolle = (name: unknown): string | null => (offen.includes(name) ? null : "Geschäftsführung");
+    for (const n of Array.isArray(payload["added"]) ? payload["added"] : []) if (str(n)) personen.push({ name: str(n)!, rolle: rolle(n), richtung: "neu" });
+    for (const n of Array.isArray(payload["removed"]) ? payload["removed"] : []) if (str(n)) personen.push({ name: str(n)!, rolle: rolle(n), richtung: "weg" });
   }
   const typ = str(payload["typ"]);
   const person = str(payload["person"]);

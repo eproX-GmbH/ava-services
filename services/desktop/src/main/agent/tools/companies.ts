@@ -385,7 +385,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
   const network = defineTool({
     name: "company_network",
     description:
-      "Firmengeflecht um eine deutsche Firma: Knoten (Firmen, Personen) und Kanten (BETEILIGUNG mit Prozent, GESCHAEFTSFUEHRUNG, ADRESSE) per Breitensuche bis `tiefe` (1 bis 6, Standard 2). " +
+      "Firmengeflecht um eine deutsche Firma: Knoten (Firmen, Personen) und Kanten (BETEILIGUNG mit Prozent, GESCHAEFTSFUEHRUNG, PROKURA, REGISTERPERSON = im Registerblatt eingetragen, Rolle nicht bekannt, ADRESSE) per Breitensuche bis `tiefe` (1 bis 6, Standard 2). " +
       "Zeigt, wer die Firma haelt, woran sie beteiligt ist und welche Personen mehrere Firmen verbinden. `abgeschnitten` = mehr als 300 Knoten.",
     parameters: {
       type: "object",
@@ -394,7 +394,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     },
     schema: yup.object({ companyId: yup.string().trim().min(1).required(), tiefe: yup.number().integer().min(1).max(6).optional() }).noUnknown(true),
     run: async (args, c) =>
-      gateway.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(args.companyId)}/network`, { query: { tiefe: args.tiefe ?? 2 }, signal: c.signal }),
+      gateway.request<Record<string, unknown>>(`/v1/companies/${encodeURIComponent(args.companyId)}/network`, { query: { tiefe: args.tiefe ?? 2, rollen: "genau" }, signal: c.signal }),
     preview: (r) => `${((r as { knoten?: unknown[] }).knoten ?? []).length} Knoten, ${((r as { kanten?: unknown[] }).kanten ?? []).length} Kanten`,
   });
 
@@ -473,7 +473,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
   const verflechtungenPerson = defineTool({
     name: "verflechtungen_person",
     description:
-      "Person aus Gesellschafterlisten und Geschaeftsfuehrung (Id aus company_network oder company_shareholders, Feld personId): Name, Geburtsjahr, Wohnort, Rollen je Firma (GESCHAEFTSFUEHRER, GESELLSCHAFTER, PROKURIST mit von/bis) und Beteiligungen mit Quote. " +
+      "Person aus Gesellschafterlisten und Geschaeftsfuehrung (Id aus company_network oder company_shareholders, Feld personId): Name, Geburtsjahr, Wohnort, Rollen je Firma (GESCHAEFTSFUEHRER, GESELLSCHAFTER, PROKURIST, REGISTERPERSON = Rolle nicht bekannt, nicht als Geschaeftsfuehrung nennen; mit von/bis) und Beteiligungen mit Quote. " +
       "Zeigt, in welchen Firmen dieselbe Person steckt. Beteiligungen mit `aktuell: false` stammen aus aelteren Listen; gibt es zur selben Firma keine mit `aktuell: true`, ist die Person dort HEUTE NICHT MEHR beteiligt (als frueher nennen). Rollen mit `bis` sind beendet.",
     parameters: { type: "object", properties: { personId: { type: "string" } }, required: ["personId"] },
     schema: yup.object({ personId: yup.string().trim().min(3).required() }).noUnknown(true),
@@ -1177,20 +1177,20 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
   // keywords, crm_summary und data_quality einzeln (tool_search + tool_load
   // + fuenf Aufrufe). `bereiche` holt die Abschnitte in einem Zug; jeder
   // Abschnitt scheitert fuer sich (fehler je Bereich, nie der ganze Aufruf).
-  // K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter, Konzernmutter und
-  // Geschaeftsfuehrung laut juengstem Konzernabschluss. Kein eigenes
+  // K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter und Konzernmutter laut
+  // juengstem Konzernabschluss (ohne Geschaeftsfuehrung: die steht im Register). Kein eigenes
   // Werkzeug (docs/PLAN_WERKZEUGE_ZUSAMMENLEGEN.md), nur als Bereich.
   const konzern = {
     run: async (args: { companyId: string }, c: { signal?: AbortSignal }) => {
       type Zeile = { name: string; sitz: string | null; land: string | null; anteilProzent: number | null; verbundenSeit: string | null; kerngeschaeft: string | null; match: { companyId: string; name: string; location: string | null; stufe?: string } | null };
-      const r = await gateway.request<{ quelle: string | null; jahr: number | null; toechter: Zeile[]; konzernmutter: Zeile | null; geschaeftsfuehrung: Array<{ name: string; status: string; datum: string | null }> }>(
+      const r = await gateway.request<{ quelle: string | null; jahr: number | null; toechter: Zeile[]; konzernmutter: Zeile | null }>(
         `/v1/companies/${encodeURIComponent(args.companyId)}/konzern-angaben`, { signal: c.signal },
       );
       if (!r.quelle) return { hinweis: "Kein Konzernabschluss verarbeitet (Firma stellt keinen auf oder noch nicht gelesen)." };
       return {
         quelle: r.quelle,
         jahr: r.jahr,
-        hinweis: "Angaben der Firma selbst im Konzernabschluss. `stammdaten` ist ein Stufe-0-Treffer (nur eindeutiger Name); Toechter lassen sich mit import_companies uebernehmen. Geschaeftsfuehrung ist der Stand des Abschlussjahres, nicht des Registers.",
+        hinweis: "Angaben der Firma selbst im Konzernabschluss. `stammdaten` ist ein Stufe-0-Treffer (nur eindeutiger Name); Toechter lassen sich mit import_companies uebernehmen.",
         ...(r.konzernmutter ? { konzernmutter: { name: r.konzernmutter.name, ...(r.konzernmutter.sitz ? { ort: r.konzernmutter.sitz } : {}) } } : {}),
         toechter: r.toechter.map((t) => ({
           name: t.name,
@@ -1201,7 +1201,6 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
           ...(t.kerngeschaeft ? { kerngeschaeft: t.kerngeschaeft } : {}),
           ...(t.match ? { stammdaten: t.match } : {}),
         })),
-        geschaeftsfuehrung: r.geschaeftsfuehrung.map((g) => ({ name: g.name, status: g.status, ...(g.datum ? { datum: g.datum } : {}) })),
       };
     },
   };
@@ -1420,7 +1419,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     description:
       "Stammdaten einer Firma (Name, Register, Anschrift, Land, Rechtsform, USt-Id; `statusWarnung` bei Insolvenz/Loeschung/Liquidation; `land` fasst Land und Register zusammen). " +
       "Mit `bereiche` holst du in DEMSELBEN Aufruf weitere Abschnitte, statt einzelne company_*-Werkzeuge zu laden: " +
-      "profil (Kurzprofil, Branche), website (Website-Fakten), register (Registerinhalt: Geschaeftsfuehrer, Kapital, Gegenstand), stichworte, publikationen (Jahresabschluesse, kompakt), kontakte (Personen, kompakt), crm (HubSpot-Stand), datenqualitaet, technik (Tech-Stack), insolvenz, linkedin (Signale), gesellschafter (nur DE/HRB), kunden (Kunden/Partner laut Website mit Stammdaten-Treffer), konzern (Toechter, Konzernmutter, Geschaeftsfuehrung laut juengstem Konzernabschluss), stellen (Stellenanzeigen + Leistungen laut Karriereseite, je mit Quelle), expansion (Expansionen, Ausschreibungen, Beschaffung laut Recherche, je mit Quelle), fokus (Befund der Fokus-Themen des Nutzers auf der Website: gefunden/unklar/nicht gefunden mit Zitat und Quelle), fluktuation (Zu- und Abgaenge der Leitung je Bereich in 24 Monaten, Verweildauer der Leitung). " +
+      "profil (Kurzprofil, Branche), website (Website-Fakten), register (Registerinhalt: Geschaeftsfuehrer, Kapital, Gegenstand), stichworte, publikationen (Jahresabschluesse, kompakt), kontakte (Personen, kompakt), crm (HubSpot-Stand), datenqualitaet, technik (Tech-Stack), insolvenz, linkedin (Signale), gesellschafter (nur DE/HRB), kunden (Kunden/Partner laut Website mit Stammdaten-Treffer), konzern (Toechter und Konzernmutter laut juengstem Konzernabschluss), stellen (Stellenanzeigen + Leistungen laut Karriereseite, je mit Quelle), expansion (Expansionen, Ausschreibungen, Beschaffung laut Recherche, je mit Quelle), fokus (Befund der Fokus-Themen des Nutzers auf der Website: gefunden/unklar/nicht gefunden mit Zitat und Quelle), fluktuation (Zu- und Abgaenge der Leitung je Bereich in 24 Monaten, Verweildauer der Leitung). " +
       "Fuer eine Firmenfrage: EIN company_get mit den passenden Bereichen, nicht mehrere Einzelaufrufe. Bei oesterreichischen Firmen gibt es keinen kostenlosen Vollauszug. " +
       "`verarbeitung` sagt, ob die Firma im Bestand des Nutzers aufbereitet ist (stand fehlt | laeuft | unvollstaendig | vollstaendig, fehlende Stufen, transactionId) und was zu tun ist: bei fehlt SOFORT import_companies, bei unvollstaendig retry_stage, ohne Rueckfrage. Leere Bereiche einer nicht aufbereiteten Firma sind kein Befund.",
     parameters: {
@@ -2034,7 +2033,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
       "aus den zentralen Daten (Profile, Website, Register), unabhaengig davon, ob dazu eine Meldung kam. " +
       "Fuer „Welche neuen Vertriebsleiter gab es in letzter Zeit?“, „Wo hat die Geschaeftsfuehrung gewechselt?“, „Wer hat bei X die IT verlassen?“, „Personalwechsel bei X seit Januar“. " +
       "Arten: neu (Person neu in der Rolle), verlassen (nicht mehr bei der Firma), wechsel (Aufstieg oder anderer Bereich; reine Umformulierungen zaehlen nicht), " +
-      "geschaeftsfuehrung (Bestellung/Abberufung laut Register oder Abschluss). `gruppen` = Rollenbereiche, `ebene` leitung = Leiter/Head/Director/Chief/VP/Geschaeftsfuehrer. " +
+      "geschaeftsfuehrung (Bestellung/Abberufung laut Register; zu Geschaeftsfuehrern und Gesellschaftern gibt es nur diese Art, denn darueber entscheidet allein das Handelsregister). `gruppen` = Rollenbereiche, `ebene` leitung = Leiter/Head/Director/Chief/VP/Geschaeftsfuehrer. " +
       "Je Ereignis: person, rolleVorher/rolle, firma (companyId), zeitpunkt mit zeitpunktArt: laut_profil = Datum aus dem Profil; erstmals_gesehen/festgestellt = wann AVA es bemerkt hat " +
       "(kann Wochen nach dem echten Wechsel liegen); register = Registerangabe. Beleg in url.",
     parameters: {

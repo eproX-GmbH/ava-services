@@ -19,7 +19,7 @@ type Person = {
   beteiligungen: Array<{ companyId: string; name: string; location: string | null; registerStatus: string | null; insolvencyStatus: string | null; listeDatum: string; aktuell: boolean; prozent: number | null; nennbetragEur: number | null }>;
 };
 
-const ROLLE: Record<string, string> = { GESCHAEFTSFUEHRER: "Geschäftsführung", GESELLSCHAFTER: "Gesellschafter", PROKURIST: "Prokura" };
+const ROLLE: Record<string, string> = { GESCHAEFTSFUEHRER: "Geschäftsführung", GESELLSCHAFTER: "Gesellschafter", PROKURIST: "Prokura", REGISTERPERSON: "Im Register, Rolle nicht bekannt" };
 const eur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString("de-DE") : "–");
 

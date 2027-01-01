@@ -196,7 +196,7 @@ const ManagingDirectorShape = z
     city: z.string().nullable().optional(),
     /** Rolle laut Register im Klartext („Vorstand“, „Prokurist(in)“); null = noch nicht gelesen. */
     rolle: z.string().nullable().optional(),
-    /** Grobe Klasse der Rolle: organ | prokura | sonstige. */
+    /** Grobe Klasse der Rolle: organ | prokura | sonstige; ohne `rolle` aus dem chronologischen Abdruck. null = nicht bekannt. */
     rollenArt: z.enum(["organ", "prokura", "sonstige"]).nullable().optional(),
   })
   .openapi("ManagingDirector");

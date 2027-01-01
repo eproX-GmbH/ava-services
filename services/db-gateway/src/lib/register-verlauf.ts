@@ -18,6 +18,7 @@
 
 import type { Logger } from "pino";
 import { getGatewayPool } from "./producer-pools";
+import type { RollenArt } from "./register-rolle";
 import { adressSchluessel, istKeinePerson, personSchluessel, rechtsformKern, schreibweiseSchluessel, zahlWert } from "./stammdaten-vergleich";
 
 export interface RegisterPerson {
@@ -26,6 +27,9 @@ export interface RegisterPerson {
   birthDay?: string | null;
   city?: string | null;
   bestelltAm?: string | null;
+  /** Seit 2027-01-01 (PM-2027-0133): Der Stand fuehrt auch Prokuristen; Leser zaehlen sie nicht zur
+   *  Geschaeftsfuehrung. null/fehlt = nicht bekannt (aeltere Snapshots). */
+  rollenArt?: RollenArt | null;
 }
 
 /** Vollstaendiger Registerstand, wie er in StructuredContent + ManagingDirector liegt. */

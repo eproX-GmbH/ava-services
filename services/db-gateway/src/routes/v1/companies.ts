@@ -11,6 +11,7 @@ import { leadsZuProfilen, type PersonLead } from "../../lib/linkedin-leads";
 import { websiteAusRadar } from "../../lib/radar-website";
 import { resolveCompanyNames } from "../../lib/company-names";
 import { aktuellTrotzGeteilterSeite, GETEILTE_SEITE_SQL } from "../../lib/contact-extraction/geteilte-seite";
+import { aktuellLautRegister, beschaeftigungenLautRegister, registerLeitungLaden } from "../../lib/register-leitung";
 import { ladeWebsiteRecherche } from "../../lib/website-research";
 import { clearHold, setHold } from "../../lib/company-holds";
 import { tombstoneCompany } from "../../lib/company-tombstones";
@@ -20,7 +21,7 @@ import { applySingleEmployeeCandidate } from "../../lib/contact-extraction-apply
 import { normalizeLinkedInProfileUrl } from "../../lib/contact-extraction/employee-contact";
 import { logger } from "../../lib/logger";
 import { konzernzahlen, kopfzahlenJeAbschluss, ladeKopfzahlen, type AbschlussEingabe } from "../../lib/abschluss-kennzahlen";
-import { rollenArtAus } from "../../lib/register-rolle";
+import { rollenArtPerson } from "../../lib/register-rolle";
 import { radarErsatz } from "../../lib/radar-ersatz";
 import { firmenNachGruendungsjahr, gruendungsFilterAktiv } from "../../lib/companies-gruendungsjahr";
 import { requireFeature } from "../../lib/policy-guard";
@@ -776,13 +777,13 @@ companiesRouter.openapi(linkedinProfilesRoute, async (c) => {
             e.title AS title
        FROM "Fact" f
        JOIN "Person" p ON p.id = f."personId"
-       JOIN "Employment" e ON e."personId" = p.id AND e."isCurrent" = TRUE
+       JOIN "Employment" e ON e."personId" = p.id AND (e."isCurrent" OR e.id = ANY($2::text[]))
       WHERE f.field = 'linkedinUrl' AND f.status = 'ACTIVE'
         AND f.value ~ 'linkedin\\.com/in/'
         AND e."companyId" = ANY($1::text[])
-      ORDER BY f.value, e."companyId"
+      ORDER BY f.value, e."companyId", e."isCurrent" DESC
       LIMIT 1000`,
-    [companyIds],
+    [companyIds, await beschaeftigungenLautRegister(companyIds)],
   );
   return c.json({ items: r.rows }, 200);
 });
@@ -1499,9 +1500,13 @@ companiesRouter.openapi(contactsRoute, async (c) => {
       pool.query(`SELECT * FROM "SignalEvent" WHERE "companyId" = $1`, [companyId]),
       // PM-2026-0062: Wer hier nur wegen der geteilten LinkedIn-Firmenseite einer Schwesterfirma
       // "beendet" wurde, bleibt in der Kontaktliste (aktuellTrotzGeteilterSeite).
-      pool.query(`SELECT e.*, (NOT e."isCurrent" AND ${GETEILTE_SEITE_SQL}) AS "geteilteSeite" FROM "Employment" e WHERE e."companyId" = $1`, [companyId]),
+      pool.query(`SELECT e.*, p."fullName", (NOT e."isCurrent" AND ${GETEILTE_SEITE_SQL}) AS "geteilteSeite" FROM "Employment" e LEFT JOIN "Person" p ON p.id = e."personId" WHERE e."companyId" = $1`, [companyId]),
     ]);
     employments.rows = aktuellTrotzGeteilterSeite(employments.rows as Array<{ personId?: string; isCurrent?: boolean; lastSeen?: Date; geteilteSeite?: boolean }>);
+    // PM-2027-0135: Wer die Firma laut Handelsregister leitet, bleibt aktueller Kontakt, auch wenn
+    // Website oder LinkedIn die Beschaeftigung beendet haben.
+    const beschaeftigt = employments.rows as Array<{ companyId: string; personId?: string; fullName?: string | null; isCurrent?: boolean; lastSeen?: Date }>;
+    if (beschaeftigt.some((e) => e.isCurrent === false)) employments.rows = aktuellLautRegister(beschaeftigt, await registerLeitungLaden([companyId]));
 
     // C1 — „Informiert am" (Art. 14) je Person fuer den aufrufenden Tenant.
     let personNotices: Array<{ personId: string; informedAt: string; channel: string | null }> = [];
@@ -1663,10 +1668,11 @@ companiesRouter.openapi(structuredContentRoute, async (c) => {
     birthDay: Date | null;
     city: string | null;
     rolle: string | null;
+    bestelltAmt: string | null;
   }>(
-    // "rolle" legt persist-bus (ensureGfSchema) erst beim Schreiben an; ueber den Datensatz
-    // gelesen fehlt sie notfalls einfach, statt die Seite abzubrechen.
-    `SELECT "firstName", "lastName", "birthDay", city, to_jsonb(md) ->> 'rolle' AS rolle
+    // "rolle" und "bestelltAmt" legt persist-bus (ensureGfSchema) erst beim Schreiben an; ueber den
+    // Datensatz gelesen fehlen sie notfalls einfach, statt die Seite abzubrechen.
+    `SELECT "firstName", "lastName", "birthDay", city, to_jsonb(md) ->> 'rolle' AS rolle, to_jsonb(md) ->> 'bestelltAmt' AS "bestelltAmt"
      FROM "ManagingDirector" md WHERE "companyId" = $1
      ORDER BY id`,
     [companyId],
@@ -1702,7 +1708,7 @@ companiesRouter.openapi(structuredContentRoute, async (c) => {
       birthDay: md.birthDay ? md.birthDay.toISOString() : null,
       city: md.city ?? null,
       rolle: md.rolle ?? null,
-      rollenArt: rollenArtAus(md.rolle),
+      rollenArt: rollenArtPerson(md, companyId),
     })),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

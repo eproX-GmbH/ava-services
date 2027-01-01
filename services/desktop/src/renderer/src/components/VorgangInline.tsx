@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { gatewayFetch } from "../api/gateway";
+import { listeFehlt } from "../lib/stufen-hinweis";
 
 /** Ab so vielen Firmen bleibt es bei der Zusammenfassung. */
 export const INLINE_MAX_FIRMEN = 5;
@@ -37,7 +38,7 @@ const STATE_LABEL: Record<CellState, string> = {
   in_progress: "läuft",
 };
 function stateClass(state: CellState, fehler?: string | null): string {
-  if (state === "failed" && (fehler ?? "").startsWith("Zeitüberschreitung")) return "timeout";
+  if (listeFehlt(state, fehler) || (state === "failed" && (fehler ?? "").startsWith("Zeitüberschreitung"))) return "timeout";
   switch (state) {
     case "completed": return "ok";
     case "failed": return "bad";

@@ -19,13 +19,15 @@ export interface Registerperson {
 
 export const vollerName = (p: Registerperson) => [p.firstName, p.lastName].filter(Boolean).join(" ").trim();
 
+/** Kennt AVA nur das Amt (chronologischer Abdruck), nicht den Klartext der Rolle. */
+const AMT_TEXT = { organ: "Vertretungsberechtigt laut Register", prokura: "Prokura", sonstige: null } as const;
 /** „Geschäftsführer(in); Prokurist(in)“ → „Geschäftsführer:in, Prokurist:in“; null = Rolle noch nicht gelesen. */
-export function rolleText(p: Pick<Registerperson, "rolle">): string | null {
+export function rolleText(p: Pick<Registerperson, "rolle" | "rollenArt">): string | null {
   const teile = (p.rolle ?? "")
     .split(";")
     .map((t) => t.replace(/\((in|r|e|n)\)/gi, ":$1").replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  return teile.length > 0 ? teile.join(", ") : null;
+  return teile.length > 0 ? teile.join(", ") : p.rollenArt ? AMT_TEXT[p.rollenArt] : null;
 }
 
 const RANG: Record<string, number> = { organ: 0, sonstige: 2, prokura: 1 };
@@ -135,7 +137,7 @@ export function personFinden(personen: FirmenPerson[], gesucht: string): FirmenP
 /** Position der Person: Vertretungsorgane nach Register, alle anderen nach ihrer Aufgabe im Betrieb. */
 export function positionText(p: FirmenPerson): string | null {
   const rolle = p.register ? rolleText(p.register) : null;
-  return p.register?.rollenArt === "organ" ? rolle : (p.titel ?? rolle);
+  return p.register?.rollenArt === "organ" && p.register.rolle ? rolle : (p.titel ?? rolle);
 }
 
 function gewicht(p: FirmenPerson): number {

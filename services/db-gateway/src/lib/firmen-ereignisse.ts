@@ -4,7 +4,7 @@
 // Quellen:
 //   Kontakt-DB   Employment (eine Zeile je Person und Firma) → „neu“ und „verlassen“
 //                SignalEvent PERSON_JOB_CHANGED                → „wechsel“ (nur echte, s. u.)
-//   Gateway-DB   ProfileChangeEvent managing-directors*        → „geschaeftsfuehrung“
+//   Gateway-DB   ProfileChangeEvent managing-directors         → „geschaeftsfuehrung“
 //
 // Regeln (H0, an 4.291 Titeln und 1.776 Titelaenderungen geprueft, 2026-11-19):
 //   * Umformulierungen sind kein Wechsel: nur Wechsel von Rollengruppe oder Ebene, und nur wenn
@@ -13,10 +13,14 @@
 //   * Zeitpunkt laut Profil (startDate/endDate) vor „erstmals/zuletzt gesehen“, immer gekennzeichnet.
 //     Ohne Profildatum ist „neu“ nur, wer nach dem ersten Abruf der Firma auftaucht (Erst-Crawl
 //     ist nie ein Ereignis).
+//   * Geschaeftsfuehrung und Gesellschafter: nur das Handelsregister (register-leitung.ts,
+//     PM-2027-0135). Aus den Kontakten entsteht dazu kein Ereignis, und wer im Registerblatt als
+//     Leitung steht, ist nie „verlassen“.
 
 import { getGatewayPool, getProducerPool } from "./producer-pools";
 import { gfDiffBereinigen } from "./stammdaten-vergleich";
 import { echterRollenwechsel, pendelEntfernen, rolleEinordnen, type Ebene, type Rollengruppe } from "./rollengruppe";
+import { imAmt, istRegisterSache, registerLeitungLaden } from "./register-leitung";
 import { beginnFuerTitel, rollenwechselBeleg } from "./rollenwechsel-beleg";
 
 export { pendelEntfernen };
@@ -42,7 +46,7 @@ export interface FirmenEreignis {
   zeitpunktArt: ZeitpunktArt;
   quelle: string | null;
   url: string | null;
-  /** Nur „geschaeftsfuehrung“: Namen laut Register/Abschluss. */
+  /** Nur „geschaeftsfuehrung“: Namen laut Register. */
   neuBestellt?: string[];
   ausgeschieden?: string[];
 }
@@ -87,6 +91,8 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
   const n = await kontakt.query<{ id: string; name: string | null }>(`SELECT id, name FROM "Company" WHERE id = ANY($1::text[])`, [ids]);
   for (const r of n.rows) namen.set(r.id, r.name);
 
+  // Ist das Register nicht lesbar, wird niemand als ausgeschieden gemeldet.
+  const leitung = arten.has("verlassen") ? await registerLeitungLaden(ids) : null;
   const zeilenWechsel: FirmenEreignis[] = [];
   if (arten.has("neu") || arten.has("verlassen") || arten.has("wechsel")) {
     const r = await kontakt.query<{
@@ -150,18 +156,18 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
         const rolle = rolleEinordnen(erste.title);
         // Profil-Startdatum zaehlt immer (Historie); ohne es nur, wer nach dem Erst-Abruf auftauchte.
         const zeit = erste.startDate ?? (erste.firstSeen.getTime() > erste.ab.getTime() + 2 * TAG ? erste.firstSeen : null);
-        if (zeit && rolle.gruppe !== "sonstige") out.push({ ...basis(erste), id: `neu:${erste.id}`, art: "neu", rolleVorher: null, rolle: erste.title, gruppe: rolle.gruppe, ebene: rolle.ebene, gruppeVorher: null, ebeneVorher: null, zeitpunkt: iso(zeit)!, zeitpunktArt: erste.startDate ? "laut_profil" : "erstmals_gesehen" });
+        if (zeit && rolle.gruppe !== "sonstige" && !istRegisterSache(erste.title)) out.push({ ...basis(erste), id: `neu:${erste.id}`, art: "neu", rolleVorher: null, rolle: erste.title, gruppe: rolle.gruppe, ebene: rolle.ebene, gruppeVorher: null, ebeneVorher: null, zeitpunkt: iso(zeit)!, zeitpunktArt: erste.startDate ? "laut_profil" : "erstmals_gesehen" });
       }
       for (let i = 1; i < reihe.length; i++) {
         const vorher = reihe[i - 1]!;
         const jetzt = reihe[i]!;
-        if (!echterRollenwechsel(vorher.title, jetzt.title)) continue;
+        if (!echterRollenwechsel(vorher.title, jetzt.title) || istRegisterSache(vorher.title) || istRegisterSache(jetzt.title)) continue;
         const a = rolleEinordnen(vorher.title);
         const b = rolleEinordnen(jetzt.title);
         const zeit = jetzt.startDate ?? jetzt.firstSeen;
         zeilenWechsel.push({ ...basis(jetzt), id: `wechsel:${jetzt.id}`, art: "wechsel", rolleVorher: vorher.title, rolle: jetzt.title, gruppe: b.gruppe, ebene: b.ebene, gruppeVorher: a.gruppe, ebeneVorher: a.ebene, zeitpunkt: iso(zeit)!, zeitpunktArt: jetzt.startDate ? "laut_profil" : "erstmals_gesehen" });
       }
-      if (arten.has("verlassen") && geschlossen && !reihe.some((e) => e.geteilteSeite)) {
+      if (arten.has("verlassen") && leitung && geschlossen && !reihe.some((e) => e.geteilteSeite) && !istRegisterSache(letzte.title) && !imAmt(leitung, letzte.companyId, letzte.fullName)) {
         const rolle = rolleEinordnen(letzte.title);
         if (rolle.gruppe !== "sonstige") out.push({ ...basis(letzte), id: `verlassen:${letzte.id}`, art: "verlassen", rolleVorher: letzte.title, rolle: null, gruppe: rolle.gruppe, ebene: rolle.ebene, gruppeVorher: rolle.gruppe, ebeneVorher: rolle.ebene, zeitpunkt: iso(letzte.endDate ?? letzte.lastSeen)!, zeitpunktArt: "festgestellt" });
       }
@@ -188,7 +194,7 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
     );
     const wechsel: FirmenEreignis[] = [];
     for (const s of r.rows) {
-      if (!echterRollenwechsel(s.before, s.after)) continue;
+      if (!echterRollenwechsel(s.before, s.after) || istRegisterSache(s.before) || istRegisterSache(s.after)) continue;
       // Alter Titel nur aus Suchtreffern, oder neue Rolle aelter als die erste Sichtung des alten:
       // kein beobachteter Wechsel (Befund Joyce 2026-11-27). Sonst zaehlt der Beginn laut Profil.
       const beginn = beginnFuerTitel(s.titelJetzt, s.beginnJetzt, s.after);
@@ -223,7 +229,7 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
     const r = await g
       .query<{ id: string; companyId: string; kind: string; added: Array<{ firstName?: string; lastName?: string }>; removed: Array<{ firstName?: string; lastName?: string }>; createdAt: Date }>(
         `SELECT id, "companyId", kind, added, removed, "createdAt" FROM "ProfileChangeEvent"
-          WHERE "companyId" = ANY($1::text[]) AND kind LIKE 'managing-directors%'`,
+          WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors'`,
         [ids],
       )
       .catch(() => ({ rows: [] }));
@@ -237,7 +243,7 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
       out.push({
         id: `gf:${e.id}`, art: "geschaeftsfuehrung", companyId: e.companyId, firma: namen.get(e.companyId) ?? null, personId: null, person: null,
         rolleVorher: null, rolle: null, gruppe: "geschaeftsfuehrung", ebene: "leitung", gruppeVorher: null, ebeneVorher: null,
-        zeitpunkt: iso(e.createdAt)!, zeitpunktArt: "register", quelle: e.kind.includes("konzernabschluss") ? "Konzernabschluss" : "Registerangaben", url: null,
+        zeitpunkt: iso(e.createdAt)!, zeitpunktArt: "register", quelle: "Registerangaben", url: null,
         neuBestellt: neuB, ausgeschieden: weg,
       });
     }

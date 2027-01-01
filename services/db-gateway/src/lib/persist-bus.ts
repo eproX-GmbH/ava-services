@@ -68,7 +68,7 @@ import {
 } from "./profile-changes";
 import { registerStandFelder, schreibeRegisterSnapshot, type RegisterStand } from "./register-verlauf";
 import { istKeinePerson, personSchluessel, stammdatenEingangBereinigen } from "./stammdaten-vergleich";
-import { amtWiderspricht, istRollenArt, rolleBereinigt, rollenArtAus, rollenCodeBereinigt, rollenVerbinden, type RollenArt } from "./register-rolle";
+import { amtWiderspricht, istRollenArt, rolleBereinigt, rollenArtAus, rollenArtPerson, rollenCodeBereinigt, rollenVerbinden, type RollenArt } from "./register-rolle";
 import { registerRollenFuerSpiegel } from "./personen-regel";
 import { transactionProgressBus } from "./event-bus";
 import { schreibeKonzernAngaben, type KonzernAngabenEingang } from "./konzern-angaben";
@@ -475,11 +475,14 @@ function withFeatureGate(stage: ProducerName, feature: string, inner: ApplyFn): 
 /**
  * Fehlertext der Website-Stufe ohne Treffer (Umsetzungskatalog 2026-12-13, B2). Zwei Faelle sind
  * vorlaeufig und laufen ueber die automatische Wiederholung (Muster RETRYABLE_ERROR_SQL_RE):
- *   - das Modell fuer das Urteil war nicht erreichbar (kein echtes „keine Website“),
+ *   - das Modell fuer das Urteil oder die hinterlegte Website war nicht erreichbar (kein echtes
+ *     „keine Website“),
  *   - der Firmenradar kennt die Website (die Vorgabe greift beim naechsten Lauf).
  * Sonst bleibt es beim endgueltigen „Keine Unternehmenswebseite gefunden“.
  */
 export async function websiteFehlerText(companyId: string, urteil: string | null): Promise<string> {
+  // PM-2027-0136: Die Firma hat eine Website, sie antwortet nur gerade nicht.
+  if (urteil && /^Hinterlegte Website .+ nicht erreichbar$/.test(urteil)) return `${urteil}, wird wiederholt`;
   if (urteil && /nicht erreichbar/i.test(urteil)) return "Website-Urteil: Modell nicht erreichbar, wird wiederholt";
   try {
     const radar = companyId ? await websiteAusRadar(getGatewayPool(), companyId, null) : null;
@@ -1255,8 +1258,10 @@ async function bestelldatenNebenweg(
   datenNachtragen: boolean,
 ): Promise<void> {
   try {
-    if (datenNachtragen) await trageBestelldatumNach(pool, result, log);
+    const geaendert = datenNachtragen ? await trageBestelldatumNach(pool, result, log) : 0;
     await merkeAbdruckGelesen(pool, result);
+    // Die Rolle kam nach, ohne dass der Stand neu geschrieben wurde: im Geflecht gleich mitziehen.
+    if (geaendert > 0 && result) await spiegleRegisterrollen(result.companyId, new Date().toISOString(), "structured-content");
   } catch (err) {
     log.warn({ companyId: result?.companyId, err: err instanceof Error ? err.message : String(err) }, "structured-content: Bestelldaten nachtragen fehlgeschlagen");
   }
@@ -1430,6 +1435,7 @@ export async function schreibeStructuredContent(
         const diff = diffManagingDirectors(
           existing.rows,
           result.managingDirectors,
+          result.companyId,
         );
         if (diff.added.length > 0 || diff.removed.length > 0) {
           directorDiff = diff;
@@ -1492,16 +1498,16 @@ export async function schreibeStructuredContent(
         zipCode: altZeile.zipCode, city: altZeile.city, foundingYear: altZeile.foundingYear ?? null,
         corporatePurpose: altZeile.corporatePurpose, shareCapital: altZeile.shareCapital,
         lastRegisterEntry: iso(altZeile.lastRegisterEntry), lastRegisterModification: iso(altZeile.lastRegisterModification),
-        geschaeftsfuehrung: existing.rows.map((m) => ({ firstName: m.firstName, lastName: m.lastName, birthDay: iso(m.birthDay), city: m.city, bestelltAm: iso(m.bestelltAm) })),
+        geschaeftsfuehrung: existing.rows.map((m) => ({ firstName: m.firstName, lastName: m.lastName, birthDay: iso(m.birthDay), city: m.city, bestelltAm: iso(m.bestelltAm), rollenArt: rollenArtPerson(m, result.companyId) })),
       };
       // Ohne Geschaeftsfuehrer im Lauf bleibt die alte Liste stehen (Data-loss guard oben).
-      const neueGf = Array.isArray(result.managingDirectors) && result.managingDirectors.length > 0 ? result.managingDirectors : altStand.geschaeftsfuehrung;
+      const neueGf = Array.isArray(result.managingDirectors) && result.managingDirectors.length > 0 ? result.managingDirectors : existing.rows;
       const neuStand: RegisterStand = {
         name: result.name ?? null, legalForm: result.legalForm ?? null, street: result.street ?? null, houseNumber: result.houseNumber ?? null,
         zipCode: result.zipCode ?? null, city: result.city ?? null, foundingYear: result.foundingYear ?? null,
         corporatePurpose: result.corporatePurpose ?? null, shareCapital: result.shareCapital == null ? null : String(result.shareCapital),
         lastRegisterEntry: iso(result.lastRegisterEntry), lastRegisterModification: iso(result.lastRegisterModification),
-        geschaeftsfuehrung: neueGf.map((m) => ({ firstName: m.firstName, lastName: m.lastName, birthDay: iso(m.birthDay), city: m.city ?? null, bestelltAm: iso(m.bestelltAm) })),
+        geschaeftsfuehrung: neueGf.map((m) => ({ firstName: m.firstName, lastName: m.lastName, birthDay: iso(m.birthDay), city: m.city ?? null, bestelltAm: iso(m.bestelltAm), rollenArt: rollenArtPerson(m, result.companyId) })),
       };
       await schreibeRegisterSnapshot(log, {
         companyId: result.companyId,
@@ -1523,6 +1529,21 @@ export async function schreibeStructuredContent(
 }
 
 /**
+ * Registerpersonen einer Firma mit ihrer Rolle in master-data spiegeln. Gespiegelt wird der
+ * GESPEICHERTE Stand, nicht das Ergebnis eines Laufs: Rolle und Amt ueberleben dort einen Abruf,
+ * der sie nicht mitbringt (personStand). Eine unbekannte Rolle bleibt unbekannt
+ * (REGISTERPERSON), nie Geschaeftsfuehrer (PM-2027-0132). Wirft bei Fehlern.
+ */
+async function spiegleRegisterrollen(companyId: string, gesehenAt: string, quelle: string): Promise<void> {
+  const gespeichert = await getProducerPool("structured-content").query<{ firstName: string | null; lastName: string | null; birthDay: Date | null; city: string | null; rolle: string | null; bestelltAmt: string | null }>(
+    `SELECT "firstName", "lastName", "birthDay", city, "rolle", "bestelltAmt" FROM "ManagingDirector" WHERE "companyId" = $1 ORDER BY id`,
+    [companyId],
+  );
+  const { personen, rollenBekannt } = registerRollenFuerSpiegel(companyId, gespeichert.rows);
+  if (personen.length > 0) await masterData("POST", "/internal/companies/register-roles", { companyId, personen, rollenBekannt, quelle, gesehenAt });
+}
+
+/**
  * Firmen-Verflechtungen V5 (docs/PLAN_VERFLECHTUNGEN.md §3, §7 V5): Geschaeftsfuehrer
  * als Personen und Rollen sowie die normalisierte Adresse in master-data spiegeln,
  * damit sie im Netz erscheinen. Wirft bei Fehlern; Aufrufer entscheiden.
@@ -1534,19 +1555,8 @@ export async function spiegleStructuredContentNachMasterData(
 ): Promise<void> {
   // Gleiche Bereinigung wie beim Schreiben (kein „Amtsgericht Hamburg“ im Rollen-Netz).
   result = stammdatenEingangBereinigen(result).wert;
-  // Umsetzungskatalog 2026-12-13 (B11), drei Fehler dieser Stelle:
-  //   * Der Platzhalter 1970-01-01 aelterer Abrufe ging als echtes Geburtsdatum mit. In master-data
-  //     wurden Geschaeftsfuehrer und Gesellschafter derselben Person so zwei Personen.
-  //   * Jede Person des Registerblatts wurde Geschaeftsfuehrer, auch Prokuristen.
-  //   * Ein Ergebnis ohne Personen schloss alle offenen Rollen der Firma.
-  const { organe, prokuristen, rollenBekannt } = registerRollenFuerSpiegel(result.managingDirectors ?? []);
-  if (organe.length > 0) {
-    await masterData("POST", "/internal/companies/roles", { companyId: result.companyId, rolle: "GESCHAEFTSFUEHRER", personen: organe, quelle, gesehenAt });
-  }
-  // Prokuristen nur, wenn der Abruf Rollen kennt; dann auch die leere Liste (schliesst Ausgeschiedene).
-  if (rollenBekannt && (organe.length > 0 || prokuristen.length > 0)) {
-    await masterData("POST", "/internal/companies/roles", { companyId: result.companyId, rolle: "PROKURIST", personen: prokuristen, quelle, gesehenAt });
-  }
+  // Ein Ergebnis ohne Personen schliesst keine Rolle.
+  if ((result.managingDirectors ?? []).length > 0) await spiegleRegisterrollen(result.companyId, gesehenAt, quelle);
   // Adresse normalisiert ablegen (Kante ADRESSE im Netz): Original bleibt als Anzeige.
   if (result.street || result.zipCode) {
     await masterData("POST", "/internal/companies/address", {
@@ -2190,10 +2200,10 @@ const applyCompanyPublication: ApplyFn = async (pool, event, log) => {
       if (pub.konzern && Array.isArray(pub.konzern.toechter) && Array.isArray(pub.konzern.geschaeftsfuehrung)) {
         try {
           const k = await schreibeKonzernAngaben(
-            pool, log, result.companyId, pub.name, pub.year ?? null, pub.end ? new Date(pub.end) : null, pub.konzern,
+            pool, log, result.companyId, pub.name, pub.year ?? null, pub.konzern,
           );
           log.info(
-            { runId, companyId: result.companyId, year: pub.year, toechter: k.toechter, treffer: k.treffer, gf: k.gfAbgleich },
+            { runId, companyId: result.companyId, year: pub.year, toechter: k.toechter, treffer: k.treffer },
             "[konzern] angaben gespeichert",
           );
         } catch (err) {

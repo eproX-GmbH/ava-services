@@ -48,6 +48,7 @@ import { BESCHREIBUNG_FELD, SEIT_FELD } from "../../lib/contact-extraction/emplo
 import { publishWebsiteRetry } from "../../lib/retry-publish";
 import { isHeld } from "../../lib/company-holds";
 import { schrittWartet } from "../../lib/schritt-wartet";
+import { beschaeftigungenLautRegister } from "../../lib/register-leitung";
 import { logger } from "../../lib/logger";
 
 export const buyingCenterRouter = new OpenAPIHono();
@@ -756,10 +757,10 @@ async function kontaktPersonen(companyId: string): Promise<Array<{ personId: str
   const r = await getProducerPool("company-contact").query<{ personId: string; fullName: string; title: string | null }>(
     `SELECT DISTINCT ON (p.id) p.id AS "personId", p."fullName", e.title
        FROM "Employment" e JOIN "Person" p ON p.id = e."personId"
-      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false)
+      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false OR e.id = ANY($2::text[]))
       ORDER BY p.id, e."lastSeen" DESC NULLS LAST
       LIMIT 200`,
-    [companyId],
+    [companyId, await beschaeftigungenLautRegister([companyId])],
   );
   return r.rows.filter((p) => !istAusgeschieden(p.title));
 }
@@ -1013,10 +1014,10 @@ async function verknuepfbarePersonen(
   const personen = await kontakte.query<{ personId: string; fullName: string; title: string | null }>(
     `SELECT DISTINCT ON (p.id) p.id AS "personId", p."fullName", e.title
        FROM "Employment" e JOIN "Person" p ON p.id = e."personId"
-      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false)
+      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false OR e.id = ANY($2::text[]))
       ORDER BY p.id, e."lastSeen" DESC NULLS LAST
       LIMIT 200`,
-    [companyId],
+    [companyId, await beschaeftigungenLautRegister([companyId])],
   );
   const treffer: Array<{ mitgliedId: string; name: string; personId: string; fullName: string; title: string | null }> = [];
   for (const m of frei) {
@@ -1276,10 +1277,10 @@ async function nichtAufgenommenePersonen(
   const personen = await getProducerPool("company-contact").query<{ personId: string; fullName: string; title: string | null }>(
     `SELECT DISTINCT ON (p.id) p.id AS "personId", p."fullName", e.title
        FROM "Employment" e JOIN "Person" p ON p.id = e."personId"
-      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false)
+      WHERE e."companyId" = $1 AND (e."isCurrent" IS DISTINCT FROM false OR e.id = ANY($2::text[]))
       ORDER BY p.id, e."lastSeen" DESC NULLS LAST
       LIMIT 200`,
-    [companyId],
+    [companyId, await beschaeftigungenLautRegister([companyId])],
   );
   const ids = new Set(mitglieder.map((m) => m.personId).filter((p): p is string => p !== null));
   return personen.rows

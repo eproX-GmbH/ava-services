@@ -129,6 +129,7 @@ type Log = typeof Logger;
 
 /** Single-entry orchestrator the persist-bus calls. */
 import { behandleFirmenwert } from "./contact-extraction/firmenname-filter";
+import { darfBeendetWerden } from "./register-leitung";
 import { schreibeKunden } from "./kunden";
 import { findePerson, pruefungVermerken, websiteGegenbeleg, wechselVerbuchen, type ProfilPruefung } from "./contact-extraction/profil-pruefung";
 
@@ -445,9 +446,11 @@ export async function applyCompanyContactPersist(
       if (p.ergebnis === "gewechselt") {
         // Abgang oder zusaetzliche Rolle? Fuehrt die Website der Firma die Person noch, ist
         // der Wechsel unklar: nichts deaktivieren, nichts melden, beim naechsten Lauf erneut.
-        const gegenbeleg = await websiteGegenbeleg(prisma, { personId: person.id, companyId, am });
-        if (gegenbeleg) {
-          log.info({ runId, companyId, personId: person.id, nach: p.arbeitgeber, websiteGesehenAm: gegenbeleg.toISOString() }, "profil-pruefung: Wechsel unklar (Website fuehrt die Person noch) — nicht verbucht");
+        // Und wer die Firma laut Handelsregister leitet, geht nie durch ein LinkedIn-Profil (PM-2027-0135).
+        const imRegister = !(await darfBeendetWerden(companyId, person.fullName));
+        const gegenbeleg = imRegister ? null : await websiteGegenbeleg(prisma, { personId: person.id, companyId, am });
+        if (imRegister || gegenbeleg) {
+          log.info({ runId, companyId, personId: person.id, nach: p.arbeitgeber, imRegister, websiteGesehenAm: gegenbeleg?.toISOString() ?? null }, "profil-pruefung: Wechsel unklar (Register oder Website fuehrt die Person noch) — nicht verbucht");
           await pruefungVermerken(prisma, { runId, personId: person.id, companyId, p: { ...p, ergebnis: "unklar" }, am });
           personsTouched += 1;
           continue;

@@ -55,6 +55,19 @@ export function rollenArtAus(rolle: string | null | undefined): RollenArt | null
   return "sonstige";
 }
 
+/** Register, deren Leser nur die Leitung uebernehmen (UK: Directors) und keine Rolle mitschreiben. */
+const NUR_LEITUNG_RE = /^(UK|AT|CH|NO|FI)_/;
+
+/**
+ * Rollenart einer Registerperson: die Rolle laut Registerinhalt, ersatzweise ihr Amt laut
+ * chronologischem Abdruck. null heisst "nicht bekannt" und bleibt es bei jedem Leser: Das deutsche
+ * Registerblatt fuehrt auch Prokuristen, eine fehlende Rolle ist also kein Geschaeftsfuehrer
+ * (PM-2027-0132, PM-2027-0133: ein Prokurist stand so als Geschaeftsfuehrung im Geflecht).
+ */
+export function rollenArtPerson(p: { rolle?: string | null; bestelltAmt?: unknown }, companyId: string): RollenArt | null {
+  return rollenArtAus(p.rolle) ?? (istRollenArt(p.bestelltAmt) ? p.bestelltAmt : NUR_LEITUNG_RE.test(companyId) ? "organ" : null);
+}
+
 /**
  * Zwei Rollenangaben derselben Person verbinden (sie steht im Auszug in zwei Beteiligungen,
  * etwa als Prokuristin und als Geschaeftsfuehrerin): Klartexte mit "; ", ohne Doppelte.

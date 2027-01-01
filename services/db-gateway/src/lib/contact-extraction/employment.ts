@@ -5,6 +5,7 @@ import {
 } from "./employee-contact";
 import { buildSignalDedupKey } from "./hashing";
 import { teiltFirmenseite } from "./geteilte-seite";
+import { darfBeendetWerden } from "../register-leitung";
 
 export type PersonEmploymentFacts = {
   employmentCompanyId?: {
@@ -130,6 +131,10 @@ export async function upsertCurrentEmployment(
     take: 25,
   });
 
+  const fullName = activeEmployments.some((e) => e.companyId !== companyId)
+    ? ((await prisma.person.findUnique({ where: { id: args.personId }, select: { fullName: true } }))?.fullName ?? null)
+    : null;
+
   for (const e of activeEmployments) {
     const sameCompany = e.companyId === companyId;
     const sameTitle = (e.title ?? null) === title;
@@ -138,6 +143,9 @@ export async function upsertCurrentEmployment(
     // Gruppe), belegt deren Mitarbeiterliste keinen Wechsel: Die Beschaeftigung bei der anderen
     // Firma bleibt bestehen, statt bei jedem Lauf hin- und herzuspringen.
     if (!sameCompany && (await teiltFirmenseite(prisma, { personId: args.personId, a: e.companyId, b: companyId }))) continue;
+    // PM-2027-0135: Wer die andere Firma laut Handelsregister leitet, ist dort nicht ausgeschieden,
+    // nur weil eine Kontaktquelle ihn hier nennt. Wer mehrere Firmen fuehrt, bleibt bei allen.
+    if (!sameCompany && !(await darfBeendetWerden(e.companyId, fullName))) continue;
     if (!sameCompany || !sameTitle || !sameDept) {
       await prisma.employment.update({
         where: { id: e.id },
@@ -377,8 +385,12 @@ export async function cleanupEmploymentsByTTL(
 
   const closedIds: string[] = [];
   const signalIds: string[] = [];
+  const personen = stale.length > 0 ? await prisma.person.findMany({ where: { id: { in: [...new Set(stale.map((e) => e.personId))] } }, select: { id: true, fullName: true } }) : [];
+  const namen = new Map(personen.map((p) => [p.id, p.fullName]));
 
   for (const e of stale) {
+    // Lange nicht gesehen heisst nicht ausgeschieden: Ueber die Leitung entscheidet das Register.
+    if (!(await darfBeendetWerden(e.companyId, namen.get(e.personId)))) continue;
     await closeEmployment(prisma, { employmentId: e.id, endDate: now });
     closedIds.push(e.id);
 

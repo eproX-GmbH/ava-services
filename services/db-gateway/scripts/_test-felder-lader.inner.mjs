@@ -611,8 +611,10 @@ await pruefe("Person nicht in den Kontaktdaten, ausgeschieden, oder Name doppelt
   const fehlt = bilde(kontaktFall([], { kontaktPersonen: [] }), 4).personen[0].werte;
   assert.equal(fehlt["kontakt.email"].wert, false);
   assert.match(fehlt["kontakt.email"].hinweis, /nicht in den Kontaktdaten/);
-  const weg = bilde(kontaktFall([fakt("email", "anna.becker@nordlicht-maschinenbau.de", "agent:website")], { kontaktPersonen: [{ companyId: ID, personId: "k1", fullName: "Anna Becker", isCurrent: false }] }), 4).personen[0].werte;
-  assert.equal(weg["kontakt.email"].wert, false, "beendete Beschäftigung zählt nicht");
+  // PM-2027-0135: Wer im Registerblatt als Leitung steht, ist nicht ausgeschieden, egal was eine Kontaktquelle beendet hat.
+  const beendet = (mehr = {}) => bilde(kontaktFall([fakt("email", "anna.becker@nordlicht-maschinenbau.de", "agent:website")], { kontaktPersonen: [{ companyId: ID, personId: "k1", fullName: "Anna Becker", isCurrent: false }], ...mehr }), 4).personen[0].werte;
+  assert.equal(beendet()["kontakt.email"].wert, true, "das Register führt die Person, die beendete Beschäftigung gilt nicht");
+  assert.equal(beendet({ personen: [person("Anna", "Becker", "1970-03-01", { rolle: "Prokurist/in" })] })["kontakt.email"]?.wert ?? false, false, "Prokura schützt nicht");
   const doppelt = bilde(kontaktFall([fakt("email", "anna.becker@nordlicht-maschinenbau.de", "agent:website")], { personen: [person("Anna", "Becker", "1970-03-01"), person("Anna", "Becker", "1995-03-01")] }), 4);
   assert.equal(doppelt.personen.length, 2);
   for (const p of doppelt.personen) assert.equal(p.werte["kontakt.email"].wert, null);
@@ -731,8 +733,8 @@ CREATE TABLE "PersonRole" (id SERIAL PRIMARY KEY, "personId" TEXT NOT NULL, "com
 CREATE TABLE "ShareholderListCheck" ("companyId" TEXT PRIMARY KEY, "geprueftAt" TIMESTAMP(3) NOT NULL, "listeDatum" DATE, ergebnis TEXT NOT NULL, "stammkapitalEur" DECIMAL(18,2));
 CREATE TABLE "Shareholding" (id SERIAL PRIMARY KEY, "companyId" TEXT NOT NULL, "listeDatum" DATE NOT NULL, typ TEXT NOT NULL, "personId" TEXT, "personName" TEXT, geburtsdatum DATE,
   "gesellschafterCompanyId" TEXT, "gesellschafterFirmaText" TEXT, "nennbetragEur" DECIMAL(18,2), prozent DECIMAL(9,4), unsicher BOOLEAN NOT NULL DEFAULT false);
-INSERT INTO "Person" VALUES ('p_anna','Anna','Becker','1970-03-01'), ('p_dora','Dora','Ernst','1981-01-09'), ('p_alt','Alt','Vorgänger','1950-01-01');
-INSERT INTO "PersonRole" ("personId","companyId",rolle,bis) VALUES ('p_anna','${ID}','GESCHAEFTSFUEHRER',NULL), ('p_alt','${ID}','GESCHAEFTSFUEHRER','2020-01-01'), ('p_anna','${ID}','GESELLSCHAFTER',NULL);
+INSERT INTO "Person" VALUES ('p_anna','Anna','Becker','1970-03-01'), ('p_dora','Dora','Ernst','1981-01-09'), ('p_alt','Alt','Vorgänger','1950-01-01'), ('p_juergen','Jürgen','Müller','1964-12-24');
+INSERT INTO "PersonRole" ("personId","companyId",rolle,bis) VALUES ('p_anna','${ID}','GESCHAEFTSFUEHRER',NULL), ('p_alt','${ID}','GESCHAEFTSFUEHRER','2020-01-01'), ('p_anna','${ID}','GESELLSCHAFTER',NULL), ('p_juergen','${ID}','REGISTERPERSON',NULL);
 INSERT INTO "ShareholderListCheck" VALUES ('${ID}','2026-11-20 09:20:00','2024-05-03','LISTE',25000.00), ('DE_B','2026-11-20 09:20:00',NULL,'KEINE',NULL);
 INSERT INTO "Shareholding" ("companyId","listeDatum",typ,"personId","personName",geburtsdatum,prozent,"nennbetragEur") VALUES
   ('${ID}','2024-05-03','PERSON','p_anna','Anna Becker','1970-03-01',60,15000), ('${ID}','2024-05-03','PERSON','p_dora','Dora Ernst','1981-01-09',40,10000),
@@ -825,7 +827,7 @@ await pruefe("alle Stufen für eine Firma, aus den Tabellen gelesen", async () =
   assert.equal(anna.werte["kontakt.linkedinSicher"].wert, true, "die jüngste Profil-Prüfung zählt");
   assert.equal(anna.werte["kontakt.telefon"].wert, true);
   const juergen = kandidat(d, "Jürgen Müller");
-  assert.equal(juergen.personId, undefined, "ohne Rolle in den Stammdaten keine Kennung");
+  assert.equal(juergen.personId, "p_juergen", "Kennung auch, wenn die Rolle in den Stammdaten nicht bekannt ist (PM-2027-0132)");
   assert.equal(juergen.werte["person.alter"].wert, 61, "Geburtstag am 24.12. steht noch aus");
   assert.equal(juergen.werte["person.istGesellschafter"].wert, false);
   assert.equal(juergen.werte["kontakt.emailStatus"].wert, "wahrscheinlich", "Kontakt „Juergen Mueller“ gehört zu „Jürgen Müller“; die inaktive Adresse zählt nicht");

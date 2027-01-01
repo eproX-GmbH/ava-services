@@ -40,6 +40,25 @@ export const MAX_FIRMEN = 200;
 /** Firmen ohne Registereintrag in master-data: so lange wird nachgezogen. */
 const WARTE_TAGE = 14;
 const NACHZIEH_MIN_ALTER_MS = 20 * 60_000;
+/**
+ * Ausfaelle beim Lesen (PM-2027-0134): Das Registerportal antwortete nicht oder der Stammdatendienst
+ * nahm die Liste nicht an. Der Besuch wird geparkt statt abgeschlossen und nach AUSFALL_PAUSE_MS
+ * erneut angestossen, hoechstens AUSFALL_HOECHSTENS-mal. Vorher galt die Holding danach als
+ * "erledigt"; ihre Liste holte niemand mehr nach, weil die Nachholung nur Firmen im Bestand liest.
+ */
+export const AUSFALL_HOECHSTENS = 5;
+const AUSFALL_PAUSE_MS = 6 * 3_600_000;
+const AUSFALL_GRUND = /^Ausfall (\d+): /;
+/** Angestossen und seither ohne Ergebnis: nach dieser Zeit nachsehen, ob die Liste laengst vorliegt. */
+const OHNE_RUECKMELDUNG_MS = 3 * 3_600_000;
+/** ... und nach dieser erneut anstossen (die App war aus, der Auftrag ging verloren). */
+const VERSCHOLLEN_MS = 48 * 3_600_000;
+const VERSCHOLLEN_JE_TAKT = 20;
+
+/** Gibt sich dieser Fehler von selbst? Modell, Gericht oder Dokumentformat nicht, ein stilles Portal schon. */
+export function istAusfall(fehler: string | null | undefined): boolean {
+  return /Registerportal hat bei|Stundenbudget|Zeit(?:ü|ue)berschreitung|nicht erreichbar|Baumknoten fehlt|nimmt gerade keine Abfragen an|antwortet 5\d\d/i.test(fehler ?? "");
+}
 
 type Q = { query: pg.Pool["query"] };
 
@@ -151,10 +170,53 @@ async function anstossen(k: Kontext, companyIds: string[], ursprungName: string 
 
 async function statusSetzen(q: Q, kontext: string, companyIds: string[], status: string, grund: string | null = null): Promise<void> {
   if (companyIds.length === 0) return;
+  // Beim erneuten Anstoss bleibt der Zaehler der Ausfaelle stehen.
   await q.query(
-    `UPDATE "VerflechtungBesuch" SET "status" = $3, "grund" = $4, "aktualisiertAt" = NOW() WHERE "kontext" = $1 AND "companyId" = ANY($2::text[])`,
+    `UPDATE "VerflechtungBesuch" SET "status" = $3, "grund" = CASE WHEN $3 = 'angestossen' AND "grund" LIKE 'Ausfall %' THEN "grund" ELSE $4 END, "aktualisiertAt" = NOW()
+      WHERE "kontext" = $1 AND "companyId" = ANY($2::text[])`,
     [kontext, companyIds, status, grund],
   );
+}
+
+/** Nach einem Ausfall parken, beim letzten Mal abschliessen. */
+async function ausfallVermerken(q: Q, kontext: string, companyId: string, bisher: string | null, fehler: string): Promise<void> {
+  const n = Number(AUSFALL_GRUND.exec(bisher ?? "")?.[1] ?? 0) + 1;
+  if (n >= AUSFALL_HOECHSTENS) return statusSetzen(q, kontext, [companyId], "erledigt", "FEHLER");
+  await statusSetzen(q, kontext, [companyId], "geparkt", `Ausfall ${n}: ${fehler}`.slice(0, 300));
+}
+
+/** Gueltige Listen, die schon vorliegen: Firma → ihre Firmen-Gesellschafter. Leer bei KEINE. */
+export type VorhandeneListen = (companyIds: string[]) => Promise<Map<string, Firma[]>>;
+
+/**
+ * Welche dieser Firmen muessen nicht gelesen werden (PM-2027-0134)? Haelt eine Holding mehrere Firmen
+ * des Bestands, ist ihre Liste beim zweiten Mal schon da. Bisher stiess AVA den Registerabruf trotzdem
+ * an; der Leser meldete nichts ("nicht faellig"), der Besuch blieb fuer immer offen, und von der
+ * Holding aus ging es nicht weiter. Im Zweifel fehlt eine Firma im Ergebnis, dann wird sie gelesen.
+ */
+export async function vorhandeneListen(companyIds: string[]): Promise<Map<string, Firma[]>> {
+  const da = new Map<string, Firma[]>();
+  if (companyIds.length === 0) return da;
+  try {
+    const due = await masterData<{ companyIds: string[] }>("POST", "/internal/companies/shareholders/due", { companyIds, aelterAlsTage: LISTE_SPERRE_TAGE, keineAelterAlsTage: KEINE_SPERRE_TAGE, keineVor: KEINE_GILT_AB });
+    const faellig = new Set(due.companyIds);
+    const frisch = companyIds.filter((id) => !faellig.has(id));
+    if (frisch.length === 0) return da;
+    const { getMasterDataPool } = await import("./discovery");
+    const r = await getMasterDataPool().query<{ companyId: string; halter: string[] | null }>(
+      `SELECT s."companyId", array_agg(DISTINCT b."gesellschafterCompanyId") FILTER (WHERE b."gesellschafterCompanyId" IS NOT NULL) AS halter
+         FROM "ShareholderListCheck" s
+         LEFT JOIN "Shareholding" b ON b."companyId" = s."companyId" AND b."listeDatum" = s."listeDatum" AND s.ergebnis = 'LISTE'
+        WHERE s."companyId" = ANY($1::text[]) AND s.ergebnis IN ('LISTE', 'KEINE')
+        GROUP BY s."companyId"`,
+      [frisch],
+    );
+    for (const z of r.rows) da.set(z.companyId, (z.halter ?? []).map((companyId) => ({ companyId, gericht: "", art: "", nummer: "", zusatz: "", name: "" })));
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "[verflechtungen] vorhandene Listen nicht abfragbar, Abruf wie bisher");
+    return new Map();
+  }
+  return da;
 }
 
 /** Ergebnis eines Anstosses in die Besuchsliste uebernehmen. */
@@ -171,87 +233,134 @@ async function anstossVerbuchen(q: Q, k: Kontext, a: Anstoss, firmen: Map<string
 }
 
 /**
- * Nach einer gespeicherten Liste (oder KEINE/UNSICHER/FEHLER): Besuch abschliessen und
- * die Firmen-Gesellschafter als Kinder anstossen. Ohne offenen Besuch entsteht
- * ein Wurzelkontext mit AUTO_TIEFE (automatischer Lauf je Pool-Firma).
+ * Nach einer gespeicherten Liste (oder KEINE/UNSICHER/FEHLER): alle offenen Besuche dieser Firma im
+ * Tenant abschliessen (nach einem Ausfall parken) und die Firmen-Gesellschafter als Kinder anstossen.
+ * Ohne offenen Besuch entsteht ein Wurzelkontext mit AUTO_TIEFE (automatischer Lauf je Pool-Firma);
+ * ebenso, wenn der eigene Vorgang der Firma die Liste brachte und sie nur nebenbei als Halterin einer
+ * anderen Firma offen stand, sonst blieben ihre eigenen Halter ungelesen.
  */
 export async function nachListe(
   q: Q,
-  p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER" },
+  p: { tenantId: string; companyId: string; ursprungName: string | null; quelleTransactionId: string | null; firmen: Firma[]; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; fehler?: string | null },
+  vorhandene: VorhandeneListen = vorhandeneListen,
 ): Promise<void> {
-  // 1. Offener Besuch dieser Firma im Tenant?
-  const offen = await q.query<{ kontext: string; tiefe: number }>(
-    `SELECT b."kontext", b."tiefe" FROM "VerflechtungBesuch" b JOIN "VerflechtungKontext" k ON k."kontext" = b."kontext"
-     WHERE b."companyId" = $1 AND k."tenantId" = $2 AND b."status" = 'angestossen' ORDER BY b."aktualisiertAt" DESC LIMIT 1`,
-    [p.companyId, p.tenantId],
+  const offen = await offeneBesuche(q, p.tenantId, p.companyId);
+  for (const b of offen) {
+    if (p.ergebnis === "FEHLER" && istAusfall(p.fehler)) {
+      await ausfallVermerken(q, b.kontext, p.companyId, b.grund, p.fehler!);
+      continue;
+    }
+    await statusSetzen(q, b.kontext, [p.companyId], "erledigt", p.ergebnis === "LISTE" ? null : p.ergebnis);
+    if (p.ergebnis !== "LISTE") continue;
+    const k = await ladeKontext(q, b.kontext);
+    if (k) await kinderAnstossen(q, k, b.tiefe, p.firmen, p.ursprungName, vorhandene);
+  }
+  if (p.ergebnis !== "LISTE" || p.firmen.length === 0) return; // nichts zu rekursieren
+  const eigenerVorgang = !!p.quelleTransactionId && !p.quelleTransactionId.startsWith("verflechtungen:");
+  if (offen.length > 0 && !eigenerVorgang) return;
+
+  const kontext = `${p.companyId}:${Date.now().toString(36)}`;
+  const k: Kontext = {
+    kontext,
+    tenantId: p.tenantId,
+    ursprungCompanyId: p.companyId,
+    transactionId: `verflechtungen:${kontext}`,
+    quelleTransactionId: p.quelleTransactionId,
+    userId: null,
+    maxTiefe: AUTO_TIEFE,
+    maxFirmen: MAX_FIRMEN,
+    ohneBremse: false,
+  };
+  await q.query(
+    `INSERT INTO "VerflechtungKontext" ("kontext","tenantId","ursprungCompanyId","transactionId","quelleTransactionId","userId","maxTiefe","maxFirmen","ohneBremse")
+     VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,FALSE)`,
+    [k.kontext, k.tenantId, k.ursprungCompanyId, k.transactionId, k.quelleTransactionId, k.maxTiefe, k.maxFirmen],
   );
-  let k: Kontext | null;
-  let tiefe: number;
-  if (offen.rows[0]) {
-    k = await ladeKontext(q, offen.rows[0].kontext);
-    tiefe = offen.rows[0].tiefe;
-    if (!k) return;
-    await statusSetzen(q, k.kontext, [p.companyId], "erledigt", p.ergebnis === "LISTE" ? null : p.ergebnis);
-  } else {
-    if (p.ergebnis !== "LISTE" || p.firmen.length === 0) return; // nichts zu rekursieren
-    const kontext = `${p.companyId}:${Date.now().toString(36)}`;
-    k = {
-      kontext,
-      tenantId: p.tenantId,
-      ursprungCompanyId: p.companyId,
-      transactionId: `verflechtungen:${kontext}`,
-      quelleTransactionId: p.quelleTransactionId,
-      userId: null,
-      maxTiefe: AUTO_TIEFE,
-      maxFirmen: MAX_FIRMEN,
-      ohneBremse: false,
-    };
-    tiefe = 0;
-    await q.query(
-      `INSERT INTO "VerflechtungKontext" ("kontext","tenantId","ursprungCompanyId","transactionId","quelleTransactionId","userId","maxTiefe","maxFirmen","ohneBremse")
-       VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,FALSE)`,
-      [k.kontext, k.tenantId, k.ursprungCompanyId, k.transactionId, k.quelleTransactionId, k.maxTiefe, k.maxFirmen],
-    );
-    await q.query(`INSERT INTO "VerflechtungBesuch" ("kontext","companyId","tiefe","status") VALUES ($1,$2,0,'erledigt')`, [k.kontext, p.companyId]);
-  }
-  if (p.ergebnis !== "LISTE") return;
+  await q.query(`INSERT INTO "VerflechtungBesuch" ("kontext","companyId","tiefe","status") VALUES ($1,$2,0,'erledigt')`, [k.kontext, p.companyId]);
+  await kinderAnstossen(q, k, 0, p.firmen, p.ursprungName, vorhandene);
+}
 
-  // 2. Notbremsen
-  const kinderTiefe = tiefe + 1;
-  if (!k.ohneBremse && kinderTiefe > k.maxTiefe) {
-    logger.info({ kontext: k.kontext, tiefe: kinderTiefe }, "[verflechtungen] Tiefengrenze erreicht");
-    return;
-  }
-  const anzahl = Number((await q.query<{ n: string }>(`SELECT count(*)::text AS n FROM "VerflechtungBesuch" WHERE "kontext" = $1`, [k.kontext])).rows[0]?.n ?? 0);
-  let budget = k.ohneBremse ? Number.MAX_SAFE_INTEGER : Math.max(0, k.maxFirmen - anzahl);
+type OffenerBesuch = { kontext: string; tiefe: number; grund: string | null };
 
-  // 3. Kinder in die Besuchsliste (jede Firma je Kontext nur einmal)
-  const neu: Firma[] = [];
-  for (const f of p.firmen) {
-    if (budget <= 0) {
-      logger.info({ kontext: k.kontext, companyId: f.companyId }, "[verflechtungen] Firmengrenze erreicht");
-      break;
-    }
-    const r = await q.query(
-      `INSERT INTO "VerflechtungBesuch" ("kontext","companyId","tiefe","status","gericht","art","nummer","zusatz")
-       VALUES ($1,$2,$3,'offen',$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-      [k.kontext, f.companyId, kinderTiefe, f.gericht, f.art, f.nummer, f.zusatz],
-    );
-    if ((r.rowCount ?? 0) > 0) {
-      neu.push(f);
-      budget--;
-    }
-  }
-  if (neu.length === 0) return;
+async function offeneBesuche(q: Q, tenantId: string, companyId: string): Promise<OffenerBesuch[]> {
+  const r = await q.query<OffenerBesuch>(
+    `SELECT b."kontext", b."tiefe", b."grund" FROM "VerflechtungBesuch" b JOIN "VerflechtungKontext" k ON k."kontext" = b."kontext"
+     WHERE b."companyId" = $1 AND k."tenantId" = $2 AND b."status" = 'angestossen' ORDER BY b."aktualisiertAt" DESC LIMIT 50`,
+    [companyId, tenantId],
+  );
+  return r.rows;
+}
 
-  // 4. Anstossen
+/**
+ * Der Leser hat die Liste nicht gelesen, weil sie schon vorliegt ("nicht faellig"): offene Besuche
+ * abschliessen und mit den bekannten Firmen-Gesellschaftern weitermachen. Wirft nie.
+ */
+export async function ohneLesungAbschliessen(q: Q, tenantId: string, companyId: string, vorhandene: VorhandeneListen = vorhandeneListen): Promise<number> {
   try {
-    const a = await anstossen(k, neu.map((f) => f.companyId), p.ursprungName);
-    await anstossVerbuchen(q, k, a, new Map(neu.map((f) => [f.companyId, f])));
-    logger.info({ kontext: k.kontext, tiefe: kinderTiefe, angestossen: a.angestossen.length, unbekannt: a.unbekannt.length, geparkt: a.geparkt.length }, "[verflechtungen] Kinder angestossen");
+    const offen = await offeneBesuche(q, tenantId, companyId);
+    if (offen.length === 0) return 0;
+    const firmen = (await vorhandene([companyId])).get(companyId);
+    if (!firmen) return 0;
+    for (const b of offen) {
+      await statusSetzen(q, b.kontext, [companyId], "erledigt");
+      const k = await ladeKontext(q, b.kontext);
+      if (k) await kinderAnstossen(q, k, b.tiefe, firmen, null, vorhandene);
+    }
+    return offen.length;
   } catch (err) {
-    await statusSetzen(q, k.kontext, neu.map((f) => f.companyId), "geparkt", `Anstoss fehlgeschlagen: ${(err as Error).message}`.slice(0, 300));
-    logger.warn({ kontext: k.kontext, err: (err as Error).message }, "[verflechtungen] Anstoss fehlgeschlagen, wird nachgezogen");
+    logger.warn({ companyId, err: (err as Error).message }, "[verflechtungen] Besuch ohne Lesung nicht abgeschlossen");
+    return 0;
+  }
+}
+
+/**
+ * Firmen-Gesellschafter einer Firma besuchen. Wessen Liste schon vorliegt, der ist sofort erledigt, und
+ * es geht ohne Registerabruf eine Ebene weiter; alle anderen werden angestossen.
+ */
+async function kinderAnstossen(q: Q, k: Kontext, tiefe: number, firmen: Firma[], ursprungName: string | null, vorhandene: VorhandeneListen): Promise<void> {
+  let ebene = firmen;
+  for (let kinderTiefe = tiefe + 1; ebene.length > 0; kinderTiefe++) {
+    // Notbremsen
+    if (!k.ohneBremse && kinderTiefe > k.maxTiefe) {
+      logger.info({ kontext: k.kontext, tiefe: kinderTiefe }, "[verflechtungen] Tiefengrenze erreicht");
+      return;
+    }
+    const anzahl = Number((await q.query<{ n: string }>(`SELECT count(*)::text AS n FROM "VerflechtungBesuch" WHERE "kontext" = $1`, [k.kontext])).rows[0]?.n ?? 0);
+    let budget = k.ohneBremse ? Number.MAX_SAFE_INTEGER : Math.max(0, k.maxFirmen - anzahl);
+
+    // Kinder in die Besuchsliste (jede Firma je Kontext nur einmal)
+    const neu: Firma[] = [];
+    for (const f of ebene) {
+      if (budget <= 0) {
+        logger.info({ kontext: k.kontext, companyId: f.companyId }, "[verflechtungen] Firmengrenze erreicht");
+        break;
+      }
+      const r = await q.query(
+        `INSERT INTO "VerflechtungBesuch" ("kontext","companyId","tiefe","status","gericht","art","nummer","zusatz")
+         VALUES ($1,$2,$3,'offen',$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [k.kontext, f.companyId, kinderTiefe, f.gericht, f.art, f.nummer, f.zusatz],
+      );
+      if ((r.rowCount ?? 0) > 0) {
+        neu.push(f);
+        budget--;
+      }
+    }
+    if (neu.length === 0) return;
+
+    const da = await vorhandene(neu.map((f) => f.companyId));
+    await statusSetzen(q, k.kontext, neu.filter((f) => da.has(f.companyId)).map((f) => f.companyId), "erledigt");
+    const lesen = neu.filter((f) => !da.has(f.companyId));
+    if (lesen.length > 0) {
+      try {
+        const a = await anstossen(k, lesen.map((f) => f.companyId), ursprungName);
+        await anstossVerbuchen(q, k, a, new Map(lesen.map((f) => [f.companyId, f])));
+        logger.info({ kontext: k.kontext, tiefe: kinderTiefe, vorhanden: da.size, angestossen: a.angestossen.length, unbekannt: a.unbekannt.length, geparkt: a.geparkt.length }, "[verflechtungen] Kinder angestossen");
+      } catch (err) {
+        await statusSetzen(q, k.kontext, lesen.map((f) => f.companyId), "geparkt", `Anstoss fehlgeschlagen: ${(err as Error).message}`.slice(0, 300));
+        logger.warn({ kontext: k.kontext, err: (err as Error).message }, "[verflechtungen] Anstoss fehlgeschlagen, wird nachgezogen");
+      }
+    }
+    ebene = [...da.values()].flat();
   }
 }
 
@@ -311,18 +420,21 @@ export async function kontexteVon(q: Q, tenantId: string, companyId: string): Pr
 
 /**
  * Cron: wartende (Register noch nicht da) und geparkte Besuche erneut anstossen;
- * nach WARTE_TAGE abbrechen. Laeuft stuendlich.
+ * nach WARTE_TAGE abbrechen. Angestossene Besuche ohne Rueckmeldung: abschliessen, wenn die Liste
+ * laengst vorliegt, sonst nach VERSCHOLLEN_MS erneut versuchen. Laeuft stuendlich.
  */
-export async function nachziehen(q: Q): Promise<{ angestossen: number; abgebrochen: number }> {
+export async function nachziehen(q: Q, vorhandene: VorhandeneListen = vorhandeneListen): Promise<{ angestossen: number; abgebrochen: number; abgeschlossen: number }> {
   const alt = new Date(Date.now() - WARTE_TAGE * 86_400_000);
+  const abgeschlossen = await ohneRueckmeldung(q, vorhandene);
   const ab = await q.query(
     `UPDATE "VerflechtungBesuch" SET "status" = 'abgebrochen', "grund" = COALESCE("grund",'') || ' (Frist abgelaufen)', "aktualisiertAt" = NOW()
-     WHERE "status" IN ('wartetRegister','geparkt','offen') AND "aktualisiertAt" < $1`,
+     WHERE "status" IN ('wartetRegister','geparkt','offen','angestossen') AND "aktualisiertAt" < $1`,
     [alt],
   );
   const faellig = await q.query<{ kontext: string; companyId: string }>(
-    `SELECT "kontext","companyId" FROM "VerflechtungBesuch" WHERE "status" IN ('wartetRegister','geparkt','offen') AND "aktualisiertAt" < $1 ORDER BY "kontext" LIMIT 500`,
-    [new Date(Date.now() - NACHZIEH_MIN_ALTER_MS)],
+    `SELECT "kontext","companyId" FROM "VerflechtungBesuch" WHERE "status" IN ('wartetRegister','geparkt','offen') AND "aktualisiertAt" < $1
+       AND ("grund" IS NULL OR "grund" NOT LIKE 'Ausfall %' OR "aktualisiertAt" < $2) ORDER BY "kontext" LIMIT 500`,
+    [new Date(Date.now() - NACHZIEH_MIN_ALTER_MS), new Date(Date.now() - AUSFALL_PAUSE_MS)],
   );
   const jeKontext = new Map<string, string[]>();
   for (const f of faellig.rows) jeKontext.set(f.kontext, [...(jeKontext.get(f.kontext) ?? []), f.companyId]);
@@ -340,7 +452,29 @@ export async function nachziehen(q: Q): Promise<{ angestossen: number; abgebroch
       logger.warn({ kontext, err: (err as Error).message }, "[verflechtungen] Nachziehen fehlgeschlagen");
     }
   }
-  return { angestossen, abgebrochen: ab.rowCount ?? 0 };
+  return { angestossen, abgebrochen: ab.rowCount ?? 0, abgeschlossen };
+}
+
+/** Angestossene Besuche, zu denen kein Ergebnis kam. */
+async function ohneRueckmeldung(q: Q, vorhandene: VorhandeneListen): Promise<number> {
+  const r = await q.query<{ kontext: string; companyId: string; grund: string | null; tenantId: string; aktualisiertAt: Date }>(
+    `SELECT b."kontext", b."companyId", b."grund", b."aktualisiertAt", k."tenantId" FROM "VerflechtungBesuch" b JOIN "VerflechtungKontext" k ON k."kontext" = b."kontext"
+      WHERE b."status" = 'angestossen' AND b."aktualisiertAt" < $1 ORDER BY b."aktualisiertAt" DESC LIMIT 300`,
+    [new Date(Date.now() - OHNE_RUECKMELDUNG_MS)],
+  );
+  if (r.rows.length === 0) return 0;
+  const da = await vorhandene([...new Set(r.rows.map((x) => x.companyId))]);
+  let n = 0;
+  const fertig = new Set<string>();
+  for (const b of r.rows) {
+    const s = `${b.tenantId}|${b.companyId}`;
+    if (!da.has(b.companyId) || fertig.has(s)) continue;
+    fertig.add(s);
+    n += await ohneLesungAbschliessen(q, b.tenantId, b.companyId, async (ids) => (ids.every((id) => da.has(id)) ? new Map(ids.map((id) => [id, da.get(id)!])) : vorhandene(ids)));
+  }
+  const verschollen = r.rows.filter((b) => !da.has(b.companyId) && Date.now() - new Date(b.aktualisiertAt).getTime() > VERSCHOLLEN_MS).slice(0, VERSCHOLLEN_JE_TAKT);
+  for (const b of verschollen) await ausfallVermerken(q, b.kontext, b.companyId, b.grund, "keine Rückmeldung auf den Abruf");
+  return n;
 }
 
 export function startVerflechtungenCron(pool: pg.Pool): void {
@@ -348,7 +482,7 @@ export function startVerflechtungenCron(pool: pg.Pool): void {
   const tick = async () => {
     try {
       const r = await nachziehen(pool);
-      if (r.angestossen || r.abgebrochen) logger.info(r, "[verflechtungen] Nachziehen");
+      if (r.angestossen || r.abgebrochen || r.abgeschlossen) logger.info(r, "[verflechtungen] Nachziehen");
     } catch (err) {
       logger.warn({ err: (err as Error).message }, "[verflechtungen] Cron-Tick fehlgeschlagen");
     }

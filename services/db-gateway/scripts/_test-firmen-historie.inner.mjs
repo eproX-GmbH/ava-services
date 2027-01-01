@@ -56,7 +56,7 @@ pruefe("Aufstieg zaehlt als Zugang der Leitung, Mitarbeit zaehlt nicht", () => {
   const g = Z.leitungZaehlen([ev("wechsel", "Vertriebsleitung", "Vertriebsingenieur"), ev("neu", "Vertriebsmitarbeiter")]);
   assert.deepEqual(g.map((x) => [x.gruppe, x.zugaenge, x.abgaenge]), [["vertrieb", 1, 0]]);
 });
-pruefe("Register zaehlt bei der Geschaeftsfuehrung, groessere Quelle gewinnt", () => {
+pruefe("bei der Geschaeftsfuehrung zaehlt nur das Register (PM-2027-0135)", () => {
   const g = Z.leitungZaehlen([ev("neu", "Geschäftsführer")], { zu: 2, ab: 1 });
   assert.deepEqual(g.map((x) => [x.gruppe, x.zugaenge, x.abgaenge, x.wechsel]), [["geschaeftsfuehrung", 2, 1, 2]]);
 });

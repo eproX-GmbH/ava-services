@@ -2,8 +2,8 @@
 //
 //   * Wechsel je Rollengruppe in der Leitung, 24 Monate: Zugaenge (neu, Aufstieg hinein) und
 //     Abgaenge (verlassen, Wechsel heraus); ein Wechsel = max(Zugaenge, Abgaenge), denn eine
-//     neu besetzte Vertriebsleitung ist ein Abgang plus ein Zugang. Geschaeftsfuehrung zusaetzlich
-//     laut Register (Bestellungen/Abberufungen), es zaehlt die groessere der beiden Quellen.
+//     neu besetzte Vertriebsleitung ist ein Abgang plus ein Zugang. Geschaeftsfuehrung nur
+//     laut Register (Bestellungen/Abberufungen), nie aus Website oder LinkedIn.
 //   * Mittlere Verweildauer der Leitung: Median ueber Leitungs-Beschaeftigungen mit Startdatum
 //     laut Profil (aktuelle bis heute, beendete bis zuletzt gesehen).
 //   * Entscheidung E5: Personen werden geloescht (Widerspruch, 180-Tage-Aufbewahrung), ihre

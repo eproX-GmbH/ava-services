@@ -12,9 +12,9 @@ schlagworte: [buying center, power map, sieck, stakeholder, entscheider, beeinfl
 aktionen:
   - { art: chat_vorschlag, ziel: "Lass uns ein Buying Center für diese Firma anlegen.", label: "Buying Center anlegen" }
 gilt_fuer: [alle]
-stand: 2026-11-07
+stand: 2027-01-01
 ---
-Sag mir die Firma, dann lege ich nach deinem OK ein Buying Center an. Ich beginne mit einem Entwurf: zuerst die Geschäftsführer aus dem Handelsregister und, falls bekannt, die Gesellschafter, dann die Kontakte der Firma nach Rolle. Was ich daraus ableite, sind Vorschläge, keine Fakten.
+Sag mir die Firma, dann lege ich nach deinem OK ein Buying Center an. Ich beginne mit einem Entwurf: zuerst die Geschäftsführer aus dem Handelsregister und, falls bekannt, die Gesellschafter, dann die Kontakte der Firma nach Rolle. Wer im Register steht, ohne dass ich die Rolle kenne, ist dabei, aber nicht als Entscheider vorgeschlagen. Was ich daraus ableite, sind Vorschläge, keine Fakten.
 
 Je Person gibt es vier Einschätzungen: Rolle (Entscheider, Beeinflusser, Nutzer, Ratifizierer, Spezifizierer, Einkäufer, Gatekeeper), Einstellung zu euch (Coach, positiv, neutral, negativ, Feind), Kontakt (keiner, selten, regelmäßig, intensiv) und Einfluss (gering, mittel, hoch). Ein Fragezeichen ist ein ehrlicher Wert. Die Karte zeige ich dir direkt im Chat; in der Firmenansicht erscheint der Reiter „Buying Center“.
 

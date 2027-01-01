@@ -69,7 +69,21 @@ assert.equal(V.personSchluessel(p("Anna Maria", "Beispiel")), V.personSchluessel
 assert.notEqual(V.personSchluessel(p("Anna", "Beispiel")), V.personSchluessel(p("Anne", "Beispiel")));
 assert.deepEqual(P.diffManagingDirectors([p("Gunter", "Beispiel"), p("Kai", "Muster")], [p("Günter", "Beispiel"), p("Kai", "Muster")]), { added: [], removed: [] });
 assert.deepEqual(P.diffManagingDirectors([p("Kai", "Muster")], [p("Kai", "Muster"), p("", "Amtsgericht Hamburg")]), { added: [], removed: [] });
-assert.deepEqual(P.diffManagingDirectors([p("Kai", "Muster")], [p("Lea", "Neu")]), { added: [p("Lea", "Neu")], removed: [p("Kai", "Muster")] });
+// Rolle unbekannt: Der Wechsel bleibt eine Meldung, sagt aber, dass die Rolle offen ist.
+assert.deepEqual(P.diffManagingDirectors([p("Kai", "Muster")], [p("Lea", "Neu")]), { added: [{ ...p("Lea", "Neu"), rolleOffen: true }], removed: [{ ...p("Kai", "Muster"), rolleOffen: true }] });
+// PM-2027-0133: Das Registerblatt fuehrt auch Prokuristen; nur die Vertretung zaehlt.
+const r = (vor, nach, rolle, bestelltAmt) => ({ ...p(vor, nach), rolle, bestelltAmt });
+const GF = "Geschäftsführer(in)";
+const PK = "Prokurist(in)";
+const diff = (a, b, id) => P.diffManagingDirectors(a, b, id);
+assert.deepEqual(diff([r("Kai", "Muster", GF)], [r("Kai", "Muster", GF), r("Lea", "Neu", PK)]), { added: [], removed: [] }, "neue Prokura");
+assert.deepEqual(diff([r("Kai", "Muster", GF), r("Lea", "Neu", PK)], [r("Kai", "Muster", GF)]), { added: [], removed: [] }, "Prokura erloschen");
+assert.deepEqual(diff([r("Kai", "Muster", GF)], [r("Lea", "Neu", GF)]), { added: [p("Lea", "Neu")], removed: [p("Kai", "Muster")] }, "echter Wechsel");
+assert.deepEqual(diff([r("Lea", "Neu", PK)], [r("Lea", "Neu", GF)]), { added: [p("Lea", "Neu")], removed: [] }, "Prokura wird Geschaeftsfuehrung");
+assert.deepEqual(diff([r("Lea", "Neu", GF)], [r("Lea", "Neu", PK)]), { added: [], removed: [p("Lea", "Neu")] }, "Geschaeftsfuehrung wird Prokura");
+assert.deepEqual(diff([r("Lea", "Neu", null)], [r("Lea", "Neu", PK)]), { added: [], removed: [] }, "Rolle wird erst jetzt bekannt: kein Austritt");
+assert.deepEqual(diff([r("Lea", "Neu", null, "prokura"), r("Kai", "Muster", null, "organ")], [r("Kai", "Muster", null)]), { added: [], removed: [] }, "Amt aus dem Abdruck");
+assert.deepEqual(diff([p("Ann", "Director")], [p("Bob", "Director")], "UK_12345678"), { added: [p("Bob", "Director")], removed: [p("Ann", "Director")] }, "UK: nur Directors");
 
 // ---- diffStammdaten (Persist) ------------------------------------------------------
 const alt = { name: "Muster GmbH", legalForm: "Gesellschaft mit beschrankter Haftung", street: "Muhlenstrae", houseNumber: "8", zipCode: "33602", city: "Bielefeld", shareCapital: "25000.00", corporatePurpose: "Handel mit Maschinen fur die Landwirtschaft" };
@@ -84,7 +98,7 @@ const gf = { id: "g", companyId: "DE_1", kind: "managing-directors", added: [p("
 assert.deepEqual(P.profilAenderungBereinigen(gf).added, [p("Lea", "Neu")]);
 assert.deepEqual(P.profilAenderungBereinigen(gf).removed, []);
 assert.equal(P.profilAenderungBereinigen({ ...gf, added: [p("Günter", "Beispiel")] }), null);
-assert.ok(P.profilAenderungBereinigen({ ...gf, kind: "managing-directors:konzernabschluss 2024", added: [p("Lea", "Neu")], removed: [] }));
+assert.equal(P.profilAenderungBereinigen({ ...gf, kind: "managing-directors:konzernabschluss 2024", added: [p("Lea", "Neu")], removed: [] }), null, "Geschaeftsfuehrung nur laut Register");
 
 // ---- Register-Snapshots ------------------------------------------------------------
 const stand = (x = {}) => ({

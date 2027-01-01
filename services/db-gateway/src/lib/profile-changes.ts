@@ -25,12 +25,17 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import type { Logger } from "pino";
 import { getGatewayPool } from "./producer-pools";
+import { rollenArtPerson, type RollenArt } from "./register-rolle";
 import { adresseGeaendert, gfDiffBereinigen, istEchteAenderung, istKeinePerson, personSchluessel } from "./stammdaten-vergleich";
 
 export interface DirectorName {
   firstName: string;
   lastName: string;
+  /** Weder Registerinhalt noch Abdruck nennen die Rolle; die Person kann auch Prokura gehabt haben. */
+  rolleOffen?: boolean;
 }
+
+type DirectorMitRolle = Pick<DirectorName, "firstName" | "lastName"> & { rolle?: string | null; bestelltAmt?: unknown };
 
 export interface ManagingDirectorDiff {
   added: DirectorName[];
@@ -85,24 +90,31 @@ async function ensureSchema(pool: Pool): Promise<void> {
  * eine Änderung der Personenmenge, nicht ein aktualisiertes Geburtsdatum.
  */
 export function diffManagingDirectors(
-  existing: DirectorName[],
-  incoming: DirectorName[],
+  existing: DirectorMitRolle[],
+  incoming: DirectorMitRolle[],
+  companyId = "",
 ): ManagingDirectorDiff {
   // Seit 2026-11-24 zaehlt nicht die Schreibweise: „Gunter“ (Altbestand ohne Umlaute)
   // und „Günter“ sind dieselbe Person (stammdaten-vergleich.ts); „Amtsgericht Hamburg“ ist keine.
   const existingKeys = new Map(existing.filter((d) => !istKeinePerson(d)).map((d) => [personSchluessel(d), d]));
   const incomingKeys = new Map(incoming.filter((d) => !istKeinePerson(d)).map((d) => [personSchluessel(d), d]));
+  // Seit 2027-01-01 zaehlt die Rolle (PM-2027-0133): Das Registerblatt fuehrt auch Prokuristen, und
+  // ein Wechsel in der Prokura ist kein Wechsel in der Geschaeftsfuehrung. Kennt nur eine Seite die
+  // Rolle einer Person, gilt sie fuer beide; wird aus Prokura Geschaeftsfuehrung, ist das ein Wechsel.
+  const art = (d: DirectorMitRolle | undefined) => (d ? rollenArtPerson(d, companyId) : null);
+  const zaehlt = (a: RollenArt | null) => a === null || a === "organ";
+  const eintrag = (d: DirectorMitRolle, a: RollenArt | null): DirectorName => ({ firstName: d.firstName.trim(), lastName: d.lastName.trim(), ...(a === null ? { rolleOffen: true } : {}) });
   const added: DirectorName[] = [];
   const removed: DirectorName[] = [];
-  for (const [k, d] of incomingKeys) {
-    if (!existingKeys.has(k)) {
-      added.push({ firstName: d.firstName.trim(), lastName: d.lastName.trim() });
-    }
-  }
-  for (const [k, d] of existingKeys) {
-    if (!incomingKeys.has(k)) {
-      removed.push({ firstName: d.firstName.trim(), lastName: d.lastName.trim() });
-    }
+  for (const k of new Set([...incomingKeys.keys(), ...existingKeys.keys()])) {
+    const neu = incomingKeys.get(k);
+    const alt = existingKeys.get(k);
+    const artNeu = art(neu) ?? art(alt);
+    const artAlt = art(alt) ?? art(neu);
+    const jetzt = neu !== undefined && zaehlt(artNeu);
+    const vorher = alt !== undefined && zaehlt(artAlt);
+    if (jetzt && !vorher) added.push(eintrag(neu, artNeu));
+    if (vorher && !jetzt) removed.push(eintrag(alt, artAlt));
   }
   return { added, removed };
 }
@@ -153,9 +165,14 @@ export async function recordManagingDirectorChange(
  * Aenderung sind („25000.00 → 25000“, „beschrankter → beschränkter“, gleiche Person anders
  * geschrieben), kommen bei keinem Leser mehr an (Zeitachse, Heartbeat, Neuigkeiten-Mail,
  * Firmen-Ereignisse). Geschaeftsfuehrer-Ereignisse verlieren nur die Schein-Paare.
+ *
+ * Ereignisse aus Konzernabschluessen ("managing-directors:konzernabschluss …", bis 2027-01-01
+ * geschrieben) gelten nicht mehr: Ueber Geschaeftsfuehrer entscheidet allein das Register
+ * (register-leitung.ts, PM-2027-0135).
  */
 export function profilAenderungBereinigen<R extends { kind: string; added: unknown[]; removed: unknown[] }>(row: R): R | null {
-  if (row.kind.startsWith("managing-directors")) {
+  if (row.kind.startsWith("managing-directors:")) return null;
+  if (row.kind === "managing-directors") {
     const d = gfDiffBereinigen(row.added as DirectorName[], row.removed as DirectorName[]);
     if (d.added.length === 0 && d.removed.length === 0) return null;
     return { ...row, added: d.added, removed: d.removed };

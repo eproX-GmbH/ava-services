@@ -54,6 +54,17 @@ fall("Geschäftsführung: gleiche Person anders geschrieben ist kein Wechsel", (
   assert.equal(e[0]!.aenderungen![0]!.nachher, "+ Lea Neu");
 });
 
+fall("Register-Snapshot: Prokura ist keine Geschäftsführung", () => {
+  const p = (firstName: string, rollenArt?: string) => ({ firstName, lastName: "Muster", ...(rollenArt ? { rollenArt } : {}) });
+  const wechsel = (alt: object[], neu: object[]) => eintraegeRegister([{ id: "1", quelle: "x", felder: ["geschaeftsfuehrung"], bestandVon: null, ersetztAm: "2026-11-13T08:00:00Z", stand: { geschaeftsfuehrung: alt } }] as never, { managingDirectors: neu } as never, "DE", "Firma")[0]?.aenderungen?.[0]?.nachher ?? null;
+  const gf = p("Heinz", "organ");
+  assert.equal(wechsel([gf], [gf, p("Pia", "prokura")]), null, "neue Prokura");
+  assert.equal(wechsel([p("Heinz"), p("Pia")], [gf, p("Pia", "prokura")]), null, "alter Stand ohne Rollen");
+  assert.equal(wechsel([gf, p("Pia", "prokura")], [gf, p("Pia", "organ")]), "+ Pia Muster", "von Prokura in die Geschäftsführung");
+  assert.equal(wechsel([gf, p("Pia", "organ")], [gf]), "− Pia Muster");
+  assert.equal(wechsel([gf, p("Ute")], [gf]), "− Ute Muster", "Rolle nicht bekannt: bleibt sichtbar");
+});
+
 fall("Register-Snapshot: nur echte Felder, sonst kein Eintrag", () => {
   const alt = { name: "Muster GmbH", legalForm: "Gesellschaft mit beschrankter Haftung", street: "Wohlertstrae", houseNumber: "12", zipCode: "10115", city: "Berlin", shareCapital: "25000.00", foundingYear: null, lastRegisterEntry: "2024-01-05", geschaeftsfuehrung: [{ firstName: "Gunter", lastName: "Beispiel" }] };
   const aktuell = { ...alt, legalForm: "Gesellschaft mit beschränkter Haftung (GmbH)", street: "Wöhlertstraße", shareCapital: 25000, foundingYear: 2014, managingDirectors: [{ firstName: "Günter", lastName: "Beispiel" }] };

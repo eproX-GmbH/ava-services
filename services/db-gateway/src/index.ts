@@ -35,7 +35,7 @@ import { startBillingCron } from "./lib/billing-cron";
 import { startCloudAbgleich } from "./lib/cloud/betrieb";
 import { startRelevanzCron } from "./lib/relevanz-cron";
 import { startNeuigkeitenCron } from "./lib/neuigkeiten-cron";
-import { startGfRollenNachtrag } from "./lib/gf-rollen-nachtrag";
+import { startRegisterrollenNachtrag } from "./lib/registerrollen-nachtrag";
 import { startVerflechtungenCron } from "./lib/verflechtungen";
 import { getGatewayPool } from "./lib/producer-pools";
 import { startRegisterJobCron } from "./lib/register-jobs";
@@ -312,9 +312,9 @@ if (PROD) void import("./lib/vorabanalyse/laeufer").then(({ laeuferStarten }) =>
 // Onboarding O1 — Start-Analysen beim Registrieren (Wiederholungen aus der DB).
 if (PROD) void import("./lib/start-analyse/auftrag").then(({ startLaeuferStarten }) => startLaeuferStarten(getGatewayPool())).catch(() => undefined);
 
-// Verflechtungen V5 — Geschaeftsfuehrer-Rollen des Altbestands nachtragen.
-// Einmaliger Durchgang in kleinen Buendeln; endet von selbst.
-if (PROD) startGfRollenNachtrag();
+// Registerrollen des Bestands berichtigen: Wer im Registerblatt ohne bekannte Rolle stand, galt als
+// Geschaeftsfuehrer (PM-2027-0132). Einmaliger Durchgang in kleinen Buendeln; endet von selbst.
+if (PROD) startRegisterrollenNachtrag();
 
 // Kontaktstrecke — Leads je Person: alten Schluessel je Firma entfernen, sobald nur noch neuer Code laeuft.
 if (PROD) void import("./lib/kontaktstrecke/firmenschluessel").then(({ starteFirmenschluesselUmstellung }) => starteFirmenschluesselUmstellung(getGatewayPool(), logger)).catch(() => undefined);

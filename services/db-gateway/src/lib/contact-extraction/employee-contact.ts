@@ -7,6 +7,7 @@ import {
 } from "./observation";
 import { reconcileEntity } from "./reconcile-entity";
 import { teiltFirmenseite } from "./geteilte-seite";
+import { darfBeendetWerden } from "../register-leitung";
 import { nameIdentityForm, falteUmlaute } from "./sanitize-person";
 
 export function sha256(input: string): string {
@@ -514,6 +515,10 @@ export async function emitEmployerChangeSignal(
 
   // PM-2026-0062: Beide Firmen fuehren auf dieselbe LinkedIn-Firmenseite: kein Arbeitgeberwechsel.
   if (await teiltFirmenseite(prisma, { personId: args.personId, a: previous.value, b: active.value })) return null;
+
+  // PM-2027-0135: Die Person leitet die bisherige Firma laut Handelsregister weiter: kein Wechsel.
+  const person = await prisma.person.findUnique({ where: { id: args.personId }, select: { fullName: true } });
+  if (!(await darfBeendetWerden(previous.value, person?.fullName))) return null;
 
   const dedupKey = buildSignalDedupKey({
     entityType: "PERSON",

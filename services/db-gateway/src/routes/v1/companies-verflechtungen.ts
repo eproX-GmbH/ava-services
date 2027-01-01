@@ -54,14 +54,16 @@ const networkRoute = createRoute({
   path: "/companies/{companyId}/network",
   tags: [tag],
   summary: "Netz um eine Firma: Beteiligungen in beide Richtungen, Geschaeftsfuehrer, Breitensuche bis tiefe",
-  request: { params: CompanyIdParam, query: z.object({ tiefe: z.coerce.number().int().min(1).max(6).default(2) }) },
+  request: { params: CompanyIdParam, query: z.object({ tiefe: z.coerce.number().int().min(1).max(6).default(2), rollen: z.enum(["genau"]).optional() }) },
   responses: { 200: { content: { "application/json": { schema: z.record(z.string(), z.unknown()) } }, description: "Netz" }, ...err },
 });
 companiesVerflechtungenRouter.openapi(networkRoute, async (c) => {
   await requireFeature(getGatewayPool(), c.get("auth"), "verflechtungen");
   const { companyId } = c.req.valid("param");
-  const { tiefe } = c.req.valid("query");
-  const u = await callUpstream<Record<string, unknown>>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}/network`, { query: { tiefe } });
+  // rollen=genau: Prokura und Personen ohne bekannte Rolle als eigene Kantenarten (PROKURA, REGISTERPERSON).
+  // Ohne die Angabe bleibt es fuer aeltere Clients bei GESCHAEFTSFUEHRUNG; die Web-App lehnte neue Arten ab.
+  const { tiefe, rollen } = c.req.valid("query");
+  const u = await callUpstream<Record<string, unknown>>(c, "masterData", `/api/germany/v1/companies/${encodeURIComponent(companyId)}/network`, { query: { tiefe, ...(rollen ? { rollen } : {}) } });
   return c.json(u, 200);
 });
 
@@ -186,14 +188,15 @@ companiesVerflechtungenRouter.openapi(entscheiderNachholenRoute, async (c) => {
   );
 });
 
-// K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter, Konzernmutter und
-// Geschaeftsfuehrung laut juengstem Konzernabschluss. Oeffentliche
+// K4 (docs/PLAN_KONZERNABSCHLUSS.md): Toechter und Konzernmutter laut
+// juengstem Konzernabschluss (geschaeftsfuehrung bleibt leer: darueber
+// entscheidet allein das Handelsregister, PM-2027-0135). Oeffentliche
 // Bundesanzeiger-Daten, daher ohne Org-Feature (nur company:read).
 const konzernRoute = createRoute({
   method: "get",
   path: "/companies/{companyId}/konzern-angaben",
   tags: [tag],
-  summary: "Tochtergesellschaften, Konzernmutter und Geschaeftsfuehrung laut juengstem Konzernabschluss",
+  summary: "Tochtergesellschaften und Konzernmutter laut juengstem Konzernabschluss",
   request: { params: CompanyIdParam },
   responses: { 200: { content: { "application/json": { schema: z.record(z.string(), z.unknown()) } }, description: "Konzernangaben (quelle null = keine)" }, 401: err[401] },
 });

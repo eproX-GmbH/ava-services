@@ -289,7 +289,7 @@ export interface RegisterStandAntwort {
   shareCapital?: string | null;
   lastRegisterEntry?: string | null;
   lastRegisterModification?: string | null;
-  managingDirectors?: Array<{ firstName: string | null; lastName: string | null }>;
+  managingDirectors?: Array<{ firstName: string | null; lastName: string | null; rollenArt?: "organ" | "prokura" | "sonstige" | null }>;
 }
 
 const pruefen = <T,>(schema: yup.AnySchema, roh: unknown): T => schema.validateSync(roh, { strict: false, abortEarly: true }) as T;
@@ -495,6 +495,20 @@ const personenNamen = (v: unknown): string[] => {
   if (!Array.isArray(v)) return [];
   return v.map((p) => (p && typeof p === "object" ? `${s((p as Record<string, unknown>).firstName)} ${s((p as Record<string, unknown>).lastName)}`.trim() : s(p))).filter(Boolean);
 };
+/**
+ * Namen der Geschäftsführung eines Registerstands. Der Stand führt auch Prokuristen; sie zählen hier
+ * nicht. Ältere Stände nennen die Rolle nicht: dann gilt die des Gegenstands, sonst bleibt die Person
+ * stehen. Wer von Prokura in die Geschäftsführung wechselt, erscheint so als Zugang.
+ */
+const leitungNamen = (v: unknown, gegenstand: unknown): string[] => {
+  const arten = (liste: unknown) => new Map((Array.isArray(liste) ? liste : []).map((p) => [personenNamen([p]).map(personSchluessel)[0] ?? "", (p as { rollenArt?: string | null } | null)?.rollenArt ?? null]));
+  const eigene = arten(v);
+  const andere = arten(gegenstand);
+  return personenNamen(v).filter((n) => {
+    const art = eigene.get(personSchluessel(n)) ?? andere.get(personSchluessel(n)) ?? null;
+    return art === null || art === "organ";
+  });
+};
 const adresse = (st: Record<string, unknown>): string => {
   const strasse = [s(st.street), s(st.houseNumber)].filter(Boolean).join(" ");
   const ort = [s(st.zipCode), s(st.city)].filter(Boolean).join(" ");
@@ -631,10 +645,12 @@ export function eintraegeRegister(items: RegisterSnapshot[], aktuell: RegisterSt
     const aenderung = (f: string): Aenderung | null => {
       if (f === "geschaeftsfuehrung") {
         if (!nachher) return null;
-        const vorherNamen = personenNamen(alt.geschaeftsfuehrung ?? alt.managingDirectors);
+        const vorher = alt.geschaeftsfuehrung ?? alt.managingDirectors;
+        const jetzt = nachher.geschaeftsfuehrung ?? nachher.managingDirectors;
+        const vorherNamen = leitungNamen(vorher, jetzt);
         // Erstbefüllung (vorher niemand bekannt) ist kein Wechsel.
         if (vorherNamen.length === 0) return null;
-        const diff = personenDiff(vorherNamen, personenNamen(nachher.geschaeftsfuehrung ?? nachher.managingDirectors));
+        const diff = personenDiff(vorherNamen, leitungNamen(jetzt, vorher));
         return diff ? { name: FELD_TEXT[f] ?? f, vorher: null, nachher: diff } : null;
       }
       // Das Gründungsjahr ändert sich nicht: Abweichungen sind Korrekturen der Quelle.
@@ -670,7 +686,10 @@ export function eintraegeRegister(items: RegisterSnapshot[], aktuell: RegisterSt
 /** Eine Profiländerung als Zeile; null, wenn es nur eine andere Schreibweise desselben Werts ist. */
 function profilAenderung(p: Profilaenderung): Aenderung | null {
   const was = KIND_TEXT[p.kind] ?? p.kind;
-  if (p.kind.startsWith("managing-directors")) {
+  // Über die Geschäftsführung entscheidet allein das Register; Abweichungen in Abschlüssen
+  // ("managing-directors:konzernabschluss …", Altbestand) sind keine Änderung.
+  if (p.kind.startsWith("managing-directors:")) return null;
+  if (p.kind === "managing-directors") {
     const { dazu, weg } = personenAbgleich(personenNamen(p.removed), personenNamen(p.added));
     if (dazu.length === 0 && weg.length === 0) return null;
     return { name: "Geschäftsführung", vorher: null, nachher: [...dazu.map((n) => `+ ${n}`), ...weg.map((n) => `− ${n}`)].join(" · ") };
@@ -694,8 +713,8 @@ export function eintraegeProfil(items: Profilaenderung[], country: string | null
     else gruppen.push([p]);
   }
   return gruppen.map((g) => {
-    const gf = g.find((p) => p.kind.startsWith("managing-directors"));
-    const namen = g.map((p) => KIND_TEXT[p.kind] ?? (p.kind.startsWith("managing-directors") ? "Geschäftsführung" : p.kind));
+    const gf = g.find((p) => p.kind === "managing-directors");
+    const namen = g.map((p) => KIND_TEXT[p.kind] ?? (p.kind === "managing-directors" ? "Geschäftsführung" : p.kind));
     let titel: string;
     if (g.length === 1 && gf) {
       const { dazu, weg } = personenAbgleich(personenNamen(gf.removed), personenNamen(gf.added));
@@ -705,7 +724,7 @@ export function eintraegeProfil(items: Profilaenderung[], country: string | null
     } else {
       titel = `Registerdaten geändert: ${namen.join(", ")}`;
     }
-    const sortiert = [...g].sort((a, b) => (a.kind.startsWith("managing-directors") ? -1 : 0) - (b.kind.startsWith("managing-directors") ? -1 : 0));
+    const sortiert = [...g].sort((a, b) => (a.kind === "managing-directors" ? -1 : 0) - (b.kind === "managing-directors" ? -1 : 0));
     const p0 = g[0]!;
     return {
       id: `profil:${g.map((p) => p.id).join("+")}`,

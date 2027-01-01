@@ -272,12 +272,10 @@ export function kandidatAus(
       };
     }
     case "profile-change": {
-      if (n.kind.startsWith("managing-directors")) {
-        // K4: kind "managing-directors:konzernabschluss 2023" = Abgleich des
-        // Konzernabschlusses gegen das Register (Namen, die der Abschluss
-        // nennt und das Register nicht kennt, bzw. Austritte laut Abschluss).
-        const ausAbschluss = n.kind.startsWith("managing-directors:konzernabschluss");
-        const quelleText = ausAbschluss ? `laut ${n.kind.slice("managing-directors:".length)}` : "laut Handelsregister";
+      // Ueber Geschaeftsfuehrer entscheidet allein das Register; Abweichungen in Abschluessen
+      // ("managing-directors:konzernabschluss …", Altbestand) sind keine Meldung (PM-2027-0135).
+      if (n.kind.startsWith("managing-directors:")) return null;
+      if (n.kind === "managing-directors") {
         const fmt = (list: Array<Record<string, unknown>>): string[] =>
           list
             .map((p) => `${String(p.firstName ?? "")} ${String(p.lastName ?? "")}`.trim())
@@ -285,19 +283,20 @@ export function kandidatAus(
         const added = fmt(n.added);
         const removed = fmt(n.removed);
         if (added.length === 0 && removed.length === 0) return null;
+        // Nennt das Register die Rolle nicht, kann es auch Prokura gewesen sein (PM-2027-0133).
+        const rolleOffen = fmt([...n.added, ...n.removed].filter((p) => p.rolleOffen === true));
+        const mitRolle = (namen: string[]): string => namen.map((x) => (rolleOffen.includes(x) ? `${x} (Rolle nicht bekannt)` : x)).join(", ");
         const parts: string[] = [];
-        if (added.length > 0) parts.push(`neu: ${added.join(", ")}`);
-        if (removed.length > 0) parts.push(`ausgeschieden: ${removed.join(", ")}`);
+        if (added.length > 0) parts.push(`neu: ${mitRolle(added)}`);
+        if (removed.length > 0) parts.push(`ausgeschieden: ${mitRolle(removed)}`);
         return {
           kind: "profile-change",
           companyId: n.companyId,
           companyName,
           sourceRef: `profile-change:${n.id}`,
           occurredAt: n.occurredAt,
-          summary: ausAbschluss
-            ? `Geschäftsführung ${quelleText} bei ${companyName} weicht vom Handelsregister ab — ${parts.join("; ")}. Bitte im Register gegenprüfen.`
-            : `Geschäftsführer-Wechsel laut Handelsregister bei ${companyName} — ${parts.join("; ")}. Eingetreten ${fensterText(n.bestandVon, n.occurredAt)}.`,
-          payload: { aenderung: "managing-directors", added, removed, source: ausAbschluss ? "konzernabschluss" : "handelsregister", zeitfenster: fensterText(n.bestandVon, n.occurredAt) },
+          summary: `Geschäftsführer-Wechsel laut Handelsregister bei ${companyName} — ${parts.join("; ")}. Eingetreten ${fensterText(n.bestandVon, n.occurredAt)}.`,
+          payload: { aenderung: "managing-directors", added, removed, ...(rolleOffen.length > 0 ? { rolleOffen } : {}), source: "handelsregister", zeitfenster: fensterText(n.bestandVon, n.occurredAt) },
         };
       }
       const feld = PROFIL_KIND_TEXT[n.kind] ?? n.kind;

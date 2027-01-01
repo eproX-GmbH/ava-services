@@ -139,6 +139,10 @@ pruefe("Mehrheitsgesellschafter → E + R, Minderheit nur R", () => {
 pruefe("Funktionstext fuer reine Register-Mitglieder", () => {
   assert.equal(registerFunktion({ name: "x", geschaeftsfuehrer: true, gesellschafter: { prozent: 33.33, listeDatum: null } }), "Geschäftsführer laut Handelsregister, Gesellschafter (33,3 %)");
   assert.equal(registerFunktion({ name: "x", geschaeftsfuehrer: false, gesellschafter: { prozent: null, listeDatum: null } }), "Gesellschafter");
+  // Rolle nicht bekannt: steht im Buying Center, aber ohne Vorschlag "Entscheider" (PM-2027-0132).
+  const offen = { name: "x", geschaeftsfuehrer: false, rolleOffen: true, gesellschafter: null };
+  assert.equal(registerFunktion(offen), "Im Handelsregister eingetragen, Rolle noch nicht bekannt");
+  assert.deepEqual(vorschlaegeAusRegister(offen), []);
 });
 pruefe("Rang: Geschaeftsleitung vor Leitung vor Fachkraft vor ohne Titel", () => {
   assert.equal(rangDesTitels("Managing Director"), 1);

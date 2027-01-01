@@ -96,21 +96,32 @@ await pruefe("PM-2026-0112, Zimmer Group: Register Günter, Liste Günther Steph
 
 console.log("Spiegel der Registerrollen nach master-data");
 await pruefe("Prokuristen getrennt, Platzhalter-Datum unbekannt, Gericht keine Person", () => {
-  const r = R.registerRollenFuerSpiegel([
+  const r = R.registerRollenFuerSpiegel("X_HRB_1", [
     { firstName: "Derk", lastName: "Weber", birthDay: "1970-01-01T00:00:00.000Z", city: "Osnabrück", rolle: "Geschäftsführer" },
     { firstName: "Tanja", lastName: "Plöger", birthDay: "1966-06-20", city: "Dörentrup", rolle: "Prokurist(in)" },
     { firstName: "", lastName: "Amtsgericht Hamburg", birthDay: null, rolle: null },
   ]);
-  assert.deepEqual(r.organe, [{ vorname: "Derk", nachname: "Weber", geburtsdatum: null, wohnort: "Osnabrück" }]);
-  assert.deepEqual(r.prokuristen.map((p) => p.nachname), ["Plöger"]);
-  assert.equal(r.prokuristen[0].geburtsdatum, "1966-06-20");
+  assert.deepEqual(r.personen[0], { vorname: "Derk", nachname: "Weber", geburtsdatum: null, wohnort: "Osnabrück", rolle: "GESCHAEFTSFUEHRER" });
+  assert.deepEqual(r.personen.slice(1).map((p) => [p.nachname, p.rolle, p.geburtsdatum]), [["Plöger", "PROKURIST", "1966-06-20"]]);
   assert.equal(r.rollenBekannt, true);
 });
-await pruefe("aelterer Abruf ohne Rollen: alle als Organ, Rollen unbekannt", () => {
-  const r = R.registerRollenFuerSpiegel([{ firstName: "A", lastName: "B", birthDay: "1960-03-04" }, { firstName: "C", lastName: "D" }]);
-  assert.equal(r.organe.length, 2);
-  assert.equal(r.prokuristen.length, 0);
+await pruefe("ohne Rolle im Abruf: nie Geschaeftsfuehrer, sondern Rolle nicht bekannt (PM-2027-0132)", () => {
+  const r = R.registerRollenFuerSpiegel("X_HRB_1", [{ firstName: "A", lastName: "B", birthDay: "1960-03-04" }, { firstName: "C", lastName: "D" }]);
+  assert.deepEqual(r.personen.map((p) => p.rolle), ["REGISTERPERSON", "REGISTERPERSON"]);
   assert.equal(r.rollenBekannt, false);
+});
+await pruefe("Amt aus dem chronologischen Abdruck gilt, wenn der Abruf keine Rolle nennt", () => {
+  const r = R.registerRollenFuerSpiegel("X_HRB_1", [
+    { firstName: "A", lastName: "Alt", rolle: null, bestelltAmt: "organ" },
+    { firstName: "B", lastName: "Alt", rolle: null, bestelltAmt: "prokura" },
+    { firstName: "C", lastName: "Rolle", rolle: "Geschäftsführer(in)", bestelltAmt: "prokura" },
+    { firstName: "D", lastName: "Sonst", rolle: "Empfangsberechtigte Person" },
+  ]);
+  assert.deepEqual(r.personen.map((p) => p.rolle), ["GESCHAEFTSFUEHRER", "PROKURIST", "GESCHAEFTSFUEHRER"]);
+  assert.equal(r.rollenBekannt, true);
+});
+await pruefe("Companies House liefert nur Directors: ohne Rolle trotzdem Leitung", () => {
+  assert.deepEqual(R.registerRollenFuerSpiegel("UK_12345678", [{ firstName: "A", lastName: "B" }]).personen.map((p) => p.rolle), ["GESCHAEFTSFUEHRER"]);
 });
 
 console.log("Quote aus Nennbetrag und Stammkapital");

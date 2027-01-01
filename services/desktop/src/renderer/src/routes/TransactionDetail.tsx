@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthStore } from "../store/auth";
 import { gatewayFetch, gatewaySSE } from "../api/gateway";
 import { fmtDate } from "../lib/format";
+import { listeFehlt } from "../lib/stufen-hinweis";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { CrmBadgeRow } from "../components/CrmBadge";
 import { FirmenLogoVon, LogoZeile } from "../components/FirmenLogo";
@@ -600,7 +601,7 @@ function CellDot({ cell }: { cell: PipelineCell }) {
   const isTimeout =
     cell.state === "failed" &&
     (cell.errorMessage ?? "").startsWith("Zeitüberschreitung");
-  const cls = isTimeout ? "timeout" : stateClass(cell.state);
+  const cls = isTimeout || listeFehlt(cell.state, cell.errorMessage) ? "timeout" : stateClass(cell.state);
   // v0.1.118 — derive a retry-status label for failed cells. The
   // heartbeat-driven orchestrator (Settings → Meldungen) walks rows
   // whose nextRetryAt has matured every ~10 min; we surface where

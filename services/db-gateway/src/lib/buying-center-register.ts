@@ -14,7 +14,7 @@ import { loadFeatures } from "./policy-guard";
 import { logger } from "./logger";
 import { type RegisterPerson } from "./buying-center-vorschlag";
 import { geburtsjahrOderNull, gleicherName } from "./personen-regel";
-import { rollenArtAus } from "./register-rolle";
+import { rollenArtPerson } from "./register-rolle";
 import { istKeinePerson } from "./stammdaten-vergleich";
 import { zeilenMitAnteil } from "./gesellschafter-anteil";
 
@@ -28,20 +28,20 @@ function selbePerson(a: { name: string; jahr: number | null }, b: { name: string
 
 export async function registerPersonenLaden(c: Context | null, tenantId: string, companyId: string): Promise<RegisterPerson[]> {
   const aus: Array<RegisterPerson & { jahr: number | null }> = [];
-  const md = await getProducerPool("structured-content").query<{ firstName: string; lastName: string; birthDay: Date | string | null; rolle: string | null }>(
-    `SELECT "firstName", "lastName", "birthDay", "rolle" FROM "ManagingDirector" WHERE "companyId" = $1 ORDER BY id`,
+  const md = await getProducerPool("structured-content").query<{ firstName: string; lastName: string; birthDay: Date | string | null; rolle: string | null; bestelltAmt: string | null }>(
+    `SELECT "firstName", "lastName", "birthDay", "rolle", "bestelltAmt" FROM "ManagingDirector" WHERE "companyId" = $1 ORDER BY id`,
     [companyId],
   );
   for (const r of md.rows) {
     if (istKeinePerson({ firstName: r.firstName, lastName: r.lastName })) continue;
     // Das Registerblatt fuehrt auch Prokuristen; als "Geschaeftsfuehrer" zaehlt nur, wer ein Organ
-    // ist oder dessen Rolle ein aelterer Abruf noch nicht kennt (Umsetzungskatalog 2026-12-13, B11).
-    const art = rollenArtAus(r.rolle);
+    // ist. Wessen Rolle nicht bekannt ist, steht mit genau dieser Angabe da, ohne Vorschlag "Entscheider".
+    const art = rollenArtPerson(r, companyId);
     if (art === "prokura" || art === "sonstige") continue;
     const name = `${r.firstName ?? ""} ${r.lastName ?? ""}`.replace(/\s+/g, " ").trim();
     const jahr = geburtsjahrOderNull(r.birthDay);
     if (!name || aus.some((x) => selbePerson(x, { name, jahr }))) continue;
-    aus.push({ name, geschaeftsfuehrer: true, gesellschafter: null, jahr });
+    aus.push({ name, geschaeftsfuehrer: art === "organ", ...(art === null ? { rolleOffen: true } : {}), gesellschafter: null, jahr });
   }
 
   // Gesellschafter nur mit Feature — und nie ein Fehler nach aussen: Ohne

@@ -7,7 +7,7 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { requireScope } from "../../middleware/auth";
 import { getGatewayPool } from "../../lib/producer-pools";
-import { FRUEHERE_HOECHSTENS, kontextAnlegen, kontextStand, kontexteVon, listeFaellig, MAX_TIEFE } from "../../lib/verflechtungen";
+import { FRUEHERE_HOECHSTENS, kontextAnlegen, kontextStand, kontexteVon, listeFaellig, MAX_TIEFE, ohneLesungAbschliessen } from "../../lib/verflechtungen";
 import { getMasterDataPool } from "../../lib/discovery";
 import { nachlesenFuer } from "../../lib/fruehere-listen";
 import { ErrorShape } from "./schemas";
@@ -136,9 +136,11 @@ const faelligRoute = createRoute({
   responses: { 200: { content: { "application/json": { schema: z.object({ faellig: z.boolean(), grund: z.string(), fruehere: z.number().optional(), gelesen: z.array(z.string()).optional(), nachlesen: z.object({ hoechstens: z.number(), gelesen: z.array(z.string()), gesellschafter: z.array(z.object({ typ: z.enum(["PERSON", "FIRMA"]), name: z.string() })) }).optional() }) } }, description: "Stand" }, ...err },
 });
 verflechtungenRouter.openapi(faelligRoute, async (c) => {
-  auth(c);
+  const { tenantId } = auth(c);
   const { companyId } = c.req.valid("param");
   const f = await listeFaellig(getGatewayPool(), companyId);
+  // Die Liste liegt schon vor, der Leser meldet dann nichts: Besuche hier abschliessen und weitergehen.
+  if (!f.faellig) void ohneLesungAbschliessen(getGatewayPool(), tenantId, companyId);
   // Fruehere Listen von selbst nachlesen, sobald die gueltige vorliegt (aeltere Producer ignorieren das Feld).
   const nachlesen = f.fruehere ? null : await nachlesenFuer(getGatewayPool(), getMasterDataPool(), companyId);
   return c.json({ ...f, ...(nachlesen ? { nachlesen } : {}) }, 200);

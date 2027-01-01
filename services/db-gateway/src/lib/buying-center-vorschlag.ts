@@ -135,6 +135,8 @@ export { gleicherName, nameGefaltet as falteName } from "./personen-regel";
 export interface RegisterPerson {
   name: string;
   geschaeftsfuehrer: boolean;
+  /** Steht im Registerblatt, die Rolle ist nicht bekannt (koennte auch Prokura sein). */
+  rolleOffen?: boolean;
   /** Anteil laut aktueller Gesellschafterliste; null = Gesellschafter ohne bekannten Anteil. */
   gesellschafter: { prozent: number | null; listeDatum: string | null } | null;
 }
@@ -143,6 +145,7 @@ export interface RegisterPerson {
 export function registerFunktion(r: RegisterPerson): string {
   const teile: string[] = [];
   if (r.geschaeftsfuehrer) teile.push("Geschäftsführer laut Handelsregister");
+  else if (r.rolleOffen) teile.push("Im Handelsregister eingetragen, Rolle noch nicht bekannt");
   if (r.gesellschafter) teile.push(r.gesellschafter.prozent !== null ? `Gesellschafter (${prozentText(r.gesellschafter.prozent)} %)` : "Gesellschafter");
   return teile.join(", ");
 }

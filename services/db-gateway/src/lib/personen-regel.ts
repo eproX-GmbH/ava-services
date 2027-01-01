@@ -15,8 +15,8 @@
 // master-data fuehrt Personen ueber eine eigene Kopie derselben Gedanken zusammen
 // (master-data/src/application/germany/verflechtungen/personenname.ts).
 
-import { istKeinePerson, personSchluessel } from "./stammdaten-vergleich";
-import { rollenArtAus } from "./register-rolle";
+import { falten, istKeinePerson, personSchluessel } from "./stammdaten-vergleich";
+import { rollenArtPerson } from "./register-rolle";
 
 /** Platzhalter aelterer Registerabrufe fuer ein unbekanntes Geburtsdatum. */
 export const GEBURT_PLATZHALTER = "1970-01-01";
@@ -202,29 +202,45 @@ export function nameGefaltet(v: string | null | undefined): string {
   return namensTeileGeordnet(v).join(" ");
 }
 
+/** Nachname einer Registerperson als Suchmuster (Regex-Alternativen) fuer den Namen in den Kontaktdaten. */
+export function nachnameMuster(lastName: string | null | undefined): string[] {
+  const wort = (lastName ?? "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).sort((a, b) => b.length - a.length)[0];
+  if (!wort || wort.length < 2) return [];
+  const formen = new Set([
+    wort,
+    falten(wort),
+    wort.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss"),
+    wort.replace(/ae/g, "ä").replace(/oe/g, "ö").replace(/ue/g, "ü"),
+    wort.replace(/ss/g, "ß"),
+  ]);
+  return [...formen].filter(Boolean).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+}
+
 // ── Spiegel der Registerpersonen nach master-data ────────────────────────────
 
-export interface SpiegelPerson { vorname: string; nachname: string; geburtsdatum: string | null; wohnort: string | null }
+/** Rolle einer Registerperson in master-data; REGISTERPERSON = eingetragen, Rolle nicht bekannt. */
+export type SpiegelRolle = "GESCHAEFTSFUEHRER" | "PROKURIST" | "REGISTERPERSON";
+export interface SpiegelPerson { vorname: string; nachname: string; geburtsdatum: string | null; wohnort: string | null; rolle: SpiegelRolle }
 
 /**
- * Personen des Registerblatts fuer den Spiegel nach master-data: Organe (Geschaeftsfuehrer,
- * Vorstand, Inhaber; auch Personen ohne bekannte Rolle aus aelteren Abrufen) und Prokuristen
- * getrennt. Sonstige Rollen und Nicht-Personen ("Amtsgericht Hamburg") bleiben draussen.
+ * Personen des Registerblatts mit Rolle fuer den Spiegel nach master-data. GESCHAEFTSFUEHRER steht
+ * dort fuer jedes Organ (Geschaeftsfuehrer, Vorstand, Inhaber). Sonstige Rollen und Nicht-Personen
+ * ("Amtsgericht Hamburg") bleiben draussen. `rollenBekannt`: mindestens eine Rolle ist bekannt.
  */
 export function registerRollenFuerSpiegel(
-  mds: ReadonlyArray<{ firstName?: string | null; lastName?: string | null; birthDay?: unknown; city?: string | null; rolle?: string | null }>,
-): { organe: SpiegelPerson[]; prokuristen: SpiegelPerson[]; rollenBekannt: boolean } {
-  const organe: SpiegelPerson[] = [];
-  const prokuristen: SpiegelPerson[] = [];
+  companyId: string,
+  mds: ReadonlyArray<{ firstName?: string | null; lastName?: string | null; birthDay?: unknown; city?: string | null; rolle?: string | null; bestelltAmt?: unknown }>,
+): { personen: SpiegelPerson[]; rollenBekannt: boolean } {
+  const personen: SpiegelPerson[] = [];
   let rollenBekannt = false;
   for (const m of mds) {
     const nachname = (m.lastName ?? "").trim();
     if (!nachname || istKeinePerson({ firstName: m.firstName ?? "", lastName: nachname })) continue;
-    const art = rollenArtAus(m.rolle);
+    const art = rollenArtPerson(m, companyId);
     if (art !== null) rollenBekannt = true;
-    const person: SpiegelPerson = { vorname: (m.firstName ?? "").trim(), nachname, geburtsdatum: geburtsdatumOderNull(m.birthDay), wohnort: m.city ?? null };
-    if (art === "prokura") prokuristen.push(person);
-    else if (art === null || art === "organ") organe.push(person);
+    if (art === "sonstige") continue;
+    const rolle: SpiegelRolle = art === "organ" ? "GESCHAEFTSFUEHRER" : art === "prokura" ? "PROKURIST" : "REGISTERPERSON";
+    personen.push({ vorname: (m.firstName ?? "").trim(), nachname, geburtsdatum: geburtsdatumOderNull(m.birthDay), wohnort: m.city ?? null, rolle });
   }
-  return { organe, prokuristen, rollenBekannt };
+  return { personen, rollenBekannt };
 }

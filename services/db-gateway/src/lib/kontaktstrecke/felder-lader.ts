@@ -34,6 +34,7 @@
 // Sie wurden nicht angesehen. Wer eine Stufe anstossen will, laedt vorher mit dieser Stufe.
 
 import { aktuellTrotzGeteilterSeite, GETEILTE_SEITE_SQL } from "../contact-extraction/geteilte-seite";
+import { aktuellLautRegister, beschaeftigungenLautRegister, leitungAus } from "../register-leitung";
 import { vollstaendigeAdresse } from "../website-adresse";
 import { passtZurFirma } from "../firmen-domain";
 import { falten, istKeinePerson, personSchluessel, rechtsformKern } from "../stammdaten-vergleich";
@@ -43,7 +44,7 @@ import { RECHTSFORMEN, type FeldStufe, type FeldWert, type FeldWerte, type Firme
 import { amtWiderspricht, istRollenArt, rollenArtAus, rollenVerbinden, type RollenArt } from "../register-rolle";
 import { heuteBerlin } from "./logik";
 // Namensvergleich aus der gemeinsamen Personen-Regel (Umsetzungskatalog 2026-12-13, B11).
-import { GEBURT_PLATZHALTER, laengstes, namensTeile, personenVergleich as passt, personenWiderspruch, type NamensTraeger, type Widerspruch } from "../personen-regel";
+import { GEBURT_PLATZHALTER, laengstes, nachnameMuster, namensTeile, personenVergleich as passt, personenWiderspruch, type NamensTraeger, type Widerspruch } from "../personen-regel";
 import { gesellschafterSeit, gleicherGesellschafter, VERLAUF_SQL, type VerlaufZeile } from "../gesellschafter-seit";
 import { KETTEN_TIEFE, mittelbareBeteiligung } from "./mittelbar";
 
@@ -593,6 +594,7 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
   const kontaktFirmen = einzeln(roh.kontaktFirmen);
   const kontaktPersonen = gruppiere(roh.kontaktPersonen);
   const kontaktAlle = gruppiere(roh.kontaktAlle);
+  const leitung = leitungAus(roh.personen ?? []);
   const firmenTelefon = gruppiere(roh.firmenTelefon);
   const websites = einzeln(roh.websites);
   const websiteUrteile = einzeln(roh.websiteUrteile);
@@ -748,8 +750,9 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
         }
         leute.push(...gesehen.values());
 
-        // Kennung der Person in den Stammdaten (Rolle GESCHAEFTSFUEHRER, vom Persist gespiegelt).
-        const gf = (rollen.get(companyId) ?? []).filter((r) => r.rolle === "GESCHAEFTSFUEHRER");
+        // Kennung der Person in den Stammdaten (vom Persist gespiegelt), gleich in welcher Registerrolle;
+        // dieselbe Person nur einmal, sonst waere ihr Treffer nicht eindeutig.
+        const gf = [...new Map((rollen.get(companyId) ?? []).map((r) => [r.personId, r])).values()];
         for (const p of leute) {
           const treffer = gf.map((r) => ({ r, wie: passt(p, { teile: namensTeile(r.vorname, r.nachname), geburtsdatum: teile(r.geburtsdatum) ? r.geburtsdatum!.slice(0, 10) : null }) })).filter((x) => x.wie !== "nein");
           const sicher = treffer.filter((x) => x.wie === "sicher");
@@ -1062,7 +1065,8 @@ export function bildeFirmenDaten(companyIds: string[], roh: Rohdaten, opts: Bild
           const zentrale = (firmenTelefon.get(companyId) ?? []).some((t) => t.value.trim() !== "") || (web?.phone ?? "").trim() !== "";
           const abrufKontakt = datumDe(tagVon(kf?.updatedAt ?? frische.get(`${companyId}|company-contact`)?.updatedAt));
           const qKontakt = `Kontaktdaten der Firma${abrufKontakt ? `, Stand ${abrufKontakt}` : ""}`;
-          const aktuelle = aktuellTrotzGeteilterSeite(kontaktPersonen.get(companyId) ?? []).filter((k) => k.isCurrent !== false);
+          // Wer im Registerblatt als Leitung steht, ist hier aktuell, auch wenn eine Kontaktquelle die Beschaeftigung beendet hat.
+          const aktuelle = aktuellLautRegister(aktuellTrotzGeteilterSeite(kontaktPersonen.get(companyId) ?? []), leitung).filter((k) => k.isCurrent !== false);
           const eintraege = new Map<string, { personId: string; name: string; teile: string[] }>();
           for (const k of aktuelle) if (!eintraege.has(k.personId)) eintraege.set(k.personId, { personId: k.personId, name: (k.fullName ?? "").trim(), teile: namensTeile(k.fullName) });
 
@@ -1274,20 +1278,6 @@ function eindeutig(companyIds: string[]): string[] {
   return [...new Set(companyIds.filter((x) => typeof x === "string" && x.trim() !== ""))];
 }
 
-/** Nachname einer Registerperson als Suchmuster (Regex-Alternativen) fuer den Namen in den Kontaktdaten. */
-function nachnameMuster(lastName: string | null | undefined): string[] {
-  const wort = (lastName ?? "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).sort((a, b) => b.length - a.length)[0];
-  if (!wort || wort.length < 2) return [];
-  const formen = new Set([
-    wort,
-    falten(wort),
-    wort.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss"),
-    wort.replace(/ae/g, "ä").replace(/oe/g, "ö").replace(/ue/g, "ü"),
-    wort.replace(/ss/g, "ß"),
-  ]);
-  return [...formen].filter(Boolean).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-}
-
 /**
  * Alles lesen, was die Abbildung bis `bisStufe` braucht. Die Zahl der Abfragen haengt nicht
  * von der Zahl der Firmen ab. Fehler einer Quelle werden nicht verschluckt: Ein Ausfall darf
@@ -1352,7 +1342,7 @@ export async function ladeRohdaten(companyIds: string[], opts: { bisStufe: FeldS
         await db.query<RolleZeile>(
           `SELECT r."companyId", r."personId", r.rolle, p.vorname, p.nachname, to_char(p.geburtsdatum, 'YYYY-MM-DD') AS geburtsdatum
              FROM "PersonRole" r JOIN "Person" p ON p.id = r."personId"
-            WHERE r."companyId" = ANY($1::text[]) AND r.rolle = 'GESCHAEFTSFUEHRER' AND r.bis IS NULL`,
+            WHERE r."companyId" = ANY($1::text[]) AND r.rolle IN ('GESCHAEFTSFUEHRER', 'PROKURIST', 'REGISTERPERSON') AND r.bis IS NULL`,
           [ids],
         )
       ).rows;
@@ -1511,10 +1501,10 @@ export async function ladeRohdaten(companyIds: string[], opts: { bisStufe: FeldS
                SELECT e."companyId", e."personId", p."fullName", e."lastSeen", e.title, e.department,
                       row_number() OVER (PARTITION BY e."companyId" ORDER BY e."lastSeen" DESC, e."personId") AS rn
                  FROM "Employment" e JOIN "Person" p ON p.id = e."personId"
-                WHERE e."companyId" = ANY($1::text[]) AND e."isCurrent" AND COALESCE(e.title, '') <> ''
+                WHERE e."companyId" = ANY($1::text[]) AND (e."isCurrent" OR e.id = ANY($3::text[])) AND COALESCE(e.title, '') <> ''
              ) x
             WHERE x.rn <= $2`,
-          [ids, KONTAKTE_JE_FIRMA],
+          [ids, KONTAKTE_JE_FIRMA, await beschaeftigungenLautRegister(ids, { leitung: leitungAus(roh.personen ?? []), kontakte: db })],
         )
       ).rows;
     }

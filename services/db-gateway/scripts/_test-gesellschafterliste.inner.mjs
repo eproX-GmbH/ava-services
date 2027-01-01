@@ -448,6 +448,92 @@ if (!PGlite) {
     await V.nachListe(q, { tenantId: "t1", companyId: "NEU_HRB_1", ursprungName: null, quelleTransactionId: null, firmen: [], ergebnis: "FEHLER" });
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM "VerflechtungKontext"`)).rows[0].n, 1);
   });
+  // PM-2027-0134: Listen der Holdings ("geht nicht in die Tiefe").
+  const besuche = async (kontext) => (await db.query(`SELECT "companyId" AS id, tiefe, status, grund FROM "VerflechtungBesuch" WHERE kontext = $1 ORDER BY tiefe, "companyId"`, [kontext])).rows;
+  const kontextMit = async (kontext, maxTiefe, zeilen) => {
+    await db.query(`INSERT INTO "VerflechtungKontext" (kontext, "tenantId", "ursprungCompanyId", "transactionId", "maxTiefe", "maxFirmen") VALUES ($1, 't1', 'W_HRB_9', $2, $3, 200)`, [kontext, `verflechtungen:${kontext}`, maxTiefe]);
+    for (const [id, tiefe, status, grund = null, alter = "0 hours"] of zeilen) await db.query(`INSERT INTO "VerflechtungBesuch" (kontext, "companyId", tiefe, status, grund, "aktualisiertAt") VALUES ($1, $2, $3, $4, $5, NOW() - $6::interval)`, [kontext, id, tiefe, status, grund, alter]);
+  };
+  const halter = (...ids) => ids.map((companyId) => ({ companyId, gericht: "", art: "", nummer: "", zusatz: "", name: "" }));
+  /** master-data nimmt jeden Anstoss an und merkt ihn sich. */
+  const mitAnstoss = async (fn) => {
+    const vorher = globalThis.fetch;
+    const angestossen = [];
+    globalThis.fetch = async (url, init) => {
+      assert.match(String(url), /\/internal\/verflechtungen\/anstossen$/);
+      const ids = JSON.parse(init.body).companyIds;
+      angestossen.push(...ids);
+      return new Response(JSON.stringify({ userId: "online", angestossen: ids, geparkt: [], unbekannt: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try { await still(() => fn(angestossen)); } finally { globalThis.fetch = vorher; }
+  };
+  const keineDa = async () => new Map();
+  const PORTAL = "Registerportal hat bei 4 Versuchen nicht geantwortet (Zeitüberschreitung: Suchergebnis). AVA liest die Liste später von selbst.";
+  await pruefe("welcher Fehler sich von selbst gibt", () => {
+    for (const f of [PORTAL, "Registerportal: Zeitüberschreitung: Suchergebnis", "Portal-Stundenbudget ausgeschöpft (55/60)", "Speichern fehlgeschlagen (Stammdatendienst antwortet 502)"]) assert.equal(V.istAusfall(f), true, f);
+    for (const f of [null, "", "KI-Modell nicht freigegeben", "Registerportal: Gericht/Art nicht im Portal-Select: X / HRB", "Speichern fehlgeschlagen (Stammdatendienst antwortet 400)"]) assert.equal(V.istAusfall(f), false, String(f));
+  });
+  await pruefe("Portal antwortet nicht: Holding bleibt offen, kommt nach sechs Stunden wieder dran, nach fünf Ausfällen ist Schluss", async () => {
+    await kontextMit("k2", 1, [["HOLD_HRB_1", 1, "angestossen"]]);
+    const ausfall = () => V.nachListe(q, { tenantId: "t1", companyId: "HOLD_HRB_1", ursprungName: null, quelleTransactionId: "verflechtungen:k2", firmen: [], ergebnis: "FEHLER", fehler: PORTAL }, keineDa);
+    await mitAnstoss(async (angestossen) => {
+      await ausfall();
+      assert.match((await besuche("k2"))[0].grund, /^Ausfall 1: Registerportal hat/);
+      await db.query(`UPDATE "VerflechtungBesuch" SET "aktualisiertAt" = NOW() - interval '2 hours' WHERE kontext = 'k2'`);
+      await V.nachziehen(q, keineDa);
+      assert.deepEqual(angestossen, []);
+      for (let n = 2; n <= V.AUSFALL_HOECHSTENS; n++) {
+        await db.query(`UPDATE "VerflechtungBesuch" SET "aktualisiertAt" = NOW() - interval '7 hours' WHERE kontext = 'k2'`);
+        await V.nachziehen(q, keineDa);
+        assert.equal(angestossen.length, n - 1);
+        assert.equal((await besuche("k2"))[0].status, "angestossen");
+        await ausfall();
+      }
+    });
+    assert.deepEqual(await besuche("k2"), [{ id: "HOLD_HRB_1", tiefe: 1, status: "erledigt", grund: "FEHLER" }]);
+  });
+  await pruefe("Liste der Holding liegt schon vor: kein Abruf, und es geht von ihr aus weiter", async () => {
+    await kontextMit("k3", 3, [["WURZEL_HRB_3", 0, "angestossen"]]);
+    const da = async (ids) => new Map(ids.filter((id) => id === "HOLD_HRB_3").map((id) => [id, halter("OBEN_HRB_3", "WURZEL_HRB_3")]));
+    await mitAnstoss(async (angestossen) => {
+      await V.nachListe(q, { tenantId: "t1", companyId: "WURZEL_HRB_3", ursprungName: "Muster GmbH", quelleTransactionId: "verflechtungen:k3", firmen: halter("HOLD_HRB_3"), ergebnis: "LISTE" }, da);
+      assert.deepEqual(angestossen, ["OBEN_HRB_3"]);
+    });
+    assert.deepEqual((await besuche("k3")).map((b) => [b.id, b.tiefe, b.status]), [["WURZEL_HRB_3", 0, "erledigt"], ["HOLD_HRB_3", 1, "erledigt"], ["OBEN_HRB_3", 2, "angestossen"]]);
+  });
+  await pruefe("der Leser meldet „nicht fällig“: alle offenen Besuche der Holding schließen, fremde Tenants nicht", async () => {
+    await kontextMit("k4", 1, [["HOLD_HRB_4", 1, "angestossen"]]);
+    await kontextMit("k5", 2, [["HOLD_HRB_4", 1, "angestossen"]]);
+    await mitAnstoss(async (angestossen) => {
+      const da = async (ids) => new Map(ids.filter((id) => id === "HOLD_HRB_4").map((id) => [id, halter("OBEN_HRB_4")]));
+      assert.equal(await V.ohneLesungAbschliessen(q, "t2", "HOLD_HRB_4", da), 0);
+      assert.equal(await V.ohneLesungAbschliessen(q, "t1", "HOLD_HRB_4", keineDa), 0);
+      assert.equal(await V.ohneLesungAbschliessen(q, "t1", "HOLD_HRB_4", da), 2);
+      assert.deepEqual(angestossen, ["OBEN_HRB_4"]); // k4 endet bei einer Ebene
+    });
+    assert.deepEqual((await besuche("k4")).map((b) => b.status), ["erledigt"]);
+    assert.deepEqual((await besuche("k5")).map((b) => [b.id, b.status]), [["HOLD_HRB_4", "erledigt"], ["OBEN_HRB_4", "angestossen"]]);
+  });
+  await pruefe("Firma im eigenen Import und zugleich Holding einer anderen: ihre eigenen Halter werden trotzdem besucht", async () => {
+    await kontextMit("k6", 1, [["HOLD_HRB_6", 1, "angestossen"]]);
+    await mitAnstoss(async (angestossen) => {
+      await V.nachListe(q, { tenantId: "t1", companyId: "HOLD_HRB_6", ursprungName: null, quelleTransactionId: "import-1", firmen: halter("OBEN_HRB_6"), ergebnis: "LISTE" }, keineDa);
+      assert.deepEqual(angestossen, ["OBEN_HRB_6"]);
+    });
+    assert.deepEqual((await besuche("k6")).map((b) => [b.id, b.status]), [["HOLD_HRB_6", "erledigt"]]);
+  });
+  await pruefe("alte offene Besuche: abgeschlossen, wenn die Liste längst vorliegt; verschollene kommen noch einmal dran", async () => {
+    await kontextMit("k7", 1, [["DA_HRB_7", 1, "angestossen", null, "5 days"], ["WEG_HRB_7", 1, "angestossen", null, "3 days"], ["NEU_HRB_7", 1, "angestossen", null, "5 hours"], ["URALT_HRB_7", 1, "angestossen", null, "20 days"]]);
+    await mitAnstoss(async () => {
+      const r = await V.nachziehen(q, async (ids) => new Map(ids.filter((id) => id === "DA_HRB_7").map((id) => [id, []])));
+      assert.equal(r.abgeschlossen, 1);
+    });
+    const k7 = Object.fromEntries((await besuche("k7")).map((b) => [b.id, `${b.status} ${b.grund ?? ""}`.trim()]));
+    assert.equal(k7.DA_HRB_7, "erledigt");
+    assert.equal(k7.NEU_HRB_7, "angestossen");
+    assert.match(k7.WEG_HRB_7, /^geparkt Ausfall 1: keine Rückmeldung/);
+    assert.ok(!k7.URALT_HRB_7.startsWith("angestossen"));
+  });
   await pruefe("manuell gestartet: Eintrag wird verbraucht, kein master-data-Aufruf", async () => {
     await V.erzwingen(q, ID);
     const r = await V.listeFaellig(q, ID);
