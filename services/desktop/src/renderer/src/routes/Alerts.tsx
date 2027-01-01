@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAlertsStore } from "../store/alerts";
 import { AlertMarkdown } from "../components/AlertMarkdown";
 import type { Alert, AlertKind, AlertSeverity } from "../../../shared/types";
+import { KOPIERTEXT_LINK_TEXT, kopiertextLinkArt } from "../../../shared/kopiertext";
 import { FirmenLogoVon } from "../components/FirmenLogo";
 
 // `/alerts` route (Phase 8.f1).
@@ -221,7 +222,7 @@ export function Alerts() {
                               void window.api.shell.openExternal(a.url!);
                             }}
                           >
-                            Beitrag öffnen →
+                            {KOPIERTEXT_LINK_TEXT[kopiertextLinkArt(a.url)]} →
                           </a>
                         )}
                         {isInternalCompany(a.companyId) && (

@@ -150,6 +150,9 @@ const WIEDERHOLUNG_ABSTAND_STANDARD = 2;
 const PAUSE_ARBEITSTAGE_STANDARD = 20;
 const ABWESENHEIT_ARBEITSTAGE_STANDARD = 5;
 
+/** Grund, aus dem ein Lead nach einer nicht eingeordneten Antwort steht. */
+export const GRUND_UNKLAR = "Antwort: unklar";
+
 /** Schreibt den Zustand eines Leads nach einer gemeldeten Aktivitaet fort. */
 export function fortschreiben(
   strecke: Pick<Strecke, "stufen" | "arbeitstage" | "wirkungen" | "abwesenheitTage">,

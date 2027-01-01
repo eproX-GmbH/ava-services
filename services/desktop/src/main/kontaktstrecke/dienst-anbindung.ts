@@ -49,6 +49,9 @@ export function gleicheFirma(a: string | null | undefined, b: string | null | un
   return x[0] === y[0] || kurz.every((w) => lang.includes(w)) || x.join("") === y.join("");
 }
 
+/** So oft wird eine Antwort dem Modell vorgelegt (je Takt des Waechters einmal), bevor sie ohne Einordnung gemeldet wird. */
+const MODELL_VERSUCHE = 3;
+
 export interface DienstAnbindungDeps {
   client: StreckenClient;
   modell: ModellAufruf | null;
@@ -62,8 +65,8 @@ export interface DienstAnbindungDeps {
 export interface EreignisNachtrag {
   /** Welcher Lead ist gemeint? `leadId` = vom Nutzer genannt. null = keiner eindeutig. Aendert nichts. */
   finde(e: Ereignis, leadId?: string): Promise<KontaktLead | null>;
-  /** Haelt das Ereignis an diesem Lead fest. `neu` = false, wenn es dort schon stand; null = nicht moeglich. */
-  halteFest(e: Ereignis, lead: KontaktLead): Promise<{ neu: boolean; lead: KontaktLead; klasse: string | null } | null>;
+  /** Haelt das Ereignis an diesem Lead fest. `neu` = false, wenn es dort schon stand; null = nicht moeglich. `hinweis` = was es dazu zu sagen gibt. */
+  halteFest(e: Ereignis, lead: KontaktLead): Promise<{ neu: boolean; lead: KontaktLead; klasse: string | null; hinweis: string | null } | null>;
 }
 
 /**
@@ -89,6 +92,7 @@ interface Fund {
 
 function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise<boolean>; nachtrag: EreignisNachtrag } {
   const log = deps.log ?? (() => undefined);
+  const ohneModell = new Map<string, number>();
 
   /** Alle eigenen Leads mit diesem Stand; null = zu viele, um „eindeutig“ sagen zu koennen. */
   async function eigeneLeads(status: KontaktLead["status"][]): Promise<KontaktLead[] | null> {
@@ -180,7 +184,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     return true;
   }
 
-  async function schreibe(e: Ereignis, art: DienstArt, k: { name?: string; linkedin?: string }, lead: KontaktLead | null, firmenLeads: KontaktLead[], vonHand = false): Promise<{ r: MeldeAntwort; klasse: string | null } | null> {
+  async function schreibe(e: Ereignis, art: DienstArt, k: { name?: string; linkedin?: string }, lead: KontaktLead | null, firmenLeads: KontaktLead[], vonHand = false): Promise<{ r: MeldeAntwort; ein: AntwortEinordnung | null } | null> {
     if (!k.linkedin) return null;
     const zeitpunkt = ereignisZeit(e);
     const text = ereignisText(e);
@@ -192,6 +196,15 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     }
     // Eine andere Person der Firma: Nur ein Widerspruch gilt fuer die ganze Firma.
     if (!lead && ein?.klasse !== "widerspruch") return null;
+    if (ein?.modellFehlte && !vonHand) {
+      // Erst noch einmal versuchen: Der Waechter laesst das Ereignis bei „nicht erreichbar“ ungelesen.
+      const n = (ohneModell.get(e.id) ?? 0) + 1;
+      if (n < MODELL_VERSUCHE) {
+        ohneModell.set(e.id, n);
+        throw new Error("KI-Modell nicht erreichbar, die Antwort ist noch nicht eingeordnet");
+      }
+    }
+    ohneModell.delete(e.id);
     const ziel: KontaktLead = lead ?? { ...firmenLeads[0]!, personId: null, personName: k.name ?? null };
 
     const m: AktivitaetMeldung = {
@@ -210,7 +223,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     // zustaendigen Mitglieds, das dasselbe Ereignis selbst empfaengt (gemeinsames Konto beim Dienst). Das
     // entscheidet das Gateway; dann benachrichtigt auch nur dessen AVA (PM-2027-0129).
     if (r.neu && ein) benachrichtige(ein, ziel, r, text, k.linkedin, m.beleg!);
-    return { r, klasse: ein?.klasse ?? null };
+    return { r, ein };
   }
 
   const nachtrag: EreignisNachtrag = {
@@ -222,7 +235,9 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     async halteFest(e, lead) {
       const art = dienstArt(e.typ);
       const r = art ? await schreibe(e, art, angaben(e), lead, [lead], true) : null;
-      return r ? { neu: r.r.neu, lead: r.r.lead, klasse: r.klasse } : null;
+      if (!r) return null;
+      const hinweis = r.ein?.modellFehlte ? r.ein.begruendung : (r.r.fortschritt?.hinweis ?? null);
+      return { neu: r.r.neu, lead: r.r.lead, klasse: r.ein?.klasse ?? null, hinweis };
     },
   };
 
@@ -237,6 +252,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     else if (klasse === "widerspruch") deps.melde({ ...basis, dringend: false, titel: `Widerspruch: ${wer(lead)}`, text: `${zitat}Kontaktsperre gesetzt. Für diese Firma und Person wird nichts mehr vorbereitet oder versendet.` });
     else if (klasse === "spaeter") deps.melde({ ...basis, dringend: false, titel: `Später melden: ${wer(lead)}`, text: `${zitat}Der Lead ruht${bis} und kommt dann von selbst wieder.` });
     else if (klasse === "absage") deps.melde({ ...basis, dringend: false, titel: `Absage: ${wer(lead)}`, text: `${zitat}Die Strecke ist für diesen Lead beendet.` });
+    else if (ein.modellFehlte) deps.melde({ ...basis, dringend: true, titel: `Neue Antwort: ${wer(lead)}`, text: `${zitat}Ich konnte sie nicht selbst einordnen, weil mein KI-Modell nicht geantwortet hat. Der Lead steht in deiner Prüfliste. Sag mir, wie es weitergeht, oder „Ordne die Antwort neu ein“.` });
     else deps.melde({ ...basis, dringend: true, titel: `Antwort braucht deine Einschätzung: ${wer(lead)}`, text: `${zitat}Einordnung: ${klasseName(klasse)}. Der Lead steht in deiner Prüfliste.${wo} ${ein.begruendung}`.trim() });
   }
 

@@ -7,7 +7,8 @@
 //   3. KI-Modell des Nutzers (Muster mail/classifier.ts): Text hoechstens 4000 Zeichen,
 //      Antwort als JSON, mit yup geprueft.
 // Vorsichtsregel: Sagt die Regel ODER das Modell „widerspruch“, gilt widerspruch.
-// Scheitert das Modell, gilt „unklar“. Der Mailtext verlaesst das Geraet nur fuer
+// Scheitert das Modell, gilt „unklar“ mit `modellFehlte`; der Aufrufer versucht es dann erst noch
+// einmal, statt den Nutzer mit einer eindeutigen Antwort allein zu lassen. Der Mailtext verlaesst das Geraet nur fuer
 // den Modellaufruf in Schritt 3; zitierte Vor-Mails werden vorher abgeschnitten.
 
 import * as yup from "yup";
@@ -25,10 +26,14 @@ export interface AntwortEinordnung {
   /** JJJJ-MM-TT: Wiedervorlage bei „spaeter“, Rueckkehr bei „abwesenheit“. */
   wiedervorlage?: string;
   quelle: "regel" | "modell" | "rueckfall";
+  /** Das Modell hat den Text nicht beurteilt (nicht erreichbar, Fehler, Antwort unbrauchbar). Ein neuer Versuch lohnt. */
+  modellFehlte?: true;
 }
 
 export const TEXT_MAX = 4000;
 const MODELL_FRIST_MS = 90_000;
+const KEIN_MODELL = "Kein KI-Modell verfügbar; bitte selbst ansehen.";
+const MODELL_STOERUNG = "Das KI-Modell war gestört und hat die Antwort nicht beurteilt; bitte selbst ansehen.";
 
 // ---- Zitat abschneiden ---------------------------------------------------------------
 
@@ -329,7 +334,8 @@ export async function antwortEinordnen(
     };
   }
 
-  if (!modell) return { klasse: "unklar", begruendung: "Kein KI-Modell verfügbar; bitte selbst ansehen.", quelle: "rueckfall" };
+  const ohneModell = (begruendung: string): AntwortEinordnung => ({ klasse: "unklar", begruendung, quelle: "rueckfall", modellFehlte: true });
+  if (!modell) return ohneModell(KEIN_MODELL);
   if (!eigen) return { klasse: "unklar", begruendung: "Die Antwort enthält keinen eigenen Text.", quelle: "rueckfall" };
 
   const prompt = `Ordne die folgende Antwort ein.
@@ -345,15 +351,15 @@ Antworte mit EXAKT einem JSON-Objekt nach dem vorgegebenen Schema.`;
 
   try {
     const roh = await modellFragen(modell, prompt, opts.signal);
-    if (roh === null) return { klasse: "unklar", begruendung: "Kein KI-Modell verfügbar; bitte selbst ansehen.", quelle: "rueckfall" };
+    if (roh === null) return ohneModell(KEIN_MODELL);
     const gelesen = modellAntwortLesen(roh, opts.bezug);
     if (!gelesen) {
       opts.log?.("[mail-verfolgung] Antwort des Modells nicht verwertbar");
-      return { klasse: "unklar", begruendung: "Die Einordnung durch das KI-Modell ist gescheitert; bitte selbst ansehen.", quelle: "rueckfall" };
+      return ohneModell(MODELL_STOERUNG);
     }
     return { ...gelesen, quelle: "modell" };
   } catch (err) {
     opts.log?.(`[mail-verfolgung] Modellaufruf fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
-    return { klasse: "unklar", begruendung: "Die Einordnung durch das KI-Modell ist gescheitert; bitte selbst ansehen.", quelle: "rueckfall" };
+    return ohneModell(MODELL_STOERUNG);
   }
 }

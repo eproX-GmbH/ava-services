@@ -40,6 +40,8 @@ export interface VerfolgungDeps {
   postfach?: VerfolgungPostfachFabrik;
   /** KI-Modell des Nutzers fuer die Einordnung von Antworten. Fehlt es oder liefert es null, gilt „unklar“. */
   modell?: ModellAufruf | null;
+  /** So oft wird eine Antwort dem Modell vorgelegt (Standard 2). */
+  modellVersuche?: number;
   /** false = Takt auslassen (nicht angemeldet, Worker-Modus). */
   aktiv?: () => boolean;
   /** Protokoll. Mailtexte und Adressen werden nie protokolliert. */
@@ -74,6 +76,8 @@ const GEOEFFNET_JE_LAUF = 40;
 const INHALT_MAX_BYTES = 256 * 1024;
 /** Laesst sich eine Mail so oft nicht laden, wird sie uebersprungen. */
 const LADEVERSUCHE = 3;
+/** So oft wird eine Antwort dem Modell vorgelegt (je Takt einmal), bevor sie ohne Einordnung gemeldet wird. */
+const MODELLVERSUCHE = 2;
 
 const HINWEIS_OHNE_GESENDET = "Im Postfach wurde kein Ordner für gesendete Mails gefunden. Ob ein Entwurf abgeschickt wurde, lässt sich deshalb nicht erkennen.";
 
@@ -83,6 +87,9 @@ class Abgebrochen extends Error {
   }
 }
 
+/** Das Modell hat gerade nicht geantwortet: hier aufhoeren, die Mail kommt beim naechsten Takt wieder. */
+class SpaeterNochmal extends Error {}
+
 export class MailVerfolgung implements MailVerfolgungSteuerung {
   private timer: NodeJS.Timeout | null = null;
   private gestartet = false;
@@ -91,6 +98,7 @@ export class MailVerfolgung implements MailVerfolgungSteuerung {
   private offen: VerfolgungPostfach | null = null;
   private hinweis: string | null = null;
   private ladefehler: { schluessel: string; anzahl: number } | null = null;
+  private readonly modellfehler = new Map<string, number>();
 
   constructor(private readonly deps: VerfolgungDeps) {}
 
@@ -368,6 +376,10 @@ export class MailVerfolgung implements MailVerfolgungSteuerung {
                 await this.auswerten(wahl, roh, m, pfad, r.uidValidity, index, opts.eigene, signal);
               } catch (err) {
                 if (err instanceof Abgebrochen) throw err;
+                if (err instanceof SpaeterNochmal) {
+                  voll = true;
+                  break;
+                }
                 this.log(`Eine Mail ließ sich nicht auswerten und wird übersprungen: ${err instanceof Error ? err.message : String(err)}`);
               }
             }
@@ -461,6 +473,15 @@ export class MailVerfolgung implements MailVerfolgungSteuerung {
     const ein = await antwortEinordnen({ kopf: k, text: mail.text }, this.deps.modell ?? null, { bezug: datum, signal, log: (z) => this.deps.log?.(z) });
     // Ein abgebrochener Modellaufruf ist keine Einordnung: Die Mail kommt beim naechsten Takt wieder.
     if (signal.aborted) throw new Abgebrochen();
+    if (ein.modellFehlte) {
+      const n = (this.modellfehler.get(hash) ?? 0) + 1;
+      if (n < (this.deps.modellVersuche ?? MODELLVERSUCHE)) {
+        this.modellfehler.set(hash, n);
+        this.log("Antwort noch nicht eingeordnet (KI-Modell hat nicht geantwortet); neuer Versuch beim nächsten Takt");
+        throw new SpaeterNochmal();
+      }
+    }
+    this.modellfehler.delete(hash);
     speicher.stapel(() => {
       speicher.ereignisVormerken({
         art: "antwort",

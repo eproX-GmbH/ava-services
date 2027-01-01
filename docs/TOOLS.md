@@ -1549,7 +1549,7 @@ _Parameter:_ keine.
 
 _Datei:_ `services/desktop/src/main/agent/tools/dienste.ts`
 
-Trägt Ereignisse aus dem Rückkanal nachträglich beim richtigen Lead einer Kontaktstrecke ein und schreibt dessen Stand fort: wenn AVA sie keinem Lead zuordnen konnte, sie der falschen Firma zugeordnet hat oder sie vor dem Lead eintrafen. Ohne leadId sucht AVA den Lead selbst (Firma laut Dienst, Person, Name); ist keiner eindeutig, leadId angeben (strecke_leads). Die Kennungen der Ereignisse liefert dienst_ereignisse. Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.
+Trägt Ereignisse aus dem Rückkanal nachträglich beim richtigen Lead einer Kontaktstrecke ein und schreibt dessen Stand fort: wenn AVA sie keinem Lead zuordnen konnte, sie der falschen Firma zugeordnet hat oder sie vor dem Lead eintrafen. Ohne leadId sucht AVA den Lead selbst (Firma laut Dienst, Person, Name); ist keiner eindeutig, leadId angeben (strecke_leads). Die Kennungen der Ereignisse liefert dienst_ereignisse. Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Steht eine Antwort dort als unklar, ordnet AVA sie dabei neu ein („Ordne die Antwort neu ein“). Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.
 
 _Parameter:_
 - `ereignisIds: array` (required) — Kennungen der Ereignisse (id aus dienst_ereignisse), höchstens 50

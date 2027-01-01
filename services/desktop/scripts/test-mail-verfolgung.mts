@@ -175,6 +175,8 @@ const dienst = new MailVerfolgung({
   onEreignis: async (e: any) => { if (scheitern > 0) { scheitern--; throw new Error("Protokoll nicht erreichbar"); } ereignisse.push(e); },
   postfach: tp.fabrik,
   modell: async (x: any) => { modellAufrufe.push(x); return modellAntwort(x.prompt); },
+  // Der erste Durchgang prueft die Zuordnung; das Wiederholen hat einen eigenen Abschnitt.
+  modellVersuche: 1,
   log: (z: string) => protokoll.push(z),
 });
 const [werkzeug] = buildMailVerfolgungTools({ verfolgung: dienst });
@@ -375,6 +377,28 @@ const lF2 = await dienst.lauf();
 check(lF2.status === "fehler" && ereignisse.length === nNetz, "Netzfehler beim Lesen einer Mail: nichts gemeldet");
 const lOk = await dienst.lauf();
 check(lOk.status === "ok" && ereignisse.length === nNetz + 1 && ereignisse.at(-1).klasse === "einwand" && dienst.stand().letzterFehler === null, "nächster Takt holt die Mail nach");
+
+{
+  // Das Modell antwortet nicht: erst beim naechsten Takt noch einmal, dann ohne Einordnung melden.
+  let ausfaelle = 1;
+  const wieder = new MailVerfolgung({
+    onEreignis: async (e: any) => { ereignisse.push(e); }, postfach: tp.fabrik, log: (z: string) => protokoll.push(z),
+    modell: async () => { if (ausfaelle > 0) { ausfaelle--; throw new Error("Bad Request"); } return '{"klasse":"interesse","begruendung":"Will telefonieren.","wiedervorlage":null}'; },
+  });
+  const antwort = async (uid: number, id: string) => tp.dazu("INBOX", uid, await bauen({ from: "anna.muster@firma-a.de", to: ICH, subject: "AW: Ihre neue Halle in Bünde", text: "Können wir nächste Woche telefonieren?", messageId: `<${id}@firma-a.de>`, inReplyTo: idA }), vor(5_000));
+  await antwort(41, "antwort-a3");
+  await antwort(42, "antwort-a4");
+  const vorher = ereignisse.length;
+  const l1 = await wieder.lauf();
+  check(l1.status === "ok" && ereignisse.length === vorher && speicher.fortschritt("eingang").letzteUid === 40, "Modell antwortet nicht: noch nichts gemeldet, die Mail bleibt für den nächsten Takt");
+  await wieder.lauf();
+  check(ereignisse.length === vorher + 2 && ereignisse.slice(vorher).every((e) => e.klasse === "interesse") && speicher.fortschritt("eingang").letzteUid === 42, "beim nächsten Takt richtig eingeordnet, auch die folgende");
+  ausfaelle = 2;
+  await antwort(43, "antwort-a5");
+  await wieder.lauf();
+  await wieder.lauf();
+  check(ereignisse.length === vorher + 3 && ereignisse.at(-1).klasse === "unklar" && /KI-Modell war gestört/.test(ereignisse.at(-1).begruendung), "bleibt es dabei: nach zwei Versuchen ohne Einordnung gemeldet");
+}
 
 const geschlossenVor = tp.geschlossen;
 let freigeben: () => void = () => {};

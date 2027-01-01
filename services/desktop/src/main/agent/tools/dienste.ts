@@ -210,7 +210,7 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: ()
     description:
       "Trägt Ereignisse aus dem Rückkanal nachträglich beim richtigen Lead einer Kontaktstrecke ein und schreibt dessen Stand fort: wenn AVA sie keinem Lead zuordnen konnte, sie der falschen Firma zugeordnet hat oder sie vor dem Lead eintrafen. " +
       "Ohne leadId sucht AVA den Lead selbst (Firma laut Dienst, Person, Name); ist keiner eindeutig, leadId angeben (strecke_leads). Die Kennungen der Ereignisse liefert dienst_ereignisse. " +
-      "Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.",
+      "Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Steht eine Antwort dort als unklar, ordnet AVA sie dabei neu ein („Ordne die Antwort neu ein“). Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.",
     parameters: {
       type: "object",
       properties: {
@@ -262,7 +262,7 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: ()
           if (!r) offen.push({ id: e.id, was: typText(e.typ), grund: "Ließ sich nicht eintragen." });
           else {
             if (r.neu) neu++;
-            ergebnis.push({ id: e.id, was: typText(e.typ), leadId: r.lead.id, lead: wer(r.lead), companyId: r.lead.companyId, stand: r.lead.status, ...(r.klasse ? { einordnung: r.klasse } : {}), ...(r.neu ? {} : { hinweis: "stand schon beim Lead" }) });
+            ergebnis.push({ id: e.id, was: typText(e.typ), leadId: r.lead.id, lead: wer(r.lead), companyId: r.lead.companyId, stand: r.lead.status, ...(r.klasse ? { einordnung: r.klasse } : {}), ...(r.hinweis ? { hinweis: r.hinweis } : r.neu ? {} : { hinweis: "stand schon beim Lead" }) });
           }
         } catch (err) {
           offen.push({ id: e.id, was: typText(e.typ), grund: (err instanceof Error ? err.message : String(err)).slice(0, 300) });

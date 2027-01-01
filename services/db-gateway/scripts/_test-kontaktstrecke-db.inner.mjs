@@ -724,6 +724,32 @@ await pruefe("von Hand nachgetragen gilt auch fuer das andere Mitglied, doppelt 
   assert.equal((await melde("ben", lead, eigen)).neu, false);
   assert.deepEqual(await verlauf(lead), ["angenommen:anna"]);
 });
+await pruefe("als unklar festgehalten und neu eingeordnet: Eintrag und Lead ziehen nach, bis jemand entschieden hat", async () => {
+  const t = "2027-01-01T18:00:01.000Z";
+  const neuEingeordnet = async (companyId, klasse, extra = {}) => {
+    const lead = await neuerLead(companyId, "ben");
+    const e = await eingang("ben", "lead_replied", "antwort", t, { slug: companyId });
+    assert.equal((await melde("ben", lead, { ...e, klasse: "unklar", notiz: "Modell gestoert" })).lead.status, "pruefliste");
+    assert.equal((await melde("ben", lead, { ...e, klasse: "unklar" })).neu, false, "weiter unklar: nichts Neues");
+    return { lead, e, r: await melde("ben", lead, { ...e, klasse, notiz: "Will telefonieren", ...extra }) };
+  };
+  const a = await neuEingeordnet("DE_RK8", "interesse");
+  assert.equal(a.r.neu, true); assert.equal(a.r.lead.status, "gestoppt"); assert.equal(a.r.lead.stoppGrund, "Antwort: interesse"); assert.match(a.r.fortschritt.hinweis, /neu eingeordnet/);
+  assert.ok(a.r.lead.interesse > 0, "zaehlt als Interesse");
+  const v = (await S.listeAktivitaeten(pool, "t1", a.lead.id)).filter((x) => x.ereignis === "antwort");
+  assert.equal(v.length, 1); assert.equal(v[0].klasse, "interesse"); assert.equal(v[0].notiz, "Will telefonieren");
+  assert.equal((await melde("ben", a.lead, { ...a.e, klasse: "absage" })).neu, false, "eine Einordnung wird nicht umgeworfen");
+  const b = await neuEingeordnet("DE_RK9", "abwesenheit", { wiedervorlage: "2027-02-01" });
+  assert.equal(b.r.lead.status, "aktiv", "Abwesenheit: zurueck in der Strecke");
+  const c = await neuEingeordnet("DE_RK10", "spaeter", { wiedervorlage: "2027-03-01" });
+  assert.equal(c.r.lead.status, "pausiert"); assert.equal(c.r.lead.pausiertBis, "2027-03-01");
+  const lead = await neuerLead("DE_RK11", "ben");
+  const e = await eingang("ben", "lead_replied", "antwort", t, { slug: "DE_RK11" });
+  await melde("ben", lead, { ...e, klasse: "unklar" });
+  await pool.query(`UPDATE "KontaktLead" SET "status" = 'aktiv', "stoppGrund" = NULL WHERE "id" = $1`, [lead.id]);
+  const d = await melde("ben", lead, { ...e, klasse: "absage" });
+  assert.equal(d.neu, false); assert.equal(d.lead.status, "aktiv", "von Hand entschieden: bleibt");
+});
 await pruefe("andere Organisation und Meldungen ohne Rueckkanal bleiben unberuehrt", async () => {
   const lead = await neuerLead("DE_RK7", "ben");
   const t = "2027-01-01T17:00:01.000Z";

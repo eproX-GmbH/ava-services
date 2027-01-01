@@ -9,7 +9,7 @@ import type pg from "pg";
 import { mitFirmennamen, namenZu } from "./firmennamen";
 import { ALTER_FIRMENSCHLUESSEL } from "./firmenschluessel";
 import { gleichePerson, hatPerson, personSchluesselFuer } from "./lead-person";
-import { aktivieren, aufwecken, faelligeStufen, fortschreiben, heuteBerlin, interesseAus, istArbeitstag, type Faellig, type Fortschritt } from "./logik";
+import { aktivieren, aufwecken, faelligeStufen, fortschreiben, GRUND_UNKLAR, heuteBerlin, interesseAus, istArbeitstag, type Faellig, type Fortschritt } from "./logik";
 import type { Lead, LeadStatus, Meldung, Stand, Strecke, StreckeEingabeT, ZufuhrStand } from "./typen";
 
 type Pool = pg.Pool;
@@ -596,7 +596,9 @@ export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: str
     const sperren = await aktiveSperren(pool, tenantId, { companyId: lead.companyId, ...(lead.personId ? { personId: lead.personId } : {}), kanal: m.kanal }, heute);
     if (sperren.length > 0) throw new GesperrtFehler(sperren);
   }
-  const f = fortschreiben(strecke, { status: lead.status, stand: lead.stand, pausiertBis: lead.pausiertBis, stoppGrund: lead.stoppGrund }, m, heute);
+  let f = fortschreiben(strecke, { status: lead.status, stand: lead.stand, pausiertBis: lead.pausiertBis, stoppGrund: lead.stoppGrund }, m, heute);
+  /** Schon festgehalten, aber „unklar“ (meist: das Modell war nicht erreichbar); jetzt liegt eine Einordnung vor. */
+  let bisherUnklar: Zeile | null = null;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -607,17 +609,28 @@ export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: str
       const nichtNeu = (r: Zeile, hinweis: string | null): MeldeErgebnis => ({ aktivitaet: zeileAktivitaet(r), lead, neu: false, fortschritt: { stufe: f.stufe, wirkung: null, hinweis, gesperrt: false } });
       const da = await schonFestgehalten(client, lead.id, m, ereignisId);
       if (da) {
-        await client.query("ROLLBACK");
-        return nichtNeu(da, null);
+        // Nur solange niemand entschieden hat: Der Lead steht noch wegen dieser Antwort.
+        if (da.klasse === "unklar" && m.klasse && m.klasse !== "unklar" && lead.stoppGrund === GRUND_UNKLAR) {
+          bisherUnklar = da;
+          // Weiter, als waere das „unklar“ nie gewesen: Der Lead lief noch, als die Antwort kam.
+          f = { ...fortschreiben(strecke, { status: "aktiv", stand: lead.stand, pausiertBis: null, stoppGrund: null }, m, heute), hinweis: "War als unklar festgehalten und ist jetzt neu eingeordnet." };
+        }
+        else {
+          await client.query("ROLLBACK");
+          return nichtNeu(da, null);
+        }
       }
       // Von Hand nachgetragen gilt immer.
-      if (lead.zustaendig !== actorId && m.daten?.vonHand !== true && (await empfaengtSelbst(client, tenantId, actorId, lead, ereignisId))) {
+      if (!bisherUnklar && lead.zustaendig !== actorId && m.daten?.vonHand !== true && (await empfaengtSelbst(client, tenantId, actorId, lead, ereignisId))) {
         await client.query("ROLLBACK");
         // Nichts gespeichert: Die Zeile sagt nur, worum es ging.
         return nichtNeu({ id: ereignisId, leadId: lead.id, companyId: lead.companyId, personId: lead.personId, kanal: m.kanal, ereignis: m.ereignis, zeitpunkt: m.zeitpunkt ?? new Date().toISOString(), erfasstVon, actorId: lead.zustaendig }, "Das zuständige Mitglied empfängt dieses Ereignis selbst; dessen AVA hält es fest.");
       }
     }
-    const ins = await client.query(
+    const ins = bisherUnklar ? await client.query(
+      `UPDATE "KontaktAktivitaet" SET "klasse" = $2, "notiz" = $3 WHERE "id" = $1 RETURNING *`,
+      [bisherUnklar.id, m.klasse, m.notiz ?? null],
+    ) : await client.query(
       `INSERT INTO "KontaktAktivitaet" ("id", "tenantId", "leadId", "companyId", "personId", "kanal", "ereignis", "stufe", "klasse", "ergebnis", "zeitpunkt", "erfasstVon", "actorId", "beleg", "notiz", "daten")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, NOW()), $12, $13, $14, $15, $16::jsonb)
        ON CONFLICT ("leadId", "kanal", "ereignis", "beleg") WHERE "beleg" IS NOT NULL DO NOTHING RETURNING *`,

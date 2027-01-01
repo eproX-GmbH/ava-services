@@ -565,7 +565,8 @@ console.log("Mehrere Personen einer Firma");
   check(kk.text === "Klingt gut" && kk.name === "Eva Berg", "Text der Antwort und Name werden auch verschachtelt gelesen");
   const modellAntworten: string[] = [];
   let modellKlasse = "interesse";
-  const modell = async (x: any) => { modellAntworten.push(x.prompt); return JSON.stringify({ klasse: modellKlasse, begruendung: "Möchte mehr wissen.", wiedervorlage: null }); };
+  let modellAus: "" | "fehler" | "null" = "";
+  const modell = async (x: any) => { modellAntworten.push(x.prompt); if (modellAus === "fehler") throw new Error("Bad Request"); if (modellAus === "null") return null; return JSON.stringify({ klasse: modellKlasse, begruendung: "Möchte mehr wissen.", wiedervorlage: null }); };
   let alleLeads: any[] = [];
   const { client: gwD, gemeldet: gemeldetD } = ((): any => {
     const gemeldet: any[] = [];
@@ -626,6 +627,27 @@ console.log("Mehrere Personen einer Firma");
   const fraglich = (typ: string, zeit: string, mehr: any = {}) => roh(typ, { ...eva, company: "Ganz Andere AG" }, { zeit, ...mehr });
   check((await fort(fraglich("connection_request_sent", "2026-12-29T11:00:00.000Z"))) && (await fort(fraglich("lead_replied", "2026-12-29T11:01:00.000Z", { text: "Gerne" }))) && gemeldetD.length === n && md.length === mv + 2, "nur der Name passt: nichts eingetragen, aber zur Prüfung vorgelegt");
   check(/ohne eindeutigen Lead: Eva Berg/.test(md.at(-1).titel) && /Quelle AG/.test(md.at(-1).text) && /Tal AG/.test(md.at(-1).text) && /Ganz Andere AG/.test(md.at(-1).text) && md.at(-1).dringend && !md.at(-2).dringend && md.at(-1).schluessel !== md.at(-2).schluessel, "… mit den möglichen Leads; nur die Antwort drängt");
+
+  console.log("KI-Modell antwortet nicht: erst wiederholen, dann ehrlich melden");
+  {
+    alleLeads = [lead("a", "Eva Berg", "Muster GmbH")];
+    const versuch = async (e: any): Promise<string> => fort(e).then((x: boolean) => String(x), (err: any) => String(err?.message ?? err));
+    const frage1 = roh("lead_replied", eva, { zeit: "2026-12-29T13:00:00.000Z", text: "Danke, das klingt spannend. Können wir nächste Woche dazu telefonieren?" });
+    let g = gemeldetD.length; let z = md.length;
+    modellAus = "fehler";
+    const erster = await versuch(frage1);
+    check(/nicht erreichbar/.test(erster) && gemeldetD.length === g && md.length === z, "gestört: nichts festgehalten, nichts gemeldet, kommt beim nächsten Takt wieder");
+    modellAus = "";
+    check((await versuch(frage1)) === "true" && gemeldetD.at(-1).klasse === "interesse" && md.length === z + 1 && /^Antwort mit Interesse/.test(md.at(-1).titel), "beim nächsten Versuch richtig eingeordnet und gemeldet");
+    const frage2 = roh("lead_replied", eva, { zeit: "2026-12-29T13:05:00.000Z", text: "Können wir telefonieren?" });
+    g = gemeldetD.length; z = md.length; modellAus = "null";
+    const drei = [await versuch(frage2), await versuch(frage2), await versuch(frage2)];
+    check(drei.map((x) => x === "true").join() === "false,false,true" && gemeldetD.length === g + 1 && gemeldetD.at(-1).klasse === "unklar", "bleibt es dabei, kommt die Antwort nach drei Versuchen trotzdem an");
+    check(/^Neue Antwort: Eva Berg/.test(md.at(-1).titel) && md.at(-1).dringend && /„Können wir telefonieren\?“/.test(md.at(-1).text) && /nicht selbst einordnen/.test(md.at(-1).text) && !/Einordnung: unklar/.test(md.at(-1).text), "… mit Wortlaut und dem wahren Grund statt „unklar“");
+    z = md.length;
+    check((await versuch(roh("lead_replied", eva, { zeit: "2026-12-29T13:06:00.000Z", text: "Bitte löschen Sie meine Daten." }))) === "true" && /^Widerspruch/.test(md.at(-1).titel), "ein Widerspruch wartet nicht auf das Modell");
+    modellAus = "";
+  }
 
   console.log("Ereignisse nachtragen (PM-2027-0127)");
   const { buildDiensteTools } = await load("../src/main/agent/tools/dienste.ts");
