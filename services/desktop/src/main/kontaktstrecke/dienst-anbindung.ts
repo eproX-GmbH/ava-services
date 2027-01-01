@@ -180,7 +180,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     return true;
   }
 
-  async function schreibe(e: Ereignis, art: DienstArt, k: { name?: string; linkedin?: string }, lead: KontaktLead | null, firmenLeads: KontaktLead[]): Promise<{ r: MeldeAntwort; klasse: string | null } | null> {
+  async function schreibe(e: Ereignis, art: DienstArt, k: { name?: string; linkedin?: string }, lead: KontaktLead | null, firmenLeads: KontaktLead[], vonHand = false): Promise<{ r: MeldeAntwort; klasse: string | null } | null> {
     if (!k.linkedin) return null;
     const zeitpunkt = ereignisZeit(e);
     const text = ereignisText(e);
@@ -197,7 +197,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     const m: AktivitaetMeldung = {
       kanal: "linkedin", ereignis: art, zeitpunkt, erfasstVon: "dienst", beleg: belegVon(e, k.linkedin, art),
       ...(ein ? { klasse: ein.klasse, notiz: ein.begruendung, ...(ein.wiedervorlage ? { wiedervorlage: ein.wiedervorlage } : {}) } : {}),
-      daten: { dienst: e.dienst, ereignisId: e.id, profilUrl: k.linkedin },
+      daten: { dienst: e.dienst, ereignisId: e.id, profilUrl: k.linkedin, ...(vonHand ? { vonHand: true } : {}) },
     };
     let r: MeldeAntwort;
     try {
@@ -206,7 +206,9 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
       if (istNichtGefunden(err)) return null;
       throw err;
     }
-    // Derselbe Beleg war schon festgehalten (doppelt zugestellt oder auf einem anderen Geraet verarbeitet).
+    // Nicht neu: schon festgehalten (doppelt zugestellt, auf einem anderen Geraet verarbeitet) oder Sache des
+    // zustaendigen Mitglieds, das dasselbe Ereignis selbst empfaengt (gemeinsames Konto beim Dienst). Das
+    // entscheidet das Gateway; dann benachrichtigt auch nur dessen AVA (PM-2027-0129).
     if (r.neu && ein) benachrichtige(ein, ziel, r, text, k.linkedin, m.beleg!);
     return { r, klasse: ein?.klasse ?? null };
   }
@@ -219,7 +221,7 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     },
     async halteFest(e, lead) {
       const art = dienstArt(e.typ);
-      const r = art ? await schreibe(e, art, angaben(e), lead, [lead]) : null;
+      const r = art ? await schreibe(e, art, angaben(e), lead, [lead], true) : null;
       return r ? { neu: r.r.neu, lead: r.r.lead, klasse: r.klasse } : null;
     },
   };

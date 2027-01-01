@@ -28,6 +28,8 @@ INSERT INTO "KontaktLead" ("id", "tenantId", "streckeId", "companyId", "personId
   ('kl_alt1', 't9', 'ks_alt', 'DE_ALT1', NULL, NULL, 'anna', 'pruefung'), ('kl_alt2', 't9', 'ks_alt', 'DE_ALT2', 'p_alt', 'Alt, Adam', 'anna', 'aktiv');`);
 await db.exec(migration("20261228_kontaktstrecke_personen"));
 await db.exec(migration("20261228_kontaktstrecke_personen")); // ein zweiter Lauf schadet nicht
+await db.exec(migration("20261105_dienst_webhooks"));
+await db.exec(migration("20261106_dienst_ereignis_zuordnung"));
 const query = async (text, params) => { const r = await db.query(text, params); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; };
 const pool = { query, connect: async () => ({ query, release() {} }) };
 
@@ -353,11 +355,13 @@ await pruefe("Einsicht: Admin immer, Mitglied nur nach Vergabe", async () => {
   assert.equal(await S.darfAlles(pool, "t1", "cleo"), false);
 });
 await pruefe("Kennzahlen je Mitglied", async () => {
-  const k = await S.kennzahlen(pool, "t1", { von: "2026-12-01", bis: "2026-12-31" });
+  // Die Meldungen oben tragen die echte Uhrzeit; der Zeitraum muss heute einschliessen.
+  const bis = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const k = await S.kennzahlen(pool, "t1", { von: "2026-12-01", bis });
   const ben = k.mitglieder.find((m) => m.actorId === "ben");
   assert.equal(ben.aktivitaeten["mail.gesendet"], 1); assert.equal(ben.aktivitaeten["mail.entwurf"], 2, "zwei Entwürfe derselben Stufe (der zweite mit Text)");
   assert.equal(ben.antworten.interesse, 1); assert.equal(ben.antworten.widerspruch, 1);
-  const nur = await S.kennzahlen(pool, "t1", { von: "2026-12-01", bis: "2026-12-31", actorId: "cleo" });
+  const nur = await S.kennzahlen(pool, "t1", { von: "2026-12-01", bis, actorId: "cleo" });
   assert.deepEqual(nur.mitglieder.map((m) => m.actorId), ["cleo"]);
 });
 await pruefe("Strecke entfernen: Leads bleiben, nichts wird mehr faellig", async () => {
@@ -647,6 +651,86 @@ await pruefe("Stammdaten nicht erreichbar: der Lead kommt trotzdem", async () =>
   const r = await S.legeLeadAn(pool, "t1", "ben", strecke, ohneName("DE_N_9"), MO);
   assert.equal(r.neu, true); assert.equal(r.lead.companyName ?? null, null);
   FN.setzeNamensquelle(null);
+});
+
+console.log("Rueckkanal: ein Konto beim Dienst, mehrere Empfaenger (PM-2027-0129)");
+FN.setzeNamensquelle(async () => new Map());
+for (const [actor, dienst] of [["anna", "compleadly2"], ["ben", "compleadly"], ["cleo", "compleadly"]])
+  await pool.query(`INSERT INTO "WebhookEmpfaenger" ("id","token","tenantId","actorId","dienst") VALUES ($1,$1,'t1',$2,$3)`, [`we_${actor}`, actor, dienst]);
+let nr = 0;
+/** Ein Ereignis, wie es bei einem Mitglied eingeht; liefert die Meldung, die dessen AVA daraus macht. */
+const eingang = async (actor, typ, art, stempel, { nutzlast = {}, vor = 0, slug = "pat-probe" } = {}) => {
+  const id = `de_${++nr}`;
+  const empfangen = new Date(Date.parse("2027-01-01T12:25:03.000Z") + nr * 200 - vor * 60_000).toISOString();
+  await pool.query(`INSERT INTO "DienstEreignis" ("id","empfaengerId","tenantId","actorId","dienst","typ","nutzlast","linkedinSlug","empfangenAt") VALUES ($1,$2,'t1',$3,'x',$4,$5::jsonb,$6,$7)`,
+    [id, `we_${actor}`, actor, typ, JSON.stringify({ ...nutzlast, ...(stempel ? { timestamp: stempel } : {}) }), slug, empfangen]);
+  return { kanal: "linkedin", ereignis: art, zeitpunkt: stempel ?? empfangen, erfasstVon: "dienst", beleg: `${actor}:${stempel ?? id}`, daten: { dienst: actor, ereignisId: id } };
+};
+const neuerLead = async (companyId, actor) => (await S.legeLeadAn(pool, "t1", actor, strecke, { streckeId: strecke.id, companyId, companyName: "P GmbH", personName: "Pat Probe", status: "aktiv" }, MO)).lead;
+const melde = async (actor, lead, m) => S.meldeAktivitaet(pool, "t1", actor, strecke, await S.leseLead(pool, "t1", lead.id), m, MO);
+const verlauf = async (lead) => (await S.listeAktivitaeten(pool, "t1", lead.id)).filter((a) => a.erfasstVon === "dienst").map((a) => `${a.ereignis}:${a.actorId}`).sort();
+
+await pruefe("empfaengt das zustaendige Mitglied selbst, haelt nur dessen AVA es fest", async () => {
+  const lead = await neuerLead("DE_RK1", "ben");
+  const fremd = await eingang("anna", "lead_replied", "antwort", "2027-01-01T12:35:01.510Z");
+  const eigen = await eingang("ben", "lead_replied", "antwort", "2027-01-01T12:35:01.510Z");
+  const a = await melde("anna", lead, { ...fremd, klasse: "unklar" });
+  assert.equal(a.neu, false); assert.match(a.fortschritt.hinweis, /zuständige Mitglied/); assert.equal(typeof a.aktivitaet.id, "string");
+  assert.deepEqual(await verlauf(lead), [], "Annas AVA schreibt nichts");
+  const b = await melde("ben", lead, { ...eigen, klasse: "interesse" });
+  assert.equal(b.neu, true); assert.equal(b.aktivitaet.klasse, "interesse"); assert.equal(b.lead.status, "gestoppt");
+  assert.equal((await melde("anna", lead, { ...fremd, klasse: "unklar" })).neu, false);
+  assert.deepEqual(await verlauf(lead), ["antwort:ben"]);
+  assert.equal((await S.leseLead(pool, "t1", lead.id)).status, "gestoppt");
+});
+await pruefe("war die andere AVA schneller, zaehlt es trotzdem nur einmal", async () => {
+  const lead = await neuerLead("DE_RK2", "ben");
+  const fremd = await eingang("anna", "connection_request_sent", "angefragt", "2027-01-01T13:00:01.000Z");
+  assert.equal((await melde("anna", lead, fremd)).neu, true, "Bens Zustellung fehlt noch");
+  const eigen = await eingang("ben", "connection_request_sent", "angefragt", "2027-01-01T13:00:01.000Z");
+  const b = await melde("ben", lead, eigen);
+  assert.equal(b.neu, false); assert.equal(b.aktivitaet.actorId, "anna");
+  assert.deepEqual(await verlauf(lead), ["angefragt:anna"]);
+});
+await pruefe("ohne eigene Adresse des Zustaendigen haelt eine andere AVA es fest, genau einmal", async () => {
+  const lead = await neuerLead("DE_RK3", "ben");
+  const a = await eingang("anna", "message_sent", "gesendet", "2027-01-01T14:00:01.000Z");
+  const c = await eingang("cleo", "message_sent", "gesendet", "2027-01-01T14:00:01.000Z");
+  assert.equal((await melde("anna", lead, a)).neu, true); assert.equal((await melde("cleo", lead, c)).neu, false);
+  assert.deepEqual(await verlauf(lead), ["gesendet:anna"]);
+});
+await pruefe("Dienst ohne Zeitstempel: gleiche Nutzlast kurz nacheinander ist dasselbe, spaeter nicht", async () => {
+  const lead = await neuerLead("DE_RK4", "ben");
+  const n = { nutzlast: { text: "Ja, gern" }, slug: "rk4" };
+  const a = await eingang("anna", "lead_replied", "antwort", null, n);
+  assert.equal((await melde("anna", lead, { ...a, klasse: "einwand" })).neu, true);
+  const b = await eingang("ben", "lead_replied", "antwort", null, n);
+  assert.equal((await melde("ben", lead, { ...b, klasse: "einwand" })).neu, false);
+  const spaeter = await eingang("ben", "lead_replied", "antwort", null, { ...n, vor: -60 });
+  assert.equal((await melde("ben", lead, { ...spaeter, klasse: "einwand" })).neu, true);
+});
+await pruefe("zwei verschiedene Ereignisse derselben Art zaehlen beide, auch nacheinander vom selben Mitglied", async () => {
+  const lead = await neuerLead("DE_RK5", "ben");
+  for (const t of ["2027-01-01T15:00:01.000Z", "2027-01-01T15:01:01.000Z"]) assert.equal((await melde("ben", lead, await eingang("ben", "message_sent", "gesendet", t))).neu, true);
+  assert.equal((await verlauf(lead)).length, 2);
+});
+await pruefe("von Hand nachgetragen gilt auch fuer das andere Mitglied, doppelt wird es nicht", async () => {
+  const lead = await neuerLead("DE_RK6", "ben");
+  const t = "2027-01-01T16:00:01.000Z";
+  const fremd = await eingang("anna", "connection_request_accepted", "angenommen", t);
+  const eigen = await eingang("ben", "connection_request_accepted", "angenommen", t);
+  const vonHand = { ...fremd, daten: { ...fremd.daten, vonHand: true } };
+  assert.equal((await melde("anna", lead, vonHand)).neu, true); assert.equal((await melde("anna", lead, vonHand)).neu, false);
+  assert.equal((await melde("ben", lead, eigen)).neu, false);
+  assert.deepEqual(await verlauf(lead), ["angenommen:anna"]);
+});
+await pruefe("andere Organisation und Meldungen ohne Rueckkanal bleiben unberuehrt", async () => {
+  const lead = await neuerLead("DE_RK7", "ben");
+  const t = "2027-01-01T17:00:01.000Z";
+  const mail = (b) => ({ kanal: "linkedin", ereignis: "gesendet", zeitpunkt: t, erfasstVon: "dienst", beleg: b });
+  assert.equal((await melde("ben", lead, mail("m1"))).neu, true); assert.equal((await melde("ben", lead, mail("m2"))).neu, true);
+  await pool.query(`UPDATE "DienstEreignis" SET "tenantId" = 't2' WHERE "id" = $1`, [(await eingang("ben", "message_sent", "gesendet", t, { slug: "rk7" })).daten.ereignisId]);
+  assert.equal((await melde("anna", lead, await eingang("anna", "message_sent", "gesendet", t, { slug: "rk7" }))).neu, true);
 });
 
 if (fehler > 0) { console.log(`\n${fehler} Fehler`); process.exit(1); }

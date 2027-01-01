@@ -551,6 +551,44 @@ export interface MeldeErgebnis {
   fortschritt: Pick<Fortschritt, "stufe" | "wirkung" | "hinweis"> & { gesperrt: boolean };
 }
 
+/**
+ * Meinen `x` und `e` dasselbe Ereignis eines Dienstes? Nutzen mehrere Mitglieder dasselbe Konto beim
+ * Dienst, meldet der es an jede eingetragene Adresse, also je Mitglied einmal (PM-2027-0129).
+ */
+const GLEICHES_EREIGNIS = `x."tenantId" = e."tenantId" AND x."actorId" <> e."actorId"
+  AND x."typ" IS NOT DISTINCT FROM e."typ" AND x."linkedinSlug" IS NOT DISTINCT FROM e."linkedinSlug"
+  AND x."empfangenAt" BETWEEN e."empfangenAt" - INTERVAL '15 minutes' AND e."empfangenAt" + INTERVAL '15 minutes'
+  AND (x."nutzlast" = e."nutzlast" OR x."nutzlast"->>'timestamp' = e."nutzlast"->>'timestamp')`;
+
+/** Kennung des Ereignisses, wenn die Meldung aus dem Rueckkanal eines Dienstes stammt. */
+function ereignisKennung(m: Meldung): string | null {
+  const id = m.erfasstVon === "dienst" ? m.daten?.ereignisId : undefined;
+  return typeof id === "string" && id ? id : null;
+}
+
+/** Hat das zustaendige Mitglied dasselbe Ereignis selbst bekommen? Dann haelt dessen AVA es fest und benachrichtigt es. */
+async function empfaengtSelbst(client: pg.PoolClient, tenantId: string, actorId: string, lead: Lead, ereignisId: string): Promise<boolean> {
+  const r = await client.query(
+    `SELECT 1 FROM "DienstEreignis" e JOIN "DienstEreignis" x ON x."actorId" = $4 AND ${GLEICHES_EREIGNIS}
+      WHERE e."id" = $1 AND e."tenantId" = $2 AND e."actorId" = $3 LIMIT 1`,
+    [ereignisId, tenantId, actorId, lead.zustaendig],
+  );
+  return r.rows.length > 0;
+}
+
+/** Steht dasselbe Ereignis schon am Lead, festgehalten von einer anderen AVA? Der Beleg allein reicht nicht: Jede kennt den Dienst unter ihrem eigenen Kurznamen. */
+async function schonFestgehalten(client: pg.PoolClient, leadId: string, m: Meldung, ereignisId: string): Promise<Zeile | null> {
+  const r = await client.query(
+    `SELECT a.* FROM "KontaktAktivitaet" a
+      WHERE a."leadId" = $1 AND a."kanal" = $2 AND a."ereignis" = $3 AND a."erfasstVon" = 'dienst' AND a."daten"->>'ereignisId' IS NOT NULL
+        AND (a."daten"->>'ereignisId' = $5 OR a."zeitpunkt" = $4::timestamptz
+             OR EXISTS (SELECT 1 FROM "DienstEreignis" e JOIN "DienstEreignis" x ON x."id" = a."daten"->>'ereignisId' AND ${GLEICHES_EREIGNIS} WHERE e."id" = $5))
+      ORDER BY a."createdAt" LIMIT 1`,
+    [leadId, m.kanal, m.ereignis, m.zeitpunkt ?? null, ereignisId],
+  );
+  return (r.rows[0] as Zeile | undefined) ?? null;
+}
+
 /** Haelt eine Aktivitaet fest und schreibt den Stand des Leads fort (eine Transaktion). */
 export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: string, strecke: Strecke, lead: Lead, m: Meldung, heute = heuteBerlin()): Promise<MeldeErgebnis> {
   const erfasstVon = m.erfasstVon ?? "ava";
@@ -562,6 +600,23 @@ export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: str
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const ereignisId = ereignisKennung(m);
+    if (ereignisId) {
+      // Mehrere AVAs koennen dasselbe Ereignis im selben Augenblick melden.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`KontaktAktivitaet:${lead.id}`]);
+      const nichtNeu = (r: Zeile, hinweis: string | null): MeldeErgebnis => ({ aktivitaet: zeileAktivitaet(r), lead, neu: false, fortschritt: { stufe: f.stufe, wirkung: null, hinweis, gesperrt: false } });
+      const da = await schonFestgehalten(client, lead.id, m, ereignisId);
+      if (da) {
+        await client.query("ROLLBACK");
+        return nichtNeu(da, null);
+      }
+      // Von Hand nachgetragen gilt immer.
+      if (lead.zustaendig !== actorId && m.daten?.vonHand !== true && (await empfaengtSelbst(client, tenantId, actorId, lead, ereignisId))) {
+        await client.query("ROLLBACK");
+        // Nichts gespeichert: Die Zeile sagt nur, worum es ging.
+        return nichtNeu({ id: ereignisId, leadId: lead.id, companyId: lead.companyId, personId: lead.personId, kanal: m.kanal, ereignis: m.ereignis, zeitpunkt: m.zeitpunkt ?? new Date().toISOString(), erfasstVon, actorId: lead.zustaendig }, "Das zuständige Mitglied empfängt dieses Ereignis selbst; dessen AVA hält es fest.");
+      }
+    }
     const ins = await client.query(
       `INSERT INTO "KontaktAktivitaet" ("id", "tenantId", "leadId", "companyId", "personId", "kanal", "ereignis", "stufe", "klasse", "ergebnis", "zeitpunkt", "erfasstVon", "actorId", "beleg", "notiz", "daten")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, NOW()), $12, $13, $14, $15, $16::jsonb)
