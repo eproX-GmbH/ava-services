@@ -5,6 +5,8 @@
 
 import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
+import { kontaktAusNutzlast, ordneEreignisZu, type EreignisZuordnung, type LeadTreffer, type ProfilTreffer } from "./dienst-zuordnung";
+import { namenZu } from "./kontaktstrecke/firmennamen";
 import { getProducerPool } from "./producer-pools";
 
 export interface Empfaenger {
@@ -56,26 +58,43 @@ export function linkedinAusNutzlast(n: unknown): string | null {
 }
 
 /**
- * Person und Firma zu einem LinkedIn-Kurznamen, nur innerhalb der Firmen des
- * Bestands (keine Zuordnung zu fremden Firmen). Best-effort, null ohne Treffer.
+ * Alle Firmen des Bestands, bei denen ein LinkedIn-Profil hinterlegt ist (keine Zuordnung zu
+ * fremden Firmen); aktuelle Anstellungen zuerst. Best-effort, leer ohne Treffer.
  */
-export async function personZuSlug(slug: string, bestand: string[]): Promise<{ personId: string; companyId: string } | null> {
-  if (!slug || bestand.length === 0) return null;
+async function firmenZumProfil(slug: string, bestand: string[]): Promise<ProfilTreffer[]> {
+  if (!slug || bestand.length === 0) return [];
   try {
-    const r = await getProducerPool("company-contact").query<{ personId: string; companyId: string }>(
-      `SELECT e."personId", e."companyId"
+    const r = await getProducerPool("company-contact").query<ProfilTreffer>(
+      `SELECT e."personId", e."companyId", e."isCurrent"
          FROM "Employment" e
          JOIN "Fact" f ON f."entityType" = 'PERSON' AND f."entityId" = e."personId" AND f.field = 'linkedinUrl' AND f.status = 'ACTIVE'
         WHERE e."companyId" = ANY($1::text[])
           AND lower(regexp_replace(f.value, '^.*linkedin\\.com/in/([^/?#]+).*$', '\\1')) = $2
         ORDER BY e."isCurrent" DESC, e."lastSeen" DESC
-        LIMIT 1`,
+        LIMIT 50`,
       [bestand, slug],
     );
-    return r.rows[0] ?? null;
+    return r.rows;
   } catch {
-    return null;
+    return [];
   }
+}
+
+/** Person und Firma zu einem Ereignis: genannte Firma und eigene Leads gehen vor (PM-2027-0127). */
+async function zuordnen(pool: Pool, emp: Empfaenger, slug: string, nutzlast: unknown, bestand: string[]): Promise<EreignisZuordnung> {
+  const kontakt = kontaktAusNutzlast(nutzlast);
+  const [roh, leads] = await Promise.all([
+    firmenZumProfil(slug, bestand),
+    pool
+      .query<LeadTreffer>(
+        `SELECT "companyId", "companyName", "personId", "personName", "status" FROM "KontaktLead"
+          WHERE "tenantId" = $1 AND "zustaendig" = $2 AND ("personId" IS NOT NULL OR "personName" IS NOT NULL) LIMIT 5000`,
+        [emp.tenantId, emp.actorId],
+      )
+      .then((r) => r.rows, () => [] as LeadTreffer[]),
+  ]);
+  const namen = kontakt.firma && roh.length > 0 ? await namenZu(roh.map((p) => p.companyId)) : new Map<string, string>();
+  return ordneEreignisZu({ ...kontakt, profil: roh.map((p) => ({ ...p, companyName: namen.get(p.companyId) ?? null })), leads });
 }
 
 const MAX_JE_NUTZER = 5000;
@@ -122,7 +141,7 @@ export async function ereignisAblegen(
   const typ = typOf(nutzlast);
   const id = "de_" + randomBytes(8).toString("hex");
   const slug = linkedinSlug(linkedinAusNutzlast(nutzlast));
-  const treffer = slug && bestandVon ? await personZuSlug(slug, await bestandVon(emp.actorId).catch(() => [])) : null;
+  const treffer = slug && bestandVon ? await zuordnen(pool, emp, slug, nutzlast, await bestandVon(emp.actorId).catch(() => [])) : null;
   await pool.query(
     `INSERT INTO "DienstEreignis" (id, "empfaengerId", "tenantId", "actorId", dienst, typ, nutzlast, "personId", "companyId", "linkedinSlug")
      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,

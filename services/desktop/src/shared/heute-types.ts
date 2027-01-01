@@ -122,6 +122,19 @@ export interface HeuteListe {
   startansicht: boolean;
 }
 
+/** Ergebnis von „Alle Anrufe auf morgen“ (PM-2027-0124): was geschah, in Zahlen, dazu die neue Liste. */
+export interface HeuteSammelErgebnis {
+  liste: HeuteListe;
+  /** So viele Anrufe stehen jetzt auf dem neuen Tag. */
+  verschoben: number;
+  /** In der Bestaetigung genannt, inzwischen aber schon abgehakt, abgelehnt oder zurueckgestellt. */
+  nichtMehrOffen: number;
+  /** ISO: ab wann die Anrufe wieder auf der Liste stehen. */
+  wiederAb: string;
+  /** Nur wenn nichts verschoben wurde, weil das Speichern scheiterte: der Satz dazu. */
+  fehler?: string;
+}
+
 /** Personenbezug einer Meldung, wo das Signal ihn kennt (Heartbeat-Kandidat). */
 export interface AlertBezug {
   personen: Array<{ name: string; rolle?: string | null; richtung: "neu" | "weg" | "wechsel" }>;
@@ -261,7 +274,7 @@ export interface HeuteAblaufFertig {
   beendetAm: string;
   /** Bei Fehlern: der betroffene Schritt. */
   schritt: string | null;
-  /** Bei Fehlern die Ursache; bei Erfolg der Hinweis, dass ein Schritt alles verworfen hat. */
+  /** Bei Fehlern die Ursache; bei Erfolg der Hinweis auf unvollstaendige Firmen oder einen Schritt, der alles verworfen hat. */
   text: string | null;
 }
 

@@ -58,6 +58,7 @@ const FEST: Record<string, string> = {
   strecke_einsicht: "Einsicht in Kontaktstrecken vergeben",
   strecke_ablaeufe_anlegen: "Abläufe einer Kontaktstrecke anlegen",
   strecke_stufe_auslassen: "Schritt einer Kontaktstrecke auslassen",
+  dienst_ereignis_zuordnen: "Ereignisse eines Dienstes bei einem Lead nachtragen",
   mail_verfolgung: "Verfolgung im Entwurfs-Postfach einstellen",
   dokument_erzeugen: "Dokumente erzeugen",
   dokument_vorlagen: "Dokument-Vorlagen anlegen, ändern oder löschen",

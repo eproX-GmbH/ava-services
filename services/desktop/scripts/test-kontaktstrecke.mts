@@ -555,7 +555,7 @@ console.log("Mehrere Personen einer Firma");
   check(gemeldetM.length === 4 && gemeldetM[3].leadId === "kl_jan", "nur ein Lead bei der Firma: wie bisher");
 
   console.log("Rückkanal verbundener Dienste schreibt die Strecke fort");
-  const { dienstZuStrecke, dienstArt, gleicheFirma } = await load("../src/main/kontaktstrecke/dienst-anbindung.ts");
+  const { dienstZuStrecke, ereignisNachtrag, dienstArt, gleicheFirma } = await load("../src/main/kontaktstrecke/dienst-anbindung.ts");
   const { ereignisKurz } = await load("../src/main/agent/tools/dienste.ts");
   check(["connection_request_sent", "connection_request_accepted", "message_sent", "inmail_sent", "lead_replied", "Lead replied"].map(dienstArt).join() === "angefragt,angenommen,gesendet,gesendet,antwort,antwort" && ["profile_viewed", "lead_exported", "connection_request_withdrawn", null].every((t) => dienstArt(t) === null), "Art des Ereignisses, unabhängig vom Dienst");
   check(gleicheFirma("Berg Maschinenbau GmbH & Co. KG", "Berg Maschinenbau") === true && gleicheFirma("Berg GmbH", "Tal AG") === false && gleicheFirma("Berg GmbH", "") === null, "Firmenname: Rechtsform zählt nicht, fehlende Angabe widerspricht nicht");
@@ -573,10 +573,11 @@ console.log("Mehrere Personen einer Firma");
     return { gemeldet, client: { request: async (pfad: string, o: any = {}) => {
       if (pfad.includes("/leads/firma/")) { const l = alleLeads.filter((x) => decodeURIComponent(pfad).endsWith(x.companyId)); return { lead: l[0] ?? null, vorhanden: null, aktivitaeten: [], strecke: null, weitere: l.slice(1).map((lead) => ({ lead, aktivitaeten: [], strecke: null })) }; }
       if (pfad.endsWith("/aktivitaeten")) {
-        const leadId = pfad.split("/").at(-2); const neu = !belege.has(o.body.beleg); belege.add(o.body.beleg);
+        const leadId = pfad.split("/").at(-2); /* je Lead, wie im Gateway */ const b = `${leadId}|${o.body.ereignis}|${o.body.beleg}`; const neu = !belege.has(b); belege.add(b);
         if (neu) gemeldet.push({ leadId, ...o.body });
         return { neu, aktivitaet: {}, lead: alleLeads.find((x) => x.id === leadId), fortschritt: {} };
       }
+      const einer = /\/leads\/([^/]+)$/.exec(pfad); if (einer) return { lead: alleLeads.find((x) => x.id === einer[1]), aktivitaeten: [], strecke: null };
       if (pfad.endsWith("/leads")) { const s = (o.query.status ?? "").split(","); const items = alleLeads.filter((x) => s.includes(x.status)); return { items, gesamt: items.length }; }
       throw new Error(`gateway 404: ${pfad}`);
     } } };
@@ -594,9 +595,9 @@ console.log("Mehrere Personen einer Firma");
   modellAntworten.length = 0;
   check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T08:02:00.000Z", text: "Bitte kontaktieren Sie mich nicht mehr." }))) && gemeldetD[5].klasse === "widerspruch" && modellAntworten.length === 0 && /Kontaktsperre/.test(md[2].text), "Widerspruch greift ohne Modell");
   const vorher = gemeldetD.length;
-  check(!(await fort(roh("lead_replied", { ...eva, company: "Ganz Andere AG" }, { text: "Hallo" }))) && !(await fort(roh("lead_replied", { name: "Otto Neu", company: "Muster" }, { text: "Hallo" }))) && !(await fort(roh("lead_replied", { name: "Berg" }, { text: "Hallo" }))) && !(await fort(roh("profile_viewed", eva))) && !(await fort(roh("lead_replied", { ...eva, linkedinUrl: "" }, { text: "Hallo" }))) && gemeldetD.length === vorher, "andere Firma, fremder Name, nur Nachname, belangloses Ereignis, ohne LinkedIn-Adresse: nicht zugeordnet");
+  check(!(await fort(roh("lead_replied", { name: "Otto Neu", company: "Muster" }, { text: "Hallo" }))) && !(await fort(roh("lead_replied", { name: "Berg" }, { text: "Hallo" }))) && !(await fort(roh("profile_viewed", eva))) && !(await fort(roh("lead_replied", { ...eva, linkedinUrl: "" }, { text: "Hallo" }))) && gemeldetD.length === vorher, "fremder Name, nur Nachname, belangloses Ereignis, ohne LinkedIn-Adresse: nicht zugeordnet");
   alleLeads = [lead("a", "Eva Berg", "Muster GmbH"), lead("d", "Eva Berg", "Quelle AG")];
-  check((await fort(roh("message_sent", { ...eva, company: "Quelle" }, { zeit: "2026-12-29T09:00:00.000Z" }))) && gemeldetD.at(-1).leadId === "d" && !(await fort(roh("message_sent", { ...eva, company: "" }, { zeit: "2026-12-29T09:01:00.000Z" }))), "Namensvettern: die Firma entscheidet, ohne sie bleibt es offen");
+  check((await fort(roh("message_sent", { ...eva, company: "Quelle" }, { zeit: "2026-12-29T09:00:00.000Z" }))) && gemeldetD.at(-1).leadId === "d" && (await fort(roh("message_sent", { ...eva, company: "" }, { zeit: "2026-12-29T09:01:00.000Z" }))) && /passen mehrere Leads/.test(md.at(-1).text), "Namensvettern: die Firma entscheidet, ohne sie wird gefragt");
   alleLeads = [lead("a", "Eva Berg", "Muster GmbH", { status: "gestoppt" })];
   check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T09:02:00.000Z", text: "Bitte löschen Sie meine Daten." }))) && gemeldetD.at(-1).klasse === "widerspruch" && !(await fort(roh("message_sent", eva, { zeit: "2026-12-29T09:03:00.000Z" }))), "nach dem Ende zählt nur noch eine Antwort");
   alleLeads = [lead("a", "Jan Jung", "Muster GmbH")];
@@ -606,13 +607,50 @@ console.log("Mehrere Personen einer Firma");
   const beiAlt = (typ: string, zeit: string, mehr: any = {}, wer: any = {}) => roh(typ, { ...eva, company: "Neu GmbH", ...wer }, { companyId: "DE_Alt GmbH", personId: "p_eva", zeit, ...mehr });
   check((await fort(beiAlt("connection_request_sent", "2026-12-29T10:00:00.000Z"))) && gemeldetD.at(-1).leadId === "n" && gemeldetD.at(-1).ereignis === "angefragt", "Person mit zwei Firmen: das Profil liegt bei der einen, der Lead bei der anderen");
   const davor = gemeldetD.length;
-  check(!(await fort(beiAlt("connection_request_accepted", "2026-12-29T10:01:00.000Z", {}, { company: "" }))) && !(await fort(beiAlt("connection_request_accepted", "2026-12-29T10:02:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.length === davor, "… aber nur, wenn die Firma übereinstimmt: ein Namensvetter reicht nicht");
+  const davorM = md.length;
+  check((await fort(beiAlt("connection_request_accepted", "2026-12-29T10:01:00.000Z", {}, { company: "" }))) && md.length === davorM + 1 && /nicht genannt/.test(md.at(-1).text) && gemeldetD.length === davor, "… ohne Firmenangabe wird gefragt statt geraten");
+  check(!(await fort(beiAlt("connection_request_accepted", "2026-12-29T10:02:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.length === davor && md.length === davorM + 1, "… steht die Firma fest, ist ein Namensvetter bei einer anderen kein Zweifelsfall");
   alleLeads = [lead("n", "Eva Berg", "Neu GmbH", { personId: "p_eva" })];
   check((await fort(beiAlt("connection_request_accepted", "2026-12-29T10:03:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.at(-1).leadId === "n", "… oder dieselbe Person laut Kennung");
   alleLeads = [lead("x", "Jan Jung", "Alt GmbH"), lead("n", "Eva Berg", "Neu GmbH")];
   check((await fort(beiAlt("lead_replied", "2026-12-29T10:04:00.000Z", { text: "Klingt gut" }))) && gemeldetD.at(-1).leadId === "n" && gemeldetD.at(-1).klasse === "interesse", "… auch wenn die erste Firma einen anderen Lead hat");
   alleLeads = [lead("m", "Eva Berg", "Alt GmbH"), lead("n", "Eva Berg", "Neu GmbH")];
-  check((await fort(beiAlt("message_sent", "2026-12-29T10:05:00.000Z"))) && gemeldetD.at(-1).leadId === "m", "Lead bei der Firma des Profils geht vor");
+  check((await fort(beiAlt("message_sent", "2026-12-29T10:05:00.000Z"))) && gemeldetD.at(-1).leadId === "n", "zwei Leads derselben Person: die Firma, die der Dienst nennt, entscheidet (PM-2027-0127)");
+  check((await fort(beiAlt("message_sent", "2026-12-29T10:06:00.000Z", {}, { company: "Alt GmbH" }))) && gemeldetD.at(-1).leadId === "m" && (await fort(beiAlt("message_sent", "2026-12-29T10:07:00.000Z", {}, { company: "" }))) && gemeldetD.at(-1).leadId === "m", "… nennt er die des Profils oder keine, zählt das Profil");
+  alleLeads = [lead("f", null, "Alt GmbH")];
+  let n = gemeldetD.length;
+  check(!(await fort(beiAlt("message_sent", "2026-12-29T10:08:00.000Z"))) && gemeldetD.length === n && (await fort(beiAlt("message_sent", "2026-12-29T10:09:00.000Z", {}, { company: "Alt" }))) && gemeldetD.at(-1).leadId === "f", "ein Lead nur für die Firma zählt nicht, wenn der Dienst eine andere nennt");
+  // Nur der Name passt: vorlegen statt raten, je Person einmal; eine Antwort drängt.
+  alleLeads = [lead("x1", "Eva Berg", "Quelle AG"), lead("x2", "Eva Berg", "Tal AG")];
+  n = gemeldetD.length; const mv = md.length;
+  const fraglich = (typ: string, zeit: string, mehr: any = {}) => roh(typ, { ...eva, company: "Ganz Andere AG" }, { zeit, ...mehr });
+  check((await fort(fraglich("connection_request_sent", "2026-12-29T11:00:00.000Z"))) && (await fort(fraglich("lead_replied", "2026-12-29T11:01:00.000Z", { text: "Gerne" }))) && gemeldetD.length === n && md.length === mv + 2, "nur der Name passt: nichts eingetragen, aber zur Prüfung vorgelegt");
+  check(/ohne eindeutigen Lead: Eva Berg/.test(md.at(-1).titel) && /Quelle AG/.test(md.at(-1).text) && /Tal AG/.test(md.at(-1).text) && /Ganz Andere AG/.test(md.at(-1).text) && md.at(-1).dringend && !md.at(-2).dringend && md.at(-1).schluessel !== md.at(-2).schluessel, "… mit den möglichen Leads; nur die Antwort drängt");
+
+  console.log("Ereignisse nachtragen (PM-2027-0127)");
+  const { buildDiensteTools } = await load("../src/main/agent/tools/dienste.ts");
+  alleLeads = [lead("n", "Eva Berg", "Neu GmbH"), lead("m", "Jan Jung", "Alt GmbH")];
+  const alteE = [["connection_request_sent", "12:00"], ["connection_request_accepted", "12:05"], ["message_sent", "12:06"], ["lead_replied", "12:10"]].map(([typ, um], i) => ({ ...beiAlt(typ!, `2026-12-29T${um}:00.000Z`, typ === "lead_replied" ? { text: "Gerne ein Telefonat" } : {}), id: `alt${i}`, empfangenAt: `2026-12-29T${um}:01.000Z`, gelesenAt: "2026-12-29T13:00:00.000Z" }));
+  const nachtrag = ereignisNachtrag({ client: new StreckenClient(gwD), modell, melde: (x: any) => md.push(x), dienstName: () => "CompLeadly", log: () => {} });
+  const gwE = { request: async (p: string, o: any) => (p === "/v1/dienste/ereignisse" ? { ereignisse: [...alteE].reverse() } : gwD.request(p, o)) };
+  const wz = buildDiensteTools({ gateway: gwE as any, getNachtrag: () => nachtrag }).find((t: any) => t.name === "dienst_ereignis_zuordnen") as any;
+  let frage = ""; let antwortJa = "nein";
+  const cE = { signal: new AbortController().signal, ui: { confirmAction: async (x: any) => { frage = x.prompt; return antwortJa; } } };
+  const rufe = async (a: any) => wz.run(wz.parseArgs(a), cE);
+  n = gemeldetD.length;
+  let erg = await rufe({ ereignisIds: alteE.map((x) => x.id) });
+  check("userDeclined" in erg && gemeldetD.length === n && /4 Ereignisse/.test(frage) && (frage.match(/Eva Berg, Neu GmbH → Eva Berg, Neu GmbH/g) ?? []).length === 4 && /nichts versendet/.test(frage), "erst fragen, mit Ereignis und Lead je Zeile; ohne Ja passiert nichts");
+  antwortJa = "ja";
+  erg = await rufe({ ereignisIds: [...alteE.map((x) => x.id), "weg"] });
+  check(erg.eingetragen === 4 && gemeldetD.slice(n).map((x: any) => `${x.leadId}:${x.ereignis}`).join() === "n:angefragt,n:angenommen,n:gesendet,n:antwort" && gemeldetD.at(-1).klasse === "interesse" && gemeldetD[n].zeitpunkt === "2026-12-29T12:00:00.000Z" && erg.offen.length === 1 && erg.offen[0].id === "weg", "schon gelesene Ereignisse landen in der richtigen Reihenfolge und mit ihrer Zeit beim Lead");
+  const mn = md.length;
+  erg = await rufe({ ereignisIds: alteE.map((x) => x.id) });
+  check(erg.eingetragen === 0 && gemeldetD.length === n + 4 && md.length === mn && erg.ergebnis.every((x: any) => /stand schon/.test(x.hinweis)), "noch einmal nachtragen: nichts doppelt, keine zweite Meldung");
+  alleLeads = [lead("x1", "Eva Berg", "Quelle AG"), lead("x2", "Eva Berg", "Tal AG")];
+  erg = await rufe({ ereignisIds: ["alt0"] });
+  check(erg.eingetragen === 0 && /Kein eindeutiger Lead/.test(erg.offen[0].grund), "kein eindeutiger Lead: offen statt geraten");
+  erg = await rufe({ ereignisIds: ["alt0"], leadId: "x2" });
+  check(erg.eingetragen === 1 && gemeldetD.at(-1).leadId === "x2", "… mit genanntem Lead geht es");
 
   console.log("Wächter: Reihenfolge, Wiederholung, Benachrichtigung");
   const { DienstEreignisseWaechter } = await load("../src/main/dienst-ereignisse-waechter.ts");

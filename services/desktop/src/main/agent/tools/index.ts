@@ -222,6 +222,8 @@ export function buildReadOnlyRegistry(deps: {
   getWorkflows?: () => import("../../workflows").WorkflowService | null;
   /** Verbundene Dienste (entstehen nach der Werkzeugliste). */
   getMcpDienste?: () => import("../../mcp-client").McpDienste | null;
+  /** Ereignisse des Rückkanals bei einem Lead nachtragen (entsteht im Boot). */
+  getEreignisNachtrag?: () => import("../../kontaktstrecke/dienst-anbindung").EreignisNachtrag | null;
   /** M4 — lokale E-Mail-Ableitung (lazy, entsteht im App-Boot). */
   getEmailMuster?: () => import("../../contacts/email-muster/dienst").EmailMusterDienst | null;
   /** Doppelte Kontakte zusammenführen (main/contacts/personen-abgleich.ts). */
@@ -285,7 +287,7 @@ export function buildReadOnlyRegistry(deps: {
   };
   for (const t of buildCompanyTools(ctx)) registry.register(t);
   for (const t of buildResearchLaufTools({ gateway: deps.gateway })) registry.register(t);
-  for (const t of buildDiensteTools({ gateway: deps.gateway, getDienste: () => deps.getMcpDienste?.() ?? null })) registry.register(t);
+  for (const t of buildDiensteTools({ gateway: deps.gateway, getDienste: () => deps.getMcpDienste?.() ?? null, getNachtrag: () => deps.getEreignisNachtrag?.() ?? null })) registry.register(t);
   for (const t of buildDiensteVerwaltenTools({ gateway: deps.gateway, getDienste: () => deps.getMcpDienste?.() ?? null, getWorkflows: () => deps.getWorkflows?.() ?? null })) registry.register(t);
   // Kontaktstrecke: Werkzeuge und Sperr-Waechter. Jedes Werkzeug, das jemanden anspricht,
   // fragt selbst die Kontaktsperre ab (kein Workflow kann sie umgehen).

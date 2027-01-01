@@ -27,6 +27,7 @@ import {
   type HeuteKanal,
   type HeuteListe,
   type HeuteRueckmeldung,
+  type HeuteSammelErgebnis,
   type HeuteUebergabe,
   type HeuteVerlauf,
   type HeuteVerlaufZustand,
@@ -262,15 +263,18 @@ export class HeuteDienst {
     return this.daten;
   }
 
-  private schreibe(): void {
-    if (!this.daten) return;
+  /** false = nicht gespeichert; der Grund steht im Protokoll. */
+  private schreibe(): boolean {
+    if (!this.daten) return false;
     try {
       mkdirSync(this.deps.dir, { recursive: true });
       const tmp = `${this.path}.tmp`;
       writeFileSync(tmp, JSON.stringify(this.daten), "utf8");
       renameSync(tmp, this.path);
+      return true;
     } catch (err) {
       this.deps.log?.(`[heute] Speichern fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }
 
@@ -514,26 +518,74 @@ export class HeuteDienst {
     if (fortschritt && alleFirmen.length > firmen.length) this.nochmal = true;
   }
 
+  /**
+   * Zurueckgestellt wird auf einen Tag, ab 00:00 Uhr Ortszeit (PM-2026-0094); aeltere Fassungen der
+   * Web-App schicken 9 Uhr dieses Tages. Unlesbares oder vergangenes Datum heisst „morgen“, mehr
+   * als 60 Tage gibt es nicht. Eine spaetere Uhrzeit am selben Tag bleibt, wie sie ist.
+   */
+  private spaeterBis(bis: string, jetzt: number): string {
+    const t = Date.parse(bis);
+    if (!Number.isFinite(t) || t <= jetzt) return morgenAb(new Date(jetzt)).toISOString();
+    const tag = tagesbeginn(new Date(Math.min(t, inTagenAb(60, new Date(jetzt)).getTime()))).getTime();
+    return new Date(tag > jetzt ? tag : t).toISOString();
+  }
+
+  /** Einen Anruf auf einen Tag legen; vorgemerkte Anrufe nehmen ihren Ablauf mit (wie die 14 Tage eines Signals ab „Spaeter“). */
+  private stelleZurueck(e: GespeicherterEintrag, bis: string, iso: string): void {
+    e.zustand = "spaeter";
+    e.faelligAb = bis;
+    e.geaendertAt = iso;
+    if (!istVorgemerkt(e)) return;
+    const neu = Date.parse(bis) + (e.ablaufTage ?? HEUTE_VORMERKEN_ABLAUF_TAGE) * TAG_MS;
+    if (!e.ablaufAm || Date.parse(e.ablaufAm) < neu) e.ablaufAm = new Date(neu).toISOString();
+  }
+
+  /**
+   * „Alle Anrufe auf morgen“ (PM-2027-0124): stellt Anrufe in einem Zug zurueck. Betroffen sind nur
+   * die genannten Eintraege der Art „anruf“, die jetzt auf der Liste stehen; Freigaben, Leads und
+   * Radar bleiben. Die Ids sind die, die der Nutzer beim Bestaetigen vor sich hatte: Ein Anruf, der
+   * waehrenddessen dazukommt, verschwindet nicht ungesehen. Alles oder nichts: laesst sich der neue
+   * Stand nicht speichern, bleibt jeder Anruf, wo er war.
+   */
+  anrufeSpaeter(ids: readonly string[], bis: string): HeuteSammelErgebnis {
+    const d = this.lade();
+    const jetzt = this.jetzt();
+    const iso = new Date(jetzt).toISOString();
+    const wiederAb = this.spaeterBis(bis, jetzt);
+    const sichtbar = this.zusammen(jetzt).eintraege;
+    const gewuenscht = new Set(ids);
+    for (const x of sichtbar) if (x.art !== "anruf") gewuenscht.delete(x.id);
+    const anrufe = sichtbar.filter((x) => x.art === "anruf" && gewuenscht.has(x.id));
+    const offen = new Set(anrufe.map((x) => x.id));
+    const nichtMehrOffen = gewuenscht.size - offen.size;
+    if (offen.size === 0) return { liste: this.liste(), verschoben: 0, nichtMehrOffen, wiederAb };
+    // Je Firma steht nur der staerkste Anlass auf der Liste (waehle). Seine Geschwister gehen mit, sonst
+    // rueckte fuer jeden verschobenen Anruf sofort der naechste Anlass derselben Firma nach.
+    const firmen = new Set(d.eintraege.filter((e) => offen.has(e.id) && !istVorgemerkt(e)).map((e) => e.companyId));
+    const steht = (e: GespeicherterEintrag): boolean => e.zustand === "offen" || (e.zustand === "spaeter" && e.faelligAb != null && Date.parse(e.faelligAb) <= jetzt);
+    const betroffen = d.eintraege.filter((e) => offen.has(e.id) || (!istVorgemerkt(e) && firmen.has(e.companyId) && steht(e)));
+    // An Ort und Stelle aendern: Ein Abgleich, der gerade laeuft, haelt dieselben Objekte.
+    const vorher = betroffen.map(({ zustand, faelligAb, geaendertAt, ablaufAm }) => ({ zustand, faelligAb, geaendertAt, ablaufAm }));
+    for (const e of betroffen) this.stelleZurueck(e, wiederAb, iso);
+    if (!this.schreibe()) {
+      betroffen.forEach((e, i) => Object.assign(e, vorher[i]));
+      return { liste: this.liste(), verschoben: 0, nichtMehrOffen, wiederAb, fehler: "Die Anrufe ließen sich nicht verschieben, weil AVA den neuen Stand nicht speichern konnte. Alle stehen noch auf der Liste." };
+    }
+    this.deps.geaendert();
+    return { liste: this.liste(), verschoben: offen.size, nichtMehrOffen, wiederAb };
+  }
+
   rueckmeldung(id: string, r: HeuteRueckmeldung): HeuteListe {
     const d = this.lade();
     const jetzt = this.jetzt();
     const iso = new Date(jetzt).toISOString();
-    // Zurueckgestellt wird auf einen Tag, ab 00:00 Uhr Ortszeit (PM-2026-0094); aeltere Fassungen der
-    // Web-App schicken 9 Uhr dieses Tages. Unlesbares oder vergangenes Datum heisst „morgen“, mehr
-    // als 60 Tage gibt es nicht. Eine spaetere Uhrzeit am selben Tag bleibt, wie sie ist.
-    const spaeterBis = (bis: string): string => {
-      const t = Date.parse(bis);
-      if (!Number.isFinite(t) || t <= jetzt) return morgenAb(new Date(jetzt)).toISOString();
-      const tag = tagesbeginn(new Date(Math.min(t, inTagenAb(60, new Date(jetzt)).getTime()))).getTime();
-      return new Date(tag > jetzt ? tag : t).toISOString();
-    };
 
     // Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen;
     // erledigt sind sie, wenn dort entschieden wurde, wo sie hingehoeren.
     const entscheidung = this.entscheidungen.find((x) => x.schluessel === id);
     if (entscheidung) {
       if (r.art === "spaeter") {
-        d.entscheidungSpaeter[id] = { bis: spaeterBis(r.bis), anzahl: entscheidung.anzahl };
+        d.entscheidungSpaeter[id] = { bis: this.spaeterBis(r.bis, jetzt), anzahl: entscheidung.anzahl };
         this.schreibe();
         this.deps.geaendert();
       }
@@ -543,27 +595,17 @@ export class HeuteDienst {
     const e = d.eintraege.find((x) => x.id === id);
     if (!e) return this.liste();
     e.geaendertAt = iso;
-    // Vorgemerkte Anrufe: wer verschiebt, verschiebt auch den Ablauf (wie die 14 Tage eines Signals ab „Spaeter“).
-    const ablaufNachSpaeter = (): void => {
-      if (!istVorgemerkt(e) || !e.faelligAb) return;
-      const neu = Date.parse(e.faelligAb) + (e.ablaufTage ?? HEUTE_VORMERKEN_ABLAUF_TAGE) * TAG_MS;
-      if (!e.ablaufAm || Date.parse(e.ablaufAm) < neu) e.ablaufAm = new Date(neu).toISOString();
-    };
     if (r.art === "erledigt" && r.ergebnis === "nicht_erreicht") {
       // Nicht erreicht: am naechsten Werktag noch einmal, der Anlass bleibt derselbe.
-      e.zustand = "spaeter";
-      e.faelligAb = naechsterWerktagAb(new Date(jetzt)).toISOString();
+      this.stelleZurueck(e, naechsterWerktagAb(new Date(jetzt)).toISOString(), iso);
       e.ergebnis = "nicht_erreicht";
       e.versuche = (e.versuche ?? 0) + 1;
-      ablaufNachSpaeter();
     } else if (r.art === "erledigt") {
       e.zustand = "erledigt";
       e.ergebnis = r.ergebnis ?? null;
       this.deps.signal?.("firma.heute.erledigt", e.companyId);
     } else if (r.art === "spaeter") {
-      e.zustand = "spaeter";
-      e.faelligAb = spaeterBis(r.bis);
-      ablaufNachSpaeter();
+      this.stelleZurueck(e, this.spaeterBis(r.bis, jetzt), iso);
     } else if (r.grund === "person" && e.person) {
       // Falsche Person: bei Anrufen aus Meldungen bleibt der Anlass, beim naechsten Abgleich kommt
       // die naechste Person. Ein vorgemerkter Anruf gilt genau dieser Person: er wird geschlossen.

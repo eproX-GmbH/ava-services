@@ -5,7 +5,7 @@ NICHT direkt bearbeiten — die Quelle der Wahrheit ist `services/desktop/src/ma
 Lauf via `pnpm -F @ava/desktop tools:doc` (oder automatisch via `build:typecheck`).
 
 Stand: 2027-01-01
-Anzahl Tools: 366
+Anzahl Tools: 367
 
 ## Firmen (34)
 
@@ -1543,13 +1543,23 @@ Listet die Dienste, die der Nutzer unter „Weitere Dienste“ verbunden hat: Na
 
 _Parameter:_ keine.
 
-## dienste (1)
+## dienste (2)
+
+### `dienst_ereignis_zuordnen`
+
+_Datei:_ `services/desktop/src/main/agent/tools/dienste.ts`
+
+Trägt Ereignisse aus dem Rückkanal nachträglich beim richtigen Lead einer Kontaktstrecke ein und schreibt dessen Stand fort: wenn AVA sie keinem Lead zuordnen konnte, sie der falschen Firma zugeordnet hat oder sie vor dem Lead eintrafen. Ohne leadId sucht AVA den Lead selbst (Firma laut Dienst, Person, Name); ist keiner eindeutig, leadId angeben (strecke_leads). Die Kennungen der Ereignisse liefert dienst_ereignisse. Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.
+
+_Parameter:_
+- `ereignisIds: array` (required) — Kennungen der Ereignisse (id aus dienst_ereignisse), höchstens 50
+- `leadId: string` — Lead, zu dem sie gehören; ohne Angabe sucht AVA ihn
 
 ### `dienst_ereignisse`
 
 _Datei:_ `services/desktop/src/main/agent/tools/dienste.ts`
 
-Liest Ereignisse, die verbundene Dienste über ihren Rückkanal an AVA gemeldet haben (z. B. CompLeadly: Kontaktanfrage angenommen, Lead hat geantwortet, Nachricht gesendet). Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte (dann als [Name](company:<id>) verlinken); die Rohdaten stehen in `nutzlast`. Ist für einen Dienst kein Rückkanal eingerichtet (kommt nichts an), den Stand über die Werkzeuge des Dienstes holen (mcp_<dienst>_…). Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt.
+Liest Ereignisse, die verbundene Dienste über ihren Rückkanal an AVA gemeldet haben (z. B. CompLeadly: Kontaktanfrage angenommen, Lead hat geantwortet, Nachricht gesendet). Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn sich Person und Firma im Bestand oder in einer Kontaktstrecke sicher zuordnen ließen (dann als [Name](company:<id>) verlinken; maßgeblich bleibt die `firma`, die der Dienst nennt); die Rohdaten stehen in `nutzlast`. Ist für einen Dienst kein Rückkanal eingerichtet (kommt nichts an), den Stand über die Werkzeuge des Dienstes holen (mcp_<dienst>_…). Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt. Fehlt ein Ereignis beim Lead einer Kontaktstrecke, trägt dienst_ereignis_zuordnen es nach.
 
 _Parameter:_
 - `dienst: string` — Nur dieser Dienst (Name oder Kurzname, siehe dienste_liste)
@@ -1746,7 +1756,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/heute.ts`
 
-Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf den naechsten Werktag, Montag bis Freitag, Feiertage kennt AVA nicht), spaeter (wann: morgen, naechster_werktag oder naechste_woche = kommender Montag; oder tage: in wie vielen Kalendertagen; ohne Angabe morgen). Der Eintrag steht immer ab 0 Uhr Ortszeit dieses Tages wieder auf der Liste, das Ergebnis nennt den Tag (wiederAb). passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite.
+Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf den naechsten Werktag, Montag bis Freitag, Feiertage kennt AVA nicht), spaeter (wann: morgen, naechster_werktag oder naechste_woche = kommender Montag; oder tage: in wie vielen Kalendertagen; ohne Angabe morgen). Der Eintrag steht immer ab 0 Uhr Ortszeit dieses Tages wieder auf der Liste, das Ergebnis nennt den Tag (wiederAb). passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite. alleAnrufe: true (nur mit art spaeter, ohne nummer und id) stellt ALLE Anrufe der Liste mit EINER Bestaetigung zurueck, z. B. bei 'alle Anrufe auf morgen' oder 'heute schaffe ich keinen Anruf mehr'; nie stattdessen jeden Anruf einzeln melden. Freigaben, Leads und Radar bleiben dabei stehen. Gib danach `text` wieder: wie viele verschoben sind und ab wann sie wieder auf der Liste stehen.
 
 _Parameter:_ keine.
 

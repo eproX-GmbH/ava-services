@@ -21,6 +21,14 @@ export function rueckmeldungAusEingabe(v: unknown): HeuteRueckmeldung | null {
   return null;
 }
 
+/** „Alle Anrufe auf morgen“: der Tag und die Anrufe, die der Nutzer beim Bestaetigen vor sich hatte. */
+export function anrufeSpaeterAusEingabe(v: unknown): { bis: string; ids: string[] } | null {
+  const r = (v ?? {}) as Record<string, unknown>;
+  if (typeof r["bis"] !== "string" || !Number.isFinite(Date.parse(r["bis"])) || !Array.isArray(r["ids"])) return null;
+  const ids = [...new Set(r["ids"].filter((x): x is string => typeof x === "string" && x !== ""))];
+  return ids.length > 0 ? { bis: r["bis"], ids } : null;
+}
+
 /** "07:30" → Minuten seit Mitternacht; alles andere null. */
 export function uhrzeitMinuten(v: unknown): number | null {
   const m = typeof v === "string" ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v.trim()) : null;

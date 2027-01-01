@@ -4,7 +4,7 @@
 import { ipcMain } from "electron";
 import { featureEnabled } from "../org-policy";
 import type { HeuteDienst, HeuteEinstellungenStore } from "../heute/dienst";
-import { rueckmeldungAusEingabe } from "../heute/eingabe";
+import { anrufeSpaeterAusEingabe, rueckmeldungAusEingabe } from "../heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER, HEUTE_EINSTELLUNGEN_STANDARD, type HeuteArt, type HeuteEinstellungen, type HeuteListe } from "../../shared/heute-types";
 
 const LEER: HeuteListe = { eintraege: [], wartend: 0, stand: null, startansicht: false };
@@ -25,6 +25,13 @@ export function registerHeuteIpc(deps: { heuteDienst: { readonly current: HeuteD
     const r = rueckmeldungAusEingabe(eingabe);
     if (!dienst || typeof id !== "string" || !r) return dienst?.liste() ?? LEER;
     return dienst.rueckmeldung(id, r);
+  });
+
+  // „Alle Anrufe auf morgen“ (PM-2027-0124): eine Bestaetigung, ein Aufruf.
+  ipcMain.handle("heute:anrufeSpaeter", (_e, eingabe: unknown) => {
+    const dienst = deps.heuteDienst.current;
+    const r = anrufeSpaeterAusEingabe(eingabe);
+    return dienst && r ? dienst.anrufeSpaeter(r.ids, r.bis) : null;
   });
 
   ipcMain.handle("heute:getSettings", () => einstellungen());

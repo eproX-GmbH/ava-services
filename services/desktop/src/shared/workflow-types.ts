@@ -227,6 +227,38 @@ export function zielVerfehltText(status: string, ziel: WorkflowZiel | null | und
   return status === "success" && ziel && ziel.erreicht < ziel.gewuenscht ? `${ziel.erreicht} von ${ziel.gewuenscht} übernommen` : null;
 }
 
+/** Firma, die der Lauf weitergegeben oder liegen gelassen hat, obwohl ein abgewarteter Schritt fehlt. */
+export interface WorkflowOffeneFirma {
+  companyId: string;
+  name?: string;
+  /** Schritte in Alltagssprache („Handelsregister“). */
+  stufen: string[];
+  /** wiederholung = AVA versucht es von selbst weiter; offen = war am Ende der Frist noch nicht fertig. */
+  stand: "gescheitert" | "wiederholung" | "offen";
+  grund?: string;
+  transactionId: string;
+}
+
+/** „2 Firmen nicht vollständig“; null, wenn keine fehlt. */
+export function unvollstaendigKurz(firmen: WorkflowOffeneFirma[] | null | undefined): string | null {
+  return firmen && firmen.length > 0 ? `${firmen.length} ${firmen.length === 1 ? "Firma" : "Firmen"} nicht vollständig` : null;
+}
+
+/** Mit Namen und Schritten, fuer Zusammenfassung und Hinweis. */
+export function unvollstaendigText(firmen: WorkflowOffeneFirma[] | null | undefined, hoechstens = 3): string | null {
+  const kurz = unvollstaendigKurz(firmen);
+  if (!kurz || !firmen) return null;
+  const rest = firmen.length - hoechstens;
+  return `${kurz}: ${firmen.slice(0, hoechstens).map((f) => `${f.name ?? f.companyId} (${f.stufen.join(", ")})`).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
+}
+
+/** Was mit dieser Firma ist, in einem Satz. */
+export function offeneFirmaSatz(f: WorkflowOffeneFirma): string {
+  const stand = f.stand === "wiederholung" ? "AVA versucht es von selbst weiter." : f.stand === "offen" ? "War am Ende der Wartezeit noch nicht fertig." : "";
+  const grund = f.grund && !(f.stand === "wiederholung" && /versucht es (später|weiter)/i.test(f.grund)) ? `${f.grund.replace(/[.\s]+$/, "")}.` : f.grund;
+  return [grund, f.stand === "wiederholung" && f.grund && /versucht es (später|weiter)/i.test(f.grund) ? "" : stand].filter(Boolean).join(" ");
+}
+
 export interface WorkflowExecution {
   id: string;
   workflowId: string;
@@ -255,6 +287,8 @@ export interface WorkflowExecution {
   pausedAt?: { node: string; reason: "confirmation" | "wait" | "quota"; approvalId?: string };
   summary?: string;
   ziel?: WorkflowZiel;
+  /** Firmen, bei denen ein abgewarteter Schritt fehlt (Abschlussbericht). */
+  unvollstaendig?: WorkflowOffeneFirma[];
   error?: string;
 }
 
@@ -306,7 +340,7 @@ export interface WorkflowListEntry {
   enabled: boolean;
   trigger: WorkflowTrigger;
   nodeCount: number;
-  lastRun?: { id: string; status: WorkflowExecutionStatus; startedAt: string; summary?: string; ziel?: WorkflowZiel } | null;
+  lastRun?: { id: string; status: WorkflowExecutionStatus; startedAt: string; summary?: string; ziel?: WorkflowZiel; unvollstaendig?: WorkflowOffeneFirma[] } | null;
   nextRunAt?: string | null;
   openApprovals: number;
   /** Laeuft selbststaendig (settings.autonomous). */

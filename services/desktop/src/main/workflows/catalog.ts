@@ -44,6 +44,7 @@ const dynamischeArten = new Map<string, WorkflowCatalogEntry["actionKind"]>([
   // Kontaktstrecke: die Namen folgen nicht dem englischen Muster, deshalb ausdruecklich.
   ["strecke_lead_aufnehmen", "additive"],
   ["strecke_schritt_melden", "additive"],
+  ["dienst_ereignis_zuordnen", "additive"],
   ["strecke_lead_aendern", "mutating"],
   ["strecke_tagesfreigabe", "mutating"],
   ["strecke_kandidaten", "additive"],

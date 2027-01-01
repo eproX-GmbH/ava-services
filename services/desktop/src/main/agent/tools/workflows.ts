@@ -14,7 +14,7 @@ import * as yup from "yup";
 import { defineTool, userDeclined } from "../define-tool";
 import type { Tool } from "../types";
 import type { AgentMessage } from "../../../shared/types";
-import type { WorkflowDefinition, WorkflowExecution, WorkflowNode, WorkflowTrigger } from "../../../shared/workflow-types";
+import { offeneFirmaSatz, unvollstaendigKurz, type WorkflowDefinition, type WorkflowExecution, type WorkflowNode, type WorkflowTrigger } from "../../../shared/workflow-types";
 import type { WorkflowService } from "../../workflows";
 import { engstelleText, ersteEngstelle } from "../../workflows/engstelle";
 import { compileConversation } from "../../workflows/compiler";
@@ -102,10 +102,21 @@ function laufZeile(ex: WorkflowExecution): Record<string, unknown> {
     status: ex.status,
     summary: ex.summary,
     ...(ex.ziel ? { ziel: ex.ziel } : {}),
+    ...offeneVon(ex),
     ...(ex.error ? { error: ex.error } : {}),
     ...(fehlerSchritt ? { fehlerSchritt: fehlerSchritt[0] } : {}),
     ...(ex.waiting ? { wartet: { schritt: ex.waiting.node, fertig: ex.waiting.fertig ?? null, offen: ex.waiting.offen ?? null, bis: ex.waiting.bis } } : {}),
     ...(uebergaben.length > 0 ? { heuteListe: heute } : {}),
+  };
+}
+
+/** Firmen, bei denen ein abgewarteter Schritt fehlt: gehoeren in jeden Bericht ueber den Lauf. */
+function offeneVon(ex: WorkflowExecution): Record<string, unknown> {
+  const firmen = ex.unvollstaendig ?? [];
+  if (firmen.length === 0) return {};
+  return {
+    unvollstaendig: firmen.slice(0, 30).map((f) => ({ companyId: f.companyId, ...(f.name ? { name: f.name } : {}), fehlt: f.stufen, was: offeneFirmaSatz(f) || null, wirdWiederholt: f.stand === "wiederholung" })),
+    unvollstaendigHinweis: `${unvollstaendigKurz(firmen)}. Nenne dem Nutzer diese Firmen mit Grund, statt den Lauf als vollständig erledigt zu melden.`,
   };
 }
 
@@ -145,7 +156,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
     run: async (args) => {
       const def = svc().resolve(args.workflow);
       if (!def) return { error: `Workflow nicht gefunden: ${args.workflow}` };
-      return { workflow: kompakt(def), problems: svc().validate(def), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, args.laeufe ?? 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error })) };
+      return { workflow: kompakt(def), problems: svc().validate(def), blocked: svc().blockedReason(def), laeufe: svc().executions(def.id, args.laeufe ?? 5).map((e) => ({ id: e.id, status: e.status, trigger: e.trigger, startedAt: e.startedAt, summary: e.summary, error: e.error, ...offeneVon(e) })) };
     },
   });
 
@@ -605,6 +616,7 @@ export function buildWorkflowTools(deps: WorkflowToolDeps): Tool[] {
                 firma: ex.scope,
                 summary: ex.summary,
                 error: ex.error,
+                ...offeneVon(ex),
                 schritte: Object.fromEntries(Object.entries(ex.nodeRuns).map(([n, runs]) => [n, runs.at(-1)?.outputItems])),
                 platzhalter: Object.fromEntries(Object.entries(ex.nodeRuns).filter(([, runs]) => runs.at(-1)?.platzhalter).map(([n, runs]) => [n, runs.at(-1)!.platzhalter])),
                 hinweise: Object.fromEntries(Object.entries(ex.nodeRuns).filter(([, runs]) => runs.at(-1)?.hinweise?.length).map(([n, runs]) => [n, runs.at(-1)!.hinweise])),

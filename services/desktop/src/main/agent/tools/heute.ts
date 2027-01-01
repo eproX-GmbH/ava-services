@@ -9,7 +9,7 @@ import type { Tool } from "../types";
 import type { HeuteDienst, HeuteEinstellungenStore } from "../../heute/dienst";
 import { workflowLauf } from "../../workflows/lauf-kontext";
 import { ZEITRAUM_FELDER, ZEITRAUM_PARAMETER, zeitraumAus } from "../../workflows/zeitraum";
-import { inTagenAb, naechsteWocheAb, naechsterWerktagAb, terminText } from "../../../shared/heute-termine";
+import { inTagenAb, naechsteWocheAb, naechsterWerktagAb, sammelText, terminText } from "../../../shared/heute-termine";
 import { angabenTeile } from "../../../shared/person-dauer";
 import { HEUTE_VORMERKEN_ABLAUF_TAGE, HEUTE_VORMERKEN_SPERRE_TAGE, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteRueckmeldung, type HeuteVerlaufZustand, type HeuteVormerkErgebnis, type HeuteVormerkQuelle, type HeuteVormerkung } from "../../../shared/heute-types";
 
@@ -119,19 +119,21 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
 
   const rueckmeldung = defineTool({
     name: "heute_rueckmeldung",
-    summary: "Einen Eintrag der Heute-Liste abhaken, zurückstellen oder als unpassend ablehnen (mit Bestätigung).",
-    category: "heute liste erledigt angerufen abhaken spaeter zurueckstellen passt nicht falsche person ablehnen rueckmeldung",
+    summary: "Einen Eintrag der Heute-Liste abhaken, zurückstellen oder als unpassend ablehnen, oder alle Anrufe auf einmal zurückstellen (mit Bestätigung).",
+    category: "heute liste alle anrufe auf morgen verschieben auf einmal erledigt angerufen abhaken spaeter zurueckstellen passt nicht falsche person ablehnen rueckmeldung",
     description:
       "Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). " +
       "Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. " +
       "art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf den naechsten Werktag, Montag bis Freitag, Feiertage kennt AVA nicht), " +
       "spaeter (wann: morgen, naechster_werktag oder naechste_woche = kommender Montag; oder tage: in wie vielen Kalendertagen; ohne Angabe morgen). Der Eintrag steht immer ab 0 Uhr Ortszeit dieses Tages wieder auf der Liste, das Ergebnis nennt den Tag (wiederAb). " +
       "passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). " +
-      "Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite.",
+      "Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite. " +
+      "alleAnrufe: true (nur mit art spaeter, ohne nummer und id) stellt ALLE Anrufe der Liste mit EINER Bestaetigung zurueck, z. B. bei 'alle Anrufe auf morgen' oder 'heute schaffe ich keinen Anruf mehr'; nie stattdessen jeden Anruf einzeln melden. Freigaben, Leads und Radar bleiben dabei stehen. Gib danach `text` wieder: wie viele verschoben sind und ab wann sie wieder auf der Liste stehen.",
     parameters: {
       type: "object",
       required: ["art"],
       properties: {
+        alleAnrufe: { type: "boolean", description: "Nur bei spaeter: alle Anrufe der Liste auf einmal zurueckstellen" },
         nummer: { type: "integer", minimum: 1, description: "Platz in der Liste, 1 = oben" },
         id: { type: "string" },
         art: { type: "string", enum: ["erledigt", "spaeter", "passt_nicht"] },
@@ -143,6 +145,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
     },
     schema: yup
       .object({
+        alleAnrufe: yup.boolean().optional(),
         nummer: yup.number().integer().min(1).optional(),
         id: yup.string().trim().optional(),
         art: yup.string().oneOf(["erledigt", "spaeter", "passt_nicht"]).required(),
@@ -152,17 +155,40 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         tage: yup.number().integer().min(1).max(60).optional(),
       })
       .noUnknown(true),
-    preview: (r: Record<string, any>) => (r.error ? r.error : r.gemeldet ? "Rückmeldung zur Heute-Liste gespeichert" : "Keine Änderung"),
+    preview: (r: Record<string, any>) => (r.error ? r.error : typeof r.text === "string" ? r.text : r.gemeldet ? "Rückmeldung zur Heute-Liste gespeichert" : "Keine Änderung"),
     run: async (args, c) => {
       const dienst = deps.get();
       if (!dienst) return { error: "Heute-Liste noch nicht bereit." };
       if (!deps.erlaubt()) return gesperrt;
       const l = dienst.liste();
+      const wiederAb = args.wann === "naechste_woche" ? naechsteWocheAb() : args.wann === "naechster_werktag" ? naechsterWerktagAb() : inTagenAb(args.wann === "morgen" ? 1 : (args.tage ?? 1));
+      if (args.alleAnrufe === true) {
+        if (args.art !== "spaeter") return { error: "Alle Anrufe auf einmal lassen sich nur zurückstellen (art: spaeter). Abhaken oder ablehnen geht je Eintrag." };
+        if (args.id || args.nummer) return { error: "Entweder ein Eintrag (id oder nummer) oder alleAnrufe, nicht beides." };
+        const anrufe = l.eintraege.filter((x) => x.art === "anruf");
+        if (anrufe.length === 0) return { gemeldet: false, verschoben: 0, text: "Auf der Heute-Liste steht gerade kein Anruf." };
+        const namen = anrufe.slice(0, 8).map((x) => `- ${x.person ? `${x.person.name}, ` : ""}${x.companyName}`);
+        const mehr = anrufe.length - namen.length;
+        const bleibt = l.eintraege.length - anrufe.length;
+        const ja = await c.ui.confirmAction(
+          {
+            kind: "additive",
+            prompt: `Heute-Liste: ${anrufe.length === 1 ? "Den einen Anruf" : `Alle ${anrufe.length} Anrufe`} zurückstellen (wieder auf der Liste ${terminText(wiederAb)})?\n\n${namen.join("\n")}${mehr > 0 ? `\n… und ${mehr} weitere` : ""}${bleibt > 0 ? "\n\nFreigaben, Leads und Radar bleiben stehen." : ""}`,
+            confirmValue: "ja",
+            options: [{ value: "ja", label: "Ja" }, { value: "nein", label: "Abbrechen" }],
+          },
+          c.signal,
+        );
+        if (ja !== "ja") return { gemeldet: false, abgebrochen: true };
+        const s = dienst.anrufeSpaeter(anrufe.map((x) => x.id), wiederAb.toISOString());
+        const text = sammelText(s);
+        if (s.fehler) return { error: text };
+        return { gemeldet: s.verschoben > 0, verschoben: s.verschoben, nichtMehrOffen: s.nichtMehrOffen, wiederAb: terminText(new Date(s.wiederAb)), text, ...s.liste };
+      }
       const e = args.id ? l.eintraege.find((x) => x.id === args.id) : args.nummer ? l.eintraege[args.nummer - 1] : undefined;
       if (!e) return { error: "Diesen Eintrag gibt es auf der Heute-Liste nicht. Rufe heute_liste auf und nimm id oder nummer von dort." };
       if (e.art !== "anruf" && args.art !== "spaeter") return { error: `Über „${e.grund}“ wird auf der Seite ${e.ziel} entschieden; hier lässt sich der Eintrag nur zurückstellen (art: spaeter).` };
       const wer = e.art === "anruf" ? `${e.person?.name ?? e.companyName}${e.person ? ` (${e.companyName})` : ""}` : e.grund;
-      const wiederAb = args.wann === "naechste_woche" ? naechsteWocheAb() : args.wann === "naechster_werktag" ? naechsterWerktagAb() : inTagenAb(args.wann === "morgen" ? 1 : (args.tage ?? 1));
       const r: HeuteRueckmeldung =
         args.art === "erledigt"
           ? { art: "erledigt", ...(args.ergebnis ? { ergebnis: args.ergebnis as HeuteErgebnis } : {}) }

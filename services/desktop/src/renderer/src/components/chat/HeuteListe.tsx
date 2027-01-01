@@ -12,16 +12,33 @@ import { Link } from "react-router-dom";
 import { ArrowRight, Check, ChevronDown, Clock, Radar, UserPlus, Workflow, X } from "lucide-react";
 import { ExternalLinkIcon as ExternIcon } from "../icons";
 import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
-import { morgenAb, naechsteWocheAb, naechsterWerktagAb, terminText } from "../../../../shared/heute-termine";
+import { morgenAb, naechsteWocheAb, naechsterWerktagAb, sammelText, terminText } from "../../../../shared/heute-termine";
 import { angabenTeile } from "../../../../shared/person-dauer";
 import { FirmenLogoVon } from "../FirmenLogo";
 import { KontaktWege, personenLink } from "../KontaktWege";
 
 const TAG_MS = 86_400_000;
 
+export interface HeuteHinweis {
+  text: string;
+  fehler: boolean;
+}
+
 /** Die Liste laden, live halten und in stabiler Reihenfolge liefern. */
-export function useHeute(): { eintraege: HeuteEintrag[]; wartend: number; geladen: boolean; neu: ReadonlySet<string>; melde: (id: string, r: HeuteRueckmeldung) => void } {
+export function useHeute(): {
+  eintraege: HeuteEintrag[];
+  wartend: number;
+  geladen: boolean;
+  neu: ReadonlySet<string>;
+  melde: (id: string, r: HeuteRueckmeldung) => void;
+  /** „Alle Anrufe auf morgen“ (PM-2027-0124): die gezeigten Anrufe in einem Zug auf einen Tag legen. */
+  alleSpaeter: (ids: string[], bis: Date) => Promise<void>;
+  /** Was das Verschieben ergeben hat; bleibt stehen, auch wenn die Liste danach leer ist. */
+  hinweis: HeuteHinweis | null;
+  hinweisZu: () => void;
+} {
   const [daten, setDaten] = useState<HeuteListeDaten | null>(null);
+  const [hinweis, setHinweis] = useState<HeuteHinweis | null>(null);
   const [neu, setNeu] = useState<ReadonlySet<string>>(new Set());
   // Reihenfolge, wie der Nutzer sie zuletzt gesehen hat; null bis zum ersten Laden.
   const reihenfolge = useRef<string[] | null>(null);
@@ -77,13 +94,29 @@ export function useHeute(): { eintraege: HeuteEintrag[]; wartend: number; gelade
     [uebernehmen],
   );
 
+  const alleSpaeter = useCallback(
+    async (ids: string[], bis: Date) => {
+      setHinweis(null);
+      try {
+        const r = await window.api.heute.anrufeSpaeter({ ids, bis: bis.toISOString() });
+        if (!r) throw new Error("keine Antwort");
+        uebernehmen(r.liste);
+        setHinweis({ text: sammelText(r), fehler: !!r.fehler });
+      } catch {
+        setHinweis({ text: "Die Anrufe ließen sich gerade nicht verschieben. Alle stehen noch auf der Liste.", fehler: true });
+      }
+    },
+    [uebernehmen],
+  );
+  const hinweisZu = useCallback(() => setHinweis(null), []);
+
   const eintraege = useMemo(() => {
     const liste = daten?.eintraege ?? [];
     const platz = new Map((reihenfolge.current ?? []).map((id, i) => [id, i]));
     return [...liste].sort((a, b) => (platz.get(a.id) ?? 99) - (platz.get(b.id) ?? 99));
   }, [daten]);
 
-  return { eintraege, wartend: daten?.wartend ?? 0, geladen: daten !== null, neu, melde };
+  return { eintraege, wartend: daten?.wartend ?? 0, geladen: daten !== null, neu, melde, alleSpaeter, hinweis, hinweisZu };
 }
 
 function alterText(iso: string): string {
@@ -309,16 +342,87 @@ function Entscheidung({ e, neu, melde }: { e: HeuteEintrag; neu: boolean; melde:
   );
 }
 
+/** Was „Alle Anrufe auf morgen“ ergeben hat; auch im leeren Chat, wenn danach nichts mehr auf der Liste steht. */
+export function HeuteHinweisZeile({ hinweis, onZu }: { hinweis: HeuteHinweis | null; onZu: () => void }): JSX.Element | null {
+  if (!hinweis) return null;
+  return (
+    <div className={`heute__hinweis${hinweis.fehler ? " heute__hinweis--fehler" : ""}`} role={hinweis.fehler ? "alert" : "status"}>
+      <span>{hinweis.text}</span>
+      <button type="button" className="heute__hinweis-zu" onClick={onZu} aria-label="Hinweis schließen" title="Schließen">
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** Alle Anrufe auf einmal verschieben: ein Knopf, eine Bestaetigung mit Anzahl und Tag. Erst ab zwei Anrufen. */
+function AlleAnrufe({ ids, entscheidungen, alleSpaeter }: { ids: string[]; entscheidungen: boolean; alleSpaeter: (ids: string[], bis: Date) => Promise<void> }): JSX.Element | null {
+  // Bestaetigt werden genau die Anrufe, die beim Oeffnen der Frage auf der Liste standen.
+  const [frage, setFrage] = useState<string[] | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  useEffect(() => {
+    if (!frage) return;
+    const taste = (ev: KeyboardEvent): void => {
+      if (ev.key === "Escape") setFrage(null);
+    };
+    document.addEventListener("keydown", taste);
+    return () => document.removeEventListener("keydown", taste);
+  }, [frage]);
+  if (!frage) {
+    if (ids.length < 2) return null;
+    return (
+      <button type="button" className="heute__knopf heute__alle" onClick={() => setFrage(ids)}>
+        <Clock size={14} />
+        Alle Anrufe auf morgen
+      </button>
+    );
+  }
+  const verschieben = (bis: Date): void => {
+    setLaeuft(true);
+    void alleSpaeter(frage, bis).finally(() => {
+      setLaeuft(false);
+      setFrage(null);
+    });
+  };
+  return (
+    <div className="heute__sammel" role="group" aria-label="Alle Anrufe verschieben">
+      <p className="heute__sammel-text">
+        <strong>{frage.length === 1 ? "Den Anruf verschieben?" : `Alle ${frage.length} Anrufe verschieben?`}</strong>
+        {entscheidungen && <span>Freigaben, Leads und Radar bleiben stehen.</span>}
+      </p>
+      <div className="heute__aktionen">
+        <button type="button" className="heute__knopf heute__knopf--haupt" disabled={laeuft} autoFocus onClick={() => verschieben(morgenAb())}>
+          Auf morgen
+          <Termin ab={morgenAb()} />
+        </button>
+        <button type="button" className="heute__knopf" disabled={laeuft} onClick={() => verschieben(naechsteWocheAb())}>
+          Nächste Woche
+          <Termin ab={naechsteWocheAb()} />
+        </button>
+        <button type="button" className="heute__knopf heute__knopf--leise" disabled={laeuft} onClick={() => setFrage(null)}>
+          Abbrechen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function HeuteListe({
   eintraege,
   neu,
   melde,
+  alleSpaeter,
+  hinweis,
+  hinweisZu,
   onAuftrag,
   ablaeufe,
 }: {
   eintraege: HeuteEintrag[];
   neu: ReadonlySet<string>;
   melde: (id: string, r: HeuteRueckmeldung) => void;
+  alleSpaeter: (ids: string[], bis: Date) => Promise<void>;
+  hinweis: HeuteHinweis | null;
+  hinweisZu: () => void;
   onAuftrag: (text: string) => void;
   /** Zwischen Titel und Handlungen: was AVA gerade selbst tut (Abläufe). Oben, weil es sonst unter einer langen Liste verschwindet. */
   ablaeufe?: ReactNode;
@@ -350,6 +454,8 @@ export function HeuteListe({
         <p className="heute__unter">
           {zusammenfassung(eintraege)}
         </p>
+        <HeuteHinweisZeile hinweis={hinweis} onZu={hinweisZu} />
+        <AlleAnrufe ids={eintraege.filter((e) => e.art === "anruf").map((e) => e.id)} entscheidungen={eintraege.some((e) => e.art !== "anruf")} alleSpaeter={alleSpaeter} />
       </div>
       {ablaeufe}
       <ul className="heute__liste">

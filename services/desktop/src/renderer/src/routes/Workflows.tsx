@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowListEntry, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
+import { unvollstaendigKurz, unvollstaendigText, zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowListEntry, type WorkflowOffeneFirma, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
 import { ArrowRightIcon, PlayIcon, TriggerIcon } from "../components/workflow-icons";
 
 const TAGE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -72,10 +72,13 @@ export function zeitpunktText(iso: string): string {
   return d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function statusPill(status: string, ziel?: WorkflowZiel | null): JSX.Element {
+export function statusPill(status: string, ziel?: WorkflowZiel | null, unvollstaendig?: WorkflowOffeneFirma[] | null): JSX.Element {
   // Durchgelaufen, aber weniger als bestellt: nicht gruen (PM-2026-0114).
   const verfehlt = zielVerfehltText(status, ziel);
   if (verfehlt) return <span className="pill pill--paused" title={ziel?.hinweis}>{verfehlt}</span>;
+  // Durchgelaufen, aber bei Firmen fehlt ein Schritt: ebenso (PM-2026-0123).
+  const fehlt = status === "success" ? unvollstaendigKurz(unvollstaendig) : null;
+  if (fehlt) return <span className="pill pill--paused" title={unvollstaendigText(unvollstaendig, 10) ?? undefined}>{fehlt}</span>;
   const cls = status === "success" ? "pill--connected" : status === "error" ? "pill--error" : status === "running" ? "pill--polling" : status === "paused" || status === "waiting" ? "pill--paused" : "pill--connecting";
   const label = status === "success" ? "erfolgreich" : status === "error" ? "Fehler" : status === "running" ? "läuft" : status === "paused" ? "wartet auf Freigabe" : status === "waiting" ? "wartet auf Vorgang" : status === "cancelled" ? "abgebrochen" : status;
   return <span className={`pill ${cls}`}>{label}</span>;
@@ -466,7 +469,7 @@ export function Workflows(): JSX.Element {
                   <dd>
                     {w.lastRun ? (
                       <>
-                        {statusPill(w.lastRun.status, w.lastRun.ziel)}
+                        {statusPill(w.lastRun.status, w.lastRun.ziel, w.lastRun.unvollstaendig)}
                         <span>{zeitpunktText(w.lastRun.startedAt)}</span>
                       </>
                     ) : (

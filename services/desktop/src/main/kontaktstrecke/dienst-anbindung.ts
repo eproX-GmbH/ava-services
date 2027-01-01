@@ -3,14 +3,15 @@
 // Mail-Verfolgung (verfolgung-anbindung.ts), an keinen bestimmten Dienst gebunden: Es zaehlen die Art
 // des Ereignisses und die LinkedIn-Adresse in der Nutzlast.
 //
-// Grundsatz wie dort: eindeutig einem eigenen Lead zuordnen oder gar nicht. Was hier niemandem
-// gehoert, meldet der Waechter als gewoehnliches Ereignis.
+// Grundsatz wie dort: eindeutig einem eigenen Lead zuordnen oder gar nicht. Die Firma, die der Dienst
+// nennt, geht vor der Firma, bei der das Profil im Bestand steht (PM-2027-0127). Passt nur der Name,
+// wird der Fall zur Pruefung vorgelegt; was niemandem gehoert, meldet der Waechter wie gewohnt.
 
 import { createHash } from "node:crypto";
 import type { AktivitaetMeldung, AntwortKlasse, KontaktLead } from "../../shared/kontaktstrecke-types";
 import { leadsDerFirma } from "../../shared/kontaktstrecke-ansicht";
 import { eintragDerPerson, namensSchluessel } from "../../shared/kontaktstrecke-person";
-import { ereignisKurz, ereignisText, type Ereignis } from "../agent/tools/dienste";
+import { ereignisKurz, ereignisText, typText, type Ereignis } from "../agent/tools/dienste";
 import { antwortEinordnen, type AntwortEinordnung, type ModellAufruf } from "../mail-entwurf/verfolgung/einordnung";
 import type { MeldeAntwort, StreckenClient } from "./client";
 import { klasseName } from "./erklaeren";
@@ -57,12 +58,36 @@ export interface DienstAnbindungDeps {
   log?: (zeile: string) => void;
 }
 
+/** Ein Ereignis von Hand einem Lead zuordnen oder neu auswerten (Werkzeug dienst_ereignis_zuordnen). */
+export interface EreignisNachtrag {
+  /** Welcher Lead ist gemeint? `leadId` = vom Nutzer genannt. null = keiner eindeutig. Aendert nichts. */
+  finde(e: Ereignis, leadId?: string): Promise<KontaktLead | null>;
+  /** Haelt das Ereignis an diesem Lead fest. `neu` = false, wenn es dort schon stand; null = nicht moeglich. */
+  halteFest(e: Ereignis, lead: KontaktLead): Promise<{ neu: boolean; lead: KontaktLead; klasse: string | null } | null>;
+}
+
 /**
- * Baut den Empfaenger fuer den Waechter. true = einem Lead zugeordnet und festgehalten (der Nutzer
- * ist, wo noetig, schon benachrichtigt). Wirft, wenn das Gateway nicht erreichbar ist; das Ereignis
+ * Baut den Empfaenger fuer den Waechter. true = erledigt: einem Lead zugeordnet und festgehalten oder
+ * dem Nutzer zur Pruefung vorgelegt. Wirft, wenn das Gateway nicht erreichbar ist; das Ereignis
  * bleibt dann ungelesen und kommt erneut.
  */
 export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Promise<boolean> {
+  return baue(deps).verarbeite;
+}
+
+/** Dieselbe Zuordnung auf Wunsch, auch fuer schon gelesene Ereignisse. Doppelt festgehalten wird nichts (gleicher Beleg). */
+export function ereignisNachtrag(deps: DienstAnbindungDeps): EreignisNachtrag {
+  return baue(deps).nachtrag;
+}
+
+interface Fund {
+  lead: KontaktLead | null;
+  firmenLeads: KontaktLead[];
+  /** Leads, die dem Namen nach passen, aber nicht eindeutig sind. */
+  fraglich: KontaktLead[];
+}
+
+function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise<boolean>; nachtrag: EreignisNachtrag } {
   const log = deps.log ?? (() => undefined);
 
   /** Alle eigenen Leads mit diesem Stand; null = zu viele, um „eindeutig“ sagen zu koennen. */
@@ -76,8 +101,9 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
     return null;
   }
 
-  async function findeLeads(e: Ereignis, person: string | undefined, firma: string | undefined): Promise<{ lead: KontaktLead | null; firmenLeads: KontaktLead[] }> {
+  async function findeLeads(e: Ereignis, person: string | undefined, firma: string | undefined): Promise<Fund> {
     const ziel = namensSchluessel(person ?? "");
+    let fraglich: KontaktLead[] = [];
     /** Lead ueber alle eigenen: dieselbe Person (Kennung), sonst Name und Firma laut Dienst. `streng` = die Firma muss uebereinstimmen. */
     const suche = async (status: KontaktLead["status"][], streng: boolean): Promise<KontaktLead | null> => {
       const leads = await eigeneLeads(status);
@@ -91,6 +117,7 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
       const sicher = gleich.filter((l) => gleicheFirma(l.companyName, firma) === true);
       const auswahl = sicher.length === 1 || perId.length === 0 && sicher.length > 0 ? sicher : perId.length > 0 ? perId : streng ? [] : gleich.filter((l) => gleicheFirma(l.companyName, firma) !== false);
       if (auswahl.length === 1) return auswahl[0]!;
+      fraglich = [...new Set([...fraglich, ...perId, ...gleich])];
       if (gleich.length > 0) log(`[strecke] Ereignis ${e.id} passt zu ${gleich.length} Leads gleichen Namens, aber nicht eindeutig; nicht zugeordnet.`);
       return null;
     };
@@ -108,25 +135,53 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
       const lead = eintragDerPerson(leads, { personId: e.personId ?? null, name: person ?? null }, (l) => l);
       // Ein Lead ohne Ansprechpartner steht fuer die Firma.
       const hier = lead ?? (leads.length === 1 && !leads[0]!.personName ? leads[0]! : null);
-      if (hier) return { lead: hier, firmenLeads: leads };
-      // Das Gateway nennt zu einem LinkedIn-Profil nur eine Firma. Wer zu zweien gehoert, kann der
-      // Lead der anderen sein; dann entscheiden Person oder Name samt Firma (PM-2027-0126).
+      const widerspruch = hier ? gleicheFirma(hier.companyName, firma) === false : false;
+      if (hier && !widerspruch) return { lead: hier, firmenLeads: leads, fraglich };
+      // Das Profil steht im Bestand bei einer anderen Firma, als der Dienst nennt. Wer zu zweien
+      // gehoert, kann der Lead der anderen sein; dann entscheiden Person oder Name samt Firma.
       const anderswo = await ueberAlle(true);
-      return { lead: anderswo, firmenLeads: anderswo ? [anderswo] : leads };
+      if (anderswo) return { lead: anderswo, firmenLeads: [anderswo], fraglich };
+      // Kein Lead bei der genannten Firma: Derselbe Mensch hier zaehlt (Dienste nennen Firmen oft anders
+      // als das Register), ein Lead nur fuer die Firma dagegen nicht.
+      // Steht die Firma des Ereignisses fest, ist ein Namensgleicher bei einer anderen kein Zweifelsfall.
+      return { lead: lead ?? null, firmenLeads: widerspruch && !lead ? [] : leads, fraglich: fraglich.filter((l) => gleicheFirma(l.companyName, firma) !== false) };
     }
-    if (!ziel.includes(" ")) return { lead: null, firmenLeads: [] };
+    if (!ziel.includes(" ")) return { lead: null, firmenLeads: [], fraglich };
     const lead = await ueberAlle(false);
-    return { lead, firmenLeads: lead ? [lead] : [] };
+    return { lead, firmenLeads: lead ? [lead] : [], fraglich };
   }
 
-  return async (e) => {
-    const art = dienstArt(e.typ);
-    const k = ereignisKurz(e) as { name?: string; firma?: string; linkedin?: string };
-    if (!art || !k.linkedin) return false;
-    const { lead, firmenLeads } = await findeLeads(e, k.name, k.firma);
-    if (!lead) log(`[strecke] Ereignis ${e.id} (${e.typ}) gehört zu keinem eigenen Lead${e.companyId ? `; das Profil ist bei ${e.companyId} hinterlegt` : ""}.`);
-    if (!lead && (art !== "antwort" || firmenLeads.length === 0)) return false;
+  const angaben = (e: Ereignis): { name?: string; firma?: string; linkedin?: string } => ereignisKurz(e) as { name?: string; firma?: string; linkedin?: string };
 
+  async function verarbeite(e: Ereignis): Promise<boolean> {
+    const art = dienstArt(e.typ);
+    const k = angaben(e);
+    if (!art || !k.linkedin) return false;
+    const { lead, firmenLeads, fraglich } = await findeLeads(e, k.name, k.firma);
+    if (!lead) log(`[strecke] Ereignis ${e.id} (${e.typ}) gehört zu keinem eigenen Lead${e.companyId ? `; das Profil ist bei ${e.companyId} hinterlegt` : ""}.`);
+    if (!lead && (art !== "antwort" || firmenLeads.length === 0)) return legeVor(e, art, k, fraglich);
+    const r = await schreibe(e, art, k, lead, firmenLeads);
+    return r ? true : lead ? false : legeVor(e, art, k, fraglich);
+  }
+
+  /** Passt nur der Name, entscheidet der Nutzer. Je Person und Art einmal, nicht je Ereignis. */
+  function legeVor(e: Ereignis, art: DienstArt, k: { name?: string; firma?: string; linkedin?: string }, fraglich: KontaktLead[]): boolean {
+    const erster = fraglich[0];
+    if (!erster) return false;
+    const dienst = deps.dienstName(e.dienst);
+    const wo = fraglich.slice(0, 3).map((l) => wer(l)).join("; ");
+    deps.melde({
+      companyId: erster.companyId, companyName: erster.companyName ?? erster.companyId,
+      schluessel: `strecke:zuordnen:${createHash("sha256").update(`${e.dienst}|${k.linkedin!.toLowerCase()}|${art === "antwort" ? e.id : "stand"}`).digest("hex").slice(0, 32)}`,
+      url: k.linkedin!, urlTitel: "Profil auf LinkedIn", dringend: art === "antwort",
+      titel: `Rückmeldung ohne eindeutigen Lead: ${k.name ?? "unbekannte Person"}`,
+      text: `${dienst} meldet „${typText(e.typ)}“ für ${k.name ?? "eine Person"}${k.firma ? ` (${k.firma})` : ""}. Dem Namen nach ${fraglich.length > 1 ? "passen mehrere Leads" : k.firma ? "passt dieser Lead, aber die Firma weicht ab" : "passt dieser Lead, aber eine Firma ist nicht genannt"}: ${wo}. Ich habe nichts eingetragen. Sag mir, zu welchem Lead es gehört, dann trage ich es nach.`,
+    });
+    return true;
+  }
+
+  async function schreibe(e: Ereignis, art: DienstArt, k: { name?: string; linkedin?: string }, lead: KontaktLead | null, firmenLeads: KontaktLead[]): Promise<{ r: MeldeAntwort; klasse: string | null } | null> {
+    if (!k.linkedin) return null;
     const zeitpunkt = ereignisZeit(e);
     const text = ereignisText(e);
     let ein: AntwortEinordnung | null = null;
@@ -136,7 +191,7 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
         : { klasse: "unklar", begruendung: `${deps.dienstName(e.dienst)} hat den Text der Antwort nicht mitgeschickt.`, quelle: "rueckfall" };
     }
     // Eine andere Person der Firma: Nur ein Widerspruch gilt fuer die ganze Firma.
-    if (!lead && ein?.klasse !== "widerspruch") return false;
+    if (!lead && ein?.klasse !== "widerspruch") return null;
     const ziel: KontaktLead = lead ?? { ...firmenLeads[0]!, personId: null, personName: k.name ?? null };
 
     const m: AktivitaetMeldung = {
@@ -148,12 +203,25 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
     try {
       r = await deps.client.melde(ziel.id, m);
     } catch (err) {
-      if (istNichtGefunden(err)) return false;
+      if (istNichtGefunden(err)) return null;
       throw err;
     }
     // Derselbe Beleg war schon festgehalten (doppelt zugestellt oder auf einem anderen Geraet verarbeitet).
     if (r.neu && ein) benachrichtige(ein, ziel, r, text, k.linkedin, m.beleg!);
-    return true;
+    return { r, klasse: ein?.klasse ?? null };
+  }
+
+  const nachtrag: EreignisNachtrag = {
+    async finde(e, leadId) {
+      const k = angaben(e);
+      if (!dienstArt(e.typ) || !k.linkedin) return null;
+      return leadId ? (await deps.client.lead(leadId)).lead : (await findeLeads(e, k.name, k.firma)).lead;
+    },
+    async halteFest(e, lead) {
+      const art = dienstArt(e.typ);
+      const r = art ? await schreibe(e, art, angaben(e), lead, [lead]) : null;
+      return r ? { neu: r.r.neu, lead: r.r.lead, klasse: r.klasse } : null;
+    },
   };
 
   function benachrichtige(ein: AntwortEinordnung, lead: KontaktLead, r: MeldeAntwort, text: string | null, profil: string, beleg: string): void {
@@ -169,6 +237,8 @@ export function dienstZuStrecke(deps: DienstAnbindungDeps): (e: Ereignis) => Pro
     else if (klasse === "absage") deps.melde({ ...basis, dringend: false, titel: `Absage: ${wer(lead)}`, text: `${zitat}Die Strecke ist für diesen Lead beendet.` });
     else deps.melde({ ...basis, dringend: true, titel: `Antwort braucht deine Einschätzung: ${wer(lead)}`, text: `${zitat}Einordnung: ${klasseName(klasse)}. Der Lead steht in deiner Prüfliste.${wo} ${ein.begruendung}`.trim() });
   }
+
+  return { verarbeite, nachtrag };
 }
 
 /** Zeitpunkt laut Dienst, sofern plausibel; sonst der Empfang. */

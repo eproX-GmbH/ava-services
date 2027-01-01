@@ -1,11 +1,12 @@
 // Ereignisse fremder Dienste (docs/PLAN_CLOSE_MCP.md, C4): was ueber den
 // Rueckkanal (Webhook) hereinkam, z. B. "Lead hat geantwortet" aus CompLeadly.
-// Lesend; auf Wunsch als gelesen markieren. Ohne Rueckkanal holt AVA den Stand
+// Lesend, auf Wunsch als gelesen markieren; dazu das Nachtragen an einem Lead der Kontaktstrecke. Ohne Rueckkanal holt AVA den Stand
 // ueber die Werkzeuge des Dienstes (mcp_<dienst>_…).
 
 import * as yup from "yup";
-import { defineTool } from "../define-tool";
+import { defineTool, userDeclined } from "../define-tool";
 import { gemeinteDienste } from "../../../shared/dienst-vorlagen";
+import type { EreignisNachtrag } from "../../kontaktstrecke/dienst-anbindung";
 import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 
@@ -100,6 +101,11 @@ export function typText(typ: string | null): string {
   return TYP_TEXT[key] ?? typ.replace(/[_.]+/g, " ");
 }
 
+function zeitText(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
 interface VerbundenerDienst {
   id: string;
   name: string;
@@ -134,16 +140,16 @@ function warumLeer(
   return `${args.dienst ? `Für „${args.dienst}“` : "Es"} ist kein Rückkanal eingerichtet. ${einrichten}`;
 }
 
-export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: () => { liste(): VerbundenerDienst[] } | null }): Tool[] {
+export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: () => { liste(): VerbundenerDienst[] } | null; getNachtrag?: () => EreignisNachtrag | null }): Tool[] {
   const ereignisse = defineTool({
     name: "dienst_ereignisse",
     summary: "Ereignisse verbundener Dienste (Rückkanal), z. B. 'Lead hat geantwortet' aus CompLeadly; neueste zuerst",
     category: "dienste",
     description:
       "Liest Ereignisse, die verbundene Dienste über ihren Rückkanal an AVA gemeldet haben (z. B. CompLeadly: Kontaktanfrage angenommen, Lead hat geantwortet, Nachricht gesendet). " +
-      "Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn die LinkedIn-Adresse einer Person im Bestand zugeordnet werden konnte (dann als [Name](company:<id>) verlinken); die Rohdaten stehen in `nutzlast`. " +
+      "Neueste zuerst, je Ereignis Typ, Name, Firma, Position, LinkedIn-Adresse, Zeit und, falls der Dienst ihn mitschickt, der Text der Antwort; companyId/personId, wenn sich Person und Firma im Bestand oder in einer Kontaktstrecke sicher zuordnen ließen (dann als [Name](company:<id>) verlinken; maßgeblich bleibt die `firma`, die der Dienst nennt); die Rohdaten stehen in `nutzlast`. " +
       "Ist für einen Dienst kein Rückkanal eingerichtet (kommt nichts an), den Stand über die Werkzeuge des Dienstes holen (mcp_<dienst>_…). " +
-      "Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt.",
+      "Mit gelesenMarkieren=true gelten die gelieferten Ereignisse danach als erledigt. Fehlt ein Ereignis beim Lead einer Kontaktstrecke, trägt dienst_ereignis_zuordnen es nach.",
     parameters: {
       type: "object",
       properties: {
@@ -196,5 +202,75 @@ export function buildDiensteTools(ctx: { gateway: GatewayClient; getDienste?: ()
     },
     preview: (r) => `${r.anzahl} Ereignisse`,
   });
-  return [ereignisse];
+
+  const zuordnen = defineTool({
+    name: "dienst_ereignis_zuordnen",
+    summary: "Ereignisse eines Dienstes (Rückkanal) bei einem Lead der Kontaktstrecke nachtragen, auch ältere und falsch zugeordnete",
+    category: "dienste strecke nachtragen zuordnen",
+    description:
+      "Trägt Ereignisse aus dem Rückkanal nachträglich beim richtigen Lead einer Kontaktstrecke ein und schreibt dessen Stand fort: wenn AVA sie keinem Lead zuordnen konnte, sie der falschen Firma zugeordnet hat oder sie vor dem Lead eintrafen. " +
+      "Ohne leadId sucht AVA den Lead selbst (Firma laut Dienst, Person, Name); ist keiner eindeutig, leadId angeben (strecke_leads). Die Kennungen der Ereignisse liefert dienst_ereignisse. " +
+      "Es wird nichts versendet und beim Dienst nichts geändert. Was beim Lead schon steht, zählt nicht doppelt. Eine Antwort wird eingeordnet wie sonst auch: Interesse hält den Lead an, ein Widerspruch setzt eine Kontaktsperre.",
+    parameters: {
+      type: "object",
+      properties: {
+        ereignisIds: { type: "array", items: { type: "string" }, description: "Kennungen der Ereignisse (id aus dienst_ereignisse), höchstens 50" },
+        leadId: { type: "string", description: "Lead, zu dem sie gehören; ohne Angabe sucht AVA ihn" },
+      },
+      required: ["ereignisIds"],
+    },
+    schema: yup.object({
+      ereignisIds: yup.array().of(yup.string().trim().max(80).required()).min(1).max(50).required(),
+      leadId: yup.string().trim().max(80).optional(),
+    }),
+    run: async (args, c) => {
+      const nachtrag = ctx.getNachtrag?.();
+      if (!nachtrag) return { error: "Die Kontaktstrecken sind noch nicht geladen. Gleich noch einmal versuchen." };
+      const alle = (await ctx.gateway.request<{ ereignisse?: Ereignis[] }>("/v1/dienste/ereignisse", { query: { limit: "200" }, signal: c.signal })).ereignisse ?? [];
+      const ids = new Set(args.ereignisIds);
+      // Aelteste zuerst: angefragt, angenommen, gesendet, geantwortet.
+      const gewaehlt = alle.filter((e) => ids.has(e.id)).sort((a, b) => a.empfangenAt.localeCompare(b.empfangenAt));
+      const fehlt = args.ereignisIds.filter((id) => !gewaehlt.some((e) => e.id === id));
+      const plan: Array<{ e: Ereignis; lead: NonNullable<Awaited<ReturnType<EreignisNachtrag["finde"]>>> }> = [];
+      const offen: Array<Record<string, unknown>> = fehlt.map((id) => ({ id, grund: "Unter den letzten 200 Ereignissen nicht gefunden." }));
+      for (const e of gewaehlt) {
+        const lead = await nachtrag.finde(e, args.leadId);
+        if (lead) plan.push({ e, lead });
+        else offen.push({ id: e.id, was: typText(e.typ), grund: "Kein eindeutiger Lead, oder das Ereignis ist für eine Strecke ohne Bedeutung. Mit leadId lässt sich der Lead nennen." });
+      }
+      if (plan.length === 0) return { eingetragen: 0, offen };
+      const wer = (l: (typeof plan)[number]["lead"]): string => [l.personName, l.companyName ?? l.companyId].filter(Boolean).join(", ");
+      const zeile = ({ e, lead }: (typeof plan)[number]): string => {
+        const k = ereignisKurz(e) as { name?: string; firma?: string };
+        return `${zeitText(e.empfangenAt)} ${typText(e.typ)}: ${[k.name, k.firma].filter(Boolean).join(", ") || "ohne Namen"} → ${wer(lead)}`;
+      };
+      const wahl = await c.ui.confirmAction(
+        {
+          kind: "additive",
+          prompt: `${plan.length === 1 ? "Dieses Ereignis" : `Diese ${plan.length} Ereignisse`} beim Lead nachtragen?\n\n${plan.slice(0, 12).map(zeile).join("\n")}${plan.length > 12 ? `\n… und ${plan.length - 12} weitere` : ""}\n\nEs wird nichts versendet. Eine Antwort kann den Lead anhalten oder beenden.`,
+          confirmValue: "ja",
+          options: [{ value: "ja", label: "Nachtragen" }, { value: "nein", label: "Abbrechen" }],
+        },
+        c.signal,
+      );
+      if (wahl !== "ja") return userDeclined("Ereignisse nachtragen");
+      const ergebnis: Array<Record<string, unknown>> = [];
+      let neu = 0;
+      for (const { e, lead } of plan) {
+        try {
+          const r = await nachtrag.halteFest(e, lead);
+          if (!r) offen.push({ id: e.id, was: typText(e.typ), grund: "Ließ sich nicht eintragen." });
+          else {
+            if (r.neu) neu++;
+            ergebnis.push({ id: e.id, was: typText(e.typ), leadId: r.lead.id, lead: wer(r.lead), companyId: r.lead.companyId, stand: r.lead.status, ...(r.klasse ? { einordnung: r.klasse } : {}), ...(r.neu ? {} : { hinweis: "stand schon beim Lead" }) });
+          }
+        } catch (err) {
+          offen.push({ id: e.id, was: typText(e.typ), grund: (err instanceof Error ? err.message : String(err)).slice(0, 300) });
+        }
+      }
+      return { eingetragen: neu, ergebnis, ...(offen.length > 0 ? { offen } : {}) };
+    },
+    preview: (r) => ("error" in r ? `Fehler: ${String(r.error)}` : "userDeclined" in r ? "abgebrochen" : `${r.eingetragen} nachgetragen`),
+  });
+  return [ereignisse, zuordnen];
 }

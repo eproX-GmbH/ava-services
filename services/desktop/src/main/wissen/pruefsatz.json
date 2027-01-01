@@ -2004,5 +2004,30 @@
       "verbindung-trennen",
       "dienste-verwalten"
     ]
+  },
+  {
+    "frage": "ich schaffe heute keinen anruf mehr, leg alle auf morgen",
+    "erwartet": "heute-liste-alle-verschieben"
+  },
+  {
+    "frage": "welche firmen sind in meinem workflow nicht fertig geworden",
+    "erwartet": [
+      "workflow-laeufe-pruefen",
+      "workflow-alle-abwarten"
+    ]
+  },
+  {
+    "frage": "der registerabruf ist gescheitert, versucht ava es noch mal",
+    "erwartet": [
+      "verarbeitung-haengt",
+      "quelle-nicht-erreichbar"
+    ]
+  },
+  {
+    "frage": "trag die compleadly ereignisse beim lead nach",
+    "erwartet": [
+      "compleadly-rueckmeldungen",
+      "kontaktstrecke-antworten"
+    ]
   }
 ]

@@ -27,6 +27,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import dagre from "dagre";
+import { offeneFirmaSatz, unvollstaendigKurz } from "../../../shared/workflow-types";
 import type {
   WorkflowItem,
   WorkflowCatalogEntry,
@@ -973,7 +974,7 @@ export function WorkflowEditor(): JSX.Element {
       {notice && <div className="radar-notice wf-editor__notice">{notice}</div>}
       {shownExecution && (
         <div className={`wf-runhead wf-runhead--${shownExecution.status}`}>
-          {statusPill(shownExecution.status, shownExecution.ziel)}
+          {statusPill(shownExecution.status, shownExecution.ziel, shownExecution.unvollstaendig)}
           <span className="wf-runhead__titel">
             <strong>{shownExecution.dryRun ? "Trockenlauf" : "Lauf"}</strong> {zeitpunktText(shownExecution.startedAt)}
           </span>
@@ -1035,6 +1036,20 @@ export function WorkflowEditor(): JSX.Element {
               <AlertIcon size={14} />
               <span>{shownExecution.error}</span>
             </span>
+          )}
+          {(shownExecution.unvollstaendig?.length ?? 0) > 0 && (
+            <div className="wf-offen">
+              <strong>{unvollstaendigKurz(shownExecution.unvollstaendig)}</strong>
+              <ul>
+                {shownExecution.unvollstaendig!.map((f) => (
+                  <li key={`${f.transactionId}:${f.companyId}`}>
+                    <Link to={`/companies/${encodeURIComponent(f.companyId)}`}>{f.name ?? f.companyId}</Link>
+                    <span className="wf-offen__stufen">{f.stufen.join(", ")}</span>
+                    <span>{offeneFirmaSatz(f) || "Ohne Angabe des Grundes."}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       )}
@@ -1533,7 +1548,7 @@ export function WorkflowEditor(): JSX.Element {
                       </span>
                       <span className="org-row__meta">{ex.summary ?? ex.error ?? ""}</span>
                     </div>
-                    <div className="org-row__actions">{statusPill(ex.status, ex.ziel)}</div>
+                    <div className="org-row__actions">{statusPill(ex.status, ex.ziel, ex.unvollstaendig)}</div>
                   </button>
                 ))}
               </div>

@@ -33,7 +33,7 @@ export class DienstEreignisseWaechter {
       log?: (m: string) => void;
       /** Workflow-Ausloeser "dienst.ereignis" (ein Ereignis = ein Lauf). */
       workflowEreignis?: (payload: Record<string, unknown>) => void;
-      /** true = einem Lead der Kontaktstrecke zugeordnet und dort festgehalten. Wirft, wenn es spaeter erneut versucht werden soll. */
+      /** true = bei einem Lead der Kontaktstrecke festgehalten oder zur Pruefung vorgelegt. Wirft, wenn es spaeter erneut versucht werden soll. */
       strecke?: (e: Ereignis) => Promise<boolean>;
     },
   ) {}
@@ -109,7 +109,7 @@ export class DienstEreignisseWaechter {
         }
       }
       await this.deps.gateway.request("/v1/dienste/ereignisse/gelesen", { method: "POST", body: { ids: liste.map((e) => e.id) } }).catch(() => undefined);
-      this.deps.log?.(`[dienst-ereignisse] ${liste.length} Ereignisse verarbeitet: ${liste.length - uebrig.length} in einer Strecke festgehalten, ${uebrig.length} gemeldet (${[...new Set(liste.map((e) => `${e.dienst}/${e.typ ?? "?"}`))].join(", ")})`);
+      this.deps.log?.(`[dienst-ereignisse] ${liste.length} Ereignisse verarbeitet: ${liste.length - uebrig.length} für eine Strecke erledigt, ${uebrig.length} gemeldet (${[...new Set(liste.map((e) => `${e.dienst}/${e.typ ?? "?"}`))].join(", ")})`);
     } catch (err) {
       this.deps.log?.(`[dienst-ereignisse] ${err instanceof Error ? err.message : String(err)}`);
     } finally {

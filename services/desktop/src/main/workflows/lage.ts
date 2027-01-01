@@ -6,6 +6,7 @@ import type { WorkflowDefinition, WorkflowExecution, WorkflowNode } from "../../
 import { HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe, type HeuteAblaufFertig, type HeuteAblaufLaufend } from "../../shared/heute-types";
 import { lesbarerFehler } from "../transaction-pipeline";
 import { engstelleText, ersteEngstelle } from "./engstelle";
+import { unvollstaendigText } from "../../shared/workflow-types";
 
 const HOECHSTENS_LAUFEND = 4;
 const HOECHSTENS_KUERZLICH = 4;
@@ -111,6 +112,7 @@ export function ablaufLage(e: AblaufLageEingabe): HeuteAblaeufe {
     }
     const f = ergebnis === "fehler" ? lesbarerLaufFehler(ex.error) : null;
     // Erfolgreich beendet, aber ein Schritt hat alles verworfen (z. B. keine Mail verschickt).
+    const unvollstaendig = ergebnis === "erfolg" ? unvollstaendigText(ex.unvollstaendig) : null;
     const enge = ergebnis === "erfolg" ? ersteEngstelle(ex, ex.snapshot?.nodes ?? defs.get(ex.workflowId)?.nodes ?? []) : null;
     gruppen.set(schluessel, {
       workflowId: ex.workflowId,
@@ -120,7 +122,7 @@ export function ablaufLage(e: AblaufLageEingabe): HeuteAblaeufe {
       anzahl: (bisher?.anzahl ?? 0) + 1,
       beendetAm: ende,
       schritt: f?.schritt ?? null,
-      text: f?.text ?? (enge ? `${engstelleText(enge)}.` : null),
+      text: f?.text ?? (unvollstaendig ? `${unvollstaendig}.` : null) ?? (enge ? `${engstelleText(enge)}.` : null),
     });
   }
   // Fehler zuerst: sie brauchen den Blick eher als ein Erfolg.

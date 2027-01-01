@@ -15,7 +15,8 @@
 import { bewertePipeline, fetchPipeline, gescheitertText, WIEDERHOLUNG_FRIST_ALLE_MS, WIEDERHOLUNG_FRIST_EINZELN_MS, type VorgangsBefund } from "../transaction-pipeline";
 import { PIPELINE_STAGES, STAGE_LABELS, downstreamNodes, nodeRequirementsMitSub, waitStages, type PipelineStage } from "../../shared/workflow-dependencies";
 import { randomUUID } from "node:crypto";
-import { zielVerfehltText, type WorkflowWaiting } from "../../shared/workflow-types";
+import { offeneFirmaSatz, unvollstaendigKurz, unvollstaendigText, zielVerfehltText, type WorkflowWaiting } from "../../shared/workflow-types";
+import { merkeOffeneFirmen, offeneFirmenAus } from "./offene-firmen";
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { ToolContext } from "../agent/types";
 import { TROCKENLAUF_OHNE_SCHREIBEN, UiBridge, autonomyCovers, trockenlaufAntwort, type ActionKind, type RemoteAskHandler } from "../agent/ui-bridge";
@@ -237,6 +238,7 @@ export class WorkflowRunner {
     const weitergegeben = [...bereits, ...neu.map((f) => f.companyId)];
     const fertigJetzt = befund.abgeschlossen || fristAbgelaufen;
     const warten: WorkflowWaiting | null = fertigJetzt ? null : { ...w, weitergegeben, fertig: weitergegeben.length, offen: offenFirmen };
+    merkeOffeneFirmen(stored, w.transactionId, offeneFirmenAus(befund, stufen, weitergegeben, fristAbgelaufen));
     const gescheitert = gescheitertText(neu, stufen);
     const hinweisStand = fertigJetzt
       ? fristAbgelaufen && !befund.abgeschlossen
@@ -534,6 +536,7 @@ export class WorkflowRunner {
       this.running.delete(execution.id);
       if (execution.status !== "waiting") execution.finishedAt = new Date().toISOString();
       else execution.finishedAt = undefined;
+      await this.benenneOffene(ctx);
       execution.summary = this.summarize(ctx);
       if (opts.company?.companyId || opts.company?.discoveryId) {
         state.scopeRuns[opts.company.companyId ? `companyId:${opts.company.companyId}` : `discoveryId:${opts.company.discoveryId}`] = execution.startedAt;
@@ -561,12 +564,13 @@ export class WorkflowRunner {
         }
       }
       if (def.settings.notifyOnFinish && depth === 0 && opts.trigger !== "test" && execution.status !== "waiting") {
-        const verfehlt = zielVerfehltText(execution.status, execution.ziel);
+        const verfehlt = zielVerfehltText(execution.status, execution.ziel) ?? (execution.status === "success" ? unvollstaendigKurz(execution.unvollstaendig) : null);
+        const gruende = (execution.unvollstaendig ?? []).slice(0, 5).map((f) => `${f.name ?? f.companyId} (${f.stufen.join(", ")}): ${offeneFirmaSatz(f) || "ohne Angabe des Grundes."}`);
         const mailCap = execution.status === "error" && (execution.error ?? "").startsWith(MAIL_CAP_FEHLER);
         this.deps.notify({
           art: execution.status === "error" ? "fehler" : "fertig",
           title: `Workflow „${def.name}“ ${statusText(execution.status)}${verfehlt ? `: ${verfehlt}` : ""}`,
-          body: execution.summary ?? "",
+          body: [execution.summary ?? "", ...gruende].filter(Boolean).join("\n"),
           workflowId: def.id,
           executionId: execution.id,
           ...(mailCap ? { dedupKey: `${def.id}:mailcap:${new Date().toISOString().slice(0, 10)}` } : {}),
@@ -1111,6 +1115,7 @@ export class WorkflowRunner {
           const offenFirmen = befund.firmen.filter((f) => !f.stufenFertig).length + Math.max(0, befund.gesamt - befund.firmen.length);
           const gescheitert = gescheitertText(neu, w.stufen);
           if (run && gescheitert) (run.hinweise ??= []).push(gescheitert);
+          merkeOffeneFirmen(ctx.execution, txId, offeneFirmenAus(befund, w.stufen, weitergegeben, fristAbgelaufen));
           if (befund.abgeschlossen || fristAbgelaufen) {
             ctx.warten = null;
             if (run) (run.hinweise ??= []).push(gewartet, fristAbgelaufen && !befund.abgeschlossen ? `Frist von ${maxDays} Tagen abgelaufen: ${offenFirmen} Firmen offen — Lauf endet mit den fertigen Firmen.` : `Alle ${befund.gesamt} Firmen verarbeitet.`);
@@ -1657,6 +1662,21 @@ export class WorkflowRunner {
     return name;
   }
 
+  /** Firmennamen fuer den Abschlussbericht; ohne Namen bleibt die Kennung stehen. Haelt das Ende nie auf. */
+  private async benenneOffene(ctx: RunContext): Promise<void> {
+    const node = ctx.def.nodes.find((n) => n.type === "trigger") ?? ctx.def.nodes[0];
+    if (!node) return;
+    const ohne = (ctx.execution.unvollstaendig ?? []).filter((f) => !f.name).slice(0, 20);
+    if (ohne.length === 0 || ctx.signal.aborted) return;
+    const namen = Promise.all(ohne.map(async (f) => {
+      const name = await this.firmenName(ctx, node, f.companyId).catch(() => null);
+      if (name) f.name = name;
+    }));
+    let uhr: NodeJS.Timeout | undefined;
+    await Promise.race([namen, new Promise((r) => (uhr = setTimeout(r, 15_000)))]);
+    clearTimeout(uhr);
+  }
+
   private summarize(ctx: RunContext): string {
     const runs = Object.entries(ctx.execution.nodeRuns);
     const last = runs.at(-1);
@@ -1666,6 +1686,8 @@ export class WorkflowRunner {
     const ziel = ctx.execution.ziel;
     const verfehlt = ziel !== undefined && ziel.erreicht < ziel.gewuenscht;
     if (verfehlt) parts.push((ziel.hinweis ?? `${ziel.erreicht} von ${ziel.gewuenscht} übernommen`).replace(/\.$/, ""));
+    const unvollstaendig = unvollstaendigText(ctx.execution.unvollstaendig);
+    if (unvollstaendig) parts.push(unvollstaendig);
     parts.push(`${runs.length} Schritte`);
     if (last) parts.push(`zuletzt „${last[0]}“ (${last[1].at(-1)?.outputItems.reduce((a, b) => a + b, 0) ?? 0} Items)`);
     if (ctx.mailsSent > 0) parts.push(`${ctx.mailsSent} Mails`);

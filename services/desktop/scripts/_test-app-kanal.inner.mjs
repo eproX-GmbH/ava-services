@@ -52,6 +52,7 @@ const kanal = new AppKanal({
     // Heute-Liste (docs/PLAN_DASHBOARD.md, H7): nachgebaut, die echte Logik prueft test-heute.
     heute: {
       liste: () => ({ eintraege: heuteEintraege.map((id) => ({ id })), wartend: heuteEintraege.length, stand: null, startansicht: true }),
+      anrufeSpaeter: (e) => (Array.isArray(e.ids) && e.ids.length && e.bis ? { verschoben: e.ids.length, nichtMehrOffen: 0, wiederAb: e.bis, liste: { eintraege: [], wartend: 0 } } : null),
       rueckmeldung: (id, eingabe) => { heuteRueck.push([id, eingabe]); heuteEintraege = heuteEintraege.filter((x) => x !== id); return { eintraege: heuteEintraege.map((x) => ({ id: x })), wartend: heuteEintraege.length }; },
     },
   },
@@ -165,6 +166,10 @@ ok(frames.some((f) => f.kanal === "app" && f.ereignis.art === "durchlauf" && !f.
   const nach = await kanal.anfrage("heute_rueckmeldung", { id: "h1", rueckmeldung: { art: "erledigt" } });
   ok(nach.wartend === 1 && heuteRueck.length === 1 && heuteRueck[0][0] === "h1" && heuteRueck[0][1].art === "erledigt", "Heute-Liste: Rückmeldung kommt mit Eintrag und Art an");
   const vorher = frames.length;
+  const alle = await kanal.anfrage("heute_anrufe_spaeter", { ids: ["h1", "h2"], bis: "2027-01-02T00:00:00.000Z" });
+  ok(alle.verschoben === 2 && alle.liste.wartend === 0, "Heute-Liste: alle Anrufe auf morgen mit einer Anfrage");
+  const leer = await kanal.anfrage("heute_anrufe_spaeter", {}).then(() => null, (e) => e);
+  ok(leer?.code === "ungueltig", "Heute-Liste: Verschieben ohne Anrufe wird abgelehnt");
   kanal.heuteGeaendert();
   const ereignis = frames.slice(vorher).find((f) => f.kanal === "app" && f.ereignis.art === "heute");
   ok(ereignis && ereignis.ereignis.wartend === 1, "Heute-Liste: Ereignis mit der Zahl der wartenden Einträge");

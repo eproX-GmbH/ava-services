@@ -62,6 +62,7 @@ export function WorkflowRuns(): JSX.Element {
   );
 
   const verfehlt = useMemo(() => rows.filter((r) => zielVerfehltText(r.status, r.ziel)).length, [rows]);
+  const unvollstaendig = useMemo(() => rows.filter((r) => r.status === "success" && !zielVerfehltText(r.status, r.ziel) && (r.unvollstaendig?.length ?? 0) > 0).length, [rows]);
   const zaehler = useMemo(() => {
     const z = { success: 0, error: 0, running: 0, waiting: 0, cancelled: 0 } as Record<string, number>;
     for (const r of rows) z[r.status] = (z[r.status] ?? 0) + 1;
@@ -78,7 +79,7 @@ export function WorkflowRuns(): JSX.Element {
             {rows.length > 0 && (
               <>
                 {" "}
-                {rows.length} Läufe · {(zaehler.success ?? 0) - verfehlt} erfolgreich ·{verfehlt > 0 ? ` ${verfehlt} mit weniger Firmen als bestellt ·` : ""} {zaehler.error ?? 0} Fehler · {(zaehler.running ?? 0) + (zaehler.waiting ?? 0)} aktiv
+                {rows.length} Läufe · {(zaehler.success ?? 0) - verfehlt - unvollstaendig} erfolgreich ·{verfehlt > 0 ? ` ${verfehlt} mit weniger Firmen als bestellt ·` : ""}{unvollstaendig > 0 ? ` ${unvollstaendig} mit unvollständigen Firmen ·` : ""} {zaehler.error ?? 0} Fehler · {(zaehler.running ?? 0) + (zaehler.waiting ?? 0)} aktiv
               </>
             )}
           </p>
@@ -159,7 +160,7 @@ export function WorkflowRuns(): JSX.Element {
                       {fehler > 0 && <span className="muted"> · {fehler} Fehler</span>}
                     </td>
                     <td>
-                      {statusPill(ex.status, ex.ziel)}
+                      {statusPill(ex.status, ex.ziel, ex.unvollstaendig)}
                       {ex.waiting && <span className="muted small"> {wartetText(ex.waiting)}</span>}
                     </td>
                     <td className="wf-runs__summary" title={ex.error ?? ex.summary ?? ""}>

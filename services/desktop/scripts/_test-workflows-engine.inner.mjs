@@ -576,10 +576,30 @@ console.log("Gescheiterte Schritte, die AVA noch wiederholt (PM-2026-0122)");
     const hinweise = Object.values(ex2.nodeRuns).flat().flatMap((r) => r.hinweise ?? []).join(" ");
     check(/Endgültig gescheitert: s3 \(Handelsregister\)/.test(hinweise) && !/s2 \(/.test(hinweise), `${art}: Bericht nennt den endgültigen Fall: ${hinweise}`);
     check((await runner.continueWaiting(def, executions.get(ex1.id))) === null, `${art}: danach kein weiterer Durchgang`);
+    // Abschlussbericht (PM-2026-0123): die Firma steht mit Schritt und Grund vorn in der Zusammenfassung.
+    const fehlt = ex2.unvollstaendig ?? [];
+    check(fehlt.length === 1 && fehlt[0].companyId === "s3" && fehlt[0].stand === "gescheitert" && fehlt[0].stufen.join() === "Handelsregister" && /^1 Firma nicht vollständig: /.test(ex2.summary) && /\(Handelsregister\)/.test(ex2.summary), `${art}: Abschluss nennt die offene Firma: ${ex2.summary}`);
   }
   globalThis.__streamPipeline = stand(rowFor("s1", { structuredContent: zeit(72 * H + 3 * H) }));
   const spaet = bewertePipeline(globalThis.__streamPipeline, register, lange).firmen;
   const { gescheitertText } = await load("../src/main/transaction-pipeline.ts");
+  const { offeneFirmenAus, merkeOffeneFirmen } = await load("../src/main/workflows/offene-firmen.ts");
+  const { offeneFirmaSatz, unvollstaendigText, unvollstaendigKurz } = await load("../src/shared/workflow-types.ts");
+  const bef = (...rows) => bewertePipeline(stand(...rows), register, lange);
+  const offen1 = offeneFirmenAus(bef(rowFor("s1", { structuredContent: zeit(75 * H) }), rowFor("s2", { structuredContent: cell("in_progress") }), rowFor("s3")), register, ["s1", "s3"], false);
+  check(offen1.length === 1 && offen1[0].stand === "wiederholung", `noch wartende Firmen zählen vor Ablauf der Frist nicht: ${JSON.stringify(offen1)}`);
+  const offen2 = offeneFirmenAus(bef(rowFor("s2", { structuredContent: cell("in_progress") }), rowFor("s3")), register, ["s3"], true);
+  check(offen2.length === 1 && offen2[0].companyId === "s2" && offen2[0].stand === "offen" && /noch nicht fertig/.test(offeneFirmaSatz({ ...offen2[0], transactionId: "t" })), "am Ende der Frist zählen auch die übrigen");
+  const lauf = { unvollstaendig: [{ companyId: "x", name: "Alt GmbH", stufen: ["Website"], stand: "gescheitert", transactionId: "a" }] };
+  merkeOffeneFirmen(lauf, "b", offen1);
+  check(lauf.unvollstaendig.length === 2, "zweiter Vorgang im selben Lauf kommt dazu");
+  merkeOffeneFirmen(lauf, "a", [{ companyId: "x", stufen: ["Website"], stand: "gescheitert" }]);
+  check(lauf.unvollstaendig.find((f) => f.companyId === "x").name === "Alt GmbH", "bekannter Name bleibt");
+  merkeOffeneFirmen(lauf, "a", []); merkeOffeneFirmen(lauf, "b", []);
+  check(!("unvollstaendig" in lauf), "gelingt ein Schritt später doch, fällt die Firma heraus");
+  const viele = Array.from({ length: 5 }, (_, i) => ({ companyId: `c${i}`, name: `Firma ${i}`, stufen: ["Website"], stand: "gescheitert", transactionId: "t" }));
+  check(unvollstaendigText(viele) === "5 Firmen nicht vollständig: Firma 0 (Website), Firma 1 (Website), Firma 2 (Website) und 2 weitere" && unvollstaendigKurz([]) === null, `Kurzfassung: ${unvollstaendigText(viele)}`);
+  check(offeneFirmaSatz({ stand: "wiederholung", grund: "Portal war nicht erreichbar. AVA versucht es später erneut.", stufen: [], companyId: "c", transactionId: "t" }) === "Portal war nicht erreichbar. AVA versucht es später erneut." && offeneFirmaSatz({ stand: "wiederholung", grund: "Zeitlimit", stufen: [], companyId: "c", transactionId: "t" }) === "Zeitlimit. AVA versucht es von selbst weiter.", "Grund und Ausblick, nicht doppelt");
   check(/Trotz Wiederholungen noch nicht gelungen: s1 \(Handelsregister\)/.test(gescheitertText(spaet, register)), `nach Ablauf der Frist offen benannt: ${gescheitertText(spaet, register)}`);
 }
 

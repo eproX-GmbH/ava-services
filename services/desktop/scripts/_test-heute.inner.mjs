@@ -269,6 +269,77 @@ await pruefe("Entscheidung laesst sich zurueckstellen und kommt wieder, wenn es 
   await d.fertig();
   assert.equal(d.liste().eintraege[0].anzahl, 5);
 });
+await pruefe("Alle Anrufe auf morgen: nur Anrufe, auch verdeckte Anlaesse derselben Firma, 0 Uhr, ein Ereignis", async () => {
+  const { d, zeit, geaendert, signale } = dienst(
+    [meldung({}), meldung({ kind: "job-posting", headline: "Musterwerk sucht Vertrieb", createdAt: vor(2) }), meldung({ companyId: "F2", companyName: "Zweite GmbH" })],
+    { entscheidungen: entscheidungen() },
+  );
+  await d.abgleichen();
+  const anrufe = d.liste().eintraege.filter((e) => e.art === "anruf");
+  assert.equal(anrufe.length, 2);
+  const vorher = geaendert();
+  const morgen = new Date(JETZT + TAG);
+  const r = d.anrufeSpaeter([...anrufe.map((e) => e.id), "lead", "gibt-es-nicht"], morgen.toISOString());
+  assert.equal(r.verschoben, 2);
+  assert.equal(r.nichtMehrOffen, 1);
+  assert.equal(r.fehler, undefined);
+  // Der zweite Anlass von Musterwerk rueckt nicht nach; die Entscheidungen bleiben alle.
+  assert.deepEqual(r.liste.eintraege.map((e) => e.art).sort(), ["freigabe", "lead", "radar"]);
+  assert.equal(geaendert(), vorher + 1);
+  assert.deepEqual(signale, []);
+  const ab = new Date(r.wiederAb);
+  assert.deepEqual([ab.getHours(), ab.getMinutes(), ab.getDate()], [0, 0, morgen.getDate()]);
+  zeit.jetzt = ab.getTime() + 1000;
+  assert.equal(d.liste().eintraege.filter((e) => e.art === "anruf").length, 2);
+});
+await pruefe("Alle Anrufe auf morgen: neu dazugekommene bleiben; ohne Speichern bleibt alles, wo es war", async () => {
+  const { chmodSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const alerts = [meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH" })];
+  const { d } = dienst(alerts);
+  await d.abgleichen();
+  const gesehen = d.liste().eintraege.map((e) => e.id);
+  alerts.push(meldung({ companyId: "F3", companyName: "Dritte GmbH" }));
+  await d.abgleichen();
+  const r = d.anrufeSpaeter(gesehen, new Date(JETZT + TAG).toISOString());
+  assert.equal(r.verschoben, 2);
+  assert.deepEqual(r.liste.eintraege.map((e) => e.companyId), ["F3"]);
+  const nochmal = d.anrufeSpaeter(gesehen, new Date(JETZT + TAG).toISOString());
+  assert.deepEqual([nochmal.verschoben, nochmal.nichtMehrOffen], [0, 2]);
+  const dir = mkdtempSync(join(tmpdir(), "heute-voll-"));
+  const z = new D.HeuteDienst({ dir, alerts: () => alerts, kontakte: async () => kontakte, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => undefined, jetzt: () => JETZT });
+  await z.abgleichen();
+  chmodSync(dir, 0o500);
+  const f = z.anrufeSpaeter(z.liste().eintraege.map((e) => e.id), new Date(JETZT + TAG).toISOString());
+  chmodSync(dir, 0o700);
+  assert.equal(f.verschoben, 0);
+  assert.match(f.fehler, /nicht speichern/);
+  assert.equal(f.liste.eintraege.length, 3);
+});
+await pruefe("Alle Anrufe auf morgen im Chat: eine Bestaetigung mit Namen, erst nach Ja, Antwort mit Anzahl und Tag", async () => {
+  const H0 = await import("../src/main/agent/tools/heute.ts");
+  const H = H0.default ?? H0;
+  const { d } = dienst([meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH" })], { entscheidungen: entscheidungen(), jetzt: undefined });
+  await d.abgleichen();
+  const werkzeug = H.buildHeuteTools({ get: () => d, settings: () => null, erlaubt: () => true }).find((t) => t.name === "heute_rueckmeldung");
+  const fragen = [];
+  const kontext = (antwort) => ({ signal: new AbortController().signal, log: () => {}, ui: { confirmAction: async (x) => { fragen.push(x); return antwort; } } });
+  assert.match((await werkzeug.run(werkzeug.parseArgs({ art: "erledigt", alleAnrufe: true }), kontext("ja"))).error, /nur zurückstellen/);
+  const args = werkzeug.parseArgs({ art: "spaeter", alleAnrufe: true });
+  assert.equal((await werkzeug.run(args, kontext("nein"))).abgebrochen, true);
+  assert.equal(d.liste().eintraege.length, 5);
+  const ja = await werkzeug.run(args, kontext("ja"));
+  assert.equal(fragen.length, 2);
+  assert.match(fragen[0].prompt, /Alle 2 Anrufe zurückstellen/);
+  assert.match(fragen[0].prompt, /Zweite GmbH/);
+  assert.match(fragen[0].prompt, /Freigaben, Leads und Radar bleiben stehen/);
+  assert.equal(ja.verschoben, 2);
+  assert.match(ja.text, /^2 Anrufe stehen ab .+, 0 Uhr, wieder auf der Liste\.$/);
+  assert.equal(ja.eintraege.filter((e) => e.art === "anruf").length, 0);
+  assert.equal((await werkzeug.run(args, kontext("ja"))).verschoben, 0);
+  assert.equal(fragen.length, 2);
+});
 await pruefe("keine Obergrenze, Arten aus der Einstellung; aus oder gesperrt heisst leere Liste", async () => {
   // Ein alter Wert „hoechstens“ aus einer gespeicherten Einstellung bleibt ohne Wirkung.
   let e = { ...STD, hoechstens: 2 };

@@ -36,6 +36,15 @@ export function terminTag(d: Date, jetzt: Date = new Date()): string {
   return `${WOCHENTAGE[d.getDay()]}, ${d.getDate()}.${d.getMonth() + 1}.${jahr}`;
 }
 
+/** Der eine Satz nach „Alle Anrufe auf morgen“ (PM-2027-0124), gleich in Liste, Chat und Web-App. */
+export function sammelText(r: { verschoben: number; nichtMehrOffen: number; wiederAb: string; fehler?: string }, jetzt: Date = new Date()): string {
+  if (r.fehler) return r.fehler;
+  const rest = r.nichtMehrOffen > 0 ? ` ${r.nichtMehrOffen === 1 ? "Ein Anruf war" : `${r.nichtMehrOffen} Anrufe waren`} schon nicht mehr offen.` : "";
+  if (r.verschoben === 0) return `Kein Anruf verschoben.${rest}`;
+  const wann = terminText(new Date(r.wiederAb), jetzt);
+  return `${r.verschoben === 1 ? "Ein Anruf steht" : `${r.verschoben} Anrufe stehen`} ${wann}, wieder auf der Liste.${rest}`;
+}
+
 /** „ab Di., 29.12., 0 Uhr“ */
 export function terminText(d: Date, jetzt: Date = new Date()): string {
   const uhr = d.getMinutes() === 0 ? `${d.getHours()} Uhr` : `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")} Uhr`;

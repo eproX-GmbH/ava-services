@@ -36,7 +36,7 @@ import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "..
 import { angabenAusEntscheider } from "../main/heute/angaben";
 import { StreckenClient, beiAktivitaet } from "../main/kontaktstrecke/client";
 import { verfolgungZuStrecke, type StreckenMeldung } from "../main/kontaktstrecke/verfolgung-anbindung";
-import { dienstZuStrecke } from "../main/kontaktstrecke/dienst-anbindung";
+import { dienstZuStrecke, ereignisNachtrag, type DienstAnbindungDeps, type EreignisNachtrag } from "../main/kontaktstrecke/dienst-anbindung";
 import { MailVerfolgung } from "../main/mail-entwurf/verfolgung/dienst";
 import { DokumentAblage } from "../main/dokument/ablage";
 import { verfolgungModell } from "../main/mail-entwurf/verfolgung/modell";
@@ -46,7 +46,7 @@ import { ereignisName, kanalName, klasseName } from "../main/kontaktstrecke/erkl
 import { listCandidatesWithMatches } from "../main/discovery/list";
 import { Firmensitz } from "../main/discovery/firmensitz";
 import { istPassend } from "../shared/radar-ziel";
-import { rueckmeldungAusEingabe } from "../main/heute/eingabe";
+import { anrufeSpaeterAusEingabe, rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
 import { kontakteLesen } from "../main/contacts/kontakte-lesen";
 import { LeadWege } from "../main/kontaktstrecke/lead-wege";
@@ -1691,6 +1691,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // C4 (docs/PLAN_CLOSE_MCP.md): Ereignisse fremder Dienste (Rueckkanal) als Benachrichtigung.
   // Gehoert ein Ereignis zu einem Lead der Kontaktstrecke, schreibt es dessen Stand fort (unten verdrahtet).
   let ereignisZuStrecke: ReturnType<typeof dienstZuStrecke> | null = null;
+  let streckenNachtrag: EreignisNachtrag | null = null;
   const dienstEreignisse = new DienstEreignisseWaechter({
     gateway: gatewayClient,
     strecke: async (e) => (ereignisZuStrecke ? ereignisZuStrecke(e) : false),
@@ -1849,6 +1850,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     hatApifyZugang: async () => Boolean(await resolveApifyAccess()),
     getApifyAccess: resolveApifyAccess,
     getMcpDienste: () => mcpDienste,
+    getEreignisNachtrag: () => streckenNachtrag,
     getWorkflows: () => workflowService,
     getEmailMuster: () => emailMuster,
     getPersonenAbgleich: () => personenAbgleich,
@@ -2502,7 +2504,9 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     }
   };
   const antwortModell = verfolgungModell(providers, providerConfigStore);
-  ereignisZuStrecke = dienstZuStrecke({ client: new StreckenClient(gatewayClient), modell: antwortModell, melde: meldeStrecke, dienstName, log: (z) => console.info(z) });
+  const rueckkanalDeps: DienstAnbindungDeps = { client: new StreckenClient(gatewayClient), modell: antwortModell, melde: meldeStrecke, dienstName, log: (z) => console.info(z) };
+  ereignisZuStrecke = dienstZuStrecke(rueckkanalDeps);
+  streckenNachtrag = ereignisNachtrag(rueckkanalDeps);
   mailVerfolgung = new MailVerfolgung({
     onEreignis: verfolgungZuStrecke({
       client: new StreckenClient(gatewayClient),
@@ -4523,6 +4527,10 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         rueckmeldung: (id, eingabe) => {
           const r = rueckmeldungAusEingabe(eingabe);
           return r && id ? heuteDienst!.rueckmeldung(id, r) : heuteDienst!.liste();
+        },
+        anrufeSpaeter: (eingabe) => {
+          const r = anrufeSpaeterAusEingabe(eingabe);
+          return r ? heuteDienst!.anrufeSpaeter(r.ids, r.bis) : null;
         },
       },
       // Kontaktstrecke in der Web-App: wartende Schritte sehen, bestaetigen, auslassen.

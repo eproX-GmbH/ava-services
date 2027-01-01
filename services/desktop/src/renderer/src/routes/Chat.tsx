@@ -2,7 +2,7 @@ import { useFeature } from "../store/policy";
 import { LaufStatus, VerbrauchZeile } from "../components/Verbrauch";
 import { GenUiAktionenContext, GenUiBlock } from "../components/chat/gen-ui/GenUiBlock";
 import { VorschlagChips, auftragMitKontext } from "../components/chat/VorschlagChips";
-import { HeuteListe, useHeute } from "../components/chat/HeuteListe";
+import { HeuteHinweisZeile, HeuteListe, useHeute } from "../components/chat/HeuteListe";
 import { HeuteAblaeufeBlock, useAblaeufe } from "../components/chat/HeuteAblaeufe";
 import { KartenKnoepfe } from "../components/chat/KartenKnoepfe";
 import { schrittText } from "../components/chat/schritt-text";
@@ -2057,9 +2057,10 @@ export function Chat() {
               </ul>
             </div>
           ) : heute.eintraege.length > 0 ? (
-            <HeuteListe eintraege={heute.eintraege} neu={heute.neu} melde={heute.melde} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
+            <HeuteListe eintraege={heute.eintraege} neu={heute.neu} melde={heute.melde} alleSpaeter={heute.alleSpaeter} hinweis={heute.hinweis} hinweisZu={heute.hinweisZu} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
           ) : (
             <div className="chat-welcome-block">
+              <HeuteHinweisZeile hinweis={heute.hinweis} onZu={heute.hinweisZu} />
               <h1 className="chat-welcome">
                 Womit fangen wir <span className="ct-gradient-text">heute</span> an?
               </h1>
