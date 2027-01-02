@@ -41,6 +41,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       chromium chromium-driver ffmpeg tini ca-certificates \
       fonts-liberation fonts-noto-core fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
+# Portale wie handelsregister.de liefern ihre Seite in der Browsersprache; die Producer suchen
+# nach deutschen Beschriftungen. Der Wrapper /usr/bin/chromium liest alle Dateien hier.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --accept-lang=de-DE,de"' > /etc/chromium.d/ava-sprache
 RUN useradd --create-home --uid 10001 ava && mkdir -p /data /app && chown -R ava:ava /data /app
 WORKDIR /app
 # Flacher Workspace-Baum (hoisted) plus das verlinkte Workspace-Paket ai-provider;
@@ -60,8 +63,7 @@ ENV NODE_ENV=production \
     AVA_CHROME_BIN=/usr/bin/chromium \
     AVA_CHROMEDRIVER_DIR=/usr/bin \
     AVA_SERVER_BIND=0.0.0.0 \
-    AVA_SERVER_PORT=8080 \
-    AVA_DISABLE_OLLAMA=1
+    AVA_SERVER_PORT=8080
 VOLUME ["/data"]
 EXPOSE 8080
 USER ava

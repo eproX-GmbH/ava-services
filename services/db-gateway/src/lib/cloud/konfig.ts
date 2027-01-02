@@ -66,7 +66,7 @@ export function maschinenKonfig(e: KonfigEingabe): Record<string, unknown> {
       {
         name: "ollama",
         image: OLLAMA_IMAGE,
-        env: { OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_KEEP_ALIVE: "30m", OLLAMA_MODELS: "/data/ollama" },
+        env: { OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_KEEP_ALIVE: "2m", OLLAMA_MODELS: "/data/ollama" },
       },
     ],
     // Kontobindung lesbar (anders als Secrets): instanz-update.ts prüft sie vor jedem Image-Tausch.

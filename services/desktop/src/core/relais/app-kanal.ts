@@ -135,6 +135,7 @@ export interface AppKanalDeps {
 
 const ABO_MS = 150_000;
 const APP_LAUF_MS = 15 * 60_000;
+const UNGENUTZT_MS = 12 * 60_000;
 const WARTE_MAX = 3;
 const WARTE_MS = 10 * 60_000;
 const MAX_NACHRICHTEN = 200;
@@ -174,6 +175,7 @@ function streckenErgebnis(a: StreckenAntwort<unknown>): unknown {
 
 export class AppKanal {
   private aboBis = 0;
+  private ungenutztBis = 0;
   /**
    * Durchläufe, die aus der App gestartet wurden (requestId → Start): ihre Frames
    * gehen immer raus, auch wenn das Abo gerade abgelaufen ist, denn die App wartet
@@ -276,6 +278,15 @@ export class AppKanal {
     return { requestId };
   }
 
+  /**
+   * Der Gateway meldet im Bedarfsbetrieb bei jeder Schlafprüfung, dass niemand die App nutzt
+   * (stand mit ungenutzt). Selbst angestoßene Arbeit beginnt dann nicht mehr, sonst schliefe der
+   * Server nie ein; jede andere Anfrage hebt das sofort auf.
+   */
+  ungenutzt(jetzt: number = Date.now()): boolean {
+    return jetzt < this.ungenutztBis;
+  }
+
   /** Stand für die App: wer antwortet, ob die AVA frei ist, Warteschlange. */
   private stand() {
     const s = this.deps.agent.getStatus();
@@ -295,7 +306,10 @@ export class AppKanal {
     // Jede Anfrage einer App beweist, dass eine App zuhört: Abo mitverlängern,
     // falls die Abo-Meldung des Gateways gerade ausblieb (z. B. direkt nach dem
     // Neuverbinden des Relais).
-    if (art !== "abo") this.aboBis = Math.max(this.aboBis, Date.now() + ABO_MS);
+    const meldetLeerlauf = art === "stand" && daten.ungenutzt === true;
+    if (meldetLeerlauf) this.ungenutztBis = Date.now() + UNGENUTZT_MS;
+    else if (art !== "abo") this.ungenutztBis = 0;
+    if (art !== "abo" && !meldetLeerlauf) this.aboBis = Math.max(this.aboBis, Date.now() + ABO_MS);
     switch (art) {
       case "abo":
         this.aboBis = daten.an === false ? 0 : Date.now() + ABO_MS;

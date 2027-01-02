@@ -21,6 +21,7 @@
 // touches this DB.
 
 import { registriereDatenbank } from "../../core/umzug/datenbanken";
+import { oeffnePGlite } from "../pglite-oeffnen";
 import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -105,7 +106,7 @@ export class AuditStore extends EventEmitter {
       const mod = (await import("@electric-sql/pglite")) as unknown as {
         PGlite: new (path: string) => PGliteInstance;
       };
-      this.pglite = new mod.PGlite(this.dataRoot);
+      this.pglite = oeffnePGlite(mod.PGlite, this.dataRoot);
       registriereDatenbank(this.dataRoot, this.pglite);
       await this.applySchema();
     })();

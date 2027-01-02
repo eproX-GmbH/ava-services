@@ -1693,6 +1693,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       const w = await relevanz.werte("firma", ids);
       return new Map([...w].map(([id, x]) => [id, x.rang]));
     },
+    aussetzen: () => (appKanalRef?.ungenutzt() ? "Server gerade ungenutzt" : null),
   });
   // Bestandssuche S3: Vektoren der Belegtabelle lokal rechnen (docs/PLAN_BESTANDSSUCHE.md).
   const suchblockEmbedder = new SuchblockEmbedder({ gateway: gatewayClient, ollamaStatus: () => ollama.getStatus(), signedIn: () => Boolean(auth.getStatus().signedIn) });
@@ -4883,7 +4884,8 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
       // 2026-11-03 — stiller Abgleich auf die gepinnte Ollama-Version, sobald
       // der Supervisor laeuft (Version per /api/version lesbar). Laeuft bereits
       // der Pin, passiert nichts; sonst Download mit Pruefsumme + Neustart.
-      setTimeout(() => {
+      // Ein übernommener Sidecar (Server) bringt seine Version über das eigene Image mit.
+      if (!process.env.AVA_OLLAMA_HOST) setTimeout(() => {
         void import("../main/ollama-abgleich").then(({ ollamaBinaryAbgleichen }) =>
           ollamaBinaryAbgleichen(ollama, ollamaUpdater).catch((err) => {
             console.warn("[ollama-updater] Abgleich beim Start fehlgeschlagen:", err instanceof Error ? err.message : err);

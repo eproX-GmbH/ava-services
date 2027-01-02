@@ -20,6 +20,7 @@ import { wirdWiederholt } from "../../lib/wiederholung";
 import { istKurzwegVorgang, kurzwegZellen } from "../../lib/kurzweg-vorgang";
 import { hiddenTransactionSubset } from "../../lib/company-tombstones";
 import { activeShareFor, istMitgliedDerOrganisation, listShares, copyEntityProgress } from "../../lib/org-shares";
+import { juengsterEigenerVorgang } from "../../lib/vorgang-ersatz";
 import { resolveCompanyNames } from "../../lib/company-names";
 import { logger } from "../../lib/logger";
 import {
@@ -1552,10 +1553,10 @@ const retryRoute = createRoute({
 });
 
 transactionsRouter.openapi(retryRoute, async (c) => {
-  const { transactionId, companyId } = c.req.valid("param");
+  const { transactionId: angefragt, companyId } = c.req.valid("param");
   const { stage, companyName, erzwingen: erzwungen } = c.req.valid("json");
 
-  await assertTransactionOwnershipById(c, transactionId, { allowShared: false });
+  const transactionId = await vorgangFuerNeustart(c, angefragt, companyId);
 
   // Z10 — Erzwingen (Frische loeschen) nur fuer Admins; sonst 403 mit Klartext.
   if (erzwungen) {
@@ -2024,6 +2025,29 @@ async function assertTransactionOwnership(
     const txnId = ((txn as UpstreamTransaction).id ?? (txn as UpstreamTransaction).transactionId) as string | undefined;
     if (txnId && (await activeShareFor(getGatewayPool(), c.get("auth").tenantId, "transaction", txnId))) return;
     throw new HTTPException(403, { message: "forbidden" });
+  }
+}
+
+async function vorgangFuerNeustart(c: Context, transactionId: string, companyId: string): Promise<string> {
+  try {
+    await assertTransactionOwnershipById(c, transactionId, { allowShared: false });
+    return transactionId;
+  } catch (err) {
+    if (!(err instanceof HTTPException) || err.status !== 403) throw err;
+    const derFirma = await getGatewayPool().query<{ transactionId: string }>(
+      `SELECT "transactionId" FROM "EntityProgress" WHERE "companyId" = $1 GROUP BY "transactionId" ORDER BY max("updatedAt") DESC LIMIT 200`,
+      [companyId],
+    );
+    const eigener = await juengsterEigenerVorgang(
+      derFirma.rows.map((r) => r.transactionId),
+      async (pageNumber, pageSize) => {
+        const r = await callUpstream<UpstreamTransaction[] | { transactions?: UpstreamTransaction[] }>(c, "masterData", "/api/v1/transactions/users/user", { query: { pageNumber, pageSize } });
+        return (Array.isArray(r) ? r : (r.transactions ?? [])).map((t) => t.id ?? t.transactionId ?? "").filter(Boolean);
+      },
+    );
+    if (!eigener) throw err;
+    logger.info({ companyId, angefragt: transactionId, transactionId: eigener }, "retry: genannter Vorgang nicht verfuegbar, nehme den juengsten eigenen");
+    return eigener;
   }
 }
 

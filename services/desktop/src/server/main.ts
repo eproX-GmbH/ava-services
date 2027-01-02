@@ -724,6 +724,36 @@ async function beenden(signal: string): Promise<void> {
   lifecycle().exit(0);
 }
 
+/**
+ * Auf dem Server lädt niemand Modelle über die Oberfläche nach. Geholt wird nur das
+ * Einbettungsmodell, nie ein Chat-Modell; der Sidecar darf auch später als AVA bereit sein.
+ */
+function einbettungenSicherstellen(c: Core): void {
+  if (!process.env.AVA_OLLAMA_HOST || process.env.AVA_DISABLE_OLLAMA === "1") return;
+  const fehlt = () => c.ollama.getStatus().missing.find((m) => m.role === "embed");
+  const pruefen = async (): Promise<boolean> => {
+    if (c.ollama.getStatus().state !== "ready") await c.ollama.start();
+    if (c.ollama.getStatus().state !== "ready") return false;
+    const modell = fehlt();
+    if (!modell) return true;
+    console.log(`[ollama] lade Einbettungsmodell ${modell.name}`);
+    await c.ollama.pullModel(modell.name);
+    return !fehlt();
+  };
+  const takt = (): void => {
+    void pruefen()
+      .catch((err: unknown) => {
+        console.warn("[ollama] Einbettungsmodell nicht geladen:", err instanceof Error ? err.message : err);
+        return false;
+      })
+      .then((fertig) => {
+        if (fertig) console.log("[ollama] Einbettungen bereit");
+        else setTimeout(takt, 60_000).unref();
+      });
+  };
+  setTimeout(takt, 15_000).unref();
+}
+
 async function main(): Promise<void> {
   if (platform().kind !== "node") throw new Error("Der Server-Einstieg braucht die Node-Plattform");
   initFileLogger();
@@ -736,12 +766,14 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => void beenden("SIGTERM"));
   process.on("SIGINT", () => void beenden("SIGINT"));
 
+  if (!process.env.AVA_OLLAMA_HOST) process.env.AVA_DISABLE_OLLAMA ??= "1";
   lage.phase = "komposition";
   const c = await bootstrapCore({ setupLink: setupLinkErzeugen });
   core = c;
   anbieterBeimStartPruefen(c);
   // Hintergrunddienste wie in der App; Producer laufen an, sobald die Anmeldung steht.
   await c.startBackground();
+  einbettungenSicherstellen(c);
   lage.phase = "laeuft";
   void anmeldenOhneFenster(c).then(() => {
     lage.phase = "laeuft";

@@ -72,6 +72,14 @@ ok((await kanal.anfrage("stand", {})).verarbeitet === false, "Stand: keine laufe
 arbeitet = true;
 ok((await kanal.anfrage("stand", {})).verarbeitet === true, "Stand: laufende Verarbeitung wird gemeldet (Bedarfsbetrieb)");
 arbeitet = false;
+ok(kanal.ungenutzt() === false, "ohne Meldung des Gateways gilt die App als genutzt");
+await kanal.anfrage("stand", { ungenutzt: true });
+ok(kanal.ungenutzt() === true, "Gateway meldet Leerlauf: eigene Auffrischung setzt aus");
+ok(kanal.ungenutzt(Date.now() + 13 * 60_000) === false, "Leerlauf verfällt ohne neue Meldung");
+await kanal.anfrage("abo", { an: true });
+ok(kanal.ungenutzt() === true, "Abo-Verlängerung zählt nicht als Nutzung");
+await kanal.anfrage("stand", {});
+ok(kanal.ungenutzt() === false, "jede Anfrage der App hebt den Leerlauf auf");
 
 frames.length = 0;
 const r1 = await kanal.anfrage("senden", { conversationId: "conv-123456", nachricht: "Hi" });

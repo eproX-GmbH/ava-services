@@ -295,7 +295,7 @@ async function avaArbeitet(i: CloudInstanz): Promise<boolean> {
   }
   const kopf = serverVerbunden(i.actorId, i.flyApp);
   if (!kopf) return false;
-  return antwortZeigtArbeit(await kopfRelais.appAnfrage(i.actorId, "stand", {}, { instanzId: kopf.id, timeoutMs: 10_000 }));
+  return antwortZeigtArbeit(await kopfRelais.appAnfrage(i.actorId, "stand", { ungenutzt: true }, { instanzId: kopf.id, timeoutMs: 10_000 }));
 }
 
 export async function cloudNutzungMelden(actorId: string): Promise<void> {

@@ -13,6 +13,7 @@
 // TABLE IF NOT EXISTS in init() when they need to extend.
 
 import { registriereDatenbank } from "../../core/umzug/datenbanken";
+import { oeffnePGlite } from "../pglite-oeffnen";
 import { paths } from "../../core/platform";
 import { mkdirSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -55,7 +56,7 @@ async function loadPGlite(): Promise<PGliteInstance> {
   const mod = (await import("@electric-sql/pglite")) as unknown as {
     PGlite: new (path: string) => PGliteInstance;
   };
-  const db = new mod.PGlite(dbDir());
+  const db = oeffnePGlite(mod.PGlite, dbDir());
   registriereDatenbank(dbDir(), db);
   await db.waitReady;
   return db;

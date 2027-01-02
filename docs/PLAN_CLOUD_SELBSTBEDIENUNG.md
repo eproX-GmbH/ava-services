@@ -462,6 +462,9 @@ einschalten: Sie schläft ohne Nutzung ein und wacht auf, sobald ihr Nutzer app.
   Abgleichers. Die AVA bleibt wach, solange ein Chat, eine Warteschlange, ein Dienst oder eine
   Hintergrundaufgabe läuft (Anfrage `stand`, Feld `verarbeitet`), und solange sie auf ihre erste
   Bestätigung wartet. Nach einem Gateway-Neustart beginnt die Frist neu.
+- **Eigene Auffrischung setzt aus:** Die Schlafprüfung fragt `stand` mit `ungenutzt: true`. Die AVA
+  beginnt dann 12 Minuten lang keine selbst angestoßene Auffrischung (sonst hielte der
+  30-Minuten-Takt den Server wach); Laufendes wird fertig, jede App-Anfrage hebt das auf.
 - **Aufwachen** stößt den Abgleicher sofort an; er bleibt die einzige Stelle, die Maschinen
   startet (Autostart bei Fly bleibt aus). App-Anfragen warten bis zu 50 s auf die Verbindung,
   danach 409 `ava_startet`. `GET /v1/instanzen` und `GET /v1/cloud/mein` melden
@@ -475,6 +478,28 @@ einschalten: Sie schläft ohne Nutzung ein und wacht auf, sobald ihr Nutzer app.
   sich im Nachtfenster, falls sie wach ist, oder über „Jetzt aktualisieren“.
 - **Im Schlaf ruht alles auf dem Server:** Radar, Telegram, Workflows und Aufträge aus Claude oder
   ChatGPT. Wer das braucht, nimmt den Dauerbetrieb.
+
+## 8l. Arbeitsspeicher, Embeddings und Browsersprache (2027-01-02)
+
+Befund an der ersten produktiv genutzten Instanz der Größe `standard` (4 GB):
+
+- **Embeddings waren aus.** `AVA_DISABLE_OLLAMA=1` stand als `ENV` in `Dockerfile.server`. Bei
+  Maschinen mit mehreren Containern schlägt das Image die Werte des Gateways, dessen `"0"` kam nie
+  an. Regel: Im Image steht nur, was für jede Umgebung gilt; Schalter setzt die Umgebung.
+  Ohne `AVA_OLLAMA_HOST` (kein Sidecar) schaltet der Server Ollama weiterhin selbst ab.
+- **Modell:** Mit `AVA_OLLAMA_HOST` lädt der Server `embeddinggemma` selbst nach (nur das
+  Einbettungsmodell, nie ein Chat-Modell) und wartet auf den Sidecar. Der Abgleich der
+  Ollama-Binärdatei entfällt dort, der Sidecar bringt seine Version mit.
+- **Speicher:** Jede eingebettete Datenbank belegte ihren Seitenpuffer von 128 MB dauerhaft, bei
+  sechs Datenbanken rund 1 GB. `main/pglite-oeffnen.ts` öffnet sie mit 16 MB (lokal gemessen: vier
+  Datenbanken 277 statt 744 MB, Öffnen und Schreiben nicht langsamer). Der Sidecar entlädt das
+  Modell nach 2 statt 30 Minuten.
+- **Browsersprache:** handelsregister.de liefert seine Seite in der Sprache des Browsers. Das Image
+  setzt `--accept-lang=de-DE,de`, sonst finden die Producer ihre deutschen Beschriftungen nicht.
+- **Auffrischung fremder Vorgänge:** Die Firmenliste nennt je Stufe den zuletzt schreibenden
+  Vorgang, auch gelöschte oder fremde. Der Neustart einer Stufe nimmt dann den jüngsten eigenen
+  Vorgang derselben Firma (`lib/vorgang-ersatz.ts`, Test `test:vorgang-ersatz`), statt mit 403
+  zu enden.
 
 ## 9. Entscheidungen
 

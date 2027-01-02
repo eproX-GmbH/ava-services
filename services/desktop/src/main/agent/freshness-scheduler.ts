@@ -99,6 +99,8 @@ export interface FreshnessSchedulerOptions {
   interest?: InterestStore;
   /** 2026-10-04: Relevanz-Rang (0-10) je Firma, hoechstens 200 Ids je Aufruf. */
   relevanz?: (companyIds: string[]) => Promise<Map<string, number>>;
+  /** Grund, gerade keine eigene Auffrischung zu beginnen (Bedarfsbetrieb ohne Nutzung); null = frei. */
+  aussetzen?: () => string | null;
   /** Override the wall clock (test seam). */
   now?: () => Date;
   /** Override the cadence (test seam). 0 disables the timer. */
@@ -140,6 +142,7 @@ export class FreshnessScheduler extends EventEmitter {
   private readonly relevanz: ((companyIds: string[]) => Promise<Map<string, number>>) | null;
   /** Zuletzt fehlgeschlagener Retry je Firma::Stufe (ms), siehe FEHLVERSUCH_PAUSE_MS. */
   private readonly fehlversuche = new Map<string, number>();
+  private readonly aussetzen: () => string | null;
   private readonly now: () => Date;
   private intervalMs: number;
   private readonly dispatch: (
@@ -159,6 +162,7 @@ export class FreshnessScheduler extends EventEmitter {
     this.cursor = opts.cursor;
     this.interest = opts.interest ?? null;
     this.relevanz = opts.relevanz ?? null;
+    this.aussetzen = opts.aussetzen ?? (() => null);
     this.now = opts.now ?? (() => new Date());
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
     // Default dispatcher: the same /retry endpoint the chat
@@ -218,11 +222,11 @@ export class FreshnessScheduler extends EventEmitter {
     const delay = Math.max(1_000, Math.round(this.intervalMs * jitter));
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.runTick().finally(() => this.scheduleNext());
+      void this.runTick(this.aussetzen()).finally(() => this.scheduleNext());
     }, delay);
   }
 
-  private async runTick(): Promise<FreshnessTickInfo> {
+  private async runTick(ausgesetzt: string | null = null): Promise<FreshnessTickInfo> {
     if (this.inflight) {
       const skipped: FreshnessTickInfo = {
         startedAt: this.now().toISOString(),
@@ -241,12 +245,12 @@ export class FreshnessScheduler extends EventEmitter {
     const prefs = this.prefs.get();
     const startedAt = this.now();
 
-    if (!prefs.enabled) {
+    if (!prefs.enabled || ausgesetzt) {
       const info: FreshnessTickInfo = {
         startedAt: startedAt.toISOString(),
         finishedAt: this.now().toISOString(),
         skipped: true,
-        reason: "Auto-Aktualisierung deaktiviert",
+        reason: prefs.enabled && ausgesetzt ? ausgesetzt : "Auto-Aktualisierung deaktiviert",
         cellsInspected: 0,
         staleFound: 0,
         candidates: [],
