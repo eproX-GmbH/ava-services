@@ -6,7 +6,7 @@ let n = 0;
 const fall = async (name: string, fn: () => void | Promise<void>) => { await fn(); n++; console.log(`  ok  ${name}`); };
 
 const PROFIL = "https://www.linkedin.com/in/eva-kern";
-const preise = [{ schluessel: "PROFILE_REACTIONS", centsJe1000: 736, centsJeLauf: 7 }, { schluessel: "PROFILE_COMMENTS", centsJe1000: 736, centsJeLauf: 7 }];
+const preise = [{ schluessel: "PROFILE_REACTIONS", centsJe1000: 736, centsJeLauf: 0 }, { schluessel: "PROFILE_COMMENTS", centsJe1000: 736, centsJeLauf: 0 }];
 const signal = (art: "reaction" | "comment", i: number, x: object = {}) => ({ personProfileUrl: PROFIL, personName: "Eva Kern", activityType: art, reactionType: art === "reaction" ? "LIKE" : null, commentText: art === "comment" ? `Kommentar ${i}` : null, targetPostUrl: `https://www.linkedin.com/posts/${art}-${i}`, targetAuthorName: "Autor", targetAuthorProfileUrl: null, targetSnippet: `Thema ${i}`, observedAtRaw: "2w", observedAtIso: i === 1 ? "2026-12-10T08:00:00.000Z" : null, providerId: "apify", ...x });
 
 function aufbau(o: { stand?: object | null; antwort?: string; liefern?: (art: "reaction" | "comment") => any; zugang?: boolean } = {}) {
@@ -41,7 +41,7 @@ await fall("genau ein Profil, je Art ein Lauf, getrennt aufgefuehrt, mit Thema, 
 await fall("Rueckfrage nennt Hoechstpreis und Rest; Ablehnen kostet nichts", async () => {
   const a = aufbau({ antwort: "nein" });
   await a.los({ profileUrl: PROFIL });
-  assert.match(a.frage(), /höchstens 10 je Art/); assert.match(a.frage(), /geschätzt höchstens 0,30\s€, abgerechnet wird nach Verbrauch, übrig im Monatslimit sind 5,00\s€/); assert.match(a.frage(), /nicht auf die Watchlist/);
+  assert.match(a.frage(), /höchstens 10 je Art/); assert.match(a.frage(), /geschätzt höchstens 0,16\s€, abgerechnet wird nach Verbrauch, übrig im Monatslimit sind 5,00\s€/); assert.match(a.frage(), /nicht auf die Watchlist/);
   assert.deepEqual([a.laeufe.length, a.gezaehlt.length], [0, 0]);
 });
 await fall("nur Likes gefragt: nur dieser Lauf; eigener Beitrag gekennzeichnet", async () => {
@@ -61,14 +61,14 @@ await fall("Preis nicht abrufbar: ehrlich gesagt, der Abruf geht trotzdem", asyn
   assert.match(a.frage(), /Preis ist gerade nicht abrufbar/); assert.equal(r.reaktionen.length, 2); assert.equal("kosten" in r.verbrauch, false);
 });
 await fall("PM-2026-0111: Kosten sind als Schaetzung gekennzeichnet und nachrechenbar", async () => {
-  // Patricks Fall: je Art 0,02 USD Start + 10 x 0,002 USD, 0,92 EUR/USD, Kundenpreis = 4 x Anbieterkosten.
-  const zimmer = [{ schluessel: "PROFILE_REACTIONS", centsJe1000: 736, centsJeLauf: 7 }, { schluessel: "PROFILE_COMMENTS", centsJe1000: 736, centsJeLauf: 7 }];
+  // Patricks Fall: 0,002 USD je Eintrag ohne Startgebuehr, 0,92 EUR/USD, Kundenpreis = 4 x Anbieterkosten.
+  const zimmer = [{ schluessel: "PROFILE_REACTIONS", centsJe1000: 736, centsJeLauf: 0 }, { schluessel: "PROFILE_COMMENTS", centsJe1000: 736, centsJeLauf: 0 }];
   const a = aufbau({ stand: { imVertrag: false, limitCents: null, uebrigCents: null, preise: zimmer }, liefern: (art) => ({ signals: [signal(art, 1)], fehlgeschlagen: [], kosteneinheiten: art === "comment" ? 4 : 10 }) });
   const k = (await a.los({ profileUrl: PROFIL })).verbrauch.kosten;
-  assert.match(a.frage(), /geschätzt höchstens 0,30\s€, abgerechnet wird nach Verbrauch/);
-  assert.match(k.geschaetzterPreis, /^0,25\s€$/);
+  assert.match(a.frage(), /geschätzt höchstens 0,16\s€, abgerechnet wird nach Verbrauch/);
+  assert.match(k.geschaetzterPreis, /^0,11\s€$/);
   assert.equal(k.berechnung.length, 2);
-  assert.match(k.berechnung.join(" "), /10 gelieferte Einträge .* 4 gelieferte Einträge/);
+  assert.match(k.berechnung.join(" "), /10 gelieferte Einträge .* 4 gelieferte Einträge/); assert.doesNotMatch(k.berechnung.join(" "), /je Abruf/);
   assert.match(k.hinweis, /noch nicht der abgerechnete Betrag.*Plan & Abrechnung/);
   const v = aufbau({ stand: { imVertrag: true, limitCents: 100, uebrigCents: 0, preise: zimmer } });
   const rv = await v.los({ profileUrl: PROFIL });

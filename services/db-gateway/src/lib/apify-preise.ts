@@ -1,10 +1,12 @@
 // docs/PLAN_PRICING_TIERS.md P4 (2026-11-02) — Preistabelle je Apify-Actor fuer die
 // Schaetzung beim Aufruf und die Kundenkommunikation ("ab X € je 1.000").
 //
-// Quellen: Actor-Preise laut Apify-Store (harvestapi, Stand 2026-08/09, docs/
-// KALKULATION_VERARBEITUNGSKOSTEN.md) plus Startgebuehr je Lauf. Alles per Env
-// ueberschreibbar (APIFY_PREIS_<SCHLUESSEL>_USD_JE_1000, APIFY_STARTGEBUEHR_USD,
-// APIFY_USD_EUR, LINKEDIN_AUFSCHLAG_PROZENT). Die echten Kosten kommen spaeter aus
+// Quellen: Actor-Preise laut Apify-Store (harvestapi, Plan Starter, Stand 2027-01-02:
+// GET api.apify.com/v2/acts/<actor> → pricingInfos). Eine Startgebuehr verlangen nur die
+// Firmen-Actors, nicht die der LinkedIn-Beobachtung; bis 2027-01-02 stand hier pauschal
+// 0,02 $ je Lauf, dadurch zeigte AVA mehr als das Doppelte des Preises. Per Env
+// ueberschreibbar: APIFY_PREIS_<SCHLUESSEL>_USD_JE_1000, APIFY_START_<SCHLUESSEL>_USD,
+// APIFY_USD_EUR, LINKEDIN_AUFSCHLAG_PROZENT. Die echten Kosten kommen spaeter aus
 // der Apify-API (anbieter-kosten.ts) und ersetzen die Schaetzung.
 
 export interface ActorPreis {
@@ -16,6 +18,8 @@ export interface ActorPreis {
   einheit: string;
   /** USD je 1.000 Items (Actor-Preis). */
   usdJe1000: number;
+  /** USD je Start eines Laufs; 0, wenn der Actor nur die Items berechnet. */
+  startUsd: number;
   /** Zaehlt zur LinkedIn-Beobachtung (nach Verbrauch) oder zur Firmenverarbeitung (im Stufenpreis)? */
   beobachtung: boolean;
   /** Wie viele Items der Lauf hoechstens liefert, wenn der Aufruf kein maxItems nennt. */
@@ -23,15 +27,15 @@ export interface ActorPreis {
 }
 
 const TABELLE: ActorPreis[] = [
-  { schluessel: "POST_REACTIONS", actorId: "harvestapi~linkedin-post-reactions", einheit: "Reaktionen", usdJe1000: 2, beobachtung: true, standardMaxItems: 50 },
-  { schluessel: "POST_COMMENTS", actorId: "harvestapi~linkedin-post-comments", einheit: "Kommentare", usdJe1000: 2, beobachtung: true, standardMaxItems: 50 },
-  { schluessel: "PROFILE_REACTIONS", actorId: "harvestapi~linkedin-profile-reactions", einheit: "Reaktionen", usdJe1000: 2, beobachtung: true, standardMaxItems: 20 },
-  { schluessel: "PROFILE_COMMENTS", actorId: "harvestapi~linkedin-profile-comments", einheit: "Kommentare", usdJe1000: 2, beobachtung: true, standardMaxItems: 20 },
+  { schluessel: "POST_REACTIONS", actorId: "harvestapi~linkedin-post-reactions", einheit: "Reaktionen", usdJe1000: 2, startUsd: 0, beobachtung: true, standardMaxItems: 50 },
+  { schluessel: "POST_COMMENTS", actorId: "harvestapi~linkedin-post-comments", einheit: "Kommentare", usdJe1000: 2, startUsd: 0, beobachtung: true, standardMaxItems: 50 },
+  { schluessel: "PROFILE_REACTIONS", actorId: "harvestapi~linkedin-profile-reactions", einheit: "Reaktionen", usdJe1000: 2, startUsd: 0, beobachtung: true, standardMaxItems: 20 },
+  { schluessel: "PROFILE_COMMENTS", actorId: "harvestapi~linkedin-profile-comments", einheit: "Kommentare", usdJe1000: 2, startUsd: 0, beobachtung: true, standardMaxItems: 20 },
   // Eine Anfrage je Profil (queries: [url]) liefert genau ein Profil.
-  { schluessel: "PROFILE_SCRAPER", actorId: "harvestapi~linkedin-profile-scraper", einheit: "Profile", usdJe1000: 4, beobachtung: true, standardMaxItems: 1 },
-  { schluessel: "COMPANY", actorId: "harvestapi~linkedin-company", einheit: "Firmenprofile", usdJe1000: 3, beobachtung: false, standardMaxItems: 1 },
-  { schluessel: "COMPANY_SEARCH", actorId: "harvestapi~linkedin-company-search", einheit: "Treffer", usdJe1000: 3, beobachtung: false, standardMaxItems: 5 },
-  { schluessel: "COMPANY_EMPLOYEES", actorId: "harvestapi~linkedin-company-employees", einheit: "Profile", usdJe1000: 8, beobachtung: false, standardMaxItems: 50 },
+  { schluessel: "PROFILE_SCRAPER", actorId: "harvestapi~linkedin-profile-scraper", einheit: "Profile", usdJe1000: 4, startUsd: 0, beobachtung: true, standardMaxItems: 1 },
+  { schluessel: "COMPANY", actorId: "harvestapi~linkedin-company", einheit: "Firmenprofile", usdJe1000: 4, startUsd: 0.00005, beobachtung: false, standardMaxItems: 1 },
+  { schluessel: "COMPANY_SEARCH", actorId: "harvestapi~linkedin-company-search", einheit: "Treffer", usdJe1000: 4, startUsd: 0.001, beobachtung: false, standardMaxItems: 5 },
+  { schluessel: "COMPANY_EMPLOYEES", actorId: "harvestapi~linkedin-company-employees", einheit: "Profile", usdJe1000: 8, startUsd: 0.02, beobachtung: false, standardMaxItems: 50 },
 ];
 
 function env(name: string, fallback: number): number {
@@ -39,9 +43,6 @@ function env(name: string, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
-export function startgebuehrUsd(): number {
-  return env("APIFY_STARTGEBUEHR_USD", 0.02);
-}
 export function usdEur(): number {
   return env("APIFY_USD_EUR", 0.92);
 }
@@ -51,7 +52,11 @@ export function aufschlagProzent(): number {
 }
 
 export function actorPreise(): ActorPreis[] {
-  return TABELLE.map((p) => ({ ...p, usdJe1000: env(`APIFY_PREIS_${p.schluessel}_USD_JE_1000`, p.usdJe1000) }));
+  return TABELLE.map((p) => ({
+    ...p,
+    usdJe1000: env(`APIFY_PREIS_${p.schluessel}_USD_JE_1000`, p.usdJe1000),
+    startUsd: env(`APIFY_START_${p.schluessel}_USD`, p.startUsd),
+  }));
 }
 
 export function actorPreis(actorId: string): ActorPreis | null {
@@ -72,7 +77,8 @@ export function schaetzeLaufUsd(actorId: string, body: unknown): number {
   const p = actorPreis(actorId);
   const items = erwarteteItems(p, body);
   const jeItem = (p?.usdJe1000 ?? 4) / 1000;
-  return startgebuehrUsd() + items * jeItem;
+  // Unbekannter Actor: vorsichtig mit dem hoechsten bekannten Startpreis.
+  return (p?.startUsd ?? 0.02) + items * jeItem;
 }
 
 /** Kundenpreis in Cent: USD → EUR, plus Aufschlag. */
@@ -86,7 +92,7 @@ export function kundenPreistabelle(): Array<{ schluessel: string; einheit: strin
     schluessel: p.schluessel,
     einheit: p.einheit,
     centsJe1000: kundenpreisCents(p.usdJe1000),
-    centsJeLauf: kundenpreisCents(startgebuehrUsd()),
+    centsJeLauf: p.startUsd > 0 ? kundenpreisCents(p.startUsd) : 0,
     beobachtung: p.beobachtung,
   }));
 }

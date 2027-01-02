@@ -132,6 +132,8 @@ setzen ihn im Supervisor, Desktop-Scheduler setzen `linkedin`).
   (`apifyLaufNachtragen`), deshalb Schätzung beim Aufruf aus einer **Actor-Preistabelle**
   (Startgebühr + Preis je Item × `maxItems`), Abgleich im Cron. LlmUsage bekommt `preisCents`
   und `kontext`.
+  Seit 2027-01-02 ohne pauschale Startgebühr: Die Actors der Beobachtung berechnen laut
+  Apify-Preisliste nur die Items (2 $ je 1.000), Startpreise haben nur die Firmen-Actors.
 - **Limit je Nutzer** `linkedinLimitCents`, gesetzt nur von Owner/Admin (für sich und
   Mitglieder; Pflicht beim ersten Einschalten einer Beobachtungsfunktion), weil die Kosten auf
   dem Zahlungsmittel der Organisation landen. Rechnungsposten je Nutzer auf der

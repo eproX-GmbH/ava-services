@@ -39,7 +39,7 @@ type Stand = yup.InferType<typeof standSchema>;
 
 const euro = (cents: number): string => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 
-/** Hoechstpreis in Cent; null, wenn die Preisliste gerade fehlt. Rechnet wie das Gateway: Start je Lauf plus Eintraege. */
+/** Hoechstpreis in Cent; null, wenn die Preisliste gerade fehlt. Rechnet wie das Gateway: Eintraege plus Startpreis, falls es einen gibt. */
 export function hoechstpreisCents(stand: Stand | null, arten: readonly Art[], anzahl: number): number | null {
   let summe = 0;
   for (const art of arten) {
@@ -64,7 +64,7 @@ export function kostenAngabe(stand: Stand | null, laeufe: Array<{ art: Art; eint
     if (!p) return null;
     const cents = p.centsJeLauf + Math.ceil((p.centsJe1000 * l.eintraege) / 1000);
     summe += cents;
-    teile.push(`${l.art === "reaktionen" ? "Reaktionen" : "Kommentare"}: ${euro(p.centsJeLauf)} je Abruf + ${l.eintraege} gelieferte Einträge zu ${euro(p.centsJe1000)} je 1.000 = ${euro(cents)}`);
+    teile.push(`${l.art === "reaktionen" ? "Reaktionen" : "Kommentare"}: ${p.centsJeLauf > 0 ? `${euro(p.centsJeLauf)} je Abruf + ` : ""}${l.eintraege} gelieferte Einträge zu ${euro(p.centsJe1000)} je 1.000 = ${euro(cents)}`);
   }
   return {
     geschaetzterPreis: euro(summe),
@@ -104,7 +104,7 @@ export function buildProfilAktivitaetTools(deps: ProfilAktivitaetDeps): Tool[] {
     description:
       "Holt einmalig die letzten oeffentlichen Reaktionen (Likes) und Kommentare GENAU EINER Person ueber den Anbieter Apify. Die Person kommt NICHT auf die Watchlist, andere Personen " +
       "werden nicht geprueft, die Automatik bleibt, wie sie ist. Braucht die Profil-URL (linkedin.com/in/…); ist sie unbekannt, erst contact_linkedin_lookup. " +
-      "Kostet je Lauf und Eintrag; die Rueckfrage mit Hoechstpreis und Limit stellt das Werkzeug selbst, also vorher nicht zusaetzlich fragen. " +
+      "Kostet je geliefertem Eintrag; die Rueckfrage mit Hoechstpreis und Limit stellt das Werkzeug selbst, also vorher nicht zusaetzlich fragen. " +
       "GRENZEN, die du VOR einer Zusage nennst: nur Oeffentliches; das Datum ist das des Beitrags, nicht der Reaktion; ein Ausschnitt ohne Gewaehr fuer Vollstaendigkeit oder Reihenfolge; " +
       "selbst verfasste Beitraege der Person liefert der Abruf nicht. " +
       "Beim Zusammenfassen Reaktionen und Kommentare GETRENNT auffuehren, je Beitrag Thema, Link und Datum; ein Like ist keine Zustimmung zu jedem Satz und kein Beleg fuer Kaufinteresse. " +
