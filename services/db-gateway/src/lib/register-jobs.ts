@@ -16,6 +16,7 @@ import type pg from "pg";
 import { loadEnv } from "./env";
 import { logger } from "./logger";
 import { getGatewayPool } from "./producer-pools";
+import { KEIN_DEUTSCHES_BLATT_RE } from "./register-abgleich";
 import { companyIdAus, idTeil, zusatzBestand } from "./register-ids";
 
 export type JobArt = "front" | "bekanntmachungen" | "refresh" | "insolvenz" | "at_front" | "at_refresh" | "at_insolvenz" | "uk_bulk" | "uk_refresh" | "uk_insolvenz" | "ch_bulk" | "ch_sogc" | "ch_refresh" | "no_bulk" | "no_oppdatering" | "no_refresh" | "fi_bulk" | "fi_neu" | "fi_refresh";
@@ -791,8 +792,13 @@ export async function insolvenzAnfordern(q: Q, firmen: InsolvenzFirma[], grund: 
   return n;
 }
 
-/** Registerdaten zu companyIds bei master-data holen; aelterAlsTage 0 = ohne Kadenz. */
-export async function insolvenzFaellige(companyIds: string[], aelterAlsTage: number): Promise<InsolvenzFirma[]> {
+/**
+ * Registerdaten zu companyIds bei master-data holen; aelterAlsTage 0 = ohne Kadenz. Nur Firmen mit
+ * deutschem Registerblatt: Das Insolvenzportal fuehrt keine anderen, dafuer gibt es at_insolvenz und
+ * uk_insolvenz (02.01.2027: britische Firmen liessen ganze Buendel scheitern).
+ */
+export async function insolvenzFaellige(alle: string[], aelterAlsTage: number): Promise<InsolvenzFirma[]> {
+  const companyIds = alle.filter((id) => !KEIN_DEUTSCHES_BLATT_RE.test(id));
   const out: InsolvenzFirma[] = [];
   for (let i = 0; i < companyIds.length; i += 5000) {
     const r = await masterData<{ firmen: Array<{ companyId: string; districtCourt: string; registerType: string; registerNumber: string }> }>(
@@ -816,8 +822,9 @@ export async function insolvenzFaellige(companyIds: string[], aelterAlsTage: num
  */
 export async function erzeugeInsolvenzJobs(pool: pg.Pool): Promise<number> {
   const r = await pool.query<{ companyId: string }>(
-    `SELECT DISTINCT "companyId" FROM "EntityProgress" ORDER BY "companyId" LIMIT $1`,
-    [INSOLVENZ_POOL_MAX],
+    // Schon hier filtern, sonst verbrauchen andere Laender die Obergrenze des Pools.
+    `SELECT DISTINCT "companyId" FROM "EntityProgress" WHERE "companyId" !~ $2 ORDER BY "companyId" LIMIT $1`,
+    [INSOLVENZ_POOL_MAX, KEIN_DEUTSCHES_BLATT_RE.source],
   );
   const faellig = await insolvenzFaellige(r.rows.map((x) => x.companyId), INSOLVENZ_INTERVALL_TAGE);
   const heute = tagIso(new Date());
@@ -922,7 +929,7 @@ export async function erzeugeUkJobs(pool: pg.Pool, now: Date = new Date(), html?
   let bulk = 0;
   let datum: string | null = null;
   try {
-    const seite = html ?? (await (await fetch(UK_DOWNLOAD_SEITE, { headers: { "user-agent": "AVA-Recherche (Kontakt: joyce@quikk.de)" } })).text());
+    const seite = html ?? (await (await fetch(UK_DOWNLOAD_SEITE, { headers: { "user-agent": "AVA-Recherche (Kontakt: info@eprox-gmbh.de)" } })).text());
     const teile = parseUkDownloadSeite(seite);
     for (const t of teile) {
       datum = t.datum;

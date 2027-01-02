@@ -34,7 +34,7 @@ export interface AbgleichErgebnis {
 }
 
 /** Firmen ohne deutsches Registerblatt (Laender-Register, Firmen nur mit Website). */
-const KEIN_DEUTSCHES_BLATT_RE = /^(UK|AT|CH|NO|FI|WEB)_/;
+export const KEIN_DEUTSCHES_BLATT_RE = /^(UK|AT|CH|NO|FI|WEB)_/;
 const TAG_MS = 86_400_000;
 /** So lange kann eine Eintragung im Portal auf sich warten lassen, ohne dass AVA sie beim Lesen sah. */
 const PORTAL_VERZUG_TAGE = 30;
