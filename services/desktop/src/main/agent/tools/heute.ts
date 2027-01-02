@@ -11,7 +11,7 @@ import { workflowLauf } from "../../workflows/lauf-kontext";
 import { ZEITRAUM_FELDER, ZEITRAUM_PARAMETER, zeitraumAus } from "../../workflows/zeitraum";
 import { inTagenAb, naechsteWocheAb, naechsterWerktagAb, sammelText, terminText } from "../../../shared/heute-termine";
 import { angabenTeile } from "../../../shared/person-dauer";
-import { HEUTE_VORMERKEN_ABLAUF_TAGE, HEUTE_VORMERKEN_SPERRE_TAGE, type HeuteAblehnGrund, type HeuteErgebnis, type HeuteRueckmeldung, type HeuteVerlaufZustand, type HeuteVormerkErgebnis, type HeuteVormerkQuelle, type HeuteVormerkung } from "../../../shared/heute-types";
+import { HEUTE_VORMERKEN_ABLAUF_TAGE, HEUTE_VORMERKEN_SPERRE_TAGE, type HeuteAblehnGrund, type HeuteAnsicht, type HeuteErgebnis, type HeuteRueckmeldung, type HeuteVerlaufZustand, type HeuteVormerkErgebnis, type HeuteVormerkQuelle, type HeuteVormerkung } from "../../../shared/heute-types";
 
 /**
  * Textfeld aus Chat oder Workflow-Ausdruck: Zahl wird Text, Liste nimmt den ersten Text,
@@ -84,12 +84,12 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       "angaben nennt zur Person, was belegt ist: Alter, Dauer als Gesellschafter und als Geschaeftsfuehrer, Beteiligung; was fehlt, ist nicht bekannt (nie schaetzen), 'seit mindestens' heisst: nur bis dahin nachgewiesen. " +
       "signalArt 'vorgemerkt' heisst: ein Workflow oder der Nutzer im Chat hat diesen Anruf ausdruecklich auf die Liste gesetzt (heute_vormerken); einordnung nennt, wer. " +
       "art 'freigabe', 'lead', 'radar': eine Entscheidung, die schon wartet (offene Workflow-Freigabe, LinkedIn-Leads, heisse Radar-Treffer) mit Anzahl und der Seite, auf der entschieden wird (ziel). " +
-      "`wartend` nennt, wie viele offene Handlungen es insgesamt gibt; `einstellungen` zeigt, was der Nutzer eingestellt hat. " +
+      "`wartend` nennt, wie viele offene Handlungen es insgesamt gibt; `einstellungen` zeigt, was der Nutzer eingestellt hat; `heuteGeschafft` nennt, was heute schon bearbeitet ist und wie viele Tage in Folge der Nutzer etwas bearbeitet hat. " +
       "`ablaeufe` zeigt, was AVA selbst gerade tut: Workflows, die in den naechsten 30 Minuten starten (anstehend), die laufen oder auf Firmendaten bzw. eine Freigabe warten (laufend, mit Schritt und Fortschritt) " +
       "und die in den letzten 30 Minuten endeten (kuerzlich, ergebnis erfolg oder fehler mit Schritt und Ursache). Nutze es bei 'laeuft gerade ein Workflow', 'ist der Ablauf durch', 'warum ist der Workflow gescheitert'. " +
       "Nutze es bei 'was steht heute an', 'wen soll ich anrufen', 'was ist als naechstes dran' und wenn der Nutzer sich auf einen Eintrag der Liste bezieht ('der zweite', 'der Anruf bei X'). " +
       "Bei kanal.art 'zentrale' ist die Nummer die Zentrale der Firma: sag dem Nutzer, nach wem er fragen soll. Erfinde keine Durchwahl. " +
-      "weitereKanaele nennt die uebrigen gespeicherten Wege; pruefung 'ungeprüft' oder 'wahrscheinlich' an einer Mail heisst: abgeleitet, nicht bestaetigt, das immer dazusagen. firma nennt Telefon und Anschrift der FIRMA, nie als persoenliche Angaben ausgeben. " +
+      "weitereKanaele nennt die uebrigen gespeicherten Wege; pruefung 'ungeprüft' oder 'wahrscheinlich' an einer Mail heisst: abgeleitet, nicht bestaetigt, das immer dazusagen. firma nennt Telefon, Anschrift und Website der FIRMA, nie als persoenliche Angaben ausgeben. " +
       "vielleicht nennt Kontakte, die dieselbe Person sein koennten: nicht gleichsetzen, dem Nutzer zum Pruefen nennen. " +
       "Die Liste kennt nur, was JETZT dran ist. Fragt der Nutzer, was in den letzten Tagen auf die Liste kam oder was daraus wurde, nimm heute_verlauf. " +
       "Ist die Liste leer, liegt heute nichts vor; fuelle nicht mit eigenen Vorschlaegen auf, sondern sag das und biete an, Radar-Treffer oder Meldungen zu zeigen.",
@@ -104,9 +104,10 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         dienst.anstossen({ entscheidungen: true });
         await dienst.fertig();
       }
-      const l = dienst.liste();
+      const { tag, ...l } = dienst.liste();
       return {
         ...l,
+        heuteGeschafft: { bearbeitet: tag.schritte.reduce((n, s) => n + (s.art === "spaeter" ? 0 : s.anzahl), 0), termine: tag.schritte.filter((s) => s.art === "termin").length, aufSpaeter: tag.schritte.reduce((n, s) => n + (s.art === "spaeter" ? s.anzahl : 0), 0), tageInFolge: tag.serie },
         eintraege: l.eintraege.map((e) => {
           const angaben = angabenTeile(e.angaben).map((t) => t.text);
           return { ...e, angaben: angaben.length > 0 ? angaben : undefined };
@@ -119,14 +120,15 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
 
   const rueckmeldung = defineTool({
     name: "heute_rueckmeldung",
-    summary: "Einen Eintrag der Heute-Liste abhaken, zurückstellen oder als unpassend ablehnen, oder alle Anrufe auf einmal zurückstellen (mit Bestätigung).",
-    category: "heute liste alle anrufe auf morgen verschieben auf einmal erledigt angerufen abhaken spaeter zurueckstellen passt nicht falsche person ablehnen rueckmeldung",
+    summary: "Einen Eintrag der Heute-Liste abhaken, zurückstellen oder als unpassend ablehnen, alle Anrufe auf einmal zurückstellen oder den letzten Schritt zurücknehmen (mit Bestätigung).",
+    category: "heute liste alle anrufe auf morgen verschieben auf einmal erledigt angerufen abhaken spaeter zurueckstellen passt nicht falsche person ablehnen rueckmeldung rueckgaengig zuruecknehmen versehentlich weggewischt",
     description:
       "Gibt Rueckmeldung zu einem Eintrag der Heute-Liste, wenn der Nutzer es sagt ('den zweiten habe ich angerufen', 'den Anruf bei X auf naechste Woche', 'die Firma passt nicht'). " +
       "Eintrag ueber `nummer` (Platz in der Liste, 1 = oben) oder `id` aus heute_liste; rufe heute_liste vorher auf, wenn du die Liste nicht frisch kennst. " +
       "art: erledigt (optional ergebnis: erreicht, nicht_erreicht, termin; 'nicht_erreicht' legt den Anruf auf den naechsten Werktag, Montag bis Freitag, Feiertage kennt AVA nicht), " +
       "spaeter (wann: morgen, naechster_werktag oder naechste_woche = kommender Montag; oder tage: in wie vielen Kalendertagen; ohne Angabe morgen). Der Eintrag steht immer ab 0 Uhr Ortszeit dieses Tages wieder auf der Liste, das Ergebnis nennt den Tag (wiederAb). " +
       "passt_nicht (grund: person = falsche Person, dann schlaegt AVA die naechste vor; anlass = dieser Anlass ist uninteressant; kontakt = schon in Kontakt; firma = Firma passt nicht, sie ruht dann 90 Tage). " +
+      "zuruecknehmen (ohne nummer und id) macht den letzten Schritt von heute rueckgaengig, z. B. bei 'das war ein Versehen' oder 'hol die letzte Karte zurueck': Der Eintrag steht dann wieder da wie zuvor. " +
       "Entscheidungen (Freigabe, Leads, Radar) lassen sich nur zurueckstellen; entschieden wird auf ihrer Seite. " +
       "alleAnrufe: true (nur mit art spaeter, ohne nummer und id) stellt ALLE Anrufe der Liste mit EINER Bestaetigung zurueck, z. B. bei 'alle Anrufe auf morgen' oder 'heute schaffe ich keinen Anruf mehr'; nie stattdessen jeden Anruf einzeln melden. Freigaben, Leads und Radar bleiben dabei stehen. Gib danach `text` wieder: wie viele verschoben sind und ab wann sie wieder auf der Liste stehen.",
     parameters: {
@@ -136,7 +138,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         alleAnrufe: { type: "boolean", description: "Nur bei spaeter: alle Anrufe der Liste auf einmal zurueckstellen" },
         nummer: { type: "integer", minimum: 1, description: "Platz in der Liste, 1 = oben" },
         id: { type: "string" },
-        art: { type: "string", enum: ["erledigt", "spaeter", "passt_nicht"] },
+        art: { type: "string", enum: ["erledigt", "spaeter", "passt_nicht", "zuruecknehmen"] },
         ergebnis: { type: "string", enum: ["erreicht", "nicht_erreicht", "termin"] },
         grund: { type: "string", enum: ["person", "anlass", "kontakt", "firma"] },
         wann: { type: "string", enum: ["morgen", "naechster_werktag", "naechste_woche"], description: "Nur bei spaeter; geht vor tage" },
@@ -148,7 +150,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         alleAnrufe: yup.boolean().optional(),
         nummer: yup.number().integer().min(1).optional(),
         id: yup.string().trim().optional(),
-        art: yup.string().oneOf(["erledigt", "spaeter", "passt_nicht"]).required(),
+        art: yup.string().oneOf(["erledigt", "spaeter", "passt_nicht", "zuruecknehmen"]).required(),
         ergebnis: yup.string().oneOf(["erreicht", "nicht_erreicht", "termin"]).optional(),
         grund: yup.string().oneOf(["person", "anlass", "kontakt", "firma"]).optional(),
         wann: yup.string().oneOf(["morgen", "naechster_werktag", "naechste_woche"]).optional(),
@@ -160,7 +162,23 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       const dienst = deps.get();
       if (!dienst) return { error: "Heute-Liste noch nicht bereit." };
       if (!deps.erlaubt()) return gesperrt;
-      const l = dienst.liste();
+      const { tag, ...l } = dienst.liste();
+      const melden = (r: ReturnType<typeof dienst.liste>): Omit<typeof r, "tag"> => {
+        const { tag: _tag, ...rest } = r;
+        return rest;
+      };
+      if (args.art === "zuruecknehmen") {
+        if (args.id || args.nummer || args.alleAnrufe) return { error: "Zurücknehmen lässt sich nur der letzte Schritt; id, nummer und alleAnrufe gehören nicht dazu." };
+        if (!tag.zurueck) return { error: "Heute gibt es keinen Schritt, der sich zurücknehmen lässt." };
+        const ja = await c.ui.confirmAction(
+          { kind: "additive", prompt: `Heute-Liste: den letzten Schritt zurücknehmen und „${tag.zurueck.name}“ wieder auf die Liste setzen?`, confirmValue: "ja", options: [{ value: "ja", label: "Ja" }, { value: "nein", label: "Abbrechen" }] },
+          c.signal,
+        );
+        if (ja !== "ja") return { gemeldet: false, abgebrochen: true };
+        const z = dienst.zuruecknehmen(tag.zurueck.schritt);
+        if (!z.zurueck) return { error: "Inzwischen kam ein anderer Schritt dazu. Rufe heute_liste auf und versuche es noch einmal." };
+        return { gemeldet: true, text: `„${z.zurueck}“ steht wieder auf der Liste.`, ...melden(z.liste) };
+      }
       const wiederAb = args.wann === "naechste_woche" ? naechsteWocheAb() : args.wann === "naechster_werktag" ? naechsterWerktagAb() : inTagenAb(args.wann === "morgen" ? 1 : (args.tage ?? 1));
       if (args.alleAnrufe === true) {
         if (args.art !== "spaeter") return { error: "Alle Anrufe auf einmal lassen sich nur zurückstellen (art: spaeter). Abhaken oder ablehnen geht je Eintrag." };
@@ -183,7 +201,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
         const s = dienst.anrufeSpaeter(anrufe.map((x) => x.id), wiederAb.toISOString());
         const text = sammelText(s);
         if (s.fehler) return { error: text };
-        return { gemeldet: s.verschoben > 0, verschoben: s.verschoben, nichtMehrOffen: s.nichtMehrOffen, wiederAb: terminText(new Date(s.wiederAb)), text, ...s.liste };
+        return { gemeldet: s.verschoben > 0, verschoben: s.verschoben, nichtMehrOffen: s.nichtMehrOffen, wiederAb: terminText(new Date(s.wiederAb)), text, ...melden(s.liste) };
       }
       const e = args.id ? l.eintraege.find((x) => x.id === args.id) : args.nummer ? l.eintraege[args.nummer - 1] : undefined;
       if (!e) return { error: "Diesen Eintrag gibt es auf der Heute-Liste nicht. Rufe heute_liste auf und nimm id oder nummer von dort." };
@@ -207,17 +225,18 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       );
       if (value !== "ja") return { gemeldet: false, abgebrochen: true };
       const zurueck = r.art === "spaeter" ? wiederAb : r.art === "erledigt" && r.ergebnis === "nicht_erreicht" ? naechsterWerktagAb() : null;
-      return { gemeldet: true, ...(zurueck ? { wiederAb: terminText(zurueck) } : {}), ...dienst.rueckmeldung(e.id, r) };
+      return { gemeldet: true, ...(zurueck ? { wiederAb: terminText(zurueck) } : {}), ...melden(dienst.rueckmeldung(e.id, r)) };
     },
   });
 
   const einstellen = defineTool({
     name: "heute_einstellen",
-    summary: "Heute-Liste ein- oder ausschalten, Startansicht und Arten der Einträge einstellen (mit Bestätigung).",
-    category: "heute liste einstellung startansicht start chat letzte unterhaltung arten anrufe freigaben leads radar vorgemerkt ausschalten",
+    summary: "Heute-Liste ein- oder ausschalten, als Liste oder Karten zum Wischen zeigen, Startansicht und Arten der Einträge einstellen (mit Bestätigung).",
+    category: "heute liste karten wischen swipen ansicht umschalten einstellung startansicht start chat letzte unterhaltung arten anrufe freigaben leads radar vorgemerkt ausschalten",
     description:
       "Liest oder aendert die persoenliche Einstellung der Heute-Liste. Ohne Argumente: aktuelle Werte. " +
       "an = Liste insgesamt zeigen; startansicht = beim Start von AVA mit der Liste beginnen, wenn etwas wartet (aus = wie frueher mit der letzten Unterhaltung); " +
+      "ansicht = 'liste' (untereinander) oder 'karten' (ein Kartenstapel zum Wischen: rechts Kontakt aufnehmen, links passt nicht, hoch morgen wieder), gilt am Rechner und in der Web-App; " +
       "anrufe, freigaben, leads, radar, vorgemerkt = welche Arten von Eintraegen erscheinen (anrufe = Anrufe aus Meldungen, vorgemerkt = Anrufe, die Workflows oder der Chat mit heute_vormerken auf die Liste gesetzt haben). Eine Obergrenze gibt es nicht: die Liste zeigt immer alle Eintraege. " +
       "telegram = die Liste werktags morgens als Textnachricht per Telegram schicken (nur wenn Telegram verbunden ist), uhrzeit = wann, im Format HH:MM (Standard 07:30); an Tagen ohne Eintrag kommt keine Nachricht. " +
       "Schaltet die Organisation die Heute-Liste ab, gilt das vorrangig.",
@@ -226,6 +245,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       properties: {
         an: { type: "boolean" },
         startansicht: { type: "boolean" },
+        ansicht: { type: "string", enum: ["liste", "karten"] },
         anrufe: { type: "boolean" },
         freigaben: { type: "boolean" },
         leads: { type: "boolean" },
@@ -239,6 +259,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       .object({
         an: yup.boolean().optional(),
         startansicht: yup.boolean().optional(),
+        ansicht: yup.string().oneOf(["liste", "karten"]).optional(),
         anrufe: yup.boolean().optional(),
         freigaben: yup.boolean().optional(),
         leads: yup.boolean().optional(),
@@ -261,6 +282,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       const anAus = (v: boolean): string => (v ? "an" : "aus");
       if (args.an !== undefined) teile.push(`Heute-Liste → ${anAus(args.an)}`);
       if (args.startansicht !== undefined) teile.push(`mit der Liste starten → ${anAus(args.startansicht)}`);
+      if (args.ansicht !== undefined) teile.push(`Ansicht → ${args.ansicht === "karten" ? "Karten zum Wischen" : "Liste"}`);
       if (args.anrufe !== undefined) teile.push(`Anrufe → ${anAus(args.anrufe)}`);
       if (args.freigaben !== undefined) teile.push(`Freigaben → ${anAus(args.freigaben)}`);
       if (args.leads !== undefined) teile.push(`LinkedIn-Leads → ${anAus(args.leads)}`);
@@ -277,6 +299,7 @@ export function buildHeuteTools(deps: { get: () => HeuteDienst | null; settings:
       const next = store.set({
         ...(args.an !== undefined ? { an: args.an } : {}),
         ...(args.startansicht !== undefined ? { startansicht: args.startansicht } : {}),
+        ...(args.ansicht !== undefined ? { ansicht: args.ansicht as HeuteAnsicht } : {}),
         arten: {
           ...(args.anrufe !== undefined ? { anruf: args.anrufe } : {}),
           ...(args.freigaben !== undefined ? { freigabe: args.freigaben } : {}),

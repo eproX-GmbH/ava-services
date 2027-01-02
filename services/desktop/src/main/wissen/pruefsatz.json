@@ -2084,5 +2084,20 @@
   {
     "frage": "ich will nach der vernetzungsanfrage sieben kalendertage warten",
     "erwartet": "kontaktstrecke-vernetzen-zuerst"
+  },
+  {
+    "frage": "kann ich die anrufe für heute durchwischen wie bei tinder",
+    "erwartet": "heute-liste-karten"
+  },
+  {
+    "frage": "ich habe aus versehen eine karte weggewischt",
+    "erwartet": "heute-liste-karten"
+  },
+  {
+    "frage": "wie stelle ich die heute liste wieder auf die normale liste um",
+    "erwartet": [
+      "heute-liste-karten",
+      "heute-liste-einstellen"
+    ]
   }
 ]

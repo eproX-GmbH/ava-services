@@ -24,6 +24,8 @@ export interface HeuteKanal {
 export interface HeuteFirmenangaben {
   telefon: string | null;
   anschrift: string | null;
+  /** Adresse der Firmenwebsite (http oder https); fehlt bei Eintraegen aus aelteren Versionen. */
+  website?: string | null;
 }
 
 /** Ein Kontakt, der dieselbe Person sein koennte, aber nicht sicher ist (PM-2026-0098). */
@@ -61,12 +63,17 @@ export type HeuteArt = "anruf" | "freigabe" | "lead" | "radar" | "vorgemerkt";
 /** Signalart eines Eintrags: die Art der Meldung oder „vorgemerkt“ (Workflow, Chat). */
 export type HeuteSignalArt = AlertKind | "vorgemerkt";
 
+/** Liste untereinander oder Kartenstapel zum Wischen; gilt fuer Fenster und Web-App. */
+export type HeuteAnsicht = "liste" | "karten";
+
 /** Persoenliche Einstellung der Liste (userData/heute/settings.json). */
 export interface HeuteEinstellungen {
   /** Liste insgesamt zeigen. */
   an: boolean;
   /** Beim Start der App mit der Liste beginnen, wenn etwas wartet. */
   startansicht: boolean;
+  /** Umgestellt wird oben an der Ansicht selbst oder im Chat. */
+  ansicht: HeuteAnsicht;
   arten: Record<HeuteArt, boolean>;
   /** Morgentext per Telegram (H7): nur auf Wunsch, werktags zur gewaehlten Uhrzeit ("HH:MM"). */
   telegram: { an: boolean; uhrzeit: string };
@@ -75,6 +82,7 @@ export interface HeuteEinstellungen {
 export const HEUTE_EINSTELLUNGEN_STANDARD: HeuteEinstellungen = {
   an: true,
   startansicht: true,
+  ansicht: "liste",
   arten: { anruf: true, freigabe: true, lead: true, radar: true, vorgemerkt: true },
   telegram: { an: false, uhrzeit: "07:30" },
 };
@@ -120,7 +128,27 @@ export interface HeuteListe {
   stand: string | null;
   /** Darf der Start der App mit der Liste beginnen (Einstellung des Nutzers)? */
   startansicht: boolean;
+  ansicht: HeuteAnsicht;
+  tag: HeuteTag;
 }
+
+/** Wie ein Eintrag heute bearbeitet wurde; „erledigt“ = abgehakt ohne Angabe, wie es lief. */
+export type HeuteSchrittArt = "erreicht" | "termin" | "nicht_erreicht" | "erledigt" | "passt_nicht" | "spaeter";
+
+/** Was heute schon geschafft ist: Fortschritt, Tagesbilanz, Serie und der letzte Schritt zum Zuruecknehmen. */
+export interface HeuteTag {
+  /** In der Reihenfolge der Bearbeitung; `anzahl` ist nur beim Verschieben aller Anrufe groesser als 1. */
+  schritte: Array<{ id: string; art: HeuteSchrittArt; anzahl: number }>;
+  /** Der letzte Schritt, solange er sich zuruecknehmen laesst (nur am selben Tag). */
+  zurueck: { schritt: string; id: string; name: string } | null;
+  /**
+   * Tage in Folge, an denen etwas bearbeitet wurde (auf „morgen“ legen zaehlt nicht). Wochenenden
+   * und Tage ohne offene Eintraege unterbrechen die Serie nicht.
+   */
+  serie: number;
+}
+
+export const HEUTE_TAG_LEER: HeuteTag = { schritte: [], zurueck: null, serie: 0 };
 
 /** Ergebnis von „Alle Anrufe auf morgen“ (PM-2027-0124): was geschah, in Zahlen, dazu die neue Liste. */
 export interface HeuteSammelErgebnis {

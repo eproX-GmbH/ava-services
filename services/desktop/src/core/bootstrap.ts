@@ -47,7 +47,7 @@ import { ereignisName, kanalName, klasseName } from "../main/kontaktstrecke/erkl
 import { listCandidatesWithMatches } from "../main/discovery/list";
 import { Firmensitz } from "../main/discovery/firmensitz";
 import { istPassend } from "../shared/radar-ziel";
-import { anrufeSpaeterAusEingabe, rueckmeldungAusEingabe } from "../main/heute/eingabe";
+import { anrufeSpaeterAusEingabe, ansichtAusEingabe, rueckmeldungAusEingabe } from "../main/heute/eingabe";
 import { HEUTE_ABLAEUFE_LEER } from "../shared/heute-types";
 import { kontakteLesen } from "../main/contacts/kontakte-lesen";
 import { LeadWege } from "../main/kontaktstrecke/lead-wege";
@@ -3446,7 +3446,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
             art: "freigabe",
             titel: `Workflow „${a.workflowName}“ wartet auf deine Freigabe`,
             text: `Schritt „${a.nodeName}“: ${a.prompt}`.slice(0, 280),
-            ziel: "/workflows",
+            ziel: `/workflows?freigabe=${encodeURIComponent(a.id)}`,
             anzahl: 1,
             seit: a.createdAt,
           });
@@ -4539,6 +4539,14 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
         anrufeSpaeter: (eingabe) => {
           const r = anrufeSpaeterAusEingabe(eingabe);
           return r ? heuteDienst!.anrufeSpaeter(r.ids, r.bis) : null;
+        },
+        zuruecknehmen: (schritt) => heuteDienst!.zuruecknehmen(schritt).liste,
+        ansicht: (v) => {
+          const ansicht = ansichtAusEingabe(v);
+          if (!ansicht) return null;
+          heuteEinstellungen!.set({ ansicht });
+          heuteDienst!.einstellungGeaendert();
+          return heuteDienst!.liste();
         },
       },
       // Kontaktstrecke in der Web-App: wartende Schritte sehen, bestaetigen, auslassen.

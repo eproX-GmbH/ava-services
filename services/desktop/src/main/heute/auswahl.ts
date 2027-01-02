@@ -36,6 +36,8 @@ export const ANRUF_ARTEN: ReadonlySet<AlertKind> = new Set<AlertKind>([
 export interface KontakteFuerHeute {
   /** Die Firma steht in „Meine Firmen“, ihre Kontakte sind aber noch nicht recherchiert (PM-2026-0106). */
   nochKeine?: boolean;
+  /** Firmenwebsite, wie sie am Kontakt-Tab steht. */
+  website?: string | null;
   firmenkontakt: Record<string, string[]>;
   personen: Array<Record<string, string | string[]>>;
   /**
@@ -282,6 +284,18 @@ export interface PersonUndWeg {
  * Wege in die Firma: Zentrale, eigene Nummer einer Person und der beste Weg zu ihr.
  * Gemeinsam fuer Anrufe aus Meldungen und fuer vorgemerkte Anrufe.
  */
+/** Nur http(s) kommt als Link auf die Karte; eine Adresse ohne Schema bekommt https. */
+export function webAdresse(v: string | null | undefined): string | null {
+  const roh = (v ?? "").trim();
+  if (!roh) return null;
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(roh) ? roh : `https://${roh}`);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function wegeRechner(k: KontakteFuerHeute, gegangen: string[] = []) {
   const zentral = zentralNummern(k);
   // Bei kleinen Firmen ist die Firmennummer oft das Handy einer Person. Ist genau diese
@@ -302,7 +316,7 @@ function wegeRechner(k: KontakteFuerHeute, gegangen: string[] = []) {
     }
     return null;
   };
-  const firma: HeuteFirmenangaben = { telefon: zentrale, anschrift: (k.firmenkontakt["adressen"] ?? [])[0] ?? null };
+  const firma: HeuteFirmenangaben = { telefon: zentrale, anschrift: (k.firmenkontakt["adressen"] ?? [])[0] ?? null, website: webAdresse(k.website) };
   // Alle gespeicherten Wege (PM-2026-0105): Auch eine ungepruefte Adresse gehoert dazu, mit ihrem
   // Stand; sie steht hinter dem Profil, damit sie nie der empfohlene erste Weg ist.
   const weg = (p: Kontakt | null): { kanal: HeuteKanal; weitere: HeuteKanal[] } => {

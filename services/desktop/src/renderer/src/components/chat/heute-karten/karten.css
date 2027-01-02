@@ -1,0 +1,254 @@
+/* Wisch-Ansicht der Heute-Liste. In Desktop-App und Web-App dieselbe Datei (siehe ablauf.ts);
+ * die Farben kommen ueber die Token der jeweiligen App, jede Regel faengt mit .hk an. */
+.hk, .hk-wahl {
+  --hk-karte: var(--color-bg-1, var(--card)); --hk-schrift: var(--color-fg, var(--foreground)); --hk-leise: var(--color-fg-muted, var(--muted-foreground)); --hk-linie: var(--color-border, var(--border));
+  --hk-aqua: #007e6d; --hk-aqua-grund: #e6faf6; --hk-haupt: #007e6d; --hk-haupt-schrift: #ffffff; --hk-rot: #be123c; --hk-cyan: #0e7490; --hk-gold: #b45309;
+  --hk-b-gut: #00c0a7; --hk-b-termin: #d97706; --hk-b-spaeter: #06b6d4; --hk-b-weg: #fda4af;
+}
+.dark .hk, .dark .hk-wahl {
+  --hk-aqua: #14c8ad; --hk-aqua-grund: #003c34; --hk-haupt: #14c8ad; --hk-haupt-schrift: #002721; --hk-rot: #fb7185; --hk-cyan: #22d3ee; --hk-gold: #fbbf24;
+  --hk-b-gut: #14c8ad; --hk-b-termin: #fbbf24; --hk-b-spaeter: #0891b2; --hk-b-weg: #9f1239;
+}
+
+/* Umschalter Liste/Karten */
+.hk-wahl { display: flex; flex: none; padding: 3px; border: 1px solid var(--hk-linie); border-radius: 11px; background: var(--hk-karte); }
+.hk-wahl button { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; border: 0; border-radius: 8px; background: none; box-shadow: none; transform: none; font-size: 13px; font-weight: 600; line-height: 1; color: var(--hk-leise); cursor: pointer; }
+.hk-wahl button:hover:not([aria-pressed="true"]) { background: color-mix(in oklab, var(--hk-schrift) 7%, transparent); color: var(--hk-schrift); transform: none; box-shadow: none; }
+.hk-wahl button[aria-pressed="true"] { background: var(--hk-aqua-grund); color: var(--hk-aqua); }
+.hk-wahl svg, .hk svg { display: block; flex: none; }
+@media (max-width: 379px) { .hk-wahl svg { display: none; } }
+.hk-wahl button:focus-visible, .hk :is(button, a, [tabindex]):focus-visible { outline: 3px solid var(--hk-aqua); outline-offset: 2px; box-shadow: none; }
+
+/* Die Hoehe gibt die Seite vor; alles darin richtet sich danach. */
+.hk { container: hk / size; isolation: isolate; display: flex; flex-direction: column; gap: 10px; min-width: 0; color: var(--hk-schrift); font-size: 15px; line-height: 1.45; -webkit-tap-highlight-color: transparent; }
+.hk *, .hk *::before, .hk *::after { box-sizing: border-box; min-width: 0; }
+.hk button { margin: 0; box-shadow: none; transform: none; font-family: inherit; color: inherit; cursor: pointer; }
+.hk button:hover:not(:disabled) { transform: none; box-shadow: none; }
+.hk a { color: inherit; text-decoration: none; }
+.hk p, .hk h2 { margin: 0; }
+
+.hk .hk-stand { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; line-height: 1.3; color: var(--hk-leise); }
+.hk .hk-stand b { font-weight: 700; color: var(--hk-schrift); }
+.hk .hk-serie { display: flex; align-items: center; gap: 5px; font-weight: 700; color: var(--hk-gold); }
+.hk .hk-balken { display: flex; flex: none; gap: 4px; }
+.hk .hk-balken i { flex: var(--hk-breite, 1) 1 0; height: 6px; border-radius: 9px; background: var(--hk-linie); transition: background 300ms, transform 300ms; }
+.hk .hk-balken .hk-balken--jetzt { background: var(--hk-leise); transform: scaleY(1.35); }
+.hk .hk-balken .hk-balken--termin { background: var(--hk-b-termin); }
+.hk .hk-balken .hk-balken--gut { background: var(--hk-b-gut); }
+.hk .hk-balken .hk-balken--spaeter { background: var(--hk-b-spaeter); }
+.hk .hk-balken .hk-balken--weg { background: var(--hk-b-weg); }
+
+/* Buehne: links und rechts die Hinweise, in der Mitte der Stapel. Unten steht der Stapel bis zu 32 px ueber. */
+.hk .hk-buehne { position: relative; flex: 1 1 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 400px) minmax(0, 1fr); align-items: center; margin: 4px 0 36px; }
+.hk .hk-stapel { position: relative; grid-area: 1 / 2; height: min(100%, 540px); perspective: 1400px; }
+.hk .hk-seite { display: none; }
+.hk .hk-seite--links { grid-area: 1 / 1; }
+.hk .hk-seite--rechts { grid-area: 1 / 3; }
+
+.hk .hk-karte { position: absolute; inset: 0; border-radius: 24px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; transition: transform 420ms cubic-bezier(0.2, 1.25, 0.4, 1), opacity 300ms; will-change: transform; }
+.hk .hk-karte[data-platz="1"] { transform: translateY(25px) scale(0.945); }
+.hk .hk-karte[data-platz="2"] { transform: translateY(50px) scale(0.89); }
+.hk .hk-karte[data-platz="3"] { transform: translateY(50px) scale(0.89); opacity: 0; }
+/* Unter der obersten Karte schaut nur die leere Kante hervor, kein angeschnittener Text. */
+.hk .hk-text { transition: opacity 200ms; }
+.hk .hk-karte:is([data-platz="1"], [data-platz="2"], [data-platz="3"]) .hk-text { opacity: 0; }
+.hk .hk-karte[data-zieht] { transition: none; cursor: grabbing; }
+.hk .hk-karte[data-um] { touch-action: pan-y; }
+/* Mit dem Finger rollt senkrecht die Seite; „morgen“ ist dort der Knopf. */
+@media (pointer: coarse) { .hk .hk-karte { touch-action: pan-y; } }
+.hk .hk-karte[data-raus] { opacity: 0; pointer-events: none; transition: transform 380ms ease-in, opacity 380ms ease-in; }
+.hk .hk-karte[data-raus="rechts"] { transform: translate(640px, -40px) rotate(26deg); }
+.hk .hk-karte[data-raus="links"] { transform: translate(-640px, -40px) rotate(-26deg); }
+.hk .hk-karte[data-raus="hoch"] { transform: translate(0, -640px) rotate(-6deg); }
+.hk .hk-karte[data-herein="rechts"] { animation: hk-von-rechts 420ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.hk .hk-karte[data-herein="links"] { animation: hk-von-links 420ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.hk .hk-karte[data-herein="hoch"] { animation: hk-von-oben 420ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+@keyframes hk-von-rechts { from { transform: translate(560px, -40px) rotate(24deg); opacity: 0; } }
+@keyframes hk-von-links { from { transform: translate(-560px, -40px) rotate(-24deg); opacity: 0; } }
+@keyframes hk-von-oben { from { transform: translateY(-560px) rotate(-6deg); opacity: 0; } }
+
+.hk .hk-dreh { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 500ms cubic-bezier(0.3, 0.9, 0.3, 1); }
+.hk .hk-karte[data-um] .hk-dreh { transform: rotateY(180deg); }
+.hk :is(.hk-vorn, .hk-hinten) { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--hk-linie); border-radius: 24px; background: var(--hk-karte); box-shadow: 0 10px 26px -20px rgba(15, 23, 42, 0.4); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.hk .hk-hinten { transform: rotateY(180deg); gap: 9px; padding: 18px 20px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--hk-linie) transparent; }
+
+/* Vorderseite */
+.hk .hk-feld { position: relative; flex: 1 1 34%; min-height: 96px; overflow: hidden; color: #ffffff; background: #475569; transition: background 300ms; }
+.hk .hk-feld b { position: absolute; inset: 0; display: grid; place-items: center; padding-top: 22px; }
+.hk .hk-feld .hk-kuerzel { font-size: 80px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+.hk .hk-feld u { position: absolute; right: -10px; bottom: -58px; font-size: 200px; line-height: 1; font-weight: 800; letter-spacing: -0.06em; text-decoration: none; color: rgba(255, 255, 255, 0.16); }
+.hk .hk-marke { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.hk .hk-marke span { padding: 6px 11px; border-radius: 99px; background: rgba(255, 255, 255, 0.94); color: #0f172a; font-size: 12.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hk .hk-marke span:last-child { flex: none; }
+.hk .hk-feld--bild { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 56px 24px 18px; }
+.hk .hk-platte { display: grid; place-items: center; width: min(100%, 236px); height: 100%; max-height: 132px; border-radius: 22px; background: #ffffff; box-shadow: 0 14px 30px -18px rgba(15, 23, 42, 0.55); }
+.hk .hk-platte img { display: block; max-width: 76%; max-height: 62%; object-fit: contain; animation: hk-da 250ms ease-out; }
+.hk .hk-platte--zeichen { width: auto; aspect-ratio: 1; }
+.hk .hk-platte--zeichen img { max-width: 72%; max-height: 72%; }
+.hk .hk-platte--dunkel { background: #1e293b; }
+@keyframes hk-da { from { opacity: 0; } }
+.hk .hk-text { display: grid; flex: none; gap: 3px; padding: 16px 20px 18px; }
+.hk .hk-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; }
+.hk .hk-name--satz { -webkit-line-clamp: 3; font-size: 20px; line-height: 1.2; letter-spacing: -0.01em; }
+.hk .hk-rolle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 14.5px; line-height: 1.4; color: var(--hk-leise); }
+.hk .hk-rolle:empty { display: none; }
+.hk .hk-grund { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: 7px; font-size: 16px; line-height: 1.4; font-weight: 600; }
+.hk .hk-grund--leise { font-size: 15px; font-weight: 500; }
+.hk .hk-wege { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+.hk .hk-wege span { display: flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 99px; background: var(--hk-aqua-grund); color: var(--hk-aqua); font-size: 12.5px; line-height: 1.25; font-weight: 600; }
+.hk .hk-wege .hk-nein { padding: 4px 9px; border: 1px dashed var(--hk-linie); background: none; color: var(--hk-leise); font-weight: 500; }
+.hk .hk-entscheiden { display: grid; margin-top: 14px; }
+.hk .hk-nur-tastatur { position: absolute; right: 12px; bottom: 12px; padding: 6px 12px; border: 1px solid var(--hk-aqua); border-radius: 99px; background: var(--hk-karte); font-size: 13px; }
+.hk .hk-nur-tastatur:not(:focus-visible) { width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+
+/* Rueckseite */
+.hk .hk-hinten h2 { font-size: 20px; line-height: 1.2; font-weight: 800; letter-spacing: -0.01em; }
+.hk .hk-hinten h2 a:hover { color: var(--hk-aqua); }
+.hk .hk-hinten p { flex: none; font-size: 14.5px; line-height: 1.42; }
+.hk .hk-leise { font-size: 13.5px; color: var(--hk-leise); }
+.hk .hk-oben { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.hk .hk-drehen { display: grid; place-items: center; flex: none; width: 42px; height: 42px; margin: -8px -8px 0 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--hk-leise); }
+.hk .hk-drehen:hover:not(:disabled) { background: var(--hk-aqua-grund); color: var(--hk-aqua); }
+.hk .hk-zeilen { display: grid; flex: none; border-top: 1px solid var(--hk-linie); }
+.hk .hk-zeilen > a { display: grid; grid-template-columns: 18px 78px minmax(0, 1fr) 15px; align-items: center; gap: 9px; min-height: 43px; padding: 5px 2px; border-bottom: 1px solid var(--hk-linie); font-size: 14px; line-height: 1.3; cursor: pointer; }
+.hk .hk-zeilen > a:hover { background: var(--hk-aqua-grund); }
+.hk .hk-zeilen :is(svg, span) { color: var(--hk-leise); }
+.hk .hk-zeilen svg { justify-self: center; }
+.hk .hk-zeilen strong { font-weight: 600; color: var(--hk-aqua); overflow-wrap: anywhere; }
+.hk .hk-zeilen em { display: block; font-size: 12.5px; font-weight: 400; font-style: normal; color: var(--hk-leise); }
+
+.hk .hk-knopf { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--hk-linie); border-radius: 13px; background: var(--hk-karte); font-size: 14.5px; line-height: 1.2; font-weight: 600; text-align: center; cursor: pointer; transition: background 150ms, border-color 150ms; }
+.hk .hk-knopf:hover:not(:disabled) { border-color: var(--hk-aqua); background: var(--hk-karte); color: var(--hk-aqua); }
+.hk .hk-knopf--haupt { border-color: transparent; background: var(--hk-haupt); color: var(--hk-haupt-schrift); font-weight: 700; }
+.hk .hk-knopf--haupt:hover:not(:disabled) { border-color: transparent; background: color-mix(in oklab, var(--hk-haupt) 86%, #000000); color: var(--hk-haupt-schrift); }
+
+/* Stempel beim Ziehen; die Staerke setzt ziehen.ts. */
+.hk .hk-stempel { position: absolute; z-index: 3; padding: 7px 14px; border: 4px solid; border-radius: 14px; background: var(--hk-karte); font-size: 24px; line-height: 1.1; font-weight: 800; white-space: nowrap; pointer-events: none; }
+.hk .hk-stempel--rechts { top: 62px; left: 20px; transform: rotate(-13deg); color: var(--hk-aqua); opacity: var(--hk-rechts, 0); }
+.hk .hk-stempel--links { top: 62px; right: 20px; transform: rotate(13deg); color: var(--hk-rot); opacity: var(--hk-links, 0); }
+.hk .hk-stempel--hoch { bottom: 110px; left: 50%; transform: translateX(-50%) rotate(-4deg); color: var(--hk-cyan); opacity: var(--hk-hoch, 0); }
+
+/* Knoepfe unter dem Stapel */
+.hk .hk-tasten { display: flex; flex: none; justify-content: center; gap: 16px; }
+.hk .hk-tasten--aus { visibility: hidden; }
+.hk .hk-tasten > div { display: grid; grid-template-rows: 62px auto; align-items: center; justify-items: center; gap: 4px; width: 76px; }
+.hk .hk-tasten > div > span { font-size: 12.5px; line-height: 1.2; font-weight: 600; color: var(--hk-leise); text-align: center; }
+.hk .hk-rund { display: grid; place-items: center; width: 62px; height: 62px; padding: 0; border: 1px solid var(--hk-linie); border-radius: 50%; background: var(--hk-karte); box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.4); transition: transform 150ms, border-color 150ms; }
+.hk .hk-rund--klein { width: 48px; height: 48px; }
+.hk .hk-rund--aqua { color: var(--hk-aqua); }
+.hk .hk-rund--rot { color: var(--hk-rot); }
+.hk .hk-rund--cyan { color: var(--hk-cyan); }
+.hk .hk-rund--gold { color: var(--hk-gold); }
+.hk .hk-rund:hover:not(:disabled) { border-color: currentColor; background: var(--hk-karte); transform: translateY(-2px); box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.4); }
+.hk .hk-rund:active:not(:disabled) { transform: scale(0.92); }
+.hk .hk-rund:disabled { opacity: 0.35; cursor: default; box-shadow: none; }
+
+.hk .hk-meldung { display: grid; flex: none; align-content: center; justify-items: center; gap: 7px; min-height: 64px; font-size: 13.5px; line-height: 1.35; text-align: center; color: var(--hk-leise); }
+.hk .hk-meldung b { font-weight: 700; color: var(--hk-schrift); }
+.hk .hk-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.hk .hk-chips button { min-height: 34px; padding: 0 13px; border: 1px solid var(--hk-linie); border-radius: 99px; background: var(--hk-karte); font-size: 13.5px; line-height: 1.2; font-weight: 600; color: var(--hk-schrift); }
+.hk .hk-chips button:hover:not(:disabled) { border-color: var(--hk-rot); background: var(--hk-karte); color: var(--hk-rot); }
+.hk .hk-tastatur { display: none; }
+
+/* Kontakt aufnehmen und Abschluss */
+/* Waechst bei wenig Platz ueber die Knoepfe darunter, die solange verborgen sind. */
+.hk .hk-tafel { position: absolute; top: 0; left: 0; right: 0; z-index: 300; min-height: 100%; max-height: calc(100% + 150px); display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.4) transparent; border-radius: 24px; background: linear-gradient(160deg, #005d51, #00857a 55%, #0e7490); box-shadow: 0 24px 50px -24px rgba(0, 60, 52, 0.9); color: #ffffff; text-align: center; animation: hk-auf 400ms cubic-bezier(0.2, 1.4, 0.4, 1); }
+.hk .hk-tafel::before, .hk .hk-tafel::after { content: ""; flex: 1 1 0; }
+@keyframes hk-auf { from { transform: scale(0.86); opacity: 0; } }
+.hk .hk-tafel > * { flex: none; }
+.hk .hk-tafel h2 { font-size: 26px; line-height: 1.12; font-weight: 800; letter-spacing: -0.02em; }
+.hk .hk-tafel p { font-size: 14.5px; line-height: 1.4; color: #d5f5ef; }
+.hk .hk-tafel .hk-frage { margin-top: 4px; font-weight: 700; color: #ffffff; }
+.hk .hk-paar { display: flex; justify-content: center; }
+.hk .hk-paar span { display: grid; place-items: center; width: 78px; height: 78px; border: 4px solid #00857a; border-radius: 50%; background: #ffffff; font-size: 23px; line-height: 1; font-weight: 800; color: #007e6d; }
+.hk .hk-paar span:first-child { padding-right: 9px; }
+.hk .hk-paar span + span { margin-left: -16px; border-radius: 22px; color: #0f172a; overflow: hidden; }
+.hk .hk-paar .hk-paar--dunkel { background: #1e293b; }
+.hk .hk-paar img { display: block; max-width: 82%; max-height: 82%; object-fit: contain; }
+.hk .hk-tafel .hk-knopf { border-color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.hk .hk-tafel .hk-knopf:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.22); color: #ffffff; }
+.hk .hk-tafel .hk-knopf--haupt { min-height: 54px; border-color: transparent; background: #ffffff; color: #005d51; font-size: 18px; }
+.hk .hk-tafel .hk-knopf--haupt:hover:not(:disabled) { border-color: transparent; background: #e6faf6; color: #005d51; }
+.hk .hk-tafel :is(button, a):focus-visible { outline-color: #fbbf24; }
+.hk .hk-reihe { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr); gap: 8px; }
+.hk .hk-reihe--frei { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.hk .hk-reihe .hk-knopf { gap: 6px; padding: 0 6px; font-size: 13.5px; }
+.hk .hk-still { min-height: 34px; padding: 0 12px; border: 0; background: none; font-size: 13.5px; color: #d5f5ef; align-self: center; }
+.hk .hk-still:hover:not(:disabled) { background: none; color: #ffffff; }
+.hk .hk-zahlen { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.hk .hk-zahlen div { padding: 10px 4px; border-radius: 14px; background: rgba(255, 255, 255, 0.12); font-size: 12.5px; line-height: 1.25; color: #d5f5ef; }
+.hk .hk-zahlen b { display: block; font-size: 27px; line-height: 1.1; color: #ffffff; }
+.hk .hk-tage { display: flex; justify-content: center; gap: 8px; }
+.hk .hk-tage span { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; background: #fbbf24; color: #422006; }
+.hk .hk-tage span:last-child { animation: hk-auf 500ms 350ms cubic-bezier(0.2, 1.8, 0.4, 1) backwards; }
+
+/* Genug Breite und eine Maus: Hinweise neben dem Stapel, Tasten statt „wischen“. */
+@media (pointer: fine) {
+  .hk .hk-hand { display: none; }
+  .hk .hk-tastatur { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 24px; }
+  .hk .hk-tastatur > span { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .hk kbd { display: grid; place-items: center; min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid var(--hk-linie); border-bottom-width: 2px; border-radius: 7px; background: var(--hk-karte); font-family: inherit; font-size: 12.5px; line-height: 1; font-weight: 600; color: var(--hk-schrift); }
+  .hk .hk-tasten { gap: 22px; }
+}
+@container hk (min-width: 660px) {
+  .hk .hk-seite { display: grid; justify-items: center; gap: 9px; padding: 0 12px; font-size: 14px; line-height: 1.25; font-weight: 700; text-align: center; color: var(--hk-leise); opacity: 0; transition: opacity 150ms, transform 150ms, color 150ms; }
+  .hk .hk-seite span { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid var(--hk-linie); border-radius: 50%; background: var(--hk-karte); }
+  .hk .hk-buehne:is([data-zug="ja"], [data-zug="rechts"], [data-zug="links"]) .hk-seite { opacity: 0.5; }
+  .hk .hk-buehne[data-zug="links"] .hk-seite--links { opacity: 1; transform: scale(1.08); color: var(--hk-rot); }
+  .hk .hk-buehne[data-zug="rechts"] .hk-seite--rechts { opacity: 1; transform: scale(1.08); color: var(--hk-aqua); }
+}
+/* Schmaler Bildschirm: Symbol ueber dem Wort, sonst passen vier Wege nicht nebeneinander. */
+@container hk (max-width: 430px) {
+  .hk .hk-reihe--frei .hk-knopf { flex-direction: column; gap: 4px; min-height: 54px; padding: 0 2px; font-size: 12.5px; }
+}
+
+/* Wenig Hoehe: erst die Beschriftungen und Abstaende, dann die Schrift der Karte. */
+@container hk (max-height: 640px) {
+  .hk { gap: 8px; }
+  .hk .hk-tasten > div { grid-template-rows: 52px auto; gap: 2px; }
+  .hk .hk-rund { width: 52px; height: 52px; }
+  .hk .hk-rund--klein { width: 42px; height: 42px; }
+  .hk .hk-meldung { min-height: 58px; gap: 5px; }
+  .hk .hk-chips button { min-height: 30px; font-size: 13px; }
+  .hk .hk-text { padding: 12px 18px 14px; }
+  .hk .hk-name { font-size: 21px; }
+  .hk .hk-name--satz { font-size: 17.5px; }
+  .hk .hk-rolle { font-size: 13.5px; }
+  .hk .hk-grund { margin-top: 5px; font-size: 14.5px; -webkit-line-clamp: 3; }
+  .hk .hk-wege, .hk .hk-entscheiden { margin-top: 9px; }
+  .hk .hk-entscheiden .hk-knopf { min-height: 40px; }
+  .hk .hk-feld { min-height: 84px; }
+  .hk .hk-feld .hk-kuerzel { font-size: 60px; }
+  .hk .hk-feld--bild { padding: 50px 20px 12px; }
+  .hk .hk-tafel { gap: 9px; padding: 14px 18px; }
+  .hk .hk-tafel h2 { font-size: 22px; }
+  .hk .hk-tafel p { font-size: 13.5px; }
+  .hk .hk-paar span { width: 54px; height: 54px; border-width: 3px; font-size: 18px; }
+  .hk .hk-paar span + span { border-radius: 16px; }
+  .hk .hk-tafel .hk-knopf { min-height: 38px; }
+  .hk .hk-tafel .hk-knopf--haupt { min-height: 46px; font-size: 17px; }
+  .hk .hk-still { min-height: 28px; }
+}
+@container hk (max-height: 520px) {
+  .hk .hk-tasten > div > span { display: none; }
+  .hk .hk-tasten > div { grid-template-rows: 48px; }
+  .hk .hk-tasten { margin-top: 2px; }
+  .hk .hk-meldung { min-height: 0; }
+  .hk :is(.hk-hand, .hk-tastatur) { display: none; }
+  .hk .hk-feld { min-height: 64px; }
+  .hk .hk-feld b { padding-top: 0; }
+  .hk .hk-feld b svg { width: 46px; height: 46px; }
+  .hk .hk-feld .hk-kuerzel { font-size: 44px; }
+  /* Flaches Feld: Marken links uebereinander, das Logo daneben. */
+  .hk .hk-marke { top: 9px; left: 12px; right: auto; max-width: 52%; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 5px; }
+  .hk .hk-marke span { max-width: 100%; padding: 4px 10px; }
+  .hk .hk-feld--bild { justify-items: end; padding: 9px 12px; }
+  .hk .hk-platte { width: 132px; border-radius: 14px; }
+  .hk .hk-platte--zeichen { width: auto; }
+  .hk .hk-rolle { -webkit-line-clamp: 2; }
+  .hk .hk-paar { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hk *, .hk *::before { animation: none !important; transition-duration: 0.01ms !important; }
+}

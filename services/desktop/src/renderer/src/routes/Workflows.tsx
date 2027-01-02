@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { unvollstaendigKurz, unvollstaendigText, zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowImportVorschau, type WorkflowListEntry, type WorkflowOffeneFirma, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
 import { ArrowRightIcon, PlayIcon, TriggerIcon } from "../components/workflow-icons";
 import { bestaetigen } from "../components/Bestaetigung";
@@ -242,6 +242,9 @@ export function Workflows(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const navigate = useNavigate();
+  // Von der Heute-Liste direkt zur gemeinten Freigabe (`?freigabe=<id>`): hinrollen und hervorheben.
+  const gemeint = useSearchParams()[0].get("freigabe");
+  const gemeinteZeile = useCallback((el: HTMLDivElement | null) => el?.scrollIntoView({ block: "center" }), []);
 
   const reload = useCallback(async () => {
     try {
@@ -425,7 +428,7 @@ export function Workflows(): JSX.Element {
           <p className="muted small">Diese Workflows warten, bis du entscheidest. Ohne Entscheidung verfallen Freigaben nach 48 Stunden.</p>
           <div className="org-list">
             {approvals.map((a) => (
-              <div key={a.id} className="org-row">
+              <div key={a.id} className={`org-row${a.id === gemeint ? " wf-freigabe--gemeint" : ""}`} ref={a.id === gemeint ? gemeinteZeile : undefined}>
                 <div className="org-row__main">
                   <span className="org-row__title">
                     {a.workflowName} · Schritt „{a.nodeName}“

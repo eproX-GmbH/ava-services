@@ -49,6 +49,8 @@ const ARTEN: Record<string, number> = {
   heute: 15_000,
   heute_rueckmeldung: 10_000,
   heute_anrufe_spaeter: 10_000,
+  heute_zuruecknehmen: 10_000,
+  heute_ansicht: 10_000,
   // Kontaktstrecke: wartende Schritte sehen und bestaetigen (docs/PLAN_KONTAKTSTRECKE.md)
   strecken_faellig: 30_000,
   strecken_melden: 15_000,

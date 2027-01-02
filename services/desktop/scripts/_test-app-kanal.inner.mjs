@@ -53,6 +53,8 @@ const kanal = new AppKanal({
     heute: {
       liste: () => ({ eintraege: heuteEintraege.map((id) => ({ id })), wartend: heuteEintraege.length, stand: null, startansicht: true }),
       anrufeSpaeter: (e) => (Array.isArray(e.ids) && e.ids.length && e.bis ? { verschoben: e.ids.length, nichtMehrOffen: 0, wiederAb: e.bis, liste: { eintraege: [], wartend: 0 } } : null),
+      zuruecknehmen: (schritt) => { heuteRueck.push(["zurueck", schritt]); return { eintraege: [{ id: "h1" }], wartend: 1 }; },
+      ansicht: (a) => (a === "karten" || a === "liste" ? { eintraege: [], wartend: 0, ansicht: a } : null),
       rueckmeldung: (id, eingabe) => { heuteRueck.push([id, eingabe]); heuteEintraege = heuteEintraege.filter((x) => x !== id); return { eintraege: heuteEintraege.map((x) => ({ id: x })), wartend: heuteEintraege.length }; },
     },
   },
@@ -170,6 +172,12 @@ ok(frames.some((f) => f.kanal === "app" && f.ereignis.art === "durchlauf" && !f.
   ok(alle.verschoben === 2 && alle.liste.wartend === 0, "Heute-Liste: alle Anrufe auf morgen mit einer Anfrage");
   const leer = await kanal.anfrage("heute_anrufe_spaeter", {}).then(() => null, (e) => e);
   ok(leer?.code === "ungueltig", "Heute-Liste: Verschieben ohne Anrufe wird abgelehnt");
+  const karten = await kanal.anfrage("heute_ansicht", { ansicht: "karten" });
+  ok(karten.ansicht === "karten", "Heute-Liste: Ansicht umstellen");
+  const falsch = await kanal.anfrage("heute_ansicht", { ansicht: "kreis" }).then(() => null, (e) => e);
+  ok(falsch?.code === "ungueltig", "Heute-Liste: unbekannte Ansicht wird abgelehnt");
+  const zurueck = await kanal.anfrage("heute_zuruecknehmen", { schritt: "s1" });
+  ok(zurueck.wartend === 1 && heuteRueck.at(-1)[1] === "s1", "Heute-Liste: letzten Schritt zurücknehmen");
   kanal.heuteGeaendert();
   const ereignis = frames.slice(vorher).find((f) => f.kanal === "app" && f.ereignis.art === "heute");
   ok(ereignis && ereignis.ereignis.wartend === 1, "Heute-Liste: Ereignis mit der Zahl der wartenden Einträge");

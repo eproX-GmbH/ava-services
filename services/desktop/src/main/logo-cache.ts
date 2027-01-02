@@ -116,6 +116,8 @@ export async function logoAntwort(anfrageUrl: string, q: LogoQuelle): Promise<Re
       "content-type": bild.mime,
       "cache-control": "max-age=31536000, immutable",
       "x-content-type-options": "nosniff",
+      // Logos sind oeffentlich; ohne diese Zeile duerfte das Fenster das Bild nur zeigen, nicht auswerten.
+      "access-control-allow-origin": "*",
       // SVG wird nur als Bild eingebunden; beim direkten Oeffnen fuehrt es nichts aus.
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     },

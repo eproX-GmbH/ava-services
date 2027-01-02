@@ -11,11 +11,13 @@ import type { JSX, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Check, ChevronDown, Clock, Radar, UserPlus, Workflow, X } from "lucide-react";
 import { ExternalLinkIcon as ExternIcon } from "../icons";
-import type { HeuteAblehnGrund, HeuteEintrag, HeuteErgebnis, HeuteListe as HeuteListeDaten, HeuteRueckmeldung } from "../../../../shared/heute-types";
+import { HEUTE_TAG_LEER, type HeuteAblehnGrund, type HeuteAnsicht, type HeuteEintrag, type HeuteErgebnis, type HeuteListe as HeuteListeDaten, type HeuteRueckmeldung, type HeuteTag } from "../../../../shared/heute-types";
 import { morgenAb, naechsteWocheAb, naechsterWerktagAb, sammelText, terminText } from "../../../../shared/heute-termine";
 import { angabenTeile } from "../../../../shared/person-dauer";
 import { FirmenLogoVon } from "../FirmenLogo";
 import { KontaktWege, personenLink } from "../KontaktWege";
+import { mitSchritt } from "./heute-karten/ablauf";
+import { AnsichtWahl, HeuteKarten } from "./heute-karten/karten";
 
 const TAG_MS = 86_400_000;
 
@@ -25,7 +27,7 @@ export interface HeuteHinweis {
 }
 
 /** Die Liste laden, live halten und in stabiler Reihenfolge liefern. */
-export function useHeute(): {
+export interface HeuteStand {
   eintraege: HeuteEintrag[];
   wartend: number;
   geladen: boolean;
@@ -36,10 +38,21 @@ export function useHeute(): {
   /** Was das Verschieben ergeben hat; bleibt stehen, auch wenn die Liste danach leer ist. */
   hinweis: HeuteHinweis | null;
   hinweisZu: () => void;
-} {
+  /** Liste oder Karten zum Wischen; gemerkt in den Einstellungen, gilt auch in der Web-App. */
+  ansicht: HeuteAnsicht;
+  stelleAnsicht: (a: HeuteAnsicht) => void;
+  tag: HeuteTag;
+  zuruecknehmen: (schritt: string) => void;
+  /** Die letzte Karte ist gerade durch: Die Abschlusskarte steht noch, auch ohne Eintraege. */
+  abschluss: boolean;
+  abschlussZu: () => void;
+}
+
+export function useHeute(): HeuteStand {
   const [daten, setDaten] = useState<HeuteListeDaten | null>(null);
   const [hinweis, setHinweis] = useState<HeuteHinweis | null>(null);
   const [neu, setNeu] = useState<ReadonlySet<string>>(new Set());
+  const [gearbeitet, setGearbeitet] = useState(false);
   // Reihenfolge, wie der Nutzer sie zuletzt gesehen hat; null bis zum ersten Laden.
   const reihenfolge = useRef<string[] | null>(null);
 
@@ -82,10 +95,15 @@ export function useHeute(): {
 
   const melde = useCallback(
     (id: string, r: HeuteRueckmeldung) => {
+      setGearbeitet(true);
       // Sofort aus der Sicht nehmen; „falsche Person“ bleibt stehen, bis die naechste Person feststeht.
-      if (!(r.art === "passt_nicht" && r.grund === "person")) {
-        setDaten((alt) => (alt ? { ...alt, eintraege: alt.eintraege.filter((e) => e.id !== id), wartend: Math.max(0, alt.wartend - 1) } : alt));
-      }
+      setDaten((alt) => {
+        if (!alt) return alt;
+        const tag = mitSchritt(alt.tag, id, r);
+        if (r.art === "passt_nicht" && r.grund === "person") return { ...alt, tag };
+        const eintraege = alt.eintraege.filter((e) => e.id !== id);
+        return { ...alt, tag, eintraege, wartend: Math.max(0, alt.wartend - (alt.eintraege.length - eintraege.length)) };
+      });
       void window.api.heute
         .rueckmeldung(id, r)
         .then(uebernehmen)
@@ -110,13 +128,45 @@ export function useHeute(): {
   );
   const hinweisZu = useCallback(() => setHinweis(null), []);
 
+  const zuruecknehmen = useCallback(
+    (schritt: string) => {
+      void window.api.heute
+        .zuruecknehmen(schritt)
+        .then(uebernehmen)
+        .catch(() => undefined);
+    },
+    [uebernehmen],
+  );
+  const stelleAnsicht = useCallback((ansicht: HeuteAnsicht) => {
+    setGearbeitet(false);
+    setDaten((alt) => (alt ? { ...alt, ansicht } : alt));
+    void window.api.heute.setSettings({ ansicht }).catch(() => undefined);
+  }, []);
+  const abschlussZu = useCallback(() => setGearbeitet(false), []);
+
   const eintraege = useMemo(() => {
     const liste = daten?.eintraege ?? [];
     const platz = new Map((reihenfolge.current ?? []).map((id, i) => [id, i]));
     return [...liste].sort((a, b) => (platz.get(a.id) ?? 99) - (platz.get(b.id) ?? 99));
   }, [daten]);
 
-  return { eintraege, wartend: daten?.wartend ?? 0, geladen: daten !== null, neu, melde, alleSpaeter, hinweis, hinweisZu };
+  const ansicht = daten?.ansicht ?? "liste";
+  return {
+    eintraege,
+    wartend: daten?.wartend ?? 0,
+    geladen: daten !== null,
+    neu,
+    melde,
+    alleSpaeter,
+    hinweis,
+    hinweisZu,
+    ansicht,
+    stelleAnsicht,
+    tag: daten?.tag ?? HEUTE_TAG_LEER,
+    zuruecknehmen,
+    abschluss: gearbeitet && ansicht === "karten" && daten !== null && daten.eintraege.length === 0,
+    abschlussZu,
+  };
 }
 
 function alterText(iso: string): string {
@@ -408,25 +458,16 @@ function AlleAnrufe({ ids, entscheidungen, alleSpaeter }: { ids: string[]; entsc
 }
 
 export function HeuteListe({
-  eintraege,
-  neu,
-  melde,
-  alleSpaeter,
-  hinweis,
-  hinweisZu,
+  heute,
   onAuftrag,
   ablaeufe,
 }: {
-  eintraege: HeuteEintrag[];
-  neu: ReadonlySet<string>;
-  melde: (id: string, r: HeuteRueckmeldung) => void;
-  alleSpaeter: (ids: string[], bis: Date) => Promise<void>;
-  hinweis: HeuteHinweis | null;
-  hinweisZu: () => void;
+  heute: HeuteStand;
   onAuftrag: (text: string) => void;
   /** Zwischen Titel und Handlungen: was AVA gerade selbst tut (Abläufe). Oben, weil es sonst unter einer langen Liste verschwindet. */
   ablaeufe?: ReactNode;
 }): JSX.Element {
+  const { eintraege, neu, melde, alleSpaeter, hinweis, hinweisZu, ansicht, stelleAnsicht } = heute;
   const [menue, setMenue] = useState<{ id: string; art: "spaeter" | "passt_nicht" } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   // Offenes Menue schliesst bei Klick daneben und bei Escape.
@@ -445,12 +486,28 @@ export function HeuteListe({
       document.removeEventListener("keydown", taste);
     };
   }, [menue]);
+  const titel = (
+    <div className="heute__titelzeile">
+      <h1 className="heute__h">
+        Das ist <span className="ct-gradient-text">heute</span> dran
+      </h1>
+      <AnsichtWahl ansicht={ansicht} stelle={stelleAnsicht} />
+    </div>
+  );
+  if (ansicht === "karten") {
+    return (
+      <div className="heute heute--karten">
+        {titel}
+        <HeuteHinweisZeile hinweis={hinweis} onZu={hinweisZu} />
+        <HeuteKarten eintraege={eintraege} tag={heute.tag} melde={melde} zuruecknehmen={heute.zuruecknehmen} onVorbereiten={onAuftrag} onFertig={heute.abschlussZu} />
+        {ablaeufe}
+      </div>
+    );
+  }
   return (
     <div className="heute" ref={ref}>
       <div className="heute__titel">
-        <h1 className="heute__h">
-          Das ist <span className="ct-gradient-text">heute</span> dran
-        </h1>
+        {titel}
         <p className="heute__unter">
           {zusammenfassung(eintraege)}
         </p>

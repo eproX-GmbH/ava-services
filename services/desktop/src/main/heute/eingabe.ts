@@ -2,7 +2,7 @@
 // App-Kanal). Eine Stelle, damit beide Wege dieselben Arten, Gruende und
 // Ergebnisse zulassen.
 
-import type { HeuteAblehnGrund, HeuteErgebnis, HeuteRueckmeldung } from "../../shared/heute-types";
+import type { HeuteAblehnGrund, HeuteAnsicht, HeuteErgebnis, HeuteRueckmeldung } from "../../shared/heute-types";
 
 const GRUENDE: ReadonlySet<string> = new Set<HeuteAblehnGrund>(["person", "firma", "anlass", "kontakt"]);
 const ERGEBNISSE: ReadonlySet<string> = new Set<HeuteErgebnis>(["erreicht", "nicht_erreicht", "termin"]);
@@ -28,6 +28,9 @@ export function anrufeSpaeterAusEingabe(v: unknown): { bis: string; ids: string[
   const ids = [...new Set(r["ids"].filter((x): x is string => typeof x === "string" && x !== ""))];
   return ids.length > 0 ? { bis: r["bis"], ids } : null;
 }
+
+/** Liste oder Karten; alles andere null (dann aendert sich nichts). */
+export const ansichtAusEingabe = (v: unknown): HeuteAnsicht | null => (v === "liste" || v === "karten" ? v : null);
 
 /** "07:30" → Minuten seit Mitternacht; alles andere null. */
 export function uhrzeitMinuten(v: unknown): number | null {

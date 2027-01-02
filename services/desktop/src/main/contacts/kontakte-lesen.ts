@@ -19,7 +19,7 @@ export async function kontakteLesen(anfrage: Anfrage, companyId: string): Promis
     const k = kompakteKontakte(roh, 500, { ehemalige: true });
     // Sind Kontakte in der Organisation gesperrt, gibt es keine Personen, nur die Zentrale.
     const mitKontakten = featureEnabled("kontakte");
-    return { firmenkontakt: k.firmenkontakt, personen: mitKontakten ? k.personen : [], ehemalige: mitKontakten ? (k.ehemalige ?? []) : [] };
+    return { website: k.website, firmenkontakt: k.firmenkontakt, personen: mitKontakten ? k.personen : [], ehemalige: mitKontakten ? (k.ehemalige ?? []) : [] };
   } catch (err) {
     const warum = warumKontakteFehlen(err);
     if (warum === "noch_keine") return { firmenkontakt: {}, personen: [], ehemalige: [], nochKeine: true };

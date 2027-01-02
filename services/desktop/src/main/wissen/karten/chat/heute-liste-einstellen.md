@@ -18,9 +18,9 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Zeig mir die Einstellung meiner Heute-Liste.", label: "Einstellung zeigen" }
   - { art: app_oeffnen, ziel: heute_liste, label: "Einstellungen öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-12-23
+stand: 2027-01-02
 ---
-Unter Einstellungen → Meldungen → „Heute-Liste“ schaltest du die Liste an oder ab und stellst ein, ob sie morgens per Telegram kommt. Alles andere sagst du mir hier, zum Beispiel „starte wieder mit meiner letzten Unterhaltung“ oder „zeig keine Radar-Treffer auf der Liste“. Ich frage vor jeder Änderung kurz nach.
+Unter Einstellungen → Meldungen → „Heute-Liste“ schaltest du die Liste an oder ab und stellst ein, ob sie morgens per Telegram kommt. Ob du eine Liste oder Karten zum Wischen siehst, wählst du direkt neben der Überschrift. Alles andere sagst du mir hier, zum Beispiel „starte wieder mit meiner letzten Unterhaltung“ oder „zeig keine Radar-Treffer auf der Liste“. Ich frage vor jeder Änderung kurz nach.
 
 Du kannst also auch nur den Start ändern: Dann öffnet AVA wie früher die letzte Unterhaltung, und die Liste erreichst du über „Heute“ in der Seitenleiste des Chats. Und du kannst einzelne Arten weglassen: Anrufe mit Anlass, vorgemerkte Anrufe aus Workflows und Chat, offene Freigaben von Workflows, LinkedIn-Leads ohne Entscheidung und heiße Radar-Treffer ohne Entscheidung. Eine Obergrenze für die Zahl der Einträge gibt es nicht: Die Liste zeigt immer alles, was dran ist, das Wichtigste oben.
 

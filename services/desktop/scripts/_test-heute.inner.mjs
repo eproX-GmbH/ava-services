@@ -259,7 +259,7 @@ await pruefe("Relevanz der Firma hebt den Rang", async () => {
 });
 
 console.log("Entscheidungen, Ergebnis, Einstellungen (H4 bis H6)");
-const STD = { an: true, startansicht: true, arten: { anruf: true, freigabe: true, lead: true, radar: true, vorgemerkt: true }, telegram: { an: false, uhrzeit: "07:30" } };
+const STD = { an: true, startansicht: true, ansicht: "liste", arten: { anruf: true, freigabe: true, lead: true, radar: true, vorgemerkt: true }, telegram: { an: false, uhrzeit: "07:30" } };
 const entscheidungen = (leads = 3) => async () => [
   { schluessel: "freigabe:a1", art: "freigabe", titel: "Workflow „X“ wartet auf deine Freigabe", text: "Schritt „Mail“", ziel: "/workflows", anzahl: 1, seit: vor(0) },
   { schluessel: "lead", art: "lead", titel: `${leads} LinkedIn-Leads warten`, text: "", ziel: "/linkedin", anzahl: leads, seit: vor(1) },
@@ -424,6 +424,9 @@ await pruefe("Einstellungs-Speicher: Standard, Grenzen, Teilaenderung der Arten"
   const n = store.set({ arten: { radar: false }, startansicht: false });
   assert.deepEqual(n.arten, { ...STD.arten, radar: false });
   assert.equal(n.startansicht, false);
+  assert.equal(store.set({ ansicht: "karten" }).ansicht, "karten");
+  assert.equal(store.set({ an: true }).ansicht, "karten", "andere Aenderungen lassen die Ansicht stehen");
+  assert.deepEqual([E.ansichtAusEingabe("liste"), E.ansichtAusEingabe("karten"), E.ansichtAusEingabe("kreis"), E.ansichtAusEingabe(null)], ["liste", "karten", null, null]);
 });
 
 console.log("Morgentext und Eingaben (H7)");
@@ -707,7 +710,7 @@ console.log("Vorgemerkte Anrufe (Umsetzungskatalog B4, heute_vormerken)");
       { art: "linkedin", wert: "https://www.linkedin.com/in/milko-muster" },
       { art: "mail", wert: "m.muster@firma.example", pruefung: "ungeprüft", herkunft: "abgeleitet (E-Mail-Muster), Prüfung beim Mail-Server nicht möglich" },
     ]);
-    assert.deepEqual(e.firma, { telefon: "07143 4080 0", anschrift: "Musterweg 1, 74321 Musterstadt" });
+    assert.deepEqual(e.firma, { telefon: "07143 4080 0", anschrift: "Musterweg 1, 74321 Musterstadt", website: null });
     assert.equal(e.vielleicht, undefined);
     // Ohne Firmennummer empfiehlt die Karte das Profil, nie die ungepruefte Adresse; eine abgelehnte fehlt ganz.
     const ohneNummer = A.wegFuerVorgemerkt({ personId: "m1", name: null, rolle: null, kanaele: [] }, { ...k, firmenkontakt: {} });
@@ -1075,6 +1078,216 @@ console.log("Verlauf und Festhalten (PM-2026-0097, PM-2026-0093)");
     const { d: d2 } = dienst([], { kontakte: async () => null });
     await d2.vormerken([{ companyId: "F1", personName: "Hans Chef", anlass: "Test" }], WF);
     assert.equal((await d2.festhalten(["F1"])).get("F1").gesichert, false);
+  });
+}
+
+console.log("Wisch-Ansicht: Zuruecknehmen, Tagesbilanz, Serie, Website");
+{
+  const schritte = (d) => d.liste().tag.schritte.map((x) => `${x.art}:${x.anzahl}`);
+  await pruefe("jeder Schritt laesst sich zuruecknehmen: der Eintrag steht wieder da wie zuvor, samt Ruhe der Firma", async () => {
+    for (const r of [
+      { art: "erledigt", ergebnis: "termin" },
+      { art: "erledigt", ergebnis: "nicht_erreicht" },
+      { art: "spaeter", bis: new Date(JETZT + 3 * TAG).toISOString() },
+      { art: "passt_nicht" },
+      { art: "passt_nicht", grund: "firma" },
+      { art: "passt_nicht", grund: "kontakt" },
+      { art: "passt_nicht", grund: "anlass" },
+    ]) {
+      const { d } = dienst([meldung({})]);
+      await d.abgleichen();
+      const vorher = d.liste().eintraege;
+      const l = d.rueckmeldung(vorher[0].id, r);
+      assert.equal(l.eintraege.length, 0, JSON.stringify(r));
+      assert.equal(l.tag.zurueck.name, "Erika Beispiel");
+      assert.equal(l.tag.zurueck.id, vorher[0].id);
+      const z = d.zuruecknehmen(l.tag.zurueck.schritt);
+      assert.equal(z.zurueck, "Erika Beispiel");
+      assert.deepEqual(z.liste.eintraege, vorher, JSON.stringify(r));
+      assert.deepEqual(z.liste.tag, { schritte: [], zurueck: null, serie: 0 });
+      // Derselbe Firmenanlass darf danach wieder vorgemerkt werden (keine Ruhe uebrig).
+      assert.equal((await d.vormerken([{ companyId: "F1", personName: "Hans Chef", anlass: "Test" }], { art: "chat" }, { nurVorschau: true }))[0].status, "angelegt");
+    }
+  });
+  await pruefe("falsche Person zuruecknehmen: dieselbe Person steht wieder da und ist nicht mehr ausgeschlossen", async () => {
+    const { d } = dienst([meldung({})]);
+    await d.abgleichen();
+    const vorher = d.liste().eintraege[0];
+    d.rueckmeldung(vorher.id, { art: "passt_nicht", grund: "person" });
+    await d.fertig();
+    assert.equal(d.liste().eintraege[0].person.name, "Otto Abgang", "die naechste Person");
+    d.zuruecknehmen(d.liste().tag.zurueck.schritt);
+    assert.equal(d.liste().eintraege[0].person.name, "Erika Beispiel");
+    d.anstossen();
+    await d.fertig();
+    assert.equal(d.liste().eintraege[0].person.name, "Erika Beispiel");
+  });
+  await pruefe("Grund nachgereicht wirkt wie gleich genannt und bleibt ein Schritt; Zuruecknehmen holt die Karte zurueck", async () => {
+    const { d, signale } = dienst([meldung({})]);
+    await d.abgleichen();
+    const e = d.liste().eintraege[0];
+    d.rueckmeldung(e.id, { art: "passt_nicht" });
+    assert.deepEqual(signale, []);
+    d.rueckmeldung(e.id, { art: "passt_nicht", grund: "firma" });
+    assert.deepEqual(signale, ["firma.heute.abgelehnt:F1"]);
+    assert.deepEqual(schritte(d), ["passt_nicht:1"]);
+    assert.equal((await d.vormerken([{ companyId: "F1", anlass: "Test" }], { art: "chat" }, { nurVorschau: true }))[0].status, "uebersprungen");
+    d.zuruecknehmen(d.liste().tag.zurueck.schritt);
+    assert.equal(d.liste().eintraege.length, 1);
+    // Falsche Person nachgereicht: die naechste Person rueckt nach.
+    d.rueckmeldung(e.id, { art: "passt_nicht" });
+    d.rueckmeldung(e.id, { art: "passt_nicht", grund: "person" });
+    await d.fertig();
+    assert.equal(d.liste().eintraege[0].person.name, "Otto Abgang", "die naechste Person");
+    assert.deepEqual(schritte(d), ["passt_nicht:1"]);
+  });
+  await pruefe("Entscheidung und alle Anrufe auf morgen lassen sich zuruecknehmen; nur der genannte letzte Schritt zaehlt", async () => {
+    const { d, zeit } = dienst([meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH" })], { entscheidungen: async () => [{ schluessel: "radar", art: "radar", titel: "3 Treffer", text: "", ziel: "/discovery", anzahl: 3, seit: vor(0) }] });
+    await d.abgleichen();
+    assert.equal(d.liste().eintraege.length, 3);
+    const erster = d.rueckmeldung("radar", { art: "spaeter", bis: new Date(JETZT + TAG).toISOString() }).tag.zurueck;
+    assert.equal(erster.name, "3 Treffer");
+    const ids = d.liste().eintraege.map((x) => x.id);
+    const s = d.anrufeSpaeter(ids, new Date(JETZT + TAG).toISOString());
+    assert.equal(s.liste.tag.zurueck.name, "2 Anrufe");
+    assert.deepEqual(schritte(d), ["spaeter:1", "spaeter:2"]);
+    assert.equal(d.zuruecknehmen(erster.schritt).zurueck, null, "aelterer Schritt: nichts passiert");
+    assert.equal(d.liste().eintraege.length, 0);
+    assert.equal(d.zuruecknehmen().zurueck, "2 Anrufe");
+    assert.equal(d.zuruecknehmen().zurueck, "3 Treffer");
+    assert.equal(d.liste().eintraege.length, 3);
+    // Am naechsten Tag gibt es nichts mehr zurueckzunehmen.
+    d.rueckmeldung("radar", { art: "spaeter", bis: new Date(JETZT + 2 * TAG).toISOString() });
+    zeit.jetzt = JETZT + TAG;
+    assert.deepEqual([d.liste().tag.schritte, d.liste().tag.zurueck], [[], null]);
+  });
+  await pruefe("Serie: zaehlt Tage mit Bearbeitung; nur auf morgen legen, Wochenende und leere Tage zaehlen nicht, ein ausgelassener Tag beendet sie", async () => {
+    // 2026-12-03 ist ein Donnerstag.
+    let alerts = [];
+    const { d, zeit } = dienst([], {});
+    d.deps.alerts = () => alerts;
+    const tag = async (n, was) => {
+      zeit.jetzt = JETZT + n * TAG;
+      if (was !== "leer") alerts = [...alerts, meldung({ companyId: `F${10 + n}`, createdAt: new Date(zeit.jetzt).toISOString() })];
+      await d.abgleichen();
+      if (was === "erledigt") for (const e of d.liste().eintraege) d.rueckmeldung(e.id, { art: "erledigt", ergebnis: "erreicht" });
+      if (was === "morgen") for (const e of d.liste().eintraege) d.rueckmeldung(e.id, { art: "spaeter", bis: new Date(zeit.jetzt + TAG).toISOString() });
+      return d.liste().tag.serie;
+    };
+    assert.equal(await tag(0, "erledigt"), 1);
+    assert.equal(await tag(1, "erledigt"), 2);
+    assert.equal(await tag(2, "offen"), 2, "Samstag mit offenem Eintrag");
+    assert.equal(await tag(4, "offen"), 2, "heute ist noch nicht vorbei");
+    assert.equal(await tag(4, "erledigt"), 3);
+    assert.equal(await tag(5, "leer"), 3, "nichts offen");
+    assert.equal(await tag(6, "erledigt"), 4);
+    assert.equal(await tag(7, "morgen"), 4);
+    assert.equal(await tag(8, "erledigt"), 1, "am Vortag nur verschoben");
+    const z = d.liste().tag.zurueck;
+    d.zuruecknehmen(z.schritt);
+    assert.ok(d.liste().tag.serie <= 1);
+  });
+  await pruefe("Tagesbilanz und Zuruecknehmen ueberstehen einen Neustart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "heute-karten-"));
+    const bau = () => new D.HeuteDienst({ dir, alerts: () => [meldungFest], kontakte: async () => kontakte, relevanz: async () => new Map(), angemeldet: () => true, geaendert: () => undefined, jetzt: () => JETZT });
+    const meldungFest = meldung({});
+    const d = bau();
+    await d.abgleichen();
+    d.rueckmeldung(d.liste().eintraege[0].id, { art: "erledigt", ergebnis: "termin" });
+    const neu = bau();
+    assert.deepEqual(schritte(neu), ["termin:1"]);
+    assert.equal(neu.liste().tag.serie, 1);
+    neu.zuruecknehmen(neu.liste().tag.zurueck.schritt);
+    assert.equal(neu.liste().eintraege.length, 1);
+  });
+  await pruefe("Website der Firma kommt auf die Karte; nur http und https, alte Eintraege werden einmal nachgezogen", async () => {
+    assert.deepEqual(["https://www.muster.example", "muster.example/start", "http://muster.example", "javascript:alert(1)", "file:///etc/passwd", "muster", "", null].map(A.webAdresse), ["https://www.muster.example/", "https://muster.example/start", "http://muster.example/", null, null, null, null, null]);
+    let gelesen = 0;
+    const { d, zeit } = dienst([meldung({})], { kontakte: async () => { gelesen++; return { ...kontakte, website: "www.muster.example" }; } });
+    await d.abgleichen();
+    assert.equal(d.liste().eintraege[0].firma.website, "https://www.muster.example/");
+    const alt = d.lade().eintraege[0];
+    delete alt.firma.website;
+    zeit.jetzt += 60_000;
+    await d.abgleichen();
+    assert.equal(d.liste().eintraege[0].firma.website, "https://www.muster.example/");
+    await d.abgleichen();
+    assert.equal(gelesen, 2);
+  });
+  await pruefe("Chat: letzten Schritt zuruecknehmen und Ansicht umstellen, je mit Bestaetigung", async () => {
+    const { d } = dienst([meldung({})]);
+    await d.abgleichen();
+    const H = (await import("../src/main/agent/tools/heute.ts").then((m) => m.default ?? m));
+    const store = new D.HeuteEinstellungenStore(mkdtempSync(join(tmpdir(), "heute-einst-")));
+    const werkzeuge = H.buildHeuteTools({ get: () => d, settings: () => store, erlaubt: () => true });
+    const ruf = (name, args, antwort = "ja") => werkzeuge.find((t) => t.name === name).run(args, { ui: { confirmAction: async () => antwort } });
+    assert.ok((await ruf("heute_rueckmeldung", { art: "zuruecknehmen" })).error);
+    await ruf("heute_rueckmeldung", { nummer: 1, art: "erledigt", ergebnis: "termin" });
+    const l = await ruf("heute_liste", {});
+    assert.deepEqual(l.heuteGeschafft, { bearbeitet: 1, termine: 1, aufSpaeter: 0, tageInFolge: 1 });
+    assert.equal("tag" in l, false);
+    assert.equal((await ruf("heute_rueckmeldung", { art: "zuruecknehmen" }, "nein")).abgebrochen, true);
+    const z = await ruf("heute_rueckmeldung", { art: "zuruecknehmen" });
+    assert.equal(z.text, "„Erika Beispiel“ steht wieder auf der Liste.");
+    assert.equal(d.liste().eintraege.length, 1);
+    assert.equal((await ruf("heute_einstellen", { ansicht: "karten" })).ansicht, "karten");
+    assert.equal(store.get().ansicht, "karten");
+  });
+}
+
+// Wisch-Ansicht (heute-karten/ablauf.ts und konfetti.ts, Zwilling in ava-app): reine Logik.
+{
+  const W = await import("../src/renderer/src/components/chat/heute-karten/ablauf.ts").then((m) => m.default ?? m);
+  const K = await import("../src/renderer/src/components/chat/heute-karten/konfetti.ts").then((m) => m.default ?? m);
+  const tag = (schritte = [], zurueck = null) => ({ schritte, zurueck, serie: 2 });
+  const zug = (dx, dy = 0, ms = 400, um = false) => W.wertung({ dx, dy, ms, um });
+  await pruefe("Wischen: Weg, Tempo, Tippen, hoch nur auf der Vorderseite", () => {
+    assert.equal(zug(3, 2), "tipp");
+    assert.equal(zug(96), "rechts");
+    assert.equal(zug(-96), "links");
+    assert.equal(zug(40), "zurueck");
+    assert.equal(zug(40, 0, 50), "rechts");
+    assert.equal(zug(10, -120), "hoch");
+    assert.equal(zug(10, -120, 400, true), "zurueck");
+    assert.equal(zug(0, 200), "zurueck");
+  });
+  await pruefe("Stapel: oben bleibt oben, Neues dahinter, Zurueckgeholtes nach vorn", () => {
+    assert.deepEqual(W.stapelfolge(null, ["a", "b"], null), ["a", "b"]);
+    assert.deepEqual(W.stapelfolge(["b", "a"], ["neu", "a", "b"], null), ["b", "a", "neu"]);
+    assert.deepEqual(W.stapelfolge(["b", "c"], ["b", "c", "a"], "a"), ["a", "b", "c"]);
+    assert.deepEqual(W.stapelfolge(["b"], ["b"], "weg"), ["b"]);
+  });
+  await pruefe("Tageszaehler: sofort gezaehlt, nachgereichter Grund zaehlt nicht doppelt", () => {
+    const t1 = W.mitSchritt(tag(), "a", { art: "passt_nicht" });
+    const t2 = W.mitSchritt(t1, "a", { art: "passt_nicht", grund: "firma" });
+    const t3 = W.mitSchritt(W.mitSchritt(t2, "b", { art: "erledigt", ergebnis: "termin" }), "c", { art: "spaeter", bis: "2027-01-03" });
+    assert.equal(t2.schritte.length, 1);
+    assert.deepEqual(W.bilanz(t3), { erledigt: 1, termine: 1, wieder: 1, weg: 1, bearbeitet: 2 });
+  });
+  await pruefe("Balken: einer je Karte, ab 15 nach Art zusammengefasst", () => {
+    const t = tag([{ id: "a", art: "termin", anzahl: 1 }, { id: "b", art: "nicht_erreicht", anzahl: 1 }]);
+    assert.deepEqual(W.balken(t, 2).map((x) => x.art), ["termin", "spaeter", "jetzt", "offen"]);
+    assert.deepEqual(W.balken(t, 20), [{ art: "termin", breite: 1 }, { art: "spaeter", breite: 1 }, { art: "offen", breite: 20 }]);
+  });
+  await pruefe("Wege: Durchwahl vor Zentrale, nur echte Webadressen werden Links", () => {
+    const e = { id: "x", art: "anruf", companyId: "F1", companyName: "Musterwerk GmbH", person: null, grund: "", einordnung: "", signalAm: "", quellen: [], kanal: { art: "zentrale", wert: "+49 5221 1" }, weitereKanaele: [{ art: "durchwahl", wert: "+49 5221 12" }, { art: "linkedin", wert: "javascript:alert(1)" }], firma: { telefon: "+49 5221 1", anschrift: "Weg 1, 32049 Herford", website: "https://www.muster.example/a" } };
+    assert.deepEqual(W.wege(e), { nummer: "+49 5221 12", zentrale: false, firmennummer: "+49 5221 1", mail: null, mailPruefung: null, linkedin: null, website: "https://www.muster.example/a" });
+    assert.equal(W.telLink("+49 (5221) 12-3"), "tel:+495221123");
+    assert.equal(W.hostAus("https://www.muster.example/a"), "muster.example");
+    assert.equal(W.ortAus(e.firma.anschrift), "Herford");
+    assert.equal(W.buchstaben("Nordwerk Anlagenbau GmbH"), "NA");
+    assert.equal(W.zielName({ ...e, art: "freigabe" }), "Zur Freigabe");
+    assert.equal(W.zielName({ ...e, art: "freigabe", ziel: "/strecken/1" }), "Zur Kontaktstrecke");
+  });
+  await pruefe("Konfetti: steigt und faellt zuegig, auch bei langsamen Bildern", () => {
+    for (const dt of [1 / 120, 1 / 30]) {
+      const s = { x: 0, y: 0, vx: 0, vy: -1000, kipp: 0, kippTempo: 9, dreh: 0, drehTempo: 3, widerstand: 1.6, gleiten: 20 };
+      let scheitel = 0;
+      let t = 0;
+      while (s.y <= 0 && t < 5) { K.schritt(s, dt); scheitel = Math.min(scheitel, s.y); t += dt; }
+      assert.ok(scheitel < -80 && scheitel > -500, `Scheitel ${scheitel}`);
+      assert.ok(t > 0.6 && t < 2, `Dauer ${t}`);
+    }
   });
 }
 

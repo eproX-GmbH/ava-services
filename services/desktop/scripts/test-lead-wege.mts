@@ -8,6 +8,7 @@ let n = 0;
 const fall = async (name: string, fn: () => void | Promise<void>) => { await fn(); n++; console.log(`  ok  ${name}`); };
 
 const kontakte = {
+  website: "https://www.firma.example",
   firmenkontakt: { telefon: ["+49 621 100 0"], adressen: ["Hafenstr. 1, 68159 Mannheim"] },
   personen: [
     { personId: "ms", name: "Maximilian Muster", rolle: "Geschäftsführer", telefon: "+49 621 100 12", email: "m.muster@firma.example", emailStatus: "ungeprüft", linkedin: "https://www.linkedin.com/in/max-muster" },
@@ -20,7 +21,7 @@ await fall("Registername mit Zweitnamen findet den Kontakt derselben Firma, mit 
   const w = W.wegeZuLead(lead("Maximilian Thilo Muster"), kontakte);
   assert.deepEqual([w.stand, w.personId, w.kontaktName], ["ok", "ms", "Maximilian Muster"]);
   assert.deepEqual(w.kanaele.map((k) => [k.art, k.pruefung ?? null]), [["durchwahl", null], ["linkedin", null], ["mail", "ungeprüft"]]);
-  assert.deepEqual(w.firma, { telefon: "+49 621 100 0", anschrift: "Hafenstr. 1, 68159 Mannheim" });
+  assert.deepEqual(w.firma, { telefon: "+49 621 100 0", anschrift: "Hafenstr. 1, 68159 Mannheim", website: "https://www.firma.example/" });
   const t = W.wegeText(w) as Record<string, unknown>;
   assert.equal(t.telefonPersoenlich, "+49 621 100 12"); assert.equal(t.telefonZentrale, "+49 621 100 0"); assert.equal(t.email, "m.muster@firma.example (ungeprüft)"); assert.equal(t.ausKontakt, "Maximilian Muster");
 });

@@ -1867,10 +1867,13 @@ const api = {
       ipcRenderer.invoke("heute:rueckmeldung", id, r),
     /** „Alle Anrufe auf morgen“: nur die genannten Anrufe, alle auf denselben Tag. */
     anrufeSpaeter: (eingabe: { ids: string[]; bis: string }): Promise<import("../shared/heute-types").HeuteSammelErgebnis | null> => ipcRenderer.invoke("heute:anrufeSpaeter", eingabe),
+    /** Letzten Schritt zuruecknehmen (`tag.zurueck.schritt` der Liste). */
+    zuruecknehmen: (schritt: string): Promise<import("../shared/heute-types").HeuteListe> => ipcRenderer.invoke("heute:zuruecknehmen", schritt),
     getSettings: (): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean }> => ipcRenderer.invoke("heute:getSettings"),
     setSettings: (patch: {
       an?: boolean;
       startansicht?: boolean;
+      ansicht?: import("../shared/heute-types").HeuteAnsicht;
       arten?: Partial<Record<import("../shared/heute-types").HeuteArt, boolean>>;
       telegram?: { an?: boolean; uhrzeit?: string };
     }): Promise<import("../shared/heute-types").HeuteEinstellungen & { orgErlaubt: boolean; telegramBereit: boolean }> => ipcRenderer.invoke("heute:setSettings", patch),

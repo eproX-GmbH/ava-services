@@ -10,7 +10,7 @@
 // Personenbezug und liegt deshalb im Kontobereich, der bei Zuruecksetzen und
 // Konto-Loeschung mit entfernt wird.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alert } from "../../shared/types";
@@ -21,6 +21,7 @@ import {
   HEUTE_VORMERKEN_ABLAUF_TAGE,
   HEUTE_VORMERKEN_SPERRE_TAGE,
   type HeuteAblaeufe,
+  type HeuteAnsicht,
   type HeuteArt,
   type HeuteEinstellungen,
   type HeuteEintrag,
@@ -28,6 +29,8 @@ import {
   type HeuteListe,
   type HeuteRueckmeldung,
   type HeuteSammelErgebnis,
+  type HeuteSchrittArt,
+  type HeuteTag,
   type HeuteUebergabe,
   type HeuteVerlauf,
   type HeuteVerlaufZustand,
@@ -131,6 +134,7 @@ export class HeuteEinstellungenStore {
       this.cache = {
         an: roh.an !== false,
         startansicht: roh.startansicht !== false,
+        ansicht: roh.ansicht === "karten" ? "karten" : "liste",
         arten: { anruf: roh.arten?.anruf !== false, freigabe: roh.arten?.freigabe !== false, lead: roh.arten?.lead !== false, radar: roh.arten?.radar !== false, vorgemerkt: roh.arten?.vorgemerkt !== false },
         telegram: { an: roh.telegram?.an === true, uhrzeit: uhrzeitMinuten(roh.telegram?.uhrzeit) !== null ? String(roh.telegram!.uhrzeit).trim() : std.telegram.uhrzeit },
       };
@@ -140,11 +144,12 @@ export class HeuteEinstellungenStore {
     return this.cache;
   }
 
-  set(patch: { an?: boolean; startansicht?: boolean; arten?: Partial<Record<HeuteArt, boolean>>; telegram?: { an?: boolean; uhrzeit?: string } }): HeuteEinstellungen {
+  set(patch: { an?: boolean; startansicht?: boolean; ansicht?: HeuteAnsicht; arten?: Partial<Record<HeuteArt, boolean>>; telegram?: { an?: boolean; uhrzeit?: string } }): HeuteEinstellungen {
     const alt = this.get();
     const next: HeuteEinstellungen = {
       an: patch.an ?? alt.an,
       startansicht: patch.startansicht ?? alt.startansicht,
+      ansicht: patch.ansicht ?? alt.ansicht,
       arten: { ...alt.arten, ...(patch.arten ?? {}) },
       telegram: {
         an: patch.telegram?.an ?? alt.telegram.an,
@@ -163,6 +168,34 @@ export class HeuteEinstellungenStore {
   }
 }
 
+/** Der Stand vor einem Schritt: alles, was `rueckmeldung` und `anrufeSpaeter` veraendern koennen. */
+interface Vorher {
+  eintraege: GespeicherterEintrag[];
+  entscheidung?: { bis: string; anzahl: number } | null;
+  /** Neu auf die Ausschlussliste gekommene Person. */
+  ausschluss?: { companyId: string; schluessel: string };
+  firmenRuhe?: { companyId: string; bis: string | null };
+  artRuhe?: { schluessel: string; bis: string | null };
+}
+
+interface Schritt {
+  /** Eigene Kennung, damit zwei Geraete nie verschiedene Schritte zuruecknehmen. */
+  sid: string;
+  /** Eintrag (bei „Alle Anrufe auf morgen“ der erste). */
+  id: string;
+  name: string;
+  art: HeuteSchrittArt;
+  anzahl: number;
+  /** Fehlt bei aelteren Schritten des Tages: die zaehlen noch, lassen sich aber nicht mehr zuruecknehmen. */
+  vorher?: Vorher;
+}
+
+/** So viele Schritte des Tages lassen sich zuruecknehmen; gezaehlt werden mehr. */
+const ZURUECK_SCHRITTE = 20;
+const SCHRITTE_MAX = 500;
+/** So viele Tage reicht das Gedaechtnis der Serie. */
+const SERIE_TAGE = 400;
+
 interface Datei {
   version: 1;
   eintraege: GespeicherterEintrag[];
@@ -176,6 +209,10 @@ interface Datei {
   entscheidungSpaeter: Record<string, { bis: string; anzahl: number }>;
   /** Kalendertag (JJJJ-MM-TT, Ortszeit), an dem der Morgentext zuletzt geprueft und erledigt wurde. */
   morgentextAm?: string | null;
+  /** Schritte des laufenden Tages (Fortschritt, Tagesbilanz, Zuruecknehmen). */
+  verlauf?: { tag: string; schritte: Schritt[] };
+  /** Je Tag: standen Eintraege offen, oder wurde etwas bearbeitet? Ein Tag ohne Vermerk unterbricht die Serie nicht. */
+  tage?: Record<string, "offen" | "bearbeitet">;
   stand: string | null;
 }
 
@@ -211,6 +248,11 @@ export interface HeuteDeps {
 }
 
 const leer = (): Datei => ({ version: 1, eintraege: [], personenAusschluss: {}, firmenRuhe: {}, artRuhe: {}, entscheidungSpaeter: {}, stand: null });
+/** Kalendertag (JJJJ-MM-TT, Ortszeit). */
+const kalendertag = (ms: number): string => {
+  const t = new Date(ms);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+};
 const objekt = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 export class HeuteDienst {
@@ -252,6 +294,8 @@ export class HeuteDienst {
           artRuhe: objekt<string>(roh.artRuhe),
           entscheidungSpaeter: objekt<{ bis: string; anzahl: number }>(roh.entscheidungSpaeter),
           morgentextAm: typeof roh.morgentextAm === "string" ? roh.morgentextAm : null,
+          ...(typeof roh.verlauf?.tag === "string" && Array.isArray(roh.verlauf.schritte) ? { verlauf: { tag: roh.verlauf.tag, schritte: roh.verlauf.schritte.filter((x) => x && typeof x.sid === "string" && typeof x.id === "string") } } : {}),
+          tage: objekt<"offen" | "bearbeitet">(roh.tage),
           stand: typeof roh.stand === "string" ? roh.stand : null,
         };
         return this.daten;
@@ -324,7 +368,101 @@ export class HeuteDienst {
     // Sonst fehlten die wartenden Entscheidungen bis zum naechsten Ereignis (Befund aus
     // der Probe in der echten App: 15 heisse Radar-Treffer, kein Eintrag).
     if (!this.abgeglichen || !d.stand || jetzt - Date.parse(d.stand) > ABGLEICH_ALT_MS) this.anstossen();
-    return { ...this.zusammen(jetzt), stand: d.stand, startansicht: this.einstellung().startansicht };
+    const { startansicht, ansicht } = this.einstellung();
+    return { ...this.zusammen(jetzt), stand: d.stand, startansicht, ansicht, tag: this.tag(jetzt) };
+  }
+
+  private schritteHeute(jetzt: number): Schritt[] {
+    const v = this.lade().verlauf;
+    return v && v.tag === kalendertag(jetzt) ? v.schritte : [];
+  }
+
+  /** Was heute geschafft ist, fuer Fortschritt, Tagesbilanz und Serie der Wisch-Ansicht. */
+  private tag(jetzt: number): HeuteTag {
+    const schritte = this.schritteHeute(jetzt);
+    const letzter = schritte.at(-1);
+    const heute = kalendertag(jetzt);
+    let serie = 0;
+    for (const [tag, was] of Object.entries(this.lade().tage ?? {}).sort(([a], [b]) => (a < b ? 1 : -1))) {
+      if (was === "bearbeitet") serie += 1;
+      else if (tag !== heute) break; // heute ist noch nicht vorbei
+    }
+    return {
+      schritte: schritte.map(({ id, art, anzahl }) => ({ id, art, anzahl })),
+      zurueck: letzter?.vorher ? { schritt: letzter.sid, id: letzter.id, name: letzter.name } : null,
+      serie,
+    };
+  }
+
+  /** Fuer die Serie: Heute standen Eintraege offen. Samstag und Sonntag zaehlen nur, wenn etwas bearbeitet wurde. */
+  private tagVermerken(jetzt: number): void {
+    const tage = (this.lade().tage ??= {});
+    const heute = kalendertag(jetzt);
+    if (this.schritteHeute(jetzt).some((s) => s.art !== "spaeter")) tage[heute] = "bearbeitet";
+    else if ([0, 6].includes(new Date(jetzt).getDay())) delete tage[heute];
+    else if (tage[heute] !== undefined || this.zusammen(jetzt).eintraege.length > 0) tage[heute] = "offen";
+    const alle = Object.keys(tage).sort();
+    for (const t of alle.slice(0, Math.max(0, alle.length - SERIE_TAGE))) delete tage[t];
+  }
+
+  private schrittMerken(s: Omit<Schritt, "sid">, jetzt: number): Schritt {
+    const d = this.lade();
+    const schritt: Schritt = { sid: randomUUID(), ...s };
+    const schritte = [...this.schritteHeute(jetzt), schritt].slice(-SCHRITTE_MAX);
+    for (const alt of schritte.slice(0, -ZURUECK_SCHRITTE)) delete alt.vorher;
+    d.verlauf = { tag: kalendertag(jetzt), schritte };
+    this.tagVermerken(jetzt);
+    return schritt;
+  }
+
+  private schrittStreichen(schritt: Schritt, jetzt: number): void {
+    const d = this.lade();
+    d.verlauf = { tag: kalendertag(jetzt), schritte: this.schritteHeute(jetzt).filter((s) => s !== schritt) };
+    this.tagVermerken(jetzt);
+  }
+
+  /** Den Stand vor einem Schritt wiederherstellen. An Ort und Stelle: Ein laufender Abgleich haelt dieselben Objekte. */
+  private zurueckspielen(s: Schritt): void {
+    const d = this.lade();
+    const v = s.vorher;
+    if (!v) return;
+    for (const alt of v.eintraege) {
+      const kopie = structuredClone(alt);
+      const e = d.eintraege.find((x) => x.id === alt.id);
+      if (!e) {
+        d.eintraege.push(kopie);
+        continue;
+      }
+      for (const k of Object.keys(e)) if (!(k in kopie)) delete (e as unknown as Record<string, unknown>)[k];
+      Object.assign(e, kopie);
+    }
+    if (v.entscheidung) d.entscheidungSpaeter[s.id] = v.entscheidung;
+    else if (v.entscheidung === null) delete d.entscheidungSpaeter[s.id];
+    if (v.ausschluss) {
+      const rest = (d.personenAusschluss[v.ausschluss.companyId] ?? []).filter((x) => x !== v.ausschluss!.schluessel);
+      if (rest.length > 0) d.personenAusschluss[v.ausschluss.companyId] = rest;
+      else delete d.personenAusschluss[v.ausschluss.companyId];
+    }
+    if (v.firmenRuhe?.bis) d.firmenRuhe[v.firmenRuhe.companyId] = v.firmenRuhe.bis;
+    else if (v.firmenRuhe) delete d.firmenRuhe[v.firmenRuhe.companyId];
+    if (v.artRuhe?.bis) d.artRuhe[v.artRuhe.schluessel] = v.artRuhe.bis;
+    else if (v.artRuhe) delete d.artRuhe[v.artRuhe.schluessel];
+  }
+
+  /**
+   * Den letzten Schritt des Tages zuruecknehmen: Der Eintrag steht wieder da wie zuvor, samt Ruhe der
+   * Firma und ausgeschlossener Person. `schritt` ist der Schritt, den der Nutzer vor sich hatte; kam
+   * inzwischen ein anderer dazu (zweites Geraet, Chat), passiert nichts.
+   */
+  zuruecknehmen(schritt?: string): { liste: HeuteListe; zurueck: string | null } {
+    const jetzt = this.jetzt();
+    const letzter = this.schritteHeute(jetzt).at(-1);
+    if (!letzter?.vorher || (schritt !== undefined && letzter.sid !== schritt)) return { liste: this.liste(), zurueck: null };
+    this.zurueckspielen(letzter);
+    this.schrittStreichen(letzter, jetzt);
+    this.schreibe();
+    this.deps.geaendert();
+    return { liste: this.liste(), zurueck: letzter.name };
   }
 
   /**
@@ -428,6 +566,8 @@ export class HeuteDienst {
           jetzt - Date.parse(e.angereichertAt) > auffrischenNach(e, jetzt) ||
           // Eintraege aus der Zeit vor den Firmenangaben einmal nachziehen.
           (e.firma === undefined && !e.festgehaltenAm) ||
+          // Eintraege aus der Zeit vor der Firmenwebsite einmal nachziehen.
+          (e.firma != null && e.firma.website === undefined && !e.festgehaltenAm) ||
           // Eintraege aus der Zeit vor den Personenangaben einmal nachziehen.
           (!!this.deps.angaben && !!e.person && e.angaben === undefined) ||
           (e.signalArt === "contact-change" && e.ohneZiel === undefined)),
@@ -510,6 +650,7 @@ export class HeuteDienst {
     for (const [companyId, bis] of Object.entries(d.firmenRuhe)) if (Date.parse(bis) <= jetzt) delete d.firmenRuhe[companyId];
     for (const [k, bis] of Object.entries(d.artRuhe)) if (Date.parse(bis) <= jetzt) delete d.artRuhe[k];
     d.stand = new Date(jetzt).toISOString();
+    this.tagVermerken(jetzt);
     this.abgeglichen = true;
     this.schreibe();
     if (this.fingerabdruck() !== vorher) this.deps.geaendert();
@@ -566,9 +707,14 @@ export class HeuteDienst {
     const betroffen = d.eintraege.filter((e) => offen.has(e.id) || (!istVorgemerkt(e) && firmen.has(e.companyId) && steht(e)));
     // An Ort und Stelle aendern: Ein Abgleich, der gerade laeuft, haelt dieselben Objekte.
     const vorher = betroffen.map(({ zustand, faelligAb, geaendertAt, ablaufAm }) => ({ zustand, faelligAb, geaendertAt, ablaufAm }));
+    const erster = anrufe[0]!;
+    const davor: Vorher = { eintraege: structuredClone(betroffen) };
     for (const e of betroffen) this.stelleZurueck(e, wiederAb, iso);
+    const name = offen.size === 1 ? (erster.person?.name ?? erster.companyName) : `${offen.size} Anrufe`;
+    const schritt = this.schrittMerken({ id: erster.id, name, art: "spaeter", anzahl: offen.size, vorher: davor }, jetzt);
     if (!this.schreibe()) {
       betroffen.forEach((e, i) => Object.assign(e, vorher[i]));
+      this.schrittStreichen(schritt, jetzt);
       return { liste: this.liste(), verschoben: 0, nichtMehrOffen, wiederAb, fehler: "Die Anrufe ließen sich nicht verschieben, weil AVA den neuen Stand nicht speichern konnte. Alle stehen noch auf der Liste." };
     }
     this.deps.geaendert();
@@ -585,7 +731,9 @@ export class HeuteDienst {
     const entscheidung = this.entscheidungen.find((x) => x.schluessel === id);
     if (entscheidung) {
       if (r.art === "spaeter") {
+        const vorher: Vorher = { eintraege: [], entscheidung: d.entscheidungSpaeter[id] ?? null };
         d.entscheidungSpaeter[id] = { bis: this.spaeterBis(r.bis, jetzt), anzahl: entscheidung.anzahl };
+        this.schrittMerken({ id, name: entscheidung.titel, art: "spaeter", anzahl: 1, vorher }, jetzt);
         this.schreibe();
         this.deps.geaendert();
       }
@@ -594,6 +742,20 @@ export class HeuteDienst {
 
     const e = d.eintraege.find((x) => x.id === id);
     if (!e) return this.liste();
+    // Grund nachgereicht: In der Wisch-Ansicht geht die Karte erst weg, gefragt wird danach. Den
+    // Schritt ohne Grund zuruecknehmen, dann wirkt der Grund, als waere er gleich genannt worden.
+    if (r.art === "passt_nicht" && r.grund && e.zustand === "verworfen" && !e.ablehnGrund) {
+      const ohneGrund = this.schritteHeute(jetzt).filter((s) => s.id === id && s.art === "passt_nicht" && s.vorher).at(-1);
+      if (ohneGrund) {
+        this.zurueckspielen(ohneGrund);
+        this.schrittStreichen(ohneGrund, jetzt);
+      }
+    }
+    const vorher: Vorher = { eintraege: [structuredClone(e)] };
+    const merken = (): void => {
+      const art: HeuteSchrittArt = r.art === "erledigt" ? (r.ergebnis ?? "erledigt") : r.art;
+      this.schrittMerken({ id, name: vorher.eintraege[0]!.person?.name ?? e.companyName, art, anzahl: 1, vorher }, jetzt);
+    };
     e.geaendertAt = iso;
     if (r.art === "erledigt" && r.ergebnis === "nicht_erreicht") {
       // Nicht erreicht: am naechsten Werktag noch einmal, der Anlass bleibt derselbe.
@@ -611,9 +773,13 @@ export class HeuteDienst {
       // die naechste Person. Ein vorgemerkter Anruf gilt genau dieser Person: er wird geschlossen.
       const liste = (d.personenAusschluss[e.companyId] ??= []);
       const schluessel = personSchluessel(e.person.name);
-      if (!liste.includes(schluessel)) liste.push(schluessel);
+      if (!liste.includes(schluessel)) {
+        liste.push(schluessel);
+        vorher.ausschluss = { companyId: e.companyId, schluessel };
+      }
       for (const x of d.eintraege) {
         if (x.companyId !== e.companyId || (x.zustand !== "offen" && x.zustand !== "spaeter")) continue;
+        if (x !== e) vorher.eintraege.push(structuredClone(x));
         if (!istVorgemerkt(x)) x.bereit = false;
         else if (x.person && personSchluessel(x.person.name) === schluessel) {
           x.zustand = "verworfen";
@@ -621,6 +787,7 @@ export class HeuteDienst {
           x.geaendertAt = iso;
         }
       }
+      merken();
       this.schreibe();
       this.deps.geaendert();
       this.anstossen();
@@ -628,11 +795,19 @@ export class HeuteDienst {
     } else {
       e.zustand = "verworfen";
       e.ablehnGrund = r.grund ?? null;
-      if (r.grund === "firma" || r.grund === "kontakt") d.firmenRuhe[e.companyId] = new Date(jetzt + FIRMEN_RUHE_TAGE * TAG_MS).toISOString();
-      if (r.grund === "anlass") d.artRuhe[`${e.companyId}|${e.signalArt}`] = new Date(jetzt + ANLASS_RUHE_TAGE * TAG_MS).toISOString();
+      if (r.grund === "firma" || r.grund === "kontakt") {
+        vorher.firmenRuhe = { companyId: e.companyId, bis: d.firmenRuhe[e.companyId] ?? null };
+        d.firmenRuhe[e.companyId] = new Date(jetzt + FIRMEN_RUHE_TAGE * TAG_MS).toISOString();
+      }
+      if (r.grund === "anlass") {
+        const schluessel = `${e.companyId}|${e.signalArt}`;
+        vorher.artRuhe = { schluessel, bis: d.artRuhe[schluessel] ?? null };
+        d.artRuhe[schluessel] = new Date(jetzt + ANLASS_RUHE_TAGE * TAG_MS).toISOString();
+      }
       // Nur „Firma passt nicht“ sagt etwas ueber die Firma; die anderen Gruende nicht.
       if (r.grund === "firma") this.deps.signal?.("firma.heute.abgelehnt", e.companyId);
     }
+    merken();
     this.schreibe();
     this.deps.geaendert();
     return this.liste();
@@ -1006,7 +1181,7 @@ export class HeuteDienst {
     const ab = uhrzeitMinuten(e.telegram.uhrzeit) ?? 450;
     const minuten = jetzt.getHours() * 60 + jetzt.getMinutes();
     if (minuten < ab || minuten > ab + 240) return "nichts";
-    const heute = `${jetzt.getFullYear()}-${String(jetzt.getMonth() + 1).padStart(2, "0")}-${String(jetzt.getDate()).padStart(2, "0")}`;
+    const heute = kalendertag(jetzt.getTime());
     const d = this.lade();
     if (d.morgentextAm === heute) return "nichts";
     // Vor dem Versand als erledigt vermerken: Ein Fehlschlag soll nicht jede Minute neu senden.

@@ -92,6 +92,10 @@ export interface AppKanalExtras {
     rueckmeldung: (id: string, eingabe: unknown) => unknown;
     /** „Alle Anrufe auf morgen“; null = Eingabe unbrauchbar. */
     anrufeSpaeter: (eingabe: unknown) => unknown;
+    /** Letzten Schritt zuruecknehmen; antwortet mit der neuen Liste. */
+    zuruecknehmen: (schritt: string) => unknown;
+    /** Liste oder Karten; null = Eingabe unbrauchbar. */
+    ansicht: (ansicht: unknown) => unknown;
   };
   /**
    * Kontaktstrecke: Schritte, die auf den Menschen warten (mit dem Vorbereiteten),
@@ -424,6 +428,13 @@ export class AppKanal {
       case "heute_anrufe_spaeter": {
         const r = this.extra("heute").anrufeSpaeter(daten);
         if (!r) throw new AppFehler("ungueltig", "Zum Verschieben fehlen die Anrufe oder der Tag.");
+        return r;
+      }
+      case "heute_zuruecknehmen":
+        return this.extra("heute").zuruecknehmen(String(daten.schritt ?? ""));
+      case "heute_ansicht": {
+        const r = this.extra("heute").ansicht(daten.ansicht);
+        if (!r) throw new AppFehler("ungueltig", "Diese Ansicht gibt es nicht.");
         return r;
       }
       // ---- Kontaktstrecke: was auf den Menschen wartet, bestaetigen, auslassen

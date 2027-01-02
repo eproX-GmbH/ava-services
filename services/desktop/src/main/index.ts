@@ -148,6 +148,8 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      // Die Wisch-Ansicht liest Raender und Farbe des Logos aus (heute-karten/logo-bild.ts).
+      corsEnabled: true,
       bypassCSP: false,
     },
   },

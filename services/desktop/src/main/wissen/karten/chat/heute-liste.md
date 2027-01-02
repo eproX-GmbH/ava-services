@@ -19,13 +19,13 @@ schlagworte: [vorgemerkt, workflow, heute, heute-liste, anrufen, anruf, nächste
 aktionen:
   - { art: chat_vorschlag, ziel: "Was steht heute an? Zeig mir meine Heute-Liste.", label: "Heute-Liste zeigen" }
 gilt_fuer: [desktop]
-stand: 2027-01-01
+stand: 2027-01-02
 ---
-Die Heute-Liste zeigt dir alles, was jetzt dran ist, das Wichtigste zuerst: wen du anrufst, unter welcher Nummer und in einem Satz, warum. Eine Obergrenze gibt es nicht. Sie steht im leeren Chat über dem Eingabefeld. Wartet beim Start von AVA etwas, öffnet sich der Chat direkt mit der Liste; sonst landest du in deiner letzten Unterhaltung. „Heute“ in der Seitenleiste führt jederzeit dorthin.
+Die Heute-Liste zeigt dir alles, was jetzt dran ist, das Wichtigste zuerst: wen du anrufst, unter welcher Nummer und in einem Satz, warum. Eine Obergrenze gibt es nicht. Sie steht im leeren Chat über dem Eingabefeld. Wartet beim Start von AVA etwas, öffnet sich der Chat direkt mit der Liste; sonst landest du in deiner letzten Unterhaltung. „Heute“ in der Seitenleiste führt jederzeit dorthin, neben der Überschrift wechselst du zu Karten zum Wischen.
 
 Die Anrufe kommen aus deinen Meldungen, etwa ein neuer Ansprechpartner, ein Wechsel in der Geschäftsführung, neue Stellen oder ein Fokus-Thema auf der Website. Ein Anlass bleibt bis zu zwei Wochen stehen, bis du ihn bearbeitest, und frische Signale erscheinen ohne Neuladen oben. Kenne ich die Durchwahl der Person, steht sie dort. Sonst zeige ich die Zentrale mit dem Hinweis, nach wem du fragen sollst; eine Durchwahl erfinde ich nie. Hat jemand die Firma verlassen, zeige ich nie dessen eigene Nummer. Kenne ich dort sonst niemanden, den du anrufen könntest, steht der Wechsel nicht auf der Liste; du findest ihn weiter unter Meldungen.
 
-Vorgemerkte Anrufe setzt ein Workflow oder der Chat auf die Liste. Jede Person steht als eigener Eintrag da, auch mehrere aus derselben Firma, mit allen bekannten Wegen und einem Link zum Lauf. Ein vorgemerkter Eintrag bleibt 14 Tage, wenn der Workflow nichts anderes vorgibt. Hakst du eine Person ab, bleiben die anderen derselben Firma stehen.
+Vorgemerkte Anrufe setzt ein Workflow oder der Chat auf die Liste. Jede Person steht als eigener Eintrag da, auch mehrere aus derselben Firma, mit allen bekannten Wegen und einem Link zum Lauf. Ein vorgemerkter Eintrag bleibt 14 Tage, wenn der Workflow nichts anderes vorgibt.
 
 Dazu kommen Entscheidungen, die schon auf dich warten: eine offene Freigabe eines Workflows ganz oben, dazwischen LinkedIn-Leads und heiße Treffer aus dem Radar. Entschieden wird auf der jeweiligen Seite, hier kannst du sie nur auf morgen legen.
 

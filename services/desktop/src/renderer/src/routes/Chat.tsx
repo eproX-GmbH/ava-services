@@ -1536,6 +1536,7 @@ export function Chat() {
   // Heute-Liste (docs/PLAN_DASHBOARD.md): im leeren Chat ueber dem Eingabefeld, live.
   const heute = useHeute();
   const ablaeufe = useAblaeufe();
+  const heuteZeigen = heute.eintraege.length > 0 || heute.abschluss;
   // v0.1.648 (V3) — Vorschlags-Chips fuer die Startseite und die Willkommensnachricht.
   const [startChips, setStartChips] = useState<StartseitenChips | null>(null);
   // v0.1.649 (V4) — Chips aus dem Turn-Urteil, haengen unter einer Assistenten-Nachricht.
@@ -2014,7 +2015,7 @@ export function Chat() {
         }
       />
       <div
-        className={`chat-route__main ${isEmpty ? `chat-route__main--empty${heute.eintraege.length > 0 ? " chat-route__main--heute" : ""}` : "chat-route__main--active"}`}
+        className={`chat-route__main ${isEmpty ? `chat-route__main--empty${heuteZeigen ? " chat-route__main--heute" : ""}` : "chat-route__main--active"}`}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -2056,8 +2057,8 @@ export function Chat() {
                 </li>
               </ul>
             </div>
-          ) : heute.eintraege.length > 0 ? (
-            <HeuteListe eintraege={heute.eintraege} neu={heute.neu} melde={heute.melde} alleSpaeter={heute.alleSpaeter} hinweis={heute.hinweis} hinweisZu={heute.hinweisZu} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
+          ) : heuteZeigen ? (
+            <HeuteListe heute={heute} onAuftrag={(text) => void sendKartenAuftrag(text)} ablaeufe={<HeuteAblaeufeBlock daten={ablaeufe} />} />
           ) : (
             <div className="chat-welcome-block">
               <HeuteHinweisZeile hinweis={heute.hinweis} onZu={heute.hinweisZu} />
