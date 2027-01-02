@@ -7,6 +7,8 @@ import { bereinigeText, kategorieAusText, type InsolvenzZeile } from "./insolven
 import { parseBekanntmachungen, type Treffer } from "./parser";
 import { parseStrukturierterInhalt, siBauplan, type StrukturierterInhalt } from "./si-parser";
 import { SitzungAbgelaufen, type Suchergebnis } from "./portal";
+import { gerichtImBestand } from "./gerichte";
+import { NichtImPortal } from "./ids";
 import { parseChronologischerAbdruck } from "./cd-parser";
 import { pdfZuSeiten } from "./cd-text";
 import { AT_SUCHE_SEITE, companyIdAt, trefferAt, type AtSuchseite, type AtDetail, type TrefferAt } from "./at-firmenbuch";
@@ -214,6 +216,8 @@ type FrontPayload = { gericht: string; art: string; abNummer: number; maxFehltre
 type RefreshPayload = { firmen: Array<{ gericht: string; art: string; nummer: number; zusatz?: string; hinweis?: string }>; grund?: string };
 type BekPayload = { tag: string };
 type InsolvenzPayload = { firmen: Array<{ companyId: string; gericht: string; art: string; nummer: string; zusatz?: string }>; grund?: string };
+/** Firmen anderer Laender: Dafuer gibt es eigene Auftraege, das deutsche Insolvenzportal kennt ihre Register nicht. */
+const ANDERES_LAND = /^(?:AT|CH|UK|NO|FI)_/;
 type AtFrontPayload = { gerichtId: string; begriff: string; abSeite?: number; state?: string };
 type AtFirmenPayload = { firmen: Array<{ companyId: string; fnr: string }>; grund?: string };
 type UkBulkPayload = { url: string; datum: string; teil: number; teile: number };
@@ -331,26 +335,47 @@ async function fuehreAus(job: Job, o: AusfuehrungsOptionen, konto: Abfragekonto)
     const portal = await o.insolvenz();
     const meldungen: InsolvenzMeldung[] = [];
     const geprueft: string[] = [];
+    // Nicht pruefbare Firmen gelten nie als geprueft: Ohne Abfrage gibt es auch kein "keine Insolvenz".
+    const ausgelassen: string[] = [];
     for (const f of p.firmen) {
       if (o.abbrechen?.()) break;
       if (basis.abfragen >= max) break; // Rest bleibt faellig und kommt mit dem naechsten Cron
-      await o.takt.warten();
-      const r = await portal.sucheRegistereintrag(f.gericht, f.art, f.nummer);
-      basis.abfragen++;
-      if (r.gesperrt) return { ...basis, gesperrt: true, insolvenz: { meldungen, geprueft } };
-      // Nur Zeilen, deren Registereintrag exakt unsere Firma ist (Zusatzvarianten ausschliessen).
-      const passend = r.zeilen.filter((z) => z.registereintrag && z.registereintrag.companyId === f.companyId);
-      for (const z of passend) {
-        if (basis.abfragen >= max + 10) break; // Texte zaehlen mit, kleiner Puffer je Job
-        await o.takt.warten();
-        const html = await portal.ladeText(z.index);
-        basis.abfragen++;
-        const text = bereinigeText(html);
-        meldungen.push({ companyId: f.companyId, aktenzeichen: z.aktenzeichen, insolvenzgericht: z.insolvenzgericht, datum: z.datumIso, gegenstand: kategorieAusText(text || z.name), text });
+      if (ANDERES_LAND.test(f.companyId)) {
+        ausgelassen.push(f.companyId);
+        continue;
       }
+      const eigene: InsolvenzMeldung[] = [];
+      try {
+        await o.takt.warten();
+        const r = await portal.sucheRegistereintrag(f.gericht, f.art, f.nummer);
+        basis.abfragen++;
+        if (r.gesperrt) return { ...basis, gesperrt: true, insolvenz: { meldungen, geprueft } };
+        // Nur Zeilen, deren Registereintrag exakt unsere Firma ist (Zusatzvarianten ausschliessen).
+        const passend = r.zeilen.filter((z) => z.registereintrag && z.registereintrag.companyId === f.companyId);
+        for (const z of passend) {
+          if (basis.abfragen >= max + 10) break; // Texte zaehlen mit, kleiner Puffer je Job
+          await o.takt.warten();
+          const html = await portal.ladeText(z.index);
+          basis.abfragen++;
+          const text = bereinigeText(html);
+          eigene.push({ companyId: f.companyId, aktenzeichen: z.aktenzeichen, insolvenzgericht: z.insolvenzgericht, datum: z.datumIso, gegenstand: kategorieAusText(text || z.name), text });
+        }
+      } catch (err) {
+        if (err instanceof NichtImPortal) {
+          ausgelassen.push(f.companyId);
+          log(`insolvenz ${f.companyId}: ${err.message}`);
+          continue;
+        }
+        // Browser oder Portal haengt: Was schon geprueft ist, behalten; der Rest bleibt faellig.
+        // Ist noch nichts geprueft, faellt der Auftrag wie bisher zurueck und der Browser startet neu.
+        if (geprueft.length === 0) throw err;
+        log(`insolvenz ${f.companyId}: ${(err instanceof Error ? err.message : String(err)).split("\n")[0]}; Auftrag endet nach ${geprueft.length} Firmen`);
+        break;
+      }
+      meldungen.push(...eigene);
       geprueft.push(f.companyId);
     }
-    log(`insolvenz (${p.grund ?? "?"}): ${geprueft.length} Firmen geprueft, ${meldungen.length} Veroeffentlichungen, ${basis.abfragen} Abfragen`);
+    log(`insolvenz (${p.grund ?? "?"}): ${geprueft.length} Firmen geprueft, ${meldungen.length} Veroeffentlichungen, ${basis.abfragen} Abfragen${ausgelassen.length ? `, ausgelassen: ${ausgelassen.join(", ")}` : ""}`);
     return { ...basis, insolvenz: { meldungen, geprueft } };
   }
 
@@ -401,12 +426,22 @@ async function fuehreAus(job: Job, o: AusfuehrungsOptionen, konto: Abfragekonto)
       unbearbeitet.push(f);
       continue;
     }
-    const r = await o.portal.suche(f.gericht, f.art, f.nummer);
+    let r: Suchergebnis;
+    try {
+      r = await o.portal.suche(f.gericht, f.art, f.nummer);
+    } catch (err) {
+      // Dieses Gericht gibt es im Portal nicht: kein neuer Versuch, die uebrigen Firmen laufen weiter.
+      if (!(err instanceof NichtImPortal)) throw err;
+      log(`refresh ${f.gericht} ${f.art} ${f.nummer}: ausgelassen, ${err.message}`);
+      continue;
+    }
     basis.abfragen++;
     if (r.gesperrt) return { ...basis, gesperrt: true, unbearbeitet: [f, ...unbearbeitet] };
     konto.erhalten();
     const passend = r.treffer.filter((t) => t.kopfGeparst && t.nummer === f.nummer && (!f.zusatz || t.zusatz === f.zusatz.toUpperCase()));
-    const meldungen = meldungenJeNummer(passend, f.gericht);
+    // Unter dem Gericht des Bestands melden: Ein Auftrag mit Kurzform ("Ludwigshafen") legte sonst
+    // eine zweite companyId fuer dieselbe Firma an.
+    const meldungen = meldungenJeNummer(passend, gerichtImBestand(f.gericht) ?? f.gericht);
     for (const m of meldungen) {
       if (f.hinweis === "loeschung_angekuendigt" && m.status === "ACTIVE") m.status = "LOESCHUNG_ANGEKUENDIGT";
       basis.treffer.push(m);

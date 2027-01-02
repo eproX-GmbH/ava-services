@@ -8,6 +8,7 @@ import chrome from "selenium-webdriver/chrome";
 import { rmSync } from "node:fs";
 import { browserProtokoll, neuesProfilVerzeichnis, profilArgumente, ueberwache } from "./browser-lebenszyklus";
 import { findeChrome, type PortalOptionen } from "./portal";
+import { NichtImPortal } from "./ids";
 import { insolvenzPortalGericht, parseTrefferliste, type InsolvenzRohZeile, type InsolvenzZeile } from "./insolvenz-parser";
 
 export const INSOLVENZ_URL = "https://neu.insolvenzbekanntmachungen.de/ap/suche.jsf";
@@ -16,10 +17,11 @@ export type InsolvenzSuchergebnis = { gesperrt: boolean; fehler: string; zeilen:
 
 const SPERR_RE = /zu viele Anfragen|Too Many Requests|\b429\b|vorübergehend gesperrt/i;
 
-const FORMULAR_SKRIPT = `
+export const FORMULAR_SKRIPT = `
   const [gericht, art, nummer] = arguments;
   function setSel(id, text){ const s=document.getElementById(id); if(!s) return 'fehlt '+id; const o=[...s.options].find(o=>o.text.trim()===text); if(!o) return 'option fehlt '+text; s.value=o.value; s.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'; }
   const r = [setSel('frm_suche:ir_registereintrag:som_registergericht:mysom', gericht), setSel('frm_suche:ir_registereintrag:som_registerart:mysom', art)];
+  if (r.some((x) => x !== 'ok')) return r; // ohne Gericht oder Registerart nicht absenden
   const n = document.getElementById('frm_suche:ir_registereintrag:itx_registernummer'); if(!n) return ['nummernfeld fehlt']; n.value = nummer; n.dispatchEvent(new Event('input',{bubbles:true}));
   for (const d of document.querySelectorAll('input[type=date]')) { d.value=''; d.dispatchEvent(new Event('change',{bubbles:true})); }
   const b=[...document.querySelectorAll('button[type=submit], input[type=submit]')].find(x=>/Suchen/.test(x.textContent||x.value||''));
@@ -76,7 +78,13 @@ export class InsolvenzPortal {
     const t0 = Date.now();
     await d.get(INSOLVENZ_URL);
     const r = (await d.executeScript(FORMULAR_SKRIPT, insolvenzPortalGericht(gerichtBestand), art, String(nummer))) as string[];
-    if (r.some((x) => x !== "ok")) throw new Error(`Insolvenzportal-Formular: ${r.join(", ")} (${gerichtBestand} ${art} ${nummer})`);
+    const mangel = r.filter((x) => x !== "ok");
+    if (mangel.length > 0) {
+      const grund = `Insolvenzportal-Formular: ${mangel.join(", ")} (${gerichtBestand} ${art} ${nummer})`;
+      // Feld da, Auswahl fehlt: Das Portal kennt dieses Gericht nicht. Fehlt das Feld selbst, ist das Formular kaputt.
+      if (mangel.every((x) => x.startsWith("option fehlt"))) throw new NichtImPortal(grund);
+      throw new Error(grund);
+    }
     this.anfragen++;
     await d.wait(async () => {
       const title = await d.getTitle();

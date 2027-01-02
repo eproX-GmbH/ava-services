@@ -2,6 +2,8 @@
 // services/db-gateway/src/lib/register-ids.ts und dem Notebook
 // master-data/scripts/de/register_delta.ipynb.
 
+import { gerichtImBestand } from "./gerichte";
+
 export function idTeil(text: string): string {
   return text
     .trim()
@@ -36,13 +38,26 @@ export function companyIdAus(gericht: string, art: string, nummer: number | stri
   return id;
 }
 
-/** Bestand → Anzeigename im Portal-Select. Abweichungen hier pflegen. */
+/**
+ * Bestand → Anzeigename im Portal-Select. Abweichungen hier pflegen. Nur echte Paare: bestandGericht
+ * liest die Tabelle auch rueckwaerts. Kurzformen aus Dokumenten gehoeren nach gerichte.ts, sonst
+ * entstuende aus der Portal-Schreibweise eine zweite companyId fuer dieselbe Firma.
+ */
 export const GERICHT_ALIASE: Record<string, string> = {
   "Frankfurt/Oder": "Frankfurt (Oder)",
 };
 
-export function portalGericht(bestandGericht: string): string {
-  return GERICHT_ALIASE[bestandGericht] ?? bestandGericht;
+export function portalGericht(gericht: string): string {
+  const bestand = gerichtImBestand(gericht) ?? gericht;
+  return GERICHT_ALIASE[bestand] ?? bestand;
+}
+
+/** Das Portal fuehrt dieses Gericht oder diese Registerart nicht. Die Firma ist dort nicht abfragbar, ein neuer Versuch aendert nichts. */
+export class NichtImPortal extends Error {
+  constructor(grund: string) {
+    super(grund);
+    this.name = "NichtImPortal";
+  }
 }
 
 /** Portal-Schreibweise (Kopfzeile) → Bestand-Schreibweise, damit die companyId stabil bleibt. */

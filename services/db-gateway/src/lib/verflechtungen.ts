@@ -18,6 +18,7 @@
 
 import type pg from "pg";
 import { logger } from "./logger";
+import { gerichtImBestand } from "./gerichte";
 import { companyIdAus } from "./register-ids";
 import { masterData, refreshAnfordern } from "./register-jobs";
 
@@ -64,24 +65,28 @@ type Q = { query: pg.Pool["query"] };
 
 export type Firma = { companyId: string; gericht: string; art: string; nummer: string; zusatz: string; name: string };
 
+const BERLIN = "Berlin (Charlottenburg)";
+
 type ListeRoh = { gesellschafter?: Array<Record<string, unknown>>; [k: string]: unknown };
 
 /**
  * Firmen-Gesellschafter zur companyId aufloesen. Regel wie im Register-Delta
- * (`companyIdAus`): Gericht ohne "Amtsgericht", Art HRA/HRB, Nummer mit
- * optionalem Zusatz ("12345 B"). Was nicht eindeutig ist, bleibt ohne Id
+ * (`companyIdAus`): Gericht in der Schreibweise des Bestands (gerichte.ts: aus
+ * "Amtsgericht Charlottenburg" wird "Berlin (Charlottenburg)"), Art HRA/HRB, Nummer mit
+ * optionalem Zusatz ("100 FL"). Berlin nennt hinter jeder Nummer ein "B"; der Bestand fuehrt es nicht. Was nicht eindeutig ist, bleibt ohne Id
  * (master-data behaelt die Zeile als Text, ohne Kante).
  */
 export function loeseFirmenAuf(liste: ListeRoh): { liste: ListeRoh; firmen: Firma[] } {
   const firmen = new Map<string, Firma>();
   const zeilen = (liste.gesellschafter ?? []).map((g) => {
     if (g.typ !== "FIRMA") return g;
-    const gericht = String(g.registerGericht ?? "").replace(/^\s*(Amtsgericht|AG)\s+/i, "").trim();
+    const gericht = gerichtImBestand(g.registerGericht as string | null | undefined);
     const art = String(g.registerArt ?? "").toUpperCase().trim();
     const m = /^(\d{1,7})\s*([A-Z]{1,3})?$/i.exec(String(g.registerNummer ?? "").trim());
     if (!gericht || !/^HR[AB]$/.test(art) || !m) return { ...g, gesellschafterCompanyId: null };
     const nummer = String(Number(m[1]));
-    const zusatz = (m[2] ?? "").toUpperCase();
+    const buchstaben = (m[2] ?? "").toUpperCase();
+    const zusatz = gericht === BERLIN && buchstaben === "B" ? "" : buchstaben;
     const companyId = companyIdAus(gericht, art, nummer, zusatz);
     firmen.set(companyId, { companyId, gericht, art, nummer, zusatz, name: String(g.name ?? "") });
     return { ...g, gesellschafterCompanyId: companyId };

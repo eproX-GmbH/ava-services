@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { Builder, By, until, type WebDriver } from "selenium-webdriver";
 import chrome from "selenium-webdriver/chrome";
 import { browserProtokoll, neuesProfilVerzeichnis, profilArgumente, ueberwache } from "./browser-lebenszyklus";
-import { portalGericht } from "./ids";
+import { NichtImPortal, portalGericht } from "./ids";
 import { parseErgebnis, SPERR_RE, trefferzahl, type RohZeile, type Treffer } from "./parser";
 import { istSiXml, SI_MAX_BYTES } from "./si-parser";
 import { CD_MAX_BYTES, istPdf } from "./cd-text";
@@ -303,7 +303,7 @@ export class RegisterPortal {
       await this.erweiterteSuche();
     }
     const ok = (await d.executeScript(SUCHE_SKRIPT, portalGericht(gericht), art, String(nummer), auchGeschlossene)) as { gericht: boolean; art: boolean };
-    if (!ok.gericht || !ok.art) throw new Error(`Gericht/Art nicht im Portal-Select: ${gericht} / ${art}`);
+    if (!ok.gericht || !ok.art) throw new NichtImPortal(`Gericht/Art nicht im Portal-Select: ${gericht} / ${art}`);
     this.anfragen++;
     await this.warteAuf(async () => {
       const title = await d.getTitle();
