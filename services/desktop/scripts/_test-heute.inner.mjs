@@ -369,11 +369,14 @@ await pruefe("keine Obergrenze, Arten aus der Einstellung; aus oder gesperrt hei
   assert.deepEqual(d.liste().eintraege.map((x) => x.art), ["freigabe", "lead"]);
   e = { ...STD, startansicht: false };
   assert.equal(d.liste().startansicht, false);
+  // Die Seite „Heute“ steht auch ohne Eintraege da; abgeschaltet oder gesperrt gibt es sie nicht.
+  e = { ...STD, arten: { anruf: false, freigabe: false, lead: false, radar: false, vorgemerkt: false } };
+  assert.deepEqual([d.liste().an, d.liste().wartend], [true, 0]);
   e = { ...STD, an: false };
-  assert.equal(d.liste().eintraege.length, 0);
+  assert.deepEqual([d.liste().an, d.liste().eintraege.length], [false, 0]);
   e = STD;
   erlaubt = false;
-  assert.equal(d.liste().wartend, 0);
+  assert.deepEqual([d.liste().an, d.liste().wartend], [false, 0]);
 });
 await pruefe("Ergebnis: erreicht meldet an die Relevanz; nicht erreicht kommt morgen wieder", async () => {
   const { d, zeit, signale } = dienst([meldung({}), meldung({ companyId: "F2", companyName: "Zweite GmbH" })]);

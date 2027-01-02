@@ -330,6 +330,70 @@ function KontaktTafel({ e, ergebnis, doch }: { e: KartenEintrag; ergebnis: (r: R
   );
 }
 
+const abschlussText = (b: ReturnType<typeof bilanz>): string =>
+  b.termine > 0 ? `${b.termine === 1 ? "Ein Termin" : `${b.termine} Termine`} vereinbart. Starker Tag.` : b.bearbeitet === 0 ? "Alles kommt morgen wieder." : "Deine Liste ist leer. Gut gemacht.";
+
+function Zahlen({ b }: { b: ReturnType<typeof bilanz> }): JSX.Element {
+  return (
+    <div className="hk-zahlen">
+      <div>
+        <b>{b.erledigt}</b>erledigt
+      </div>
+      <div>
+        <b>{b.termine}</b>
+        {b.termine === 1 ? "Termin" : "Termine"}
+      </div>
+      <div>
+        <b>{b.wieder}</b>
+        {b.wieder === 1 ? "kommt wieder" : "kommen wieder"}
+      </div>
+      <div>
+        <b>{b.weg}</b>passt nicht
+      </div>
+    </div>
+  );
+}
+
+const Serie = ({ tage }: { tage: number }): JSX.Element => (
+  <span className="hk-serie" title="So viele Tage in Folge hast du etwas bearbeitet. Wochenenden und Tage ohne Einträge unterbrechen die Serie nicht.">
+    <Flame size={17} aria-hidden="true" />
+    {tage} Tage in Folge
+  </span>
+);
+
+/** Ohne offene Eintraege, in beiden Ansichten: was heute geschafft ist und der Weg zurueck zum letzten Eintrag. */
+export function HeuteRuhe({ tag, zuruecknehmen }: { tag: KartenTag; zuruecknehmen: (schritt: string) => void }): JSX.Element {
+  const b = bilanz(tag);
+  const durch = tag.schritte.length > 0;
+  const z = tag.zurueck;
+  return (
+    <div className="hk hk--ruhe">
+      <div className="hk-ruhe-kopf">
+        <span aria-hidden="true">
+          <Check size={22} />
+        </span>
+        <div>
+          <h2>{durch ? "Alles durch" : "Gerade ist nichts dran"}</h2>
+          <p>{durch ? abschlussText(b) : "Neue Anlässe erscheinen hier von selbst."}</p>
+        </div>
+        {tag.serie > 1 && <Serie tage={tag.serie} />}
+      </div>
+      {durch && <Zahlen b={b} />}
+      {z && (
+        <div className="hk-zuletzt">
+          <span>
+            Zuletzt: <b>{z.name}</b>
+          </span>
+          <button type="button" className="hk-knopf" onClick={() => zuruecknehmen(z.schritt)}>
+            <Undo2 size={17} aria-hidden="true" />
+            Zurückholen
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AbschlussTafel({ tag, zurueck, fertig }: { tag: KartenTag; zurueck: () => void; fertig: () => void }): JSX.Element {
   const el = useRef<HTMLDivElement>(null);
   const b = bilanz(tag);
@@ -343,23 +407,8 @@ function AbschlussTafel({ tag, zurueck, fertig }: { tag: KartenTag; zurueck: () 
   return (
     <div className="hk-tafel" role="group" aria-label="Alles durch" ref={el}>
       <h2>Alles durch!</h2>
-      <p>{b.termine > 0 ? `${b.termine === 1 ? "Ein Termin" : `${b.termine} Termine`} vereinbart. Starker Tag.` : b.bearbeitet === 0 ? "Alles kommt morgen wieder." : "Deine Liste ist leer. Gut gemacht."}</p>
-      <div className="hk-zahlen">
-        <div>
-          <b>{b.erledigt}</b>erledigt
-        </div>
-        <div>
-          <b>{b.termine}</b>
-          {b.termine === 1 ? "Termin" : "Termine"}
-        </div>
-        <div>
-          <b>{b.wieder}</b>
-          {b.wieder === 1 ? "kommt wieder" : "kommen wieder"}
-        </div>
-        <div>
-          <b>{b.weg}</b>passt nicht
-        </div>
-      </div>
+      <p>{abschlussText(b)}</p>
+      <Zahlen b={b} />
       {tag.serie > 1 && (
         <>
           <div className="hk-tage" aria-hidden="true">
@@ -411,7 +460,7 @@ export function HeuteKarten({
   melde: (id: string, r: Rueckmeldung) => void;
   zuruecknehmen: (schritt: string) => void;
   onVorbereiten: (text: string) => void;
-  /** Abschlusskarte weggeklickt. */
+  /** Abschlusskarte weggeklickt; danach zeigt die Seite HeuteRuhe. */
   onFertig: () => void;
 }): JSX.Element {
   const oeffnen = useOeffnen();
@@ -546,12 +595,7 @@ export function HeuteKarten({
             </>
           )}
         </span>
-        {tag.serie > 1 && (
-          <span className="hk-serie" title="So viele Tage in Folge hast du etwas bearbeitet. Wochenenden und Tage ohne Einträge unterbrechen die Serie nicht.">
-            <Flame size={17} aria-hidden="true" />
-            {tag.serie} Tage in Folge
-          </span>
-        )}
+        {tag.serie > 1 && <Serie tage={tag.serie} />}
       </div>
       <div className="hk-balken" aria-hidden="true">
         {abschnitte.map((a, i) => (

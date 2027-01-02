@@ -120,6 +120,8 @@ export interface HeuteEintrag {
 }
 
 export interface HeuteListe {
+  /** Eingeschaltet und in der Organisation erlaubt; nur dann gibt es die Seite, auch ohne Eintraege. */
+  an: boolean;
   /** Alle Eintraege nach Rang, ohne Obergrenze. Die Oberflaeche haelt die Reihenfolge stabil. */
   eintraege: HeuteEintrag[];
   /** Wie viele offene Anlaesse es insgesamt gibt (seit dem Wegfall der Obergrenze gleich der Zahl der Eintraege). */

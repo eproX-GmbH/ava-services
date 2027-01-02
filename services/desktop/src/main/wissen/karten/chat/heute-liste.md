@@ -15,15 +15,16 @@ fragen:
   - warum steht eine freigabe auf der heute liste
   - warum steht dieselbe firma zweimal auf der heute liste
   - was heißt vorgemerkt auf der heute liste
+  - wo ist die heute liste hin wenn alles erledigt ist
 schlagworte: [vorgemerkt, workflow, heute, heute-liste, anrufen, anruf, nächster schritt, dran, tagesliste, dashboard, durchwahl, zentrale, erledigt, später, passt nicht, anlass, startansicht, nicht erreicht, freigabe, wiedervorlage, werktag]
 aktionen:
   - { art: chat_vorschlag, ziel: "Was steht heute an? Zeig mir meine Heute-Liste.", label: "Heute-Liste zeigen" }
 gilt_fuer: [desktop]
 stand: 2027-01-02
 ---
-Die Heute-Liste zeigt dir alles, was jetzt dran ist, das Wichtigste zuerst: wen du anrufst, unter welcher Nummer und in einem Satz, warum. Eine Obergrenze gibt es nicht. Sie steht im leeren Chat über dem Eingabefeld. Wartet beim Start von AVA etwas, öffnet sich der Chat direkt mit der Liste; sonst landest du in deiner letzten Unterhaltung. „Heute“ in der Seitenleiste führt jederzeit dorthin, neben der Überschrift wechselst du zu Karten zum Wischen.
+Die Heute-Liste zeigt dir alles, was jetzt dran ist, das Wichtigste zuerst: wen du anrufst, unter welcher Nummer und in einem Satz, warum. Eine Obergrenze gibt es nicht. „Heute“ steht fest ganz oben in der Seitenleiste des Chats. Ist alles erledigt, siehst du dort deine Bilanz und holst den letzten Eintrag mit „Zurückholen“ wieder. Wartet beim Start von AVA etwas, öffnet sich der Chat mit der Liste, sonst mit deiner letzten Unterhaltung. Neben der Überschrift wechselst du zu Karten zum Wischen.
 
-Die Anrufe kommen aus deinen Meldungen, etwa ein neuer Ansprechpartner, ein Wechsel in der Geschäftsführung, neue Stellen oder ein Fokus-Thema auf der Website. Ein Anlass bleibt bis zu zwei Wochen stehen, bis du ihn bearbeitest, und frische Signale erscheinen ohne Neuladen oben. Kenne ich die Durchwahl der Person, steht sie dort. Sonst zeige ich die Zentrale mit dem Hinweis, nach wem du fragen sollst; eine Durchwahl erfinde ich nie. Hat jemand die Firma verlassen, zeige ich nie dessen eigene Nummer. Kenne ich dort sonst niemanden, den du anrufen könntest, steht der Wechsel nicht auf der Liste; du findest ihn weiter unter Meldungen.
+Die Anrufe kommen aus deinen Meldungen, etwa ein neuer Ansprechpartner, ein Wechsel in der Geschäftsführung, neue Stellen oder ein Fokus-Thema auf der Website. Ein Anlass bleibt bis zu zwei Wochen stehen, bis du ihn bearbeitest, und frische Signale erscheinen von selbst oben. Kenne ich die Durchwahl, steht sie dort. Sonst zeige ich die Zentrale mit dem Hinweis, nach wem du fragen sollst; eine Durchwahl erfinde ich nie. Hat jemand die Firma verlassen, zeige ich nie dessen eigene Nummer. Kenne ich dort sonst niemanden, den du anrufen könntest, steht der Wechsel nicht auf der Liste; du findest ihn weiter unter Meldungen.
 
 Vorgemerkte Anrufe setzt ein Workflow oder der Chat auf die Liste. Jede Person steht als eigener Eintrag da, auch mehrere aus derselben Firma, mit allen bekannten Wegen und einem Link zum Lauf. Ein vorgemerkter Eintrag bleibt 14 Tage, wenn der Workflow nichts anderes vorgibt.
 

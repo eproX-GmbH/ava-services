@@ -26,4 +26,4 @@ Du kannst also auch nur den Start ändern: Dann öffnet AVA wie früher die letz
 
 Ist Telegram verbunden, schicke ich dir die Liste auf Wunsch werktags morgens als kurze Textnachricht aufs Handy, mit Namen, Nummern und Anlässen. Die Uhrzeit wählst du selbst, Standard ist 07:30 Uhr. An Tagen ohne Eintrag kommt keine Nachricht. Du kannst mir dort auch antworten, zum Beispiel „den ersten habe ich angerufen“.
 
-Siehst du gar keine Liste, gibt es dafür drei Gründe: Es wartet gerade nichts, du hast sie abgeschaltet, oder deine Organisation hat sie abgeschaltet. Im letzten Fall fehlt auch der Abschnitt in den Einstellungen; ändern kann das nur, wer die Organisation verwaltet.
+Fehlt „Heute“ in der Seitenleiste ganz, hast du die Liste abgeschaltet, oder deine Organisation hat sie abgeschaltet. Wartet nur gerade nichts, ist die Seite trotzdem da. Im Fall der Organisation fehlt auch der Abschnitt in den Einstellungen; ändern kann das nur, wer die Organisation verwaltet.

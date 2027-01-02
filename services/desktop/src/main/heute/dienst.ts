@@ -332,6 +332,10 @@ export class HeuteDienst {
     return this.deps.einstellungen?.() ?? HEUTE_EINSTELLUNGEN_STANDARD;
   }
 
+  private an(): boolean {
+    return this.deps.erlaubt?.() !== false && this.einstellung().an;
+  }
+
   private gesperrteArt(jetzt: number): Set<string> {
     return new Set(Object.entries(this.lade().artRuhe).filter(([, bis]) => Date.parse(bis) > jetzt).map(([k]) => k));
   }
@@ -339,7 +343,7 @@ export class HeuteDienst {
   /** Anrufe und wartende Entscheidungen zusammen, nach Rang. Keine Obergrenze: die Liste zeigt alles und scrollt. */
   private zusammen(jetzt: number): { eintraege: HeuteEintrag[]; wartend: number } {
     const e = this.einstellung();
-    if (this.deps.erlaubt?.() === false || !e.an) return { eintraege: [], wartend: 0 };
+    if (!this.an()) return { eintraege: [], wartend: 0 };
     const d = this.lade();
     // Anrufe aus Meldungen und vorgemerkte Anrufe haben je einen eigenen Schalter.
     const anrufe =
@@ -369,7 +373,7 @@ export class HeuteDienst {
     // der Probe in der echten App: 15 heisse Radar-Treffer, kein Eintrag).
     if (!this.abgeglichen || !d.stand || jetzt - Date.parse(d.stand) > ABGLEICH_ALT_MS) this.anstossen();
     const { startansicht, ansicht } = this.einstellung();
-    return { ...this.zusammen(jetzt), stand: d.stand, startansicht, ansicht, tag: this.tag(jetzt) };
+    return { an: this.an(), ...this.zusammen(jetzt), stand: d.stand, startansicht, ansicht, tag: this.tag(jetzt) };
   }
 
   private schritteHeute(jetzt: number): Schritt[] {

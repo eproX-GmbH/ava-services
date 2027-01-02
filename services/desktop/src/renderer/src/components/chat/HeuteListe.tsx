@@ -1,4 +1,4 @@
-// Heute-Liste im leeren Chat (docs/PLAN_DASHBOARD.md, H2/H3): alle
+// Seite „Heute“ im leeren Chat (docs/PLAN_DASHBOARD.md, H2/H3): alle
 // Handlungen, die jetzt dran sind (ohne Obergrenze, die Liste scrollt), mit drei Rueckmeldungen. Feste Komponente
 // statt Chat-Baustein, weil die Knoepfe direkt wirken muessen.
 //
@@ -17,7 +17,7 @@ import { angabenTeile } from "../../../../shared/person-dauer";
 import { FirmenLogoVon } from "../FirmenLogo";
 import { KontaktWege, personenLink } from "../KontaktWege";
 import { mitSchritt } from "./heute-karten/ablauf";
-import { AnsichtWahl, HeuteKarten } from "./heute-karten/karten";
+import { AnsichtWahl, HeuteKarten, HeuteRuhe } from "./heute-karten/karten";
 
 const TAG_MS = 86_400_000;
 
@@ -31,11 +31,13 @@ export interface HeuteStand {
   eintraege: HeuteEintrag[];
   wartend: number;
   geladen: boolean;
+  /** Die Seite „Heute“ gibt es (eingeschaltet und erlaubt), auch wenn gerade nichts offen ist. */
+  an: boolean;
   neu: ReadonlySet<string>;
   melde: (id: string, r: HeuteRueckmeldung) => void;
   /** „Alle Anrufe auf morgen“ (PM-2027-0124): die gezeigten Anrufe in einem Zug auf einen Tag legen. */
   alleSpaeter: (ids: string[], bis: Date) => Promise<void>;
-  /** Was das Verschieben ergeben hat; bleibt stehen, auch wenn die Liste danach leer ist. */
+  /** Was das Verschieben ergeben hat. */
   hinweis: HeuteHinweis | null;
   hinweisZu: () => void;
   /** Liste oder Karten zum Wischen; gemerkt in den Einstellungen, gilt auch in der Web-App. */
@@ -155,6 +157,7 @@ export function useHeute(): HeuteStand {
     eintraege,
     wartend: daten?.wartend ?? 0,
     geladen: daten !== null,
+    an: daten?.an ?? false,
     neu,
     melde,
     alleSpaeter,
@@ -494,6 +497,17 @@ export function HeuteListe({
       <AnsichtWahl ansicht={ansicht} stelle={stelleAnsicht} />
     </div>
   );
+  // Nichts offen: Die Seite bleibt stehen, mit der Bilanz des Tages und dem Weg zurueck.
+  if (eintraege.length === 0 && !heute.abschluss) {
+    return (
+      <div className="heute">
+        {titel}
+        <HeuteHinweisZeile hinweis={hinweis} onZu={hinweisZu} />
+        {heute.geladen && <HeuteRuhe tag={heute.tag} zuruecknehmen={heute.zuruecknehmen} />}
+        {ablaeufe}
+      </div>
+    );
+  }
   if (ansicht === "karten") {
     return (
       <div className="heute heute--karten">
@@ -508,9 +522,7 @@ export function HeuteListe({
     <div className="heute" ref={ref}>
       <div className="heute__titel">
         {titel}
-        <p className="heute__unter">
-          {zusammenfassung(eintraege)}
-        </p>
+        <p className="heute__unter">{zusammenfassung(eintraege)}</p>
         <HeuteHinweisZeile hinweis={hinweis} onZu={hinweisZu} />
         <AlleAnrufe ids={eintraege.filter((e) => e.art === "anruf").map((e) => e.id)} entscheidungen={eintraege.some((e) => e.art !== "anruf")} alleSpaeter={alleSpaeter} />
       </div>

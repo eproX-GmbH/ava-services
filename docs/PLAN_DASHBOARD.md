@@ -102,10 +102,14 @@ die Güte der Empfehlung ist und nicht die Anzeige.
   ersetzt dort Begrüßung und Chips. Es gibt keine zweite Startseite; nachfragen geht sofort
   („erzähl mir mehr zum zweiten“).
 - **Wartet nichts:** der leere Chat sieht aus wie heute, mit den Vorschlags-Chips.
+  Seit 2027-01-02 bleibt „Das ist heute dran“ trotzdem erreichbar (siehe „Jederzeit erreichbar“).
 - **Neuer Nutzer:** landet in der Einrichtung wie heute. Für ihn kann noch nichts warten,
   ein Sonderfall ist nicht nötig.
-- **Jederzeit erreichbar:** ein Eintrag „Heute“ mit Anzahl in der Chat-Seitenleiste führt
-  zur Liste zurück.
+- **Jederzeit erreichbar:** „Heute“ steht fest ganz oben in der Chat-Seitenleiste, mit Anzahl,
+  solange etwas offen ist (Wunsch aus der Nutzung, 2027-01-02). Ohne offene Einträge zeigt die
+  Seite die Bilanz des Tages und holt den letzten Eintrag zurück; sie bleibt stehen, bis man
+  etwas anderes öffnet, und steht nach einem Seitenwechsel wieder da. In der Web-App steht der
+  Bereich immer auf der Startseite. Nur wer die Liste abschaltet, sieht ihn nicht.
 - **Start der App:** siehe Entscheidung 2 in Abschnitt 5.
 
 ### 2.4 Laufende Aktualisierung

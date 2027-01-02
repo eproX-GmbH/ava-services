@@ -26,6 +26,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import {
+  CalendarCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Search as SearchIcon,
@@ -235,6 +236,8 @@ function formatArgsFull(args: unknown): string {
 
 /** Heute-Liste: true bis zum ersten Oeffnen des Chats in dieser Sitzung der App. */
 let erstesChatOeffnen = true;
+/** Stand zuletzt die Seite „Heute“ offen, beginnt der Chat nach einem Seitenwechsel wieder dort. */
+let heuteZuletztOffen = false;
 
 export function Chat() {
   const [status, setStatus] = useState<AgentStatus | null>(null);
@@ -242,6 +245,8 @@ export function Chat() {
     useState<ProviderConfigBundle | null>(null);
   const ollamaInstalled = useOllamaStore((s) => s.status.installed);
   const [messages, setMessages] = useState<UiMessage[]>([]);
+  // Seite „Heute“ gewaehlt: bleibt im leeren Chat stehen, auch wenn nichts (mehr) offen ist.
+  const [heuteOffen, setHeuteOffen] = useState(heuteZuletztOffen);
   // Onboarding O2: Begruessung nur oeffnen, wenn im Chat gerade nichts steht.
   const messagesLenRef = useRef(0);
   messagesLenRef.current = messages.length;
@@ -504,6 +509,7 @@ export function Chat() {
     async (id: string) => {
       setError(null);
       setThinking(false);
+      setHeuteOffen(false);
       setConversationId(id);
       conversationIdRef.current = id;
       try {
@@ -589,6 +595,16 @@ export function Chat() {
   // Start a brand-new conversation. We don't persist it until the
   // first user message lands (the orchestrator's appendMessage path
   // does that), so the dropdown only shows it after the first send.
+  const leererChat = useCallback((heuteSeite: boolean) => {
+    activeRequestIdRef.current = null;
+    const id = newConversationId();
+    setConversationId(id);
+    conversationIdRef.current = id;
+    setMessages([]);
+    setError(null);
+    setThinking(false);
+    setHeuteOffen(heuteSeite);
+  }, []);
   const startNewConversation = useCallback(() => {
     // v0.1.151 — abort whatever's running so the orchestrator's
     // single-slot doesn't reject the first send into the new
@@ -596,15 +612,9 @@ export function Chat() {
     // not have populated the ref yet.
     if (activeRequestIdRef.current) {
       void window.api.agent.abort(activeRequestIdRef.current);
-      activeRequestIdRef.current = null;
     }
-    const id = newConversationId();
-    setConversationId(id);
-    conversationIdRef.current = id;
-    setMessages([]);
-    setError(null);
-    setThinking(false);
-  }, []);
+    leererChat(false);
+  }, [leererChat]);
 
   // v0.1.282 — Wenn die Chat-Route mit einem `prefill`-State aufgerufen
   // wird (z. B. von Triage-Inbox "Im Chat öffnen"), starten wir IMMER
@@ -642,10 +652,11 @@ export function Chat() {
       // AVA im leeren Chat mit der Liste statt in der letzten Unterhaltung. Nur beim
       // ersten Oeffnen des Chats, nicht bei jedem Wechsel dorthin.
       const erstesOeffnen = erstesChatOeffnen;
+      const beiHeute = heuteZuletztOffen;
       erstesChatOeffnen = false;
       const [list, heuteStart] = await Promise.all([refreshConversations(), erstesOeffnen ? window.api.heute.liste().catch(() => null) : Promise.resolve(null)]);
       if (!mounted) return;
-      if (heuteStart && heuteStart.startansicht && heuteStart.eintraege.length > 0) {
+      if (beiHeute || (heuteStart && heuteStart.startansicht && heuteStart.eintraege.length > 0)) {
         const id = newConversationId();
         setConversationId(id);
         conversationIdRef.current = id;
@@ -1536,7 +1547,19 @@ export function Chat() {
   // Heute-Liste (docs/PLAN_DASHBOARD.md): im leeren Chat ueber dem Eingabefeld, live.
   const heute = useHeute();
   const ablaeufe = useAblaeufe();
-  const heuteZeigen = heute.eintraege.length > 0 || heute.abschluss;
+  const heuteZeigen = heuteOffen ? heute.an || !heute.geladen : heute.eintraege.length > 0;
+  const heuteAktiv = isEmpty && heuteZeigen;
+  // Einmal gezeigt, bleibt die Seite stehen, bis etwas anderes geoeffnet wird oder ein Gespraech beginnt.
+  useEffect(() => {
+    heuteZuletztOffen = heuteAktiv;
+    setHeuteOffen(heuteAktiv);
+  }, [heuteAktiv, heuteOffen]);
+  // Wie ein Wechsel der Unterhaltung: Eine laufende Antwort arbeitet weiter.
+  const oeffneHeute = (): void => {
+    if (heuteAktiv) return;
+    heute.abschlussZu();
+    leererChat(true);
+  };
   // v0.1.648 (V3) — Vorschlags-Chips fuer die Startseite und die Willkommensnachricht.
   const [startChips, setStartChips] = useState<StartseitenChips | null>(null);
   // v0.1.649 (V4) — Chips aus dem Turn-Urteil, haengen unter einer Assistenten-Nachricht.
@@ -2002,7 +2025,7 @@ export function Chat() {
         activeId={conversationId}
         onSelect={(id) => void switchConversation(id)}
         onNew={() => startNewConversation()}
-        heuteAnzahl={heute.wartend}
+        heute={heute.an ? { anzahl: heute.wartend, aktiv: heuteAktiv, oeffnen: oeffneHeute } : null}
         onDelete={(id) => void handleDeleteConversation(id)}
         onProblemMelden={() =>
           problemMeldenOeffnen({
@@ -3135,8 +3158,8 @@ function ChatSidebar(props: {
   activeId: string;
   onSelect: (id: string) => void;
   onNew: () => void;
-  /** Offene Anlaesse der Heute-Liste; ab 1 zeigt die Leiste den Eintrag „Heute“. */
-  heuteAnzahl?: number;
+  /** Die Seite „Heute“ steht fest ueber den Unterhaltungen, auch ohne offene Eintraege; null = abgeschaltet. */
+  heute: { anzahl: number; aktiv: boolean; oeffnen: () => void } | null;
   onDelete: (id: string) => void;
   /** docs/PLAN_PROBLEM_MELDEN.md — Knopf unten links (ersetzt die Modellzeile). */
   onProblemMelden?: () => void;
@@ -3195,14 +3218,27 @@ function ChatSidebar(props: {
           >
             <SearchCode size={18} />
           </button>
+          {props.collapsed && props.heute && (
+            <button
+              type="button"
+              className={`chat-sidebar__icon-btn${props.heute.aktiv ? " chat-sidebar__icon-btn--aktiv" : ""}`}
+              onClick={props.heute.oeffnen}
+              aria-current={props.heute.aktiv || undefined}
+              title={props.heute.anzahl > 0 ? `Heute dran: ${props.heute.anzahl}` : "Heute"}
+              aria-label="Heute"
+            >
+              <CalendarCheck size={18} />
+            </button>
+          )}
         </div>
       </div>
       {!props.collapsed && (
         <>
-          {(props.heuteAnzahl ?? 0) > 0 && (
-            <button type="button" className="chat-sidebar__heute" onClick={props.onNew} title="Was heute dran ist, in einer neuen Unterhaltung">
+          {props.heute && (
+            <button type="button" className="chat-sidebar__heute" onClick={props.heute.oeffnen} aria-current={props.heute.aktiv || undefined} title="Was heute dran ist">
+              <CalendarCheck size={16} aria-hidden="true" />
               <span>Heute</span>
-              <span className="chat-sidebar__heute-zahl">{props.heuteAnzahl}</span>
+              {props.heute.anzahl > 0 && <span className="chat-sidebar__heute-zahl">{props.heute.anzahl}</span>}
             </button>
           )}
           <div className="chat-sidebar__search">

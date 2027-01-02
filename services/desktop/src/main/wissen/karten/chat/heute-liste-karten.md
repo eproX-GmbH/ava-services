@@ -8,6 +8,7 @@ fragen:
   - wie komme ich von den karten zurück zur liste
   - karte aus versehen weggewischt
   - letzte karte zurückholen
+  - alle karten durchgewischt und jetzt ist die ansicht weg
   - was bedeutet nach rechts wischen auf der heute liste
   - was heißt tage in folge auf der heute liste
   - heute liste mit der tastatur bedienen
@@ -24,6 +25,6 @@ In der Kartenansicht liegt immer ein Eintrag oben. Nach rechts wischen heißt Ko
 
 Ein Klick auf die Karte dreht sie um. Hinten stehen Anlass, Nummern, Mailadresse, Website, Quelle und der Weg zur Firma, alles anklickbar. Bei Freigaben, LinkedIn-Leads und Radar-Treffern führt ein Knopf direkt auf die Seite, auf der du entscheidest; auf dem Handy gehen davon Leads und Kontaktstrecken.
 
-Versehentlich gewischt? „Zurück“ holt die letzte Karte wieder, auch mehrere nacheinander, solange es noch derselbe Tag ist. Am Rechner geht alles mit der Tastatur: Pfeil links, rechts und hoch, Leertaste zum Umdrehen und Z zum Zurückholen.
+Versehentlich gewischt? „Zurück“ holt die letzte Karte wieder, auch mehrere nacheinander, solange es noch derselbe Tag ist. Das geht auch, wenn du schon alles durchgewischt hast: „Das ist heute dran“ bleibt stehen, mit deiner Bilanz des Tages und „Zurückholen“. Am Rechner erreichst du die Seite immer über „Heute“ ganz oben in der Seitenleiste des Chats, in der AVA-App steht sie auf der Startseite. Am Rechner geht alles mit der Tastatur: Pfeil links, rechts und hoch, Leertaste zum Umdrehen und Z zum Zurückholen.
 
 Oben siehst du, wie weit du bist, und wie viele Tage in Folge du etwas bearbeitet hast. Wochenenden und Tage ohne Einträge unterbrechen die Reihe nicht; nur auf morgen legen zählt nicht mit.
