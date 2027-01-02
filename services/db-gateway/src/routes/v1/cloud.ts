@@ -15,12 +15,13 @@ import { loadEnv } from "../../lib/env";
 import { createOrganisation, istAdmin } from "../../lib/tenants";
 import { domainAusEmail, istFreemail } from "../../lib/start-analyse/freemail";
 import { istBetreiber, type AuthContext } from "../../middleware/auth";
-import { cloudBestaetigung, cloudBetrieb, rolloutDeps } from "../../lib/cloud/betrieb";
+import { cloudBestaetigung, cloudBetrieb, cloudWachtAufSeit, rolloutDeps } from "../../lib/cloud/betrieb";
 import { jetztAktualisieren, versionAelter } from "../../lib/cloud/rollout";
 import { flyKunden } from "../../lib/cloud/fly-maschinen";
 import { loeschDatum, regelnAusEnv } from "../../lib/cloud/abgleich";
 import { CloudAbrechnungFehler, cloudAbbestellen, cloudCheckout, cloudEinschalten, cloudPreise, cloudUeberVertrag, cloudWeg, VERTRAG_TEXT } from "../../lib/cloud/abrechnung";
 import type { CloudInstanz } from "../../lib/cloud/instanzen";
+import { betriebsartVon } from "../../lib/cloud/bedarf";
 import { kopfRelais } from "../../lib/kopf-relais";
 import { planEintrag } from "../../lib/billing-plans";
 import { mailKonto, mailSenden } from "../../lib/mail/versand";
@@ -50,6 +51,7 @@ export function nutzerSicht(i: CloudInstanz & { fly?: { state: string } | null }
     zustand: i.zustand,
     laeuftSoll: i.soll === "laufen",
     grund: i.grund,
+    betriebsart: betriebsartVon(i),
     verbunden: !!i.verbundenAt,
     gesundAt: i.gesundAt,
     abbestelltZum: i.abbestelltZum,
@@ -92,7 +94,7 @@ cloudRouter.openapi(
     const updateVerfuegbar = !!(i && neueste && i.imageVersion && versionAelter(i.imageVersion, neueste) && (i.zustand === "laeuft" || i.zustand === "wartet_auf_verbindung"));
     return c.json({
       // kopfId: Relais-Kennung der Server-AVA (für App-Anfragen an genau diese, z. B. „Modell wählen“).
-      server: i ? { ...nutzerSicht(i), bestaetigen, modellGewaehlt: kopf ? modell !== null && modell !== "ollama" : null, kopfId: kopf?.id ?? null, version: i.imageVersion, updateVerfuegbar, wirdAktualisiert: nutzerSicht(i).wirdAktualisiert || cloudBetrieb().beschaeftigt(i.id) } : null,
+      server: i ? { ...nutzerSicht(i), wachtAufSeit: cloudWachtAufSeit(auth.actorId), bestaetigen, modellGewaehlt: kopf ? modell !== null && modell !== "ollama" : null, kopfId: kopf?.id ?? null, version: i.imageVersion, updateVerfuegbar, wirdAktualisiert: nutzerSicht(i).wirdAktualisiert || cloudBetrieb().beschaeftigt(i.id) } : null,
       buchbar,
       admin,
       weg: buchbar ? await cloudWeg(pool, auth.tenantId, admin) : null,

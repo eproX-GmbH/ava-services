@@ -128,6 +128,8 @@ export interface AppKanalDeps {
   senden: (frame: AppFrame) => void;
   instanzName: () => string;
   log?: (zeile: string) => void;
+  /** Arbeitet gerade ein Dienst oder eine Hintergrundaufgabe? Im Bedarfsbetrieb bleibt der Server dann wach. */
+  verarbeitet?: () => boolean;
   extras?: AppKanalExtras;
 }
 
@@ -285,6 +287,7 @@ export class AppKanal {
       beschaeftigt: s.inFlightRequestId !== null,
       durchlauf: s.inFlightRequestId ? { requestId: s.inFlightRequestId, conversationId: s.inFlightConversationId } : null,
       warteschlange: this.warteschlange.length,
+      verarbeitet: this.deps.verarbeitet?.() ?? false,
     };
   }
 

@@ -114,6 +114,8 @@ export interface RolloutDeps {
   kanal?: "prod" | "staging";
   /** Zielversion des Kanals (Standard: neuester Tag der Registry). */
   zielVersion?: () => Promise<string | null>;
+  /** Bedarfsbetrieb (bedarf.ts): gerade genutzte Instanz; ihr Update wartet bis zum Einschlafen. */
+  inBenutzung?: (i: CloudInstanz) => boolean;
 }
 
 const zielVon = (d: Pick<RolloutDeps, "zielVersion" | "fly">) => (d.zielVersion ? d.zielVersion() : d.fly.neuesteVersion());
@@ -169,12 +171,13 @@ export async function rolloutSchritt(d: RolloutDeps, instanzen: CloudInstanz[]):
   const version = await zielVon(d);
   if (!version) return null;
   const starte = d.starte ?? ((p: Promise<unknown>) => void p.catch(() => undefined));
+  const startklar = (i: CloudInstanz) => !d.betrieb.beschaeftigt(i.id) && !laufend.has(i.id) && !d.inBenutzung?.(i);
   if (d.kanal === "staging") {
     // Testerinnen und Tester bekommen den Kandidaten sofort, ohne Wellen und Nachtfenster.
     const ziele = instanzen.filter((i) => aktualisierbar(i, version));
     const bericht: RolloutBericht = { version, phase: "alle", ziele: ziele.length, gestartet: 0, m6: 0 };
     const frei = Math.max(0, r0.parallel - laufend.size);
-    for (const i of ziele.filter((x) => !d.betrieb.beschaeftigt(x.id) && !laufend.has(x.id)).slice(0, frei)) {
+    for (const i of ziele.filter(startklar).slice(0, frei)) {
       starte(updateEinerInstanz(d, i, version, "abgleicher"));
       bericht.gestartet++;
     }
@@ -214,7 +217,7 @@ export async function rolloutSchritt(d: RolloutDeps, instanzen: CloudInstanz[]):
 
   if (!imFenster(jetzt, r0)) return bericht;
   const frei = Math.max(0, r0.parallel - laufend.size);
-  for (const i of ziele.filter((x) => !d.betrieb.beschaeftigt(x.id) && !laufend.has(x.id)).slice(0, frei)) {
+  for (const i of ziele.filter(startklar).slice(0, frei)) {
     starte(updateEinerInstanz(d, i, version, "abgleicher"));
     bericht.gestartet++;
   }

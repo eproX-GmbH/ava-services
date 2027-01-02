@@ -15,6 +15,7 @@ import { kopfRelais } from "../lib/kopf-relais";
 import { logger } from "../lib/logger";
 import { getGatewayPool } from "../lib/producer-pools";
 import { vermerkeNutzung } from "../lib/nutzer-aktivitaet";
+import { cloudAufwachenAbwarten, cloudNutzungMelden } from "../lib/cloud/betrieb";
 
 /** Erlaubte Anfragen und ihre Frist. */
 const ARTEN: Record<string, number> = {
@@ -59,6 +60,8 @@ const ARTEN: Record<string, number> = {
   push_abo: 10_000,
   push_test: 20_000,
 };
+
+const AUFWACHEN_FRIST_MS = 50_000;
 
 /**
  * Abo an die AVAs des Nutzers melden. An ALLE verbundenen Instanzen, nicht nur
@@ -134,7 +137,14 @@ appRouter.post("/v1/app/anfrage/:art", async (c) => {
   }
   // Konsole „Aktive Nutzer“: eine Chat-Nachricht aus der App ist Nutzung (Abrufe wie stand/gespraeche nicht).
   if (art === "senden" || art === "bild") vermerkeNutzung(getGatewayPool(), { actorId: auth.actorId, tenantId: auth.tenantId ?? null, art: "Chat (App)" });
-  const r = await kopfRelais.appAnfrage(auth.actorId, art, daten, { instanzId: c.req.query("instanz") ?? null, timeoutMs: frist });
+  void cloudNutzungMelden(auth.actorId);
+  const fragen = () => kopfRelais.appAnfrage(auth.actorId, art, daten, { instanzId: c.req.query("instanz") ?? null, timeoutMs: frist });
+  let r = await fragen();
+  if (!r) {
+    const stand = await cloudAufwachenAbwarten(auth.actorId, AUFWACHEN_FRIST_MS);
+    if (stand === "wach") r = await fragen();
+    else if (stand === "wacht_auf") return c.json({ code: "ava_startet", message: "Deine AVA wacht gerade auf. Das dauert etwa eine Minute, versuch es gleich noch einmal." }, 409);
+  }
   if (!r) return c.json({ code: "ava_offline", message: "Deine AVA ist gerade nicht verbunden (Desktop-App oder Server läuft nicht)." }, 409);
   let inhalt: unknown;
   try {

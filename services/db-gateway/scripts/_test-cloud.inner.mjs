@@ -8,6 +8,7 @@ import AB0 from "../src/lib/cloud/posten.ts";
 import V0 from "../src/lib/mail/vorlagen.ts";
 import AN0 from "../src/lib/cloud/anmeldung.ts";
 import RO0 from "../src/lib/cloud/rollout.ts";
+import BE0 from "../src/lib/cloud/bedarf.ts";
 const K = K0.default ?? K0;
 const I = I0.default ?? I0;
 const A = A0.default ?? A0;
@@ -15,6 +16,7 @@ const AB = AB0.default ?? AB0;
 const V = V0.default ?? V0;
 const AN = AN0.default ?? AN0;
 const RO = RO0.default ?? RO0;
+const BE = BE0.default ?? BE0;
 let fehler = 0;
 const pruefe = async (name, fn) => { try { await fn(); console.log(`  ok   ${name}`); } catch (e) { fehler++; console.log(`  FEHL ${name}\n       ${e.stack?.split("\n").slice(0, 3).join("\n       ")}`); } };
 
@@ -856,6 +858,159 @@ await pruefe("Weg: Enterprise ohne Stripe-Abo → vertrag, nie kaufen; mit Abo b
   gesehen.length = 0;
   await assert.rejects(() => Ab.cloudCheckout(q, { tenantId: "ent", actorId: "a1", email: "a@firma.test", appUrl: "https://app.test" }), (e) => e.code === "vertrag");
   assert.ok(!gesehen.some((x) => /INSERT|UPDATE/.test(x)), "kein Schreibzugriff beim abgelehnten Kauf");
+});
+
+console.log("Cloud: Bedarfsbetrieb (§8k)");
+const MINUTE = 60_000;
+async function bedarfsAufbau(zufall) {
+  const w = await mitMails(zufall);
+  const uhr = new BE.NutzungsUhr(T); const lageAva = { arbeitet: false }; let jetzt = T;
+  await w.betrieb.betriebsartSetzen(w.id, "bedarf", "betreiber");
+  await w.repo.aendern(w.id, { zustand: "laeuft", verbundenAt: new Date(T).toISOString() });
+  w.deps.fakten = async (i) => ({ ...w.lage, darfSchlafen: await BE.darfSchlafen(i, { uhr, leerlauf: 30 * MINUTE, jetzt, arbeitet: async () => lageAva.arbeitet }) });
+  const um = async (minuten) => { jetzt = T + minuten * MINUTE; w.setzeUhr(jetzt); await A.abgleichen(w.deps); return w.repo.holen(w.id); };
+  const nutzen = (minuten) => uhr.merken("a1", T + minuten * MINUTE);
+  return { ...w, um, nutzen, lageAva, fly0: () => [...w.fly.maschinen.values()][0]?.state ?? null };
+}
+await pruefe("Standard bleibt Dauerbetrieb: ohne Nutzung läuft sie weiter", async () => {
+  const w = await bedarfsAufbau("n000000001");
+  await w.betrieb.betriebsartSetzen(w.id, "dauer", "betreiber");
+  const z = await w.um(24 * 60);
+  assert.equal(z.zustand, "laeuft"); assert.equal(w.fly0(), "started"); assert.equal(BE.betriebsartVon({ schritte: {} }), "dauer");
+});
+await pruefe("anlegen mit Betriebsart bedarf; Merkmal übersteht das Einrichten", async () => {
+  const repo = speicherRepo(); const b = new I.CloudBetrieb(repo, flyAttrappe(), { zufall: () => "n00000000a" });
+  const a = await b.anlegen({ tenantId: "t1", actorId: "a1", quelle: "betreiber", betriebsart: "bedarf" });
+  await b.fortsetzen(a.id, "betreiber");
+  assert.equal(BE.betriebsartVon(await repo.holen(a.id)), "bedarf");
+});
+await pruefe("schläft 30 Minuten nach der letzten Nutzung ein, wacht bei Nutzung auf, ohne Mail und ohne Alarm", async () => {
+  const w = await bedarfsAufbau("n000000002");
+  w.nutzen(10);
+  assert.equal((await w.um(35)).zustand, "laeuft");
+  let z = await w.um(41);
+  assert.equal(z.zustand, "gestoppt"); assert.equal(z.grund, "bedarf"); assert.equal(z.gewuenscht, "laufen"); assert.equal(w.fly0(), "stopped");
+  w.nutzen(200);
+  z = await w.um(200);
+  assert.equal(z.zustand, "laeuft"); assert.equal(z.soll, "laufen"); assert.equal(z.grund, null); assert.equal(z.gestopptAt, null); assert.equal(w.fly0(), "started");
+  assert.deepEqual(w.mails, []); assert.deepEqual(w.meldungen, []);
+});
+await pruefe("schläft nicht ein, solange die AVA arbeitet", async () => {
+  const w = await bedarfsAufbau("n000000003");
+  w.lageAva.arbeitet = true;
+  assert.equal((await w.um(120)).zustand, "laeuft");
+  w.lageAva.arbeitet = false;
+  assert.equal((await w.um(125)).zustand, "gestoppt");
+});
+await pruefe("wartet auf die erste Bestätigung, statt einzuschlafen", async () => {
+  const w = await bedarfsAufbau("n000000004");
+  await w.repo.aendern(w.id, { zustand: "wartet_auf_verbindung", verbundenAt: null });
+  assert.equal((await w.um(600)).soll, "laufen"); assert.equal(w.fly0(), "started");
+});
+await pruefe("Gateway-Neustart: Schlafende bleibt liegen, Wache bekommt die volle Frist", async () => {
+  const z = inst({ actorId: "a1", schritte: { betriebsart: "bedarf" } });
+  const lage = (beginn) => ({ uhr: new BE.NutzungsUhr(beginn), leerlauf: 30 * MINUTE, jetzt: T, arbeitet: async () => false });
+  assert.equal(await BE.darfSchlafen({ ...z, zustand: "gestoppt", soll: "gestoppt", grund: "bedarf" }, lage(T)), true);
+  assert.equal(await BE.darfSchlafen(z, lage(T - 29 * MINUTE)), false);
+  assert.equal(await BE.darfSchlafen(z, lage(T - 30 * MINUTE)), true);
+});
+await pruefe("Monate im Schlaf: kein Ruhen, kein Löschen, kein Löschdatum", async () => {
+  const w = await bedarfsAufbau("n000000005");
+  w.deps.regeln = { ...R, autoLoeschen: true };
+  await w.um(31);
+  const z = await w.um(120 * 24 * 60);
+  assert.equal(z.zustand, "gestoppt"); assert.ok(z.maschineId); assert.equal(A.loeschDatum(z, R), null);
+  assert.deepEqual(w.mails, []); assert.deepEqual(w.meldungen, []);
+});
+await pruefe("Zahlung fällt im Schlaf aus: Frist beginnt erst dann, mit Mail; danach wieder wach", async () => {
+  const w = await bedarfsAufbau("n000000006");
+  await w.um(31);
+  w.lage.abrechnung = "suspended";
+  const tag60 = 60 * 24 * 60;
+  let z = await w.um(tag60);
+  assert.equal(z.grund, "zahlung"); assert.equal(z.zustand, "gestoppt"); assert.equal(Date.parse(z.gestopptAt), T + tag60 * MINUTE);
+  assert.deepEqual(w.mails.map((m) => `${m.art}:${m.grund}`), ["pausiert:zahlung"]);
+  w.lage.abrechnung = "active";
+  z = await w.um(tag60 + 60);
+  assert.equal(z.zustand, "laeuft"); assert.equal(w.mails.at(-1).art, "laeuft_wieder");
+});
+await pruefe("bewusster Stopp schlägt Nutzung", async () => {
+  const w = await bedarfsAufbau("n000000007");
+  await w.betrieb.stoppen(w.id, "betreiber", "betreiber", { absicht: true });
+  w.nutzen(5);
+  const z = await w.um(5);
+  assert.equal(z.zustand, "gestoppt"); assert.equal(z.grund, "betreiber");
+});
+await pruefe("zurück auf Dauerbetrieb weckt sie", async () => {
+  const w = await bedarfsAufbau("n000000008");
+  await w.um(31);
+  await w.betrieb.betriebsartSetzen(w.id, "dauer", "betreiber");
+  assert.equal((await w.um(32)).zustand, "laeuft");
+});
+await pruefe("Update wartet, solange sie genutzt wird", async () => {
+  const w = await aufbau("n000000009", schnell);
+  await w.repo.aendern(w.id, { zustand: "laeuft", verbundenAt: new Date(T).toISOString() });
+  const laeufe = []; let genutzt = true;
+  const d = { repo: w.repo, fly: w.fly, betrieb: w.betrieb, rollouts: rolloutRepo(), betreiberTenant: "op", melden: async () => {}, regeln: RR, jetzt: () => T, starte: (p) => laeufe.push(p), kanal: "staging", zielVersion: async () => "0.1.990", inBenutzung: () => genutzt };
+  assert.equal((await RO.rolloutSchritt(d, await w.repo.liste())).gestartet, 0);
+  genutzt = false;
+  assert.equal((await RO.rolloutSchritt(d, await w.repo.liste())).gestartet, 1);
+  await Promise.all(laeufe);
+});
+await pruefe("Antwort der AVA: Chat, Warteschlange, Auftrag und Unklares zählen als Arbeit", () => {
+  const a = (o) => BE.antwortZeigtArbeit({ text: JSON.stringify(o) });
+  assert.equal(a({ beschaeftigt: false, warteschlange: 0 }), false);
+  assert.equal(a({ beschaeftigt: false, warteschlange: 0, verarbeitet: false }), false);
+  assert.equal(a({ beschaeftigt: true }), true); assert.equal(a({ warteschlange: 1 }), true); assert.equal(a({ verarbeitet: true }), true);
+  assert.equal(BE.antwortZeigtArbeit({ text: "{}", isError: true }), true);
+  assert.equal(BE.antwortZeigtArbeit({ text: "kaputt" }), true);
+  assert.equal(BE.antwortZeigtArbeit(null), false);
+});
+
+console.log("Cloud: Aufwecken (§8k)");
+Object.assign(process.env, {
+  DATABASE_URL: "postgres://x:y@127.0.0.1:1/x", EVENT_BUS_URL: "amqp://127.0.0.1:1", FLY_KUNDEN_TOKEN: "test",
+  UPSTREAM_MASTER_DATA_URL: "http://127.0.0.1:1", UPSTREAM_COMPANY_PROFILE_URL: "http://127.0.0.1:1", UPSTREAM_COMPANY_CONTACT_URL: "http://127.0.0.1:1",
+  UPSTREAM_COMPANY_PUBLICATION_URL: "http://127.0.0.1:1", UPSTREAM_WEBSITE_URL: "http://127.0.0.1:1", UPSTREAM_STRUCTURED_CONTENT_URL: "http://127.0.0.1:1",
+  JWT_ISSUER: "https://issuer.test", JWKS_URI: "http://127.0.0.1:1/jwks",
+});
+const laden = async (p) => { const m = await import(p); return m.default ?? m; };
+const BT = await laden("../src/lib/cloud/betrieb.ts");
+const PP = await laden("../src/lib/producer-pools.ts");
+const KR = await laden("../src/lib/kopf-relais.ts");
+const weckLage = { schlafend: new Set(), verbunden: new Set(), abfragen: 0 };
+PP.getGatewayPool().query = async (sql, werte) => {
+  if (!/grund = 'bedarf'/.test(sql)) return { rows: [], rowCount: 0 };
+  weckLage.abfragen++;
+  return { rows: weckLage.schlafend.has(werte[0]) ? [{ id: `i-${werte[0]}` }] : [] };
+};
+KR.kopfRelais.instanzen = (actorId) => (weckLage.verbunden.has(actorId) ? [{ id: "k1", art: "server", verbunden: true, flyApp: "ava-u-test" }] : []);
+await pruefe("ohne schlafenden Server: sofortige Antwort, kein Aufwach-Hinweis", async () => {
+  await BT.cloudNutzungMelden("ohne");
+  const start = Date.now();
+  assert.equal(await BT.cloudAufwachenAbwarten("ohne", 5_000), "schlaeft_nicht");
+  assert.ok(Date.now() - start < 300); assert.equal(BT.cloudWachtAufSeit("ohne"), null);
+});
+await pruefe("schlafender Server: Hinweis schon in der ersten Antwort, bis er verbunden ist", async () => {
+  weckLage.schlafend.add("schlaf");
+  await BT.cloudNutzungMelden("schlaf");
+  assert.match(BT.cloudWachtAufSeit("schlaf"), /^20\d\d-/);
+  setTimeout(() => weckLage.verbunden.add("schlaf"), 700);
+  assert.equal(await BT.cloudAufwachenAbwarten("schlaf", 5_000), "wach");
+  assert.equal(BT.cloudWachtAufSeit("schlaf"), null);
+});
+await pruefe("dauert es länger als die Frist, meldet die Anfrage „wacht auf“", async () => {
+  weckLage.schlafend.add("lang");
+  void BT.cloudNutzungMelden("lang");
+  assert.equal(await BT.cloudAufwachenAbwarten("lang", 800), "wacht_auf");
+});
+await pruefe("viele Anfragen: eine Datenbankabfrage; verbundener Server: keine", async () => {
+  weckLage.abfragen = 0;
+  for (let n = 0; n < 20; n++) await BT.cloudNutzungMelden("viele");
+  assert.equal(weckLage.abfragen, 1);
+  weckLage.verbunden.add("wach");
+  await BT.cloudNutzungMelden("wach");
+  assert.equal(weckLage.abfragen, 1);
 });
 
 console.log(fehler ? `\n${fehler} Fehler` : "\nalles gruen");

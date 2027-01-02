@@ -32,6 +32,7 @@ let heuteEintraege = ["h1", "h2"];
 const heuteRueck = [];
 let uploadBytes = null;
 const bildKanten = [];
+let arbeitet = false;
 const kanal = new AppKanal({
   agent,
   gespraeche: {
@@ -46,6 +47,7 @@ const kanal = new AppKanal({
   },
   senden: (f) => frames.push(f),
   instanzName: () => "Test-AVA",
+  verarbeitet: () => arbeitet,
   extras: {
     anhang: async (i) => { uploadBytes = i.bytes; return { id: "att-1", marker: "[attachment]" }; },
     bild: (b, kante) => { bildKanten.push(kante); return bildVerkleinern(b, kante); },
@@ -65,6 +67,11 @@ ok(frames.length === 0, "ohne Abo keine Frames");
 await kanal.anfrage("abo", { an: true });
 agent.emit("stream", { kind: "token", requestId: "x", conversationId: "c", messageId: "m", delta: "b" });
 ok(frames.length === 1 && frames[0].kanal === "agent", "mit Abo werden Agent-Frames weitergereicht");
+
+ok((await kanal.anfrage("stand", {})).verarbeitet === false, "Stand: keine laufende Verarbeitung");
+arbeitet = true;
+ok((await kanal.anfrage("stand", {})).verarbeitet === true, "Stand: laufende Verarbeitung wird gemeldet (Bedarfsbetrieb)");
+arbeitet = false;
 
 frames.length = 0;
 const r1 = await kanal.anfrage("senden", { conversationId: "conv-123456", nachricht: "Hi" });

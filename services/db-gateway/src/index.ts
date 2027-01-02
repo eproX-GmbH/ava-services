@@ -32,7 +32,7 @@ import { startQuotaResumeCron } from "./lib/quota-resume-worker";
 import { startStuckProgressReaperCron } from "./lib/stuck-progress-reaper";
 import { startPersonRetentionCron } from "./lib/person-retention-reaper";
 import { startBillingCron } from "./lib/billing-cron";
-import { startCloudAbgleich } from "./lib/cloud/betrieb";
+import { cloudNutzungMelden, cloudWachtAufSeit, startCloudAbgleich } from "./lib/cloud/betrieb";
 import { startRelevanzCron } from "./lib/relevanz-cron";
 import { startNeuigkeitenCron } from "./lib/neuigkeiten-cron";
 import { startRegisterBerichtigung } from "./lib/register-berichtigung";
@@ -159,9 +159,10 @@ app.get("/v1/kopf-relais/wer", authMiddleware, (c) => {
   return c.json({ actorId: auth.actorId, tenantId: auth.tenantId });
 });
 // docs/PLAN_AVA_CLOUD.md §13.1 — die AVAs (Desktop/Server) des angemeldeten Nutzers.
-app.get("/v1/instanzen", authMiddleware, (c) => {
+app.get("/v1/instanzen", authMiddleware, async (c) => {
   const auth = c.get("auth");
-  return c.json({ items: kopfRelais.instanzen(auth.actorId) });
+  if (c.req.header("x-ava-client") === "app") await cloudNutzungMelden(auth.actorId);
+  return c.json({ items: kopfRelais.instanzen(auth.actorId), wachtAufSeit: cloudWachtAufSeit(auth.actorId) });
 });
 
 // docs/PLAN_ADMIN_WEB.md §3.3 — Instanzen aller Mitglieder für Admins der

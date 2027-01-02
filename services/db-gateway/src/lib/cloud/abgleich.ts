@@ -33,6 +33,8 @@ export interface Fakten {
   abrechnung: string | null;
   /** Seit wann die Zahlung offen ist (TenantBilling.pastDueSince), ISO */
   offenSeit?: string | null;
+  /** Bedarfsbetrieb (bedarf.ts): gerade ungenutzt, darf schlafen */
+  darfSchlafen?: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ export function sollBestimmen(
     const g = i.grund === "admin" || i.grund === "betreiber" ? i.grund : "betreiber";
     return { soll: "gestoppt", grund: g };
   }
+  if (f.darfSchlafen) return { soll: "gestoppt", grund: "bedarf" };
   return { soll: "laufen", grund: null };
 }
 
@@ -80,8 +83,8 @@ const STUNDE = 60 * MIN;
 export const MAIL_GRUENDE = new Set<Grund>(["zahlung", "kuendigung", "abbestellt", "admin"]);
 
 /** Wann die Daten frühestens gelöscht werden (für Anzeige und Mails); null = läuft. */
-export function loeschDatum(i: Pick<CloudInstanz, "gestopptAt" | "schritte">, r: Pick<Regeln, "loeschTage">): string | null {
-  if (!i.gestopptAt) return null;
+export function loeschDatum(i: Pick<CloudInstanz, "gestopptAt" | "schritte"> & { grund?: Grund | null }, r: Pick<Regeln, "loeschTage">): string | null {
+  if (!i.gestopptAt || i.grund === "bedarf") return null;
   const nachStopp = Date.parse(i.gestopptAt) + r.loeschTage * TAG;
   const gewarnt = typeof i.schritte.m11 === "string" ? Date.parse(i.schritte.m11) + VORWARN_TAGE * TAG : 0;
   return new Date(Math.max(nachStopp, gewarnt)).toISOString();
@@ -102,7 +105,7 @@ export function naechsteAktion(i: CloudInstanz, soll: Soll, fly: string | null, 
   const laeuft = fly !== null && LAEUFT.has(fly);
   if (soll === "gestoppt") {
     if (laeuft) return { art: "stoppen", wiederGestartet: i.zustand === "gestoppt" || i.zustand === "ruht" };
-    const seit = i.gestopptAt ? Date.parse(i.gestopptAt) : null;
+    const seit = i.gestopptAt && i.grund !== "bedarf" ? Date.parse(i.gestopptAt) : null;
     if (i.zustand === "gestoppt" && seit !== null && jetzt - seit >= r.ruheTage * TAG) return { art: "ruhen" };
     if ((i.zustand === "ruht" || i.zustand === "gestoppt") && seit !== null) {
       // Löschen nur nach Vorwarnung (M11) mit 7 Tagen Abstand; Betreiber-Stopps nie automatisch.
@@ -163,7 +166,7 @@ export interface AbgleichDeps {
   /** Protokoll (im Gateway der Logger); ohne Angabe still. */
   warnen?: (daten: Record<string, unknown>, text: string) => void;
   /** Z7: Updates in Wellen (nur im Volllauf); ohne Angabe keine. */
-  rollout?: Pick<RolloutDeps, "rollouts" | "betreiberTenant" | "starte" | "regeln" | "kanal" | "zielVersion">;
+  rollout?: Pick<RolloutDeps, "rollouts" | "betreiberTenant" | "starte" | "regeln" | "kanal" | "zielVersion" | "inBenutzung">;
   /** Staging (docs/PLAN_STAGING.md): nur Instanzen, für die dieses Gateway zuständig ist; Standard alle. */
   zustaendig?: (i: CloudInstanz) => boolean;
   /** Waisensuche nur im Prod-Gateway (Standard an). */
@@ -216,9 +219,12 @@ export async function abgleichen(d: AbgleichDeps, nur?: string): Promise<Abgleic
         }
       }
       if (soll !== i.soll || grund !== i.grund) {
-        await d.repo.aendern(i.id, { soll, grund });
+        const schliefBisher = i.grund === "bedarf" && soll === "gestoppt" && i.gestopptAt !== null;
+        if (schliefBisher) i.gestopptAt = new Date(jetzt()).toISOString();
+        await d.repo.aendern(i.id, { soll, grund, ...(schliefBisher ? { gestopptAt: i.gestopptAt } : {}) });
         await d.repo.ereignis(i.id, "soll_geaendert", "abgleicher", { von: i.soll, nach: soll, grund });
         i.soll = soll; i.grund = grund;
+        if (schliefBisher && grund && MAIL_GRUENDE.has(grund)) await melde("pausiert", { grund, loeschenAb: new Date(jetzt() + r.loeschTage * TAG).toISOString() });
       }
       const m = i.maschineId ? await d.fly.maschineHolen(i.flyApp, i.maschineId) : null;
       const fly = m && m.state !== "destroyed" ? m.state : null;

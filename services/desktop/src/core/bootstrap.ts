@@ -4465,6 +4465,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     senden: (f) => mcpRelais.appSenden(f),
     instanzName: () => instanz.get().name,
     log: (z) => writeLineSync("INFO ", z),
+    verarbeitet: () => producers.some((p) => p.getStatus().state === "ready" && !p.istRuhig()) || hintergrundAufgaben.alle().some((a) => a.status === "laeuft"),
     extras: {
       aufgaben: { alle: (c) => hintergrundAufgaben.alle(c), abbrechen: (id) => hintergrundAufgaben.abbrechen(id) },
       einstellungen: () => {

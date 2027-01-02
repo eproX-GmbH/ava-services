@@ -9,7 +9,8 @@ import { flyKunden, flyKundenEingerichtet, kundenImageVersionen } from "./fly-ma
 import { bedientKonto, gatewayRolle, kandidatenVermerken, kanalVon, neueKandidaten, releasesLesen, zielVersion, type Kanal } from "../kanal";
 import { CloudBetrieb, pgRepo } from "./instanzen";
 import { abgleichen, faktenAusDb, type AbgleichBericht, type CloudNachricht } from "./abgleich";
-import { pgRollouts, type RolloutDeps } from "./rollout";
+import { aktualisierbar, pgRollouts, type RolloutDeps } from "./rollout";
+import { antwortZeigtArbeit, betriebsartVon, darfSchlafen, leerlaufMs, NutzungsUhr } from "./bedarf";
 import type { CloudInstanz } from "./instanzen";
 import { bestaetigenToken, bestaetigungsLink } from "./anmeldung";
 import { kopfRelais } from "../kopf-relais";
@@ -52,14 +53,20 @@ export const letzterAbgleich = () => letzter;
 
 function deps() {
   const pool = getGatewayPool();
+  const fakten = faktenAusDb(pool, kontoSperre);
   return {
-    repo: pgRepo(pool), fly: flyKunden, betrieb: cloudBetrieb(), fakten: faktenAusDb(pool, kontoSperre), melden: betreiberMelden, benachrichtigen: cloudMailen,
+    repo: pgRepo(pool), fly: flyKunden, betrieb: cloudBetrieb(),
+    fakten: async (i: CloudInstanz) => ({
+      ...(await fakten(i)),
+      darfSchlafen: await darfSchlafen(i, { uhr: nutzungsUhr, leerlauf: leerlaufMs(), jetzt: Date.now(), arbeitet: () => avaArbeitet(i) }),
+    }), melden: betreiberMelden, benachrichtigen: cloudMailen,
     warnen: (d: Record<string, unknown>, t: string) => logger.warn(d, t),
     // Z7: Updates in Wellen; Betreiber-Instanzen = Organisation des Betreibers.
     // Staging: dieses Gateway gleicht nur Instanzen seines Kanals ab (Prod alle übrigen).
     rollout: {
       rollouts: pgRollouts(pool), betreiberTenant: process.env.OPERATOR_TENANT_ID?.trim() || null,
       kanal: gatewayRolle(), zielVersion: () => zielVersionFuer(gatewayRolle()),
+      inBenutzung: (i: CloudInstanz) => betriebsartVon(i) === "bedarf" && nutzungsUhr.genutztSeit(i.actorId, Date.now() - leerlaufMs()),
     },
     zustaendig: (i: CloudInstanz) => bedientKonto(i.actorId),
     waisen: gatewayRolle() === "prod",
@@ -246,8 +253,10 @@ export async function cloudNachStripe(
 /** Verbunden gemeldet: Zustand setzen und beim ersten Mal M2 „Deine AVA läuft“. */
 export async function cloudVerbundenMelden(id: string, quelle: "system" | "abgleicher", details: Record<string, unknown> = {}): Promise<void> {
   const r = await cloudBetrieb().verbindungMelden(id, quelle, details);
-  if (r !== "neu") return;
+  if (r === "nichts") return;
   const i = await pgRepo(getGatewayPool()).holen(id);
+  if (i) nutzungsUhr.merken(i.actorId);
+  if (r !== "neu") return;
   if (i) await cloudMailen("laeuft", i).catch((err) => logger.warn({ id, err: err instanceof Error ? err.message : String(err) }, "[cloud] Mail M2 fehlgeschlagen"));
 }
 
@@ -265,6 +274,67 @@ export async function cloudBestaetigung(i: CloudInstanz): Promise<{ angemeldet: 
     return { angemeldet: true, bestaetigen: null };
   }
   return { angemeldet: false, bestaetigen: bestaetigungsLink(an) };
+}
+
+// ---- Bedarfsbetrieb (bedarf.ts) --------------------------------------------------------
+
+const nutzungsUhr = new NutzungsUhr();
+const WECK_ABSTAND_MS = 20_000;
+const AUFWACHEN_HOECHSTENS_MS = 5 * 60_000;
+const zuletztGeprueft = new Map<string, number>();
+const wachtAuf = new Map<string, number>();
+const weckPruefung = new Map<string, Promise<void>>();
+
+const serverVerbunden = (actorId: string, flyApp?: string) =>
+  kopfRelais.instanzen(actorId).find((k) => k.verbunden && k.art === "server" && (flyApp ? k.flyApp === flyApp : !!k.flyApp?.startsWith("ava-u-"))) ?? null;
+
+async function avaArbeitet(i: CloudInstanz): Promise<boolean> {
+  if (gatewayRolle() === "staging" && process.env.CLOUD_UPDATES !== "0") {
+    const version = await zielVersionFuer("staging").catch(() => null);
+    if (version && aktualisierbar(i, version)) return true;
+  }
+  const kopf = serverVerbunden(i.actorId, i.flyApp);
+  if (!kopf) return false;
+  return antwortZeigtArbeit(await kopfRelais.appAnfrage(i.actorId, "stand", {}, { instanzId: kopf.id, timeoutMs: 10_000 }));
+}
+
+export async function cloudNutzungMelden(actorId: string): Promise<void> {
+  const jetzt = Date.now();
+  nutzungsUhr.merken(actorId, jetzt);
+  if (!flyKundenEingerichtet() || process.env.CLOUD_ABGLEICH === "0") return;
+  if (jetzt - (zuletztGeprueft.get(actorId) ?? 0) < WECK_ABSTAND_MS || serverVerbunden(actorId)) return;
+  zuletztGeprueft.set(actorId, jetzt);
+  const pruefung = (async () => {
+    const r = await getGatewayPool().query<{ id: string }>(
+      `SELECT id FROM "CloudInstanz" WHERE "actorId" = $1 AND "geloeschtAt" IS NULL AND soll = 'gestoppt' AND grund = 'bedarf'`,
+      [actorId],
+    );
+    if (!r.rows.length) return;
+    if (!cloudWachtAufSeit(actorId)) wachtAuf.set(actorId, jetzt);
+    for (const x of r.rows) cloudAbgleichAnstossen(x.id);
+  })().catch((err) => logger.warn({ actorId, err: err instanceof Error ? err.message : String(err) }, "[cloud] Wecken fehlgeschlagen")).finally(() => weckPruefung.delete(actorId));
+  weckPruefung.set(actorId, pruefung);
+  await pruefung;
+}
+
+export function cloudWachtAufSeit(actorId: string): string | null {
+  const seit = wachtAuf.get(actorId);
+  if (seit === undefined) return null;
+  if (!serverVerbunden(actorId) && Date.now() - seit < AUFWACHEN_HOECHSTENS_MS) return new Date(seit).toISOString();
+  wachtAuf.delete(actorId);
+  return null;
+}
+
+export async function cloudAufwachenAbwarten(actorId: string, hoechstensMs: number): Promise<"wach" | "wacht_auf" | "schlaeft_nicht"> {
+  const bis = Date.now() + hoechstensMs;
+  await weckPruefung.get(actorId);
+  while (Date.now() < bis) {
+    if (serverVerbunden(actorId)) return "wach";
+    if (!cloudWachtAufSeit(actorId)) return "schlaeft_nicht";
+    void cloudNutzungMelden(actorId);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return "wacht_auf";
 }
 
 let eingehakt = false;

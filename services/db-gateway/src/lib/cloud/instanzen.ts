@@ -12,10 +12,11 @@ import type pg from "pg";
 import type { FlyKunden } from "./fly-maschinen";
 import { GATEWAY_SECRET, GROESSEN, type Groesse, maschinenKonfig } from "./konfig";
 import { instanzToken } from "./anmeldung";
+import { betriebsartVon, type Betriebsart } from "./bedarf";
 
 export type Zustand = "zahlung_offen" | "wird_angelegt" | "wartet_auf_verbindung" | "laeuft" | "gestoppt" | "ruht" | "geloescht";
 export type Soll = "laufen" | "gestoppt";
-export type Grund = "zahlung" | "admin" | "kuendigung" | "abbestellt" | "betreiber" | "konto";
+export type Grund = "zahlung" | "admin" | "kuendigung" | "abbestellt" | "betreiber" | "konto" | "bedarf";
 export type Quelle = "abgleicher" | "webhook" | "admin" | "betreiber" | "system" | "nutzer";
 
 export interface CloudInstanz {
@@ -176,7 +177,7 @@ export class CloudBetrieb {
   }
 
   /** Legt den Datensatz an (oder liefert den bestehenden); die Fly-Schritte laufen über `fortsetzen`. */
-  async anlegen(e: { tenantId: string; actorId: string; groesse?: Groesse; quelle: Quelle; zahlungOffen?: boolean }): Promise<CloudInstanz> {
+  async anlegen(e: { tenantId: string; actorId: string; groesse?: Groesse; quelle: Quelle; zahlungOffen?: boolean; betriebsart?: Betriebsart }): Promise<CloudInstanz> {
     const da = await this.repo.fuerMitglied(e.tenantId, e.actorId);
     if (da) return da;
     const jetzt = new Date().toISOString();
@@ -184,7 +185,7 @@ export class CloudBetrieb {
       id: randomUUID(), tenantId: e.tenantId, actorId: e.actorId,
       flyApp: appName(this.opt.zufall ?? zufallKurz), region: "fra", groesse: e.groesse ?? "standard",
       zustand: e.zahlungOffen ? "zahlung_offen" : "wird_angelegt", gewuenscht: "laufen", soll: "laufen", grund: null, imageVersion: null, maschineId: null, volumeId: null,
-      schritte: {}, letzterFehler: null, verbundenAt: null, gesundAt: null, abbestelltZum: null, gestopptAt: null, geloeschtAt: null, createdAt: jetzt, updatedAt: jetzt,
+      schritte: e.betriebsart === "bedarf" ? { betriebsart: "bedarf" } : {}, letzterFehler: null, verbundenAt: null, gesundAt: null, abbestelltZum: null, gestopptAt: null, geloeschtAt: null, createdAt: jetzt, updatedAt: jetzt,
     };
     await this.repo.einfuegen(z);
     await this.repo.ereignis(z.id, "angefordert", e.quelle, { groesse: z.groesse, zahlungOffen: !!e.zahlungOffen });
@@ -302,6 +303,20 @@ export class CloudBetrieb {
       await this.repo.aendern(id, { zustand, gestopptAt: null, letzterFehler: null });
       await this.repo.ereignis(id, "gestartet", quelle, {});
       return { ...z, soll: "laufen", grund: null, zustand, maschineId, gestopptAt: null };
+    });
+  }
+
+  /** Dauerbetrieb oder Bedarfsbetrieb (bedarf.ts); der Abgleicher startet bzw. stoppt danach passend. */
+  betriebsartSetzen(id: string, art: Betriebsart, quelle: Quelle): Promise<CloudInstanz> {
+    return this.exklusiv(id, async () => {
+      const z = await this.muss(id);
+      if (z.zustand === "geloescht") throw new Error("Instanz ist gelöscht.");
+      const von = betriebsartVon(z);
+      if (von === art) return z;
+      const schritte: CloudInstanz["schritte"] = { ...z.schritte, betriebsart: art };
+      await this.repo.aendern(id, { schritte });
+      await this.repo.ereignis(id, "betriebsart", quelle, { von, nach: art });
+      return { ...z, schritte };
     });
   }
 

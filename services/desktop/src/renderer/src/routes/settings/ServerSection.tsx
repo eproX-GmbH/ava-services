@@ -11,7 +11,8 @@ type Zustand = "zahlung_offen" | "wird_angelegt" | "wartet_auf_verbindung" | "la
 interface CloudMein {
   server: {
     zustand: Zustand;
-    grund: "zahlung" | "kuendigung" | "abbestellt" | "admin" | "betreiber" | "konto" | null;
+    grund: "zahlung" | "kuendigung" | "abbestellt" | "admin" | "betreiber" | "konto" | "bedarf" | null;
+    betriebsart?: "dauer" | "bedarf";
     abbestelltZum: string | null;
     loeschenAb: string | null;
     stoerungSeit: string | null;
@@ -36,8 +37,9 @@ function standSatz(s: NonNullable<CloudMein["server"]>): string {
       if (s.stoerungSeit) return "Dein Server ist gerade nicht erreichbar. Wir kümmern uns darum.";
       if (s.wirdAktualisiert) return "Dein Server wird gerade aktualisiert (wenige Minuten).";
       if (s.modellGewaehlt === false) return "Dein Server läuft. Wähle in der AVA-App noch, mit welchem KI-Modell er arbeitet.";
-      return s.abbestelltZum ? `Dein Server läuft im Hintergrund, abbestellt zum ${tag(s.abbestelltZum)}.` : "Dein Server läuft im Hintergrund, auch wenn dieser Rechner aus ist.";
+      return s.abbestelltZum ? `Dein Server läuft im Hintergrund, abbestellt zum ${tag(s.abbestelltZum)}.` : s.betriebsart === "bedarf" ? "Dein Server läuft. Ohne Nutzung schläft er von selbst ein." : "Dein Server läuft im Hintergrund, auch wenn dieser Rechner aus ist.";
     default:
+      if (s.grund === "bedarf") return "Dein Server schläft und wacht auf, sobald du die AVA-App im Browser öffnest.";
       return `Dein Server ist pausiert. Die Daten bleiben bis zum ${tag(s.loeschenAb)} erhalten.`;
   }
 }

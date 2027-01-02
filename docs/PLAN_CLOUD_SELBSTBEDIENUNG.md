@@ -447,6 +447,35 @@ Maschinen-Metadaten; `ava-i-strategic-it` braucht dafür einmal `ava_konto` in d
 - **Offen:** Bestandskunden nach AGB § 18 informieren (Mail-Text freigeben), ein echter Kauf mit
   Zahlung (Joyce), Umzug der Alt-Instanzen.
 
+## 8k. Bedarfsbetrieb (2027-01-02)
+
+Instanzen laufen standardmäßig durch (Dauerbetrieb). Je Instanz lässt sich der Bedarfsbetrieb
+einschalten: Sie schläft ohne Nutzung ein und wacht auf, sobald ihr Nutzer app.ava.bi öffnet.
+
+- **Einschalten:** `POST /v1/betreiber/cloud/instanzen` mit `betriebsart: "bedarf"` oder später
+  über die Aktionen `bedarfsbetrieb` und `dauerbetrieb`. Gespeichert in `schritte.betriebsart`
+  (keine neue Spalte). Die Regeln stehen in `lib/cloud/bedarf.ts`.
+- **Nutzung** sind sichtbare App-Seiten (`GET /v1/instanzen` mit `x-ava-client: app`, alle 30 s)
+  und App-Anfragen (`POST /v1/app/anfrage/*`). Der Ereignis-Strom zählt nicht, weil er auch in
+  verdeckten Tabs offen bleibt.
+- **Einschlafen** nach `CLOUD_BEDARF_LEERLAUF_MIN` Minuten (Standard 30), geprüft im Takt des
+  Abgleichers. Die AVA bleibt wach, solange ein Chat, eine Warteschlange, ein Dienst oder eine
+  Hintergrundaufgabe läuft (Anfrage `stand`, Feld `verarbeitet`), und solange sie auf ihre erste
+  Bestätigung wartet. Nach einem Gateway-Neustart beginnt die Frist neu.
+- **Aufwachen** stößt den Abgleicher sofort an; er bleibt die einzige Stelle, die Maschinen
+  startet (Autostart bei Fly bleibt aus). App-Anfragen warten bis zu 50 s auf die Verbindung,
+  danach 409 `ava_startet`. `GET /v1/instanzen` und `GET /v1/cloud/mein` melden
+  `wachtAufSeit`, bis die AVA verbunden ist (höchstens 5 Minuten).
+- **Anzeige in der Web-App:** „pausiert“ (Zahlung, Abo, Organisation, Betreiber), „schläft“ (Grund
+  `bedarf`) und „wacht gerade auf“ (`wachtAufSeit`) sind getrennte Zustände.
+- **Grund `bedarf`** löst keine Mails, kein Ruhen und kein Löschen aus. Fällt im Schlaf die
+  Zahlung aus oder endet das Abo, beginnen die Fristen erst an diesem Tag, mit Mail M9.
+- **Updates** warten, solange die Instanz genutzt wird. Im Staging-Kanal kommt ein offenes Update
+  vor dem Einschlafen. Im Prod-Kanal wird eine schlafende Instanz nicht geweckt: Sie aktualisiert
+  sich im Nachtfenster, falls sie wach ist, oder über „Jetzt aktualisieren“.
+- **Im Schlaf ruht alles auf dem Server:** Radar, Telegram, Workflows und Aufträge aus Claude oder
+  ChatGPT. Wer das braucht, nimmt den Dauerbetrieb.
+
 ## 9. Entscheidungen
 
 **Abgenommen 2026-11-22 (Joyce: „Ja, so umsetzen“): alle Vorschläge aus §9 und §10.8.**

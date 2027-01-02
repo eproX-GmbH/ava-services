@@ -9,7 +9,7 @@ import { logger } from "../../lib/logger";
 import { istBetreiber } from "../../middleware/auth";
 import { flyKundenEingerichtet } from "../../lib/cloud/fly-maschinen";
 import { pgRepo } from "../../lib/cloud/instanzen";
-import { cloudAbgleich, cloudBetrieb, letzterAbgleich } from "../../lib/cloud/betrieb";
+import { cloudAbgleich, cloudBetrieb, cloudNutzungMelden, letzterAbgleich } from "../../lib/cloud/betrieb";
 import { pgRollouts, updatesLaufend } from "../../lib/cloud/rollout";
 import { ErrorShape } from "./schemas";
 
@@ -71,6 +71,7 @@ betreiberCloudRouter.openapi(
         actorId: z.string().min(1).max(80),
         tenantId: z.string().min(1).max(80).optional(),
         groesse: z.enum(["standard", "gross"]).default("standard"),
+        betriebsart: z.enum(["dauer", "bedarf"]).default("dauer"),
       }) } } },
     },
     responses: {
@@ -81,7 +82,7 @@ betreiberCloudRouter.openapi(
   }),
   async (c) => {
     nurBetreiber(c);
-    const { actorId, groesse } = c.req.valid("json");
+    const { actorId, groesse, betriebsart } = c.req.valid("json");
     let { tenantId } = c.req.valid("json");
     if (!tenantId) {
       const r = await getGatewayPool().query<{ tenantId: string }>(`SELECT "tenantId" FROM "TenantMember" WHERE "actorId" = $1 AND status = 'aktiv'`, [actorId]);
@@ -89,7 +90,7 @@ betreiberCloudRouter.openapi(
       tenantId = r.rows[0]!.tenantId;
     }
     const b = cloudBetrieb();
-    const z0 = await b.anlegen({ tenantId, actorId, groesse, quelle: "betreiber" });
+    const z0 = await b.anlegen({ tenantId, actorId, groesse, betriebsart, quelle: "betreiber" });
     if (z0.zustand === "wird_angelegt" && !b.beschaeftigt(z0.id)) {
       void b.fortsetzen(z0.id, "betreiber").catch((err) => logger.warn({ id: z0.id, err: meldung(err) }, "[cloud] Anlegen abgebrochen"));
     }
@@ -124,11 +125,11 @@ betreiberCloudRouter.openapi(
     method: "post",
     path: "/betreiber/cloud/instanzen/{id}/aktion",
     tags: ["betreiber"],
-    summary: "Betreiber: fortsetzen | stoppen | starten | ruhen | loeschen (loeschen braucht bestaetigen=true)",
+    summary: "Betreiber: fortsetzen | stoppen | starten | ruhen | dauerbetrieb | bedarfsbetrieb | loeschen (loeschen braucht bestaetigen=true)",
     request: {
       params: z.object({ id: z.string().min(1).max(80) }),
       body: { content: { "application/json": { schema: z.object({
-        aktion: z.enum(["fortsetzen", "stoppen", "starten", "ruhen", "loeschen"]),
+        aktion: z.enum(["fortsetzen", "stoppen", "starten", "ruhen", "dauerbetrieb", "bedarfsbetrieb", "loeschen"]),
         bestaetigen: z.boolean().optional(),
       }) } } },
     },
@@ -147,7 +148,11 @@ betreiberCloudRouter.openapi(
       let instanz;
       if (aktion === "fortsetzen") instanz = await b.fortsetzen(id, "betreiber");
       else if (aktion === "stoppen") instanz = await b.stoppen(id, "betreiber", "betreiber", { absicht: true });
-      else if (aktion === "starten") instanz = await b.starten(id, "betreiber", { absicht: true });
+      else if (aktion === "starten") {
+        instanz = await b.starten(id, "betreiber", { absicht: true });
+        void cloudNutzungMelden(instanz.actorId);
+      } else if (aktion === "dauerbetrieb") instanz = await b.betriebsartSetzen(id, "dauer", "betreiber");
+      else if (aktion === "bedarfsbetrieb") instanz = await b.betriebsartSetzen(id, "bedarf", "betreiber");
       else if (aktion === "ruhen") instanz = await b.ruhen(id, "betreiber");
       else {
         if (bestaetigen !== true) throw new Error("Löschen braucht bestaetigen=true.");

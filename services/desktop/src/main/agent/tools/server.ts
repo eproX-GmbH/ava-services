@@ -11,7 +11,8 @@ type Zustand = "zahlung_offen" | "wird_angelegt" | "wartet_auf_verbindung" | "la
 interface CloudMein {
   server: {
     zustand: Zustand;
-    grund: "zahlung" | "kuendigung" | "abbestellt" | "admin" | "betreiber" | "konto" | null;
+    grund: "zahlung" | "kuendigung" | "abbestellt" | "admin" | "betreiber" | "konto" | "bedarf" | null;
+    betriebsart?: "dauer" | "bedarf";
     abbestelltZum: string | null;
     gestopptAt: string | null;
     loeschenAb: string | null;
@@ -53,8 +54,9 @@ export function serverLage(d: CloudMein): { gebucht: boolean; stand: string; nae
       if (s.stoerungSeit) return { gebucht: true, stand: "Der Server ist gerade nicht erreichbar; das Team von AVA ist informiert. Die Daten sind nicht betroffen.", naechsterSchritt: null };
       if (s.wirdAktualisiert) return { gebucht: true, stand: "Der Server wird gerade aktualisiert (wenige Minuten).", naechsterSchritt: null };
       if (s.modellGewaehlt === false) return { gebucht: true, stand: "Der Server läuft, hat aber noch kein KI-Modell.", naechsterSchritt: `In der AVA-App (${APP}) „Modell wählen“.` };
-      return { gebucht: true, stand: s.abbestelltZum ? `Der Server läuft, ist aber zum ${tag(s.abbestelltZum)} abbestellt.` : "Der Server läuft rund um die Uhr.", naechsterSchritt: null };
+      return { gebucht: true, stand: s.abbestelltZum ? `Der Server läuft, ist aber zum ${tag(s.abbestelltZum)} abbestellt.` : s.betriebsart === "bedarf" ? "Der Server läuft. Ohne Nutzung schläft er von selbst ein und wacht auf, sobald die AVA-App geöffnet wird." : "Der Server läuft rund um die Uhr.", naechsterSchritt: null };
     default: {
+      if (s.grund === "bedarf") return { gebucht: true, stand: "Der Server schläft, weil er gerade nicht gebraucht wird. Die Daten bleiben erhalten.", naechsterSchritt: `Zum Aufwecken die AVA-App öffnen (${APP}); das dauert etwa eine Minute.` };
       const warum = s.grund === "zahlung" ? "weil die letzte Zahlung nicht eingegangen ist" : s.grund === "kuendigung" ? "weil das Abo der Organisation beendet ist" : s.grund === "abbestellt" ? "weil er abbestellt wurde" : s.grund === "admin" ? "durch die Organisation" : "";
       const schritt = s.grund === "zahlung" || s.grund === "kuendigung"
         ? (d.admin ? `Zahlung bzw. Abo in der AVA Konsole prüfen: ${KONSOLE}/abrechnung` : "Bei der Organisation melden.")
