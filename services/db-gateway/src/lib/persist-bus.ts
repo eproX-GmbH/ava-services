@@ -66,7 +66,8 @@ import {
   type FeldAenderung,
   type ManagingDirectorDiff,
 } from "./profile-changes";
-import { registerStandFelder, schreibeRegisterSnapshot, type RegisterStand } from "./register-verlauf";
+import { registerAbgleich, registerQuelle, standErgaenzen } from "./register-abgleich";
+import { QUELLE_BERICHTIGUNG, registerStandFelder, schreibeRegisterSnapshot, type RegisterStand } from "./register-verlauf";
 import { istKeinePerson, personSchluessel, stammdatenEingangBereinigen } from "./stammdaten-vergleich";
 import { amtWiderspricht, istRollenArt, rolleBereinigt, rollenArtAus, rollenArtPerson, rollenCodeBereinigt, rollenVerbinden, type RollenArt } from "./register-rolle";
 import { registerRollenFuerSpiegel } from "./personen-regel";
@@ -959,6 +960,10 @@ export interface StructuredContentResult {
   }>;
   /** Wann der Producer den chronologischen Abdruck fuer die Bestelldaten gelesen hat (ISO), auch ohne Treffer. */
   abdruckGelesenAm?: string | null;
+  /** Woraus der Stand gelesen wurde: strukturierter Inhalt (si) oder chronologischer Abdruck (cd). Fehlt bei aelteren Apps (register-abgleich.ts). */
+  quelle?: string | null;
+  /** Nur beim Abdruck: Der Leser konnte jede Person und jede Eintragung zuordnen. */
+  vollstaendig?: boolean | null;
 }
 
 /**
@@ -1280,7 +1285,9 @@ async function bestelldatenNebenweg(
  * Schreibt StructuredContent + ManagingDirector (last-write-wins ueber updatedAt,
  * Geschaeftsfuehrer-Diff → ProfileChangeEvent). Gemeinsamer Kern fuer das
  * Persist-Ereignis des Producers und den SI-Abruf im Register-Delta
- * (lib/register-si.ts). Liefert false, wenn der Bestand neuer war.
+ * (lib/register-si.ts). Liefert den Stand, der nach diesem Lauf gilt, oder null, wenn der Bestand
+ * neuer war. Der geltende Stand ist nicht immer das Ergebnis des Laufs: Was ersetzt, was nur ergaenzt
+ * und was gemeldet wird, entscheidet register-abgleich.ts am Tag der letzten Eintragung.
  */
 export async function schreibeStructuredContent(
   pool: pg.Pool,
@@ -1288,7 +1295,7 @@ export async function schreibeStructuredContent(
   updatedAt: Date,
   log: typeof logger,
   ctx: { runId: string | null; tenantId: string | null },
-): Promise<boolean> {
+): Promise<StructuredContentResult | null> {
   const { runId, tenantId } = ctx;
   // Vor der Transaktion: sie haelt sonst schon eine Sperre auf StructuredContent.
   await ensureStammkapitalFeld(pool, log);
@@ -1315,7 +1322,7 @@ export async function schreibeStructuredContent(
         `SELECT name, "legalForm", street, "houseNumber", "zipCode", city,
                 "shareCapital"::text AS "shareCapital", "corporatePurpose",
                 "foundingYear", "lastRegisterEntry", "lastRegisterModification", "updatedAt"
-           FROM "StructuredContent" WHERE "companyId" = $1`,
+           FROM "StructuredContent" WHERE "companyId" = $1 FOR UPDATE`,
         [result.companyId],
       );
       if (bestand.rows[0]) {
@@ -1333,7 +1340,50 @@ export async function schreibeStructuredContent(
       log.info({ companyId: result.companyId, korrekturen: bereinigt.korrekturen }, "structured-content eingang bereinigt");
     }
     result = bereinigt.wert;
-    if (altZeile) stammdatenDiff = diffStammdaten(altZeile, result);
+
+    // Alte Geschaeftsfuehrung immer lesen: fuer den Abgleich, den Diff und den Register-Snapshot.
+    await ensureGfSchema(client);
+    const existing = await client.query<{
+      firstName: string;
+      lastName: string;
+      birthDay: Date | null;
+      city: string | null;
+      createdAt: Date;
+      /** Beide Tage als Text (JJJJ-MM-TT), damit der Vergleich nicht an der Zeitzone haengt. */
+      bestelltAm: string | null;
+      bestelltSpaetestens: string | null;
+      bestelltAmt: string | null;
+      rolle: string | null;
+      rollenCode: string | null;
+    }>(
+      `SELECT "firstName", "lastName", "birthDay", city, "createdAt",
+              to_char("bestelltAm", 'YYYY-MM-DD') AS "bestelltAm",
+              to_char("bestelltSpaetestens", 'YYYY-MM-DD') AS "bestelltSpaetestens",
+              "bestelltAmt", "rolle", "rollenCode"
+         FROM "ManagingDirector"
+        WHERE "companyId" = $1`,
+      [result.companyId],
+    );
+
+    // 2027-01-02: Ohne neuere Eintragung im Blatt hat sich im Register nichts geaendert. Dann wird
+    // nichts gemeldet, und ein Abdruck ersetzt keinen vorhandenen Stand (register-abgleich.ts).
+    const quelle = registerQuelle(result);
+    const abgleich = registerAbgleich({
+      companyId: result.companyId,
+      alt: altZeile ? { letzteEintragung: altZeile.lastRegisterEntry, gelesenAm: bestandVon, rollenBekannt: existing.rows.some((m) => !!m.rolle || !!m.rollenCode) } : null,
+      neu: { letzteEintragung: result.lastRegisterEntry ?? null, quelle, vollstaendig: result.vollstaendig === true },
+    });
+    /** Personen des Laufs, die den gespeicherten Stand nicht ersetzen; nur ihre Bestelldaten zaehlen. */
+    let nurBestelldaten: StructuredContentResult["managingDirectors"] = [];
+    if (altZeile && abgleich.stammdaten === "ergaenzen") result = standErgaenzen(result, altZeile);
+    if (abgleich.personen === "behalten" && existing.rows.length > 0) {
+      nurBestelldaten = result.managingDirectors ?? [];
+      result = { ...result, managingDirectors: [] };
+    }
+    if (altZeile && (quelle === "cd" || !abgleich.melden)) {
+      log.info({ companyId: result.companyId, quelle, vollstaendig: result.vollstaendig ?? null, ...abgleich }, "structured-content: Abgleich mit dem gespeicherten Registerstand");
+    }
+    if (altZeile && abgleich.melden) stammdatenDiff = diffStammdaten(altZeile, result);
 
     const upsertRes = await client.query(
       `INSERT INTO "StructuredContent" (
@@ -1382,7 +1432,7 @@ export async function schreibeStructuredContent(
         { runId, tenantId, companyId: result.companyId },
         "structured-content persist skipped (existing row newer)",
       );
-      return false;
+      return null;
     }
 
     // Replace-all children: simpler than computing the diff, and
@@ -1402,36 +1452,13 @@ export async function schreibeStructuredContent(
     // nach dem COMMIT ein ProfileChangeEvent (best-effort). Der
     // Desktop-Heartbeat macht daraus einen "profile-change"-Alert.
     let directorDiff: ManagingDirectorDiff | null = null;
-    // Alte Geschaeftsfuehrung immer lesen: fuer den Diff und fuer den Register-Snapshot.
-    await ensureGfSchema(client);
-    const existing = await client.query<{
-      firstName: string;
-      lastName: string;
-      birthDay: Date | null;
-      city: string | null;
-      createdAt: Date;
-      /** Beide Tage als Text (JJJJ-MM-TT), damit der Vergleich nicht an der Zeitzone haengt. */
-      bestelltAm: string | null;
-      bestelltSpaetestens: string | null;
-      bestelltAmt: string | null;
-      rolle: string | null;
-      rollenCode: string | null;
-    }>(
-      `SELECT "firstName", "lastName", "birthDay", city, "createdAt",
-              to_char("bestelltAm", 'YYYY-MM-DD') AS "bestelltAm",
-              to_char("bestelltSpaetestens", 'YYYY-MM-DD') AS "bestelltSpaetestens",
-              "bestelltAmt", "rolle", "rollenCode"
-         FROM "ManagingDirector"
-        WHERE "companyId" = $1`,
-      [result.companyId],
-    );
     if (Array.isArray(result.managingDirectors) && result.managingDirectors.length > 0) {
       // "Seit wann kennt AVA die Person als Geschaeftsfuehrer?" ueberlebt den
       // Replace-all: createdAt, frueher gelesene Bestelldaten (mit ihrem Amt) und die Rolle je Name bewahren.
       const bisher = new Map<string, (typeof existing.rows)[number]>();
       // Schluessel wie im Diff: „Gunter“ (Altbestand) und „Günter“ behalten ihr Datum.
       for (const r of existing.rows) bisher.set(personSchluessel(r), r);
-      if (existing.rows.length > 0) {
+      if (existing.rows.length > 0 && abgleich.melden) {
         const diff = diffManagingDirectors(
           existing.rows,
           result.managingDirectors,
@@ -1471,6 +1498,7 @@ export async function schreibeStructuredContent(
         );
       }
     }
+    if (nurBestelldaten.length > 0) await trageBestelldatumNach(client, { companyId: result.companyId, managingDirectors: nurBestelldaten }, log);
 
     await client.query("COMMIT");
     log.info(
@@ -1511,7 +1539,8 @@ export async function schreibeStructuredContent(
       };
       await schreibeRegisterSnapshot(log, {
         companyId: result.companyId,
-        quelle: "structured-content",
+        // Berichtigung: Der alte Stand war falsch gelesen. Er bleibt liegen, ist aber kein frueherer Registerstand.
+        quelle: abgleich.melden ? "structured-content" : QUELLE_BERICHTIGUNG,
         stand: altStand,
         felder: registerStandFelder(altStand, neuStand),
         bestandVon,
@@ -1519,7 +1548,12 @@ export async function schreibeStructuredContent(
         runId,
       });
     }
-    return true;
+    // Der geltende Stand: ohne uebernommene Personen sind es die gespeicherten.
+    if ((result.managingDirectors ?? []).length > 0 || existing.rows.length === 0) return result;
+    return {
+      ...result,
+      managingDirectors: existing.rows.map((m) => ({ firstName: m.firstName, lastName: m.lastName, birthDay: m.birthDay ? new Date(m.birthDay).toISOString() : null, city: m.city, rolle: m.rolle, rollenCode: m.rollenCode, bestelltAmt: m.bestelltAmt })),
+    };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
@@ -1582,18 +1616,19 @@ const applyStructuredContent: ApplyFn = async (pool, event, log) => {
 
   const updatedAt = new Date(computedAt);
 
-  const geschrieben = await schreibeStructuredContent(pool, result, updatedAt, log, { runId: runId ?? null, tenantId: tenantId ?? null });
+  const geltend = await schreibeStructuredContent(pool, result, updatedAt, log, { runId: runId ?? null, tenantId: tenantId ?? null });
   // Bestelldatum bei Bedarf: War der Bestand neuer (z. B. SI aus dem Register-Delta), bleiben
   // mitgelieferte Bestelldaten aus dem chronologischen Abdruck trotzdem erhalten. In jedem
   // Fall merkt sich der Gateway, dass der Abdruck gelesen wurde.
-  await bestelldatenNebenweg(pool, result, log, !geschrieben);
-  if (!geschrieben) return;
+  await bestelldatenNebenweg(pool, result, log, !geltend);
+  if (!geltend) return;
 
   // Firmen-Verflechtungen V5: Rollen-/Adress-Spiegel nach master-data, nur bei
   // aktivem Org-Feature; Fehler hier lassen den Persist unberuehrt.
   try {
     if (tenantId && (await featureEnabledForEventTenant(getGatewayPool(), tenantId, "verflechtungen"))) {
-      await spiegleStructuredContentNachMasterData(result, data.computedAt, "structured-content");
+      // Der geltende Stand, nicht das Ergebnis des Laufs: Ein nur ergaenzender Abdruck aendert auch im Netz nichts.
+      await spiegleStructuredContentNachMasterData(geltend, data.computedAt, "structured-content");
     }
   } catch (err) {
     log.warn({ companyId: result.companyId, err: (err as Error).message }, "[verflechtungen] Rollen-Spiegel fehlgeschlagen");

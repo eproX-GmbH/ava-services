@@ -3,11 +3,10 @@
 // Betreiber-Worker (Alpine, Node 20) und in der Desktop-App; gerendert wird
 // nichts, nur der Textinhalt gelesen.
 
-import type { CdSeite } from "./cd-parser";
+import { CD_MAX_SEITEN, type CdSeite } from "./cd-parser";
 
 /** Hoechstgroesse einer CD-Datei; echte Abdrucke liegen bei 30 bis 500 KB. */
 export const CD_MAX_BYTES = 20 * 1024 * 1024;
-const MAX_SEITEN = 60;
 
 type PdfjsModul = {
   getDocument(src: { data: Uint8Array; useSystemFonts?: boolean; isEvalSupported?: boolean; disableFontFace?: boolean }): {
@@ -43,7 +42,7 @@ export async function pdfZuSeiten(daten: Buffer): Promise<CdSeite[]> {
   const doc = await (await ladePdfjs()).getDocument({ data: new Uint8Array(daten), useSystemFonts: true, isEvalSupported: false, disableFontFace: true }).promise;
   const seiten: CdSeite[] = [];
   try {
-    for (let n = 1; n <= Math.min(doc.numPages, MAX_SEITEN); n++) {
+    for (let n = 1; n <= Math.min(doc.numPages, CD_MAX_SEITEN); n++) {
       const page = await doc.getPage(n);
       const vp = page.getViewport({ scale: 1 });
       const tc = await page.getTextContent();

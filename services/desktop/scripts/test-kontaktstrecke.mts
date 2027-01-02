@@ -39,6 +39,16 @@ check(/3\. Nachricht \(LinkedIn\), einen Arbeitstag später nach „Kontaktanfra
 check(/laufen nebeneinander/.test(e) && /„Vernetzen“/.test(e) && /„Brief“/.test(e), "nebeneinander laufende Schritte werden genannt");
 check(/Pflicht für jeden Lead: GmbH, keine UG/.test(e) && /Prüfliste/.test(e) && /Bevorzugt:/.test(e), "Pflicht und bevorzugt, Prüfliste");
 check(/nur mit dokumentierter Kontaktgrundlage/.test(e) && /wird ausgelassen, wenn etwas davon fehlt/.test(e), "Kontaktgrundlage und optional");
+{
+  const v = streckeErklaeren({ ...lang, optionen: { annahmeHaeltAn: true }, stufen: [
+    { id: "vernetzen", name: "Vernetzen", kanal: "linkedin", ausfuehrung: "mensch", nach: null, warteTage: 0, braucht: ["linkedin"], erledigtDurch: ["angefragt"], ohneAngabe: "warten" },
+    { id: "brief", name: "Brief", kanal: "brief", ausfuehrung: "ava", nach: "vernetzen", warteTage: 7, warteArt: "kalendertage" },
+  ] });
+  check(/2\. Brief \(Brief\), 7 Kalendertage später nach „Vernetzen“/.test(v) && /am nächsten Arbeitstag dran/.test(v), "Frist in Kalendertagen wird so benannt");
+  check(/fehlt eine Angabe, wartet der Lead hier; ich sehe jeden Arbeitstag nach/.test(v) && !/wird ausgelassen/.test(v), "Warten statt Auslassen wird erklärt");
+  check(/Nimmt die Person deine Kontaktanfrage an, auch später noch, halte ich die offenen Schritte der anderen Kanäle/.test(v) && !/Nimmt die Person/.test(e) && !/Kalendertag/.test(e), "Annahme hält andere Kanäle an: erklärt, aber nur wenn eingeschaltet");
+  check(leadKurz({ id: "kl_w", companyId: "DE_W", status: "aktiv", stand: { opener: { faelligAb: "2026-12-14", wartetSeit: "2026-12-14", geprueftAm: "2026-12-15", grund: "Kein LinkedIn-Profil bekannt." } } }, lang).stand[0] === "Opener-Mail: wartet seit 2026-12-14 auf eine Angabe (Kein LinkedIn-Profil bekannt.)", "Kurzfassung nennt, worauf gewartet wird");
+}
 check(/Widerspruch: Kontaktsperre für Firma und Person/.test(e) && /Termin vereinbart: der Lead ist abgeschlossen/.test(e), "Wirkungen der Antworten");
 check(!/PLAN_|docs\//.test(e) && !/[a-z]ae[a-z]|[a-z]ue[a-z]r\b/.test(e.replace(/aktuell|Frage|neue|Steuer/gi, "")), "kein Verweis auf Plan-Dokumente, Umlaute ausgeschrieben");
 const k = leadKurz({ id: "kl_1", streckeId: "ks_1", companyId: "DE_A", companyName: "A GmbH", personName: "Ada A", zustaendig: "ben", zustaendigName: "Ben", status: "aktiv", stand: { opener: { faelligAb: "2026-12-14", vorbereitetAm: "2026-12-14" }, brief: { faelligAb: "2026-12-21" } }, pruefung: [{ id: "x", feld: "person.rolleSeitJahre", name: "Jahre in der Rolle", muss: true, status: "unbekannt", geprueftAm: "2026-12-14", hinweis: "nicht lesbar" }], createdAt: "", updatedAt: "" }, lang);
@@ -498,6 +508,25 @@ console.log("Mehrere Personen einer Firma");
   check(gemeldetM.at(-1).leadId === "kl_eva" && gemeldetM.at(-1).ereignis === "uebersprungen", "Auslassen aus einem älteren Ablauf trifft die zuletzt begonnene Person");
   await m("strecke_stufe_auslassen", { companyId: "DE_M", leadId: "kl_jan", stufe: "opener", grund: "Keine Adresse." });
   check(gemeldetM.at(-1).leadId === "kl_jan", "Auslassen mit leadId trifft genau diese Person");
+  // Fehlt etwas, entscheidet die Stufe: warten laesst den Lead in der Strecke (PM-2027-0137).
+  const ersteStufe = strecke.stufen[0] as any;
+  ersteStufe.ohneAngabe = "warten";
+  const vorAendern = geaendert.length;
+  q = await m("strecke_stufe_auslassen", { companyId: "DE_M", leadId: "kl_jan", stufe: "opener", grund: "Kein LinkedIn-Profil bekannt." });
+  check(q.wartet === true && q.weiter === false && gemeldetM.at(-1).ereignis === "wartet" && gemeldetM.at(-1).notiz === "Kein LinkedIn-Profil bekannt." && geaendert.length === vorAendern, "warten: festgehalten, weder ausgelassen noch in der Prüfliste");
+  const vorWarten = firma;
+  firma = [person("kl_jan", "Jan Jung", { stand: { opener: { faelligAb: heute, wartetSeit: heute, geprueftAm: heute, grund: "Kein LinkedIn-Profil bekannt." } } })];
+  q = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" });
+  check(q.weiter === false && /heute schon geprüft\. Kein LinkedIn-Profil/.test(q.grund), "heute schon nachgesehen: der Ablauf lässt den Lead in Ruhe");
+  check((await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener", leadId: "kl_jan" })).weiter === true, "ausdrücklich genannt: gleich noch einmal");
+  firma[0].stand.opener.geprueftAm = "2026-12-01";
+  check((await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" })).weiter === true, "am nächsten Arbeitstag ist er wieder dran");
+  ersteStufe.ohneAngabe = "pruefliste";
+  q = await m("strecke_stufe_auslassen", { companyId: "DE_M", leadId: "kl_jan", stufe: "opener", grund: "Keine Adresse." });
+  check(q.pruefliste === true && geaendert.at(-1).status === "pruefliste", "pruefliste geht der älteren Angabe optional vor");
+  delete ersteStufe.ohneAngabe;
+  geaendert.length = vorAendern;
+  firma = vorWarten;
   firma = [person("kl_jan", "Jan Jung", { status: "gestoppt", stoppGrund: "Absage" }), firma[1]];
   b1 = await m("strecke_stufe_beginnen", { companyId: "DE_M", stufe: "opener" });
   check(b1.weiter && b1.leadId === "kl_eva", "Absage der einen Person hält die andere nicht auf");
@@ -528,6 +557,9 @@ console.log("Mehrere Personen einer Firma");
   check(/keine eigene Suche/.test(q.strecken[0].neueLeads) && q.strecken[0].einstellung.stufen.length === 5 && q.strecken[0].einstellung.zufuhr === null, "Überblick zeigt die Quelle neuer Leads und die ganze Einstellung");
   await m("strecke_einrichten", { streckeId: "ks_1", stufen: streckeJetzt.stufen.map(({ workflowId: _w, ...x }: any) => x) });
   check(gespeichert.at(-1).stufen[0].workflowId === "wf_opener" && gespeichert.at(-1).zufuhr === undefined, "neue Schritte ohne Ablauf-Kennung: die Zuordnung bleibt");
+  fragen = [];
+  q = await m("strecke_einrichten", { streckeId: "ks_1", optionen: { annahmeHaeltAn: true }, stufen: streckeJetzt.stufen.map((x: any, i: number) => (i === 1 ? { ...x, warteArt: "kalendertage", ohneAngabe: "warten" } : x)) });
+  check(JSON.stringify(gespeichert.at(-1).optionen) === `{"annahmeHaeltAn":true}` && gespeichert.at(-1).stufen[1].warteArt === "kalendertage" && gespeichert.at(-1).stufen[1].ohneAngabe === "warten" && /offene Schritte der anderen Kanäle werden angehalten/.test(fragen[0]!) && /Nimmt die Person deine Kontaktanfrage an/.test(q.erklaerung), "Annahme, Kalendertage und Warten lassen sich im Chat einstellen");
   q = await m("strecke_einrichten", { stufen: lang.stufen });
   check(/name und stufen/.test(q.error), "neue Strecke ohne Namen wird abgelehnt");
   q = await m("strecke_einrichten", { streckeId: "ks_1" });
@@ -568,6 +600,7 @@ console.log("Mehrere Personen einer Firma");
   let modellAus: "" | "fehler" | "null" = "";
   const modell = async (x: any) => { modellAntworten.push(x.prompt); if (modellAus === "fehler") throw new Error("Bad Request"); if (modellAus === "null") return null; return JSON.stringify({ klasse: modellKlasse, begruendung: "Möchte mehr wissen.", wiedervorlage: null }); };
   let alleLeads: any[] = [];
+  let wirkungD: any = {};
   const { client: gwD, gemeldet: gemeldetD } = ((): any => {
     const gemeldet: any[] = [];
     const belege = new Set<string>();
@@ -576,7 +609,7 @@ console.log("Mehrere Personen einer Firma");
       if (pfad.endsWith("/aktivitaeten")) {
         const leadId = pfad.split("/").at(-2); /* je Lead, wie im Gateway */ const b = `${leadId}|${o.body.ereignis}|${o.body.beleg}`; const neu = !belege.has(b); belege.add(b);
         if (neu) gemeldet.push({ leadId, ...o.body });
-        return { neu, aktivitaet: {}, lead: alleLeads.find((x) => x.id === leadId), fortschritt: {} };
+        return { neu, aktivitaet: {}, lead: alleLeads.find((x) => x.id === leadId), fortschritt: wirkungD };
       }
       const einer = /\/leads\/([^/]+)$/.exec(pfad); if (einer) return { lead: alleLeads.find((x) => x.id === einer[1]), aktivitaeten: [], strecke: null };
       if (pfad.endsWith("/leads")) { const s = (o.query.status ?? "").split(","); const items = alleLeads.filter((x) => s.includes(x.status)); return { items, gesamt: items.length }; }
@@ -601,6 +634,14 @@ console.log("Mehrere Personen einer Firma");
   check((await fort(roh("message_sent", { ...eva, company: "Quelle" }, { zeit: "2026-12-29T09:00:00.000Z" }))) && gemeldetD.at(-1).leadId === "d" && (await fort(roh("message_sent", { ...eva, company: "" }, { zeit: "2026-12-29T09:01:00.000Z" }))) && /passen mehrere Leads/.test(md.at(-1).text), "Namensvettern: die Firma entscheidet, ohne sie wird gefragt");
   alleLeads = [lead("a", "Eva Berg", "Muster GmbH", { status: "gestoppt" })];
   check((await fort(roh("lead_replied", eva, { zeit: "2026-12-29T09:02:00.000Z", text: "Bitte löschen Sie meine Daten." }))) && gemeldetD.at(-1).klasse === "widerspruch" && !(await fort(roh("message_sent", eva, { zeit: "2026-12-29T09:03:00.000Z" }))), "nach dem Ende zählt nur noch eine Antwort");
+  // PM-2027-0137: Die Anfrage war noch offen, als der Lead schon fertig war.
+  const mVorher = md.length;
+  check((await fort(roh("connection_request_accepted", eva, { zeit: "2026-12-29T09:03:30.000Z" }))) && gemeldetD.at(-1).leadId === "a" && gemeldetD.at(-1).ereignis === "angenommen" && md.length === mVorher, "… und eine späte Annahme: beim richtigen Lead festgehalten, ohne Meldung, wenn sie nichts ändert");
+  wirkungD = { wirkung: "kanaele_angehalten", hinweis: "Angehalten: „Brief“, „Anruf“." };
+  alleLeads = [lead("a", "Eva Berg", "Muster GmbH")];
+  const annahme = roh("connection_request_accepted", eva, { zeit: "2026-12-29T09:03:40.000Z" });
+  check((await fort(annahme)) && (await fort({ ...annahme, id: "de_zwei" })) && md.length === mVorher + 1 && /Kontaktanfrage angenommen: Eva Berg/.test(md.at(-1).titel) && /Angehalten: „Brief“, „Anruf“/.test(md.at(-1).text) && !md.at(-1).dringend, "hält die Annahme andere Kanäle an, sagt AVA es einmal");
+  wirkungD = {};
   alleLeads = [lead("a", "Jan Jung", "Muster GmbH")];
   check(!(await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:04:00.000Z", text: "Gerne" }))) && (await fort(roh("lead_replied", eva, { companyId: "DE_Muster GmbH", zeit: "2026-12-29T09:05:00.000Z", text: "Keine weiteren Nachrichten bitte" }))) && gemeldetD.at(-1).klasse === "widerspruch" && /Eva Berg/.test(md.at(-1).titel), "andere Person derselben Firma: nur ein Widerspruch zählt für die Firma");
   // PM-2027-0126: Das Profil ist im Bestand bei Firma Alt hinterlegt, der Lead steht bei Firma Neu.

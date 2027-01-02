@@ -595,6 +595,9 @@ await pruefe("Ansprechpartner und Zusätze: Standard, setzen, bleiben ohne Angab
   assert.equal(s.ansprechpartner, "kontakte", "nicht genannt = bleibt"); assert.deepEqual(s.optionen, { linkedinBeobachten: true });
   s = await S.speichereStrecke(pool, "t1", "anna", s.id, { ...eingabe, name: "Zusätze 2", optionen: {} });
   assert.deepEqual(s.optionen, {}, "leere Angabe schaltet ab");
+  s = await S.speichereStrecke(pool, "t1", "anna", s.id, { ...eingabe, name: "Zusätze 2", optionen: { linkedinBeobachten: true } });
+  s = await S.speichereStrecke(pool, "t1", "anna", s.id, { ...eingabe, name: "Zusätze 2", optionen: { annahmeHaeltAn: true } });
+  assert.deepEqual(s.optionen, { linkedinBeobachten: true, annahmeHaeltAn: true }, "ein einzeln genannter Zusatz laesst die anderen stehen");
 });
 await pruefe("Vorprüfung zählt je Organisation und Monat, dieselbe Firma nur einmal, mit Grenze", async () => {
   const e = (companyId, tenantId = "t1", monat = "2026-12") => S.reserviereVorpruefung(pool, { tenantId, monat, companyId, actorId: "cleo", limit: 2 });
@@ -757,6 +760,32 @@ await pruefe("andere Organisation und Meldungen ohne Rueckkanal bleiben unberueh
   assert.equal((await melde("ben", lead, mail("m1"))).neu, true); assert.equal((await melde("ben", lead, mail("m2"))).neu, true);
   await pool.query(`UPDATE "DienstEreignis" SET "tenantId" = 't2' WHERE "id" = $1`, [(await eingang("ben", "message_sent", "gesendet", t, { slug: "rk7" })).daten.ereignisId]);
   assert.equal((await melde("anna", lead, await eingang("anna", "message_sent", "gesendet", t, { slug: "rk7" }))).neu, true);
+});
+
+console.log("Annahme haelt an, warten auf eine Angabe (PM-2027-0137)");
+await pruefe("fehlendes Profil: im Verlauf steht es einmal, nachgesehen wird taeglich; die Annahme haelt den Brief an, auch im Speicher", async () => {
+  const s = await S.speichereStrecke(pool, "t1", "anna", null, { ...eingabe, name: "Vernetzen", optionen: { annahmeHaeltAn: true }, stufen: [
+    { id: "vernetzen", name: "Vernetzen", kanal: "linkedin", ausfuehrung: "mensch", nach: null, warteTage: 0, erledigtDurch: ["angefragt"], ohneAngabe: "warten" },
+    { id: "brief", name: "Brief", kanal: "brief", ausfuehrung: "ava", nach: "vernetzen", warteTage: 7, warteArt: "kalendertage" },
+  ] });
+  assert.equal(s.stufen[1].warteArt, "kalendertage"); assert.equal(s.stufen[0].ohneAngabe, "warten");
+  let l = (await S.legeLeadAn(pool, "t1", "ben", s, { streckeId: s.id, companyId: "DE_WARTE", companyName: "Warte GmbH", personId: "p_w", personName: "Wanda W", status: "aktiv" }, MO)).lead;
+  const fehlt = { kanal: "linkedin", ereignis: "wartet", stufe: "vernetzen", notiz: "Kein LinkedIn-Profil bekannt." };
+  const faellig = async (tag) => (await S.faellig(pool, "t1", "ben", [s], { limit: 50 }, tag)).map((x) => x.stufe.id);
+  let r = await S.meldeAktivitaet(pool, "t1", "ben", s, l, fehlt, MO);
+  assert.equal(r.neu, true); assert.equal(r.lead.status, "aktiv"); assert.equal(r.lead.stand.vernetzen.wartetSeit, MO);
+  assert.deepEqual([await faellig(MO), await faellig("2026-12-15")], [[], ["vernetzen"]]);
+  r = await S.meldeAktivitaet(pool, "t1", "ben", s, r.lead, fehlt, "2026-12-15");
+  assert.equal(r.neu, false); assert.equal(r.lead.stand.vernetzen.geprueftAm, "2026-12-15"); assert.deepEqual(await faellig("2026-12-15"), []);
+  const zaehle = async () => (await pool.query(`SELECT COUNT(*)::int AS n FROM "KontaktAktivitaet" WHERE "leadId" = $1`, [l.id])).rows[0].n;
+  assert.equal(await zaehle(), 1, "kein Eintrag je Tag");
+  l = await S.aendereLead(pool, "t1", s, r.lead, { status: "aktiv" }, "2026-12-15");
+  assert.deepEqual(await faellig("2026-12-15"), ["vernetzen"], "auf Wunsch gleich noch einmal");
+  r = await S.meldeAktivitaet(pool, "t1", "ben", s, l, { kanal: "linkedin", ereignis: "angefragt", beleg: "a1", zeitpunkt: "2026-12-16T09:00:00+01:00" }, "2026-12-16");
+  assert.deepEqual([r.lead.stand.vernetzen.wartetSeit, r.lead.stand.brief.faelligAb], [undefined, "2026-12-23"]);
+  r = await S.meldeAktivitaet(pool, "t1", "ben", s, r.lead, { kanal: "linkedin", ereignis: "angenommen", beleg: "a2", zeitpunkt: "2026-12-28T09:00:00+01:00" }, "2026-12-28");
+  assert.deepEqual([r.fortschritt.wirkung, r.lead.status, r.lead.stoppGrund, r.lead.stand.brief.uebersprungenAm], ["kanaele_angehalten", "abgeschlossen", "Kontaktanfrage angenommen", "2026-12-28"]);
+  assert.deepEqual(await faellig("2026-12-28"), []); assert.equal(await zaehle(), 3, "der Verlauf bleibt vollstaendig");
 });
 
 if (fehler > 0) { console.log(`\n${fehler} Fehler`); process.exit(1); }

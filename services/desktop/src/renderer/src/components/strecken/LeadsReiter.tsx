@@ -31,7 +31,7 @@ function SchrittZelle({ lead, strecke, heute }: { lead: KontaktLead; strecke: Ko
       <>
         {n.stufe.name}
         <span className="strecken-zweit">
-          {abText(n.faelligAb, heute)}
+          {n.fehlt ? `wartet: ${n.fehlt}` : abText(n.faelligAb, heute)}
           {n.wartet ? " · wartet auf dich" : ""}
         </span>
       </>

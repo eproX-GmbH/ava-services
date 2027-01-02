@@ -15,6 +15,8 @@
     "test:profil-gegenbeleg": "node scripts/test-profil-gegenbeleg.mjs",
     "test:firmen-historie": "node scripts/test-firmen-historie.mjs",
     "test:register-leitung": "node scripts/test-register-leitung.mjs",
+    "test:register-abgleich": "node scripts/test-register-abgleich.mjs",
+    "test:register-berichtigung": "node scripts/test-register-berichtigung.mjs",
     "test:kontingent": "node scripts/test-kontingent.mjs",
     "test:app-strom": "node scripts/test-app-strom.mjs",
     "test:relevanz": "node scripts/test-relevanz.mjs",

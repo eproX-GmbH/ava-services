@@ -61,6 +61,7 @@ const EREIGNIS: Record<string, string> = {
   ergebnis: "Gespräch",
   termin: "Termin vereinbart",
   uebersprungen: "ausgelassen",
+  wartet: "wartet auf eine Angabe",
   notiz: "Notiz",
 };
 export const ereignisName = (e: string): string => EREIGNIS[e] ?? e.replace(/_/g, " ");
@@ -94,6 +95,7 @@ const WIRKUNG_SATZ: Record<string, string> = {
   sperren: "Kontaktsperre gesetzt, die Strecke endet für diesen Lead.",
   termin: "Termin vereinbart, der Lead ist abgeschlossen.",
   durchlaufen: "Alle Schritte sind durchlaufen, der Lead ist abgeschlossen.",
+  kanaele_angehalten: "Anfrage angenommen: Die offenen Schritte der anderen Kanäle sind angehalten.",
 };
 export const wirkungSatz = (w: string | null | undefined): string | null => (w ? (WIRKUNG_SATZ[w] ?? null) : null);
 

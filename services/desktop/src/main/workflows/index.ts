@@ -2,6 +2,8 @@ import { argumenteAbbilden, rolleAufloesen, type AufgeloesteRolle } from "./roll
 // W1 — WorkflowService: Fassade fuer Store, Engine, Zeitplan-Trigger,
 // Ereignis-Trigger (W4-Haken), Freigaben und Katalog. Eine Instanz je App.
 
+import { randomUUID } from "node:crypto";
+import { paths } from "../../core/platform";
 import { fetchAllTransactionEntities } from "../transaction-entities";
 import type { ToolRegistry } from "../agent/tool-registry";
 import type { LlmProviderManager } from "../agent/providers";
@@ -17,6 +19,7 @@ import {
   type WorkflowDefinition,
   type WorkflowEventKind,
   type WorkflowExecution,
+  type WorkflowImportVorschau,
   type WorkflowItem,
   type WorkflowListEntry,
   type WorkflowProgressFrame,
@@ -33,6 +36,7 @@ import { buildCatalog, catalogForAgent, isToolAllowedInWorkflows } from "./catal
 import type { CompanyScope } from "./context";
 import { WORKFLOW_TEMPLATES, templateToDefinition } from "./templates";
 import { naechsterZeitplanStart, zeitplanFaellig, type ZeitplanLage } from "./zeitplan";
+import { importEntwuerfe, importVorschau, workflowDateiErstellen, workflowDateiLesen, workflowDateiname } from "./datei";
 
 const TICK_MS = 60_000;
 
@@ -226,18 +230,21 @@ export class WorkflowService {
     return ergebnisFelder(werkzeug, { ...(outputPath ? { outputPath } : {}), schema: this.deps.registry.get(werkzeug)?.ergebnisSchema });
   }
 
+  /** Wirft, wenn der Plan keine weiteren Workflows mehr zulaesst. */
+  private pruefePlan(neue: number): void {
+    // Unbekannter Plan (noch nicht geladen, offline) begrenzt nicht. Frueher galt er hier als
+    // "free": Enterprise-Konten bekamen kurz nach dem Start "Dein Plan (free) erlaubt 1 Workflow"
+    // (Befund Joyce 2026-12-03). Der Plan-Cache sagt selbst: null heisst nie kuenstliche Verknappung.
+    const tier = this.deps.getTier()?.toLowerCase() ?? null;
+    const limit = tier ? (WORKFLOW_LIMITS[tier]?.maxWorkflows ?? null) : null;
+    if (limit !== null && this.store.list().length + neue > limit) {
+      throw new Error(`Dein Plan (${tier}) erlaubt ${limit} Workflow${limit === 1 ? "" : "s"}. Mehr im Starter-Plan (Einstellungen → Abo).`);
+    }
+  }
+
   save(input: Parameters<WorkflowStore["save"]>[0], opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[]; hinweise: ValidationProblem[] } {
     const isNew = !input.id || !this.store.get(input.id);
-    if (isNew) {
-      // Unbekannter Plan (noch nicht geladen, offline) begrenzt nicht. Frueher galt er hier als
-      // "free": Enterprise-Konten bekamen kurz nach dem Start "Dein Plan (free) erlaubt 1 Workflow"
-      // (Befund Joyce 2026-12-03). Der Plan-Cache sagt selbst: null heisst nie kuenstliche Verknappung.
-      const tier = this.deps.getTier()?.toLowerCase() ?? null;
-      const limit = tier ? (WORKFLOW_LIMITS[tier]?.maxWorkflows ?? null) : null;
-      if (limit !== null && this.store.list().length >= limit) {
-        throw new Error(`Dein Plan (${tier}) erlaubt ${limit} Workflow${limit === 1 ? "" : "s"}. Mehr im Starter-Plan (Einstellungen → Abo).`);
-      }
-    }
+    if (isNew) this.pruefePlan(1);
     const workflow = this.store.save(input, opts);
     const problems = this.validate(workflow);
     this.deps.audit({
@@ -427,6 +434,40 @@ export class WorkflowService {
     );
     this.deps.audit({ action: "workflow.adopt", severity: "info", summary: `Geteilter Workflow „${src.name}“ uebernommen`, metadata: { orgWorkflowId: src.id, workflowId: saved.workflow.id } });
     return saved;
+  }
+
+  // ---- Weitergeben als Datei (datei.ts) -------------------------------------------
+
+  /** Workflow samt Unter-Workflows als Datei, ohne Zugaenge, Laeufe, Freigaben und Firmenlisten. */
+  exportieren(id: string): { name: string; dateiname: string; text: string; hinweise: string[] } {
+    const def = this.store.get(id);
+    if (!def) throw new Error("Workflow nicht gefunden.");
+    const { datei, hinweise } = workflowDateiErstellen(def, { hole: (x) => this.store.get(x), avaVersion: paths().version(), ...(this.deps.dienste ? { dienste: this.deps.dienste() } : {}) });
+    this.deps.audit({ action: "workflow.export", severity: "info", summary: `Workflow „${def.name}“ als Datei exportiert`, metadata: { workflowId: def.id, workflows: datei.workflows.length } });
+    return { name: def.name, dateiname: workflowDateiname(def.name), text: `${JSON.stringify(datei, null, 2)}\n`, hinweise };
+  }
+
+  /** Datei pruefen, ohne etwas anzulegen. */
+  importPruefen(text: string): WorkflowImportVorschau {
+    return importVorschau(workflowDateiLesen(text), { toolExists: (n) => this.toolExists(n) });
+  }
+
+  /** Datei uebernehmen: alles oder nichts, ohne Freigaben, Zeitplaene und Ereignisse pausiert. */
+  importieren(text: string, opts: { createdBy: "user" | "agent" }): { workflow: WorkflowDefinition; problems: ValidationProblem[]; angelegt: string[]; vorschau: WorkflowImportVorschau } {
+    const datei = workflowDateiLesen(text);
+    const vorschau = importVorschau(datei, { toolExists: (n) => this.toolExists(n) });
+    const entwuerfe = importEntwuerfe(datei, { neueId: () => `wf_${randomUUID().slice(0, 12)}`, nameVergeben: (n) => this.store.findByName(n) !== null });
+    this.pruefePlan(entwuerfe.length);
+    const fertig: Array<ReturnType<WorkflowService["save"]>> = [];
+    try {
+      for (const e of entwuerfe) fertig.push(this.save(e, opts));
+    } catch (err) {
+      for (const f of fertig) this.store.delete(f.workflow.id);
+      throw err;
+    }
+    const haupt = fertig.at(-1)!;
+    this.deps.audit({ action: "workflow.import", severity: "info", summary: `Workflow „${haupt.workflow.name}“ aus einer Datei importiert`, metadata: { workflowId: haupt.workflow.id, workflows: fertig.length, avaVersion: datei.avaVersion } });
+    return { workflow: haupt.workflow, problems: haupt.problems, angelegt: fertig.map((f) => f.workflow.name), vorschau };
   }
 
   isSharedByMe(row: OrgWorkflowRow): boolean {

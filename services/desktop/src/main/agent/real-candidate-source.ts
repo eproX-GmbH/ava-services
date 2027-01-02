@@ -159,6 +159,8 @@ function fensterText(von: string | null | undefined, bis: string): string {
 
 export function buildRealCandidateSource(
   gateway: GatewayClient,
+  /** Bekommt die Kennungen (sourceRef) von Ereignissen, die sich als falsch erwiesen haben. */
+  onWiderlegt?: (sourceRefs: string[]) => void,
 ): CandidateSource {
   return async (since: Date | null) => {
     const firmen = await ladeFirmenliste(gateway);
@@ -169,11 +171,12 @@ export function buildRealCandidateSource(
       const teil = ids.slice(i, i + BUENDEL);
       let items: Neuheit[] = [];
       try {
-        const r = await gateway.request<{ items?: Neuheit[] }>("/v1/alerts/neuheiten", {
+        const r = await gateway.request<{ items?: Neuheit[]; widerlegt?: string[] }>("/v1/alerts/neuheiten", {
           method: "POST",
           body: { companyIds: teil, since: since ? since.toISOString() : null },
         });
         items = r.items ?? [];
+        if (onWiderlegt && Array.isArray(r.widerlegt) && r.widerlegt.length > 0) onWiderlegt(r.widerlegt.map((id) => `profile-change:${id}`));
       } catch (err) {
         console.warn(
           `[real-source] neuheiten-buendel ${i / BUENDEL + 1} fehlgeschlagen:`,

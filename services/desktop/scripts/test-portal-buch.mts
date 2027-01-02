@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const load = async (p: string) => { const m: any = await import(p); return m.default && typeof m.default === "object" && Object.keys(m.default).length > 0 ? m.default : m; };
-const { PortalBuch, PFLEGE_JE_STUNDE } = await load("../src/main/register-delta/portal-buch.ts");
+const { PortalBuch, PFLEGE_JE_STUNDE, PORTAL_JE_STUNDE } = await load("../src/main/register-delta/portal-buch.ts");
 const { portalVerbrauchText } = await load("../src/shared/portal-verbrauch.ts");
 const { setPlatform } = await load("../src/core/platform.ts");
 const { createNodePlatform } = await load("../src/core/platform-node.ts");
@@ -30,17 +30,21 @@ else console.log("  --  Producer nicht ausgecheckt, Vergleich entfaellt");
 for (const p of ["services/desktop/src/renderer/src/routes/settings/MithelfenSection.tsx", "services/desktop/src/core/bootstrap.ts", "services/desktop/src/main/wissen/karten/recherche/stammdaten-mithelfen.md"]) {
   check(lies(p).includes(`höchstens ${PFLEGE_JE_STUNDE} Mal je Stunde`) && !lies(p).includes("höchstens 60 Mal je Stunde"), `${p.split("/").pop()} nennt ${PFLEGE_JE_STUNDE} je Stunde`);
 }
+for (const k of ["recherche/stammdaten-mithelfen", "firmen/gesellschafterliste-wartet", "firmen/registerportal-zeitueberschreitung"]) {
+  const t = lies(`services/desktop/src/main/wissen/karten/${k}.md`);
+  check(t.includes(`${PORTAL_JE_STUNDE} Abfragen je Stunde`) && !/(Portal|Registerportal) erlaubt/.test(t), `${k.split("/")[1]} nennt ${PORTAL_JE_STUNDE} als Budget von AVA, nicht als Erlaubnis des Portals`);
+}
 check(/AVA_PORTAL_BUCH: getSharedDir\("register-portal"\)/.test(lies("services/desktop/src/core/bootstrap.ts")), "Producer bekommt den Ordner des Rechners, nicht des Kontos");
 
 // ---- Anzeige ----------------------------------------------------------------
-const leer = { gesamt: 0, grenze: 60, jeZweck: { register: 0, liste: 0, suche: 0, pflege: 0 }, listenWarten: 0, importAktiv: false };
+const leer = { gesamt: 0, grenze: 120, jeZweck: { register: 0, liste: 0, suche: 0, pflege: 0 }, listenWarten: 0, importAktiv: false };
 check(portalVerbrauchText(null) === null && portalVerbrauchText(leer) === null, "nichts verbraucht: keine Zeile");
 check(
   portalVerbrauchText({ ...leer, gesamt: 34, jeZweck: { register: 12, liste: 18, suche: 1, pflege: 3 } }) ===
-    "Registerabfragen in der letzten Stunde: 34 von 60 (Registerblätter deiner Firmen 12, Gesellschafterlisten 18, Live-Suche 1, Stammdatenpflege 3).",
+    "Registerabfragen in der letzten Stunde: 34 von 120 (Registerblätter deiner Firmen 12, Gesellschafterlisten 18, Live-Suche 1, Stammdatenpflege 3).",
   "Verbrauch je Zweck",
 );
-check(portalVerbrauchText({ ...leer, gesamt: 74, jeZweck: { ...leer.jeZweck, register: 74 } })!.includes("74, erlaubt sind 60"), "ueber der Grenze nicht '74 von 60'");
+check(portalVerbrauchText({ ...leer, gesamt: 134, jeZweck: { ...leer.jeZweck, register: 134 } })!.includes("134, eingeplant sind 120"), "ueber der Grenze nicht '134 von 120'");
 check(portalVerbrauchText({ ...leer, listenWarten: 1 }) === "Eine Gesellschafterliste wartet auf freie Abfragen.", "eine wartende Liste");
 check(portalVerbrauchText({ ...leer, listenWarten: 4 }) === "4 Gesellschafterlisten warten auf freie Abfragen.", "mehrere wartende Listen");
 
@@ -83,7 +87,7 @@ check(await bis(() => sup.status().pausenGrund === "import"), "Import laeuft: Pa
 await sup.abgleichen("test");
 check((sup as any).child?.pid === pid, "der Kindprozess bleibt dabei am Leben");
 const s = sup.status().portal;
-check(s?.gesamt === 7 && s.jeZweck.register === 2 && s.jeZweck.liste === 5 && s.listenWarten === 3 && s.importAktiv === true && s.grenze === 60, "Status traegt den Verbrauch je Zweck");
+check(s?.gesamt === 7 && s.jeZweck.register === 2 && s.jeZweck.liste === 5 && s.listenWarten === 3 && s.importAktiv === true && s.grenze === PORTAL_JE_STUNDE && PORTAL_JE_STUNDE === 120, "Status traegt den Verbrauch je Zweck");
 importe.anspruchSetzen({ laeufe: 0, listen: 0 });
 check(await bis(() => sup.status().pausenGrund === null), "nach dem Import geht es weiter");
 const suche: any = await sup.sucheLive("Muster GmbH");

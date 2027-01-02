@@ -123,4 +123,29 @@ const { kandidatAus, buildRealCandidateSource } = S;
   assert.equal(out.length, 1);
   assert.equal(out[0].companyName, "Firma 200");
 }
+// Als falsch erkannte Registerereignisse: Die App zieht ihre Meldung zurueck, auch eine schon gelesene.
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const A = await import("../src/main/agent/alerts-store.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ava-alerts-"));
+  const store = new A.AlertsStore(dir);
+  store.probe();
+  const meldung = (sourceRef) => store.add({ tenantId: null, companyId: "F1", companyName: "Muster GmbH", kind: "profile-change", severity: "high", headline: "Wechsel", rationale: "…", sourceRef });
+  const falsch = meldung("profile-change:e1");
+  meldung("profile-change:e2");
+  store.markSeen(falsch.id);
+  const gateway = { request: async (path) => (path === "/v1/companies/matrix" ? { companies: [{ companyId: "F1", name: "Muster GmbH" }] } : { items: [], widerlegt: ["e1", "unbekannt"] }) };
+  let zahl = -1;
+  await buildRealCandidateSource(gateway, (refs) => { zahl = store.zurueckziehen(refs); })(null);
+  assert.equal(zahl, 1);
+  assert.deepEqual(store.list().map((a) => a.sourceRef), ["profile-change:e2"]);
+  // Nach einem Neustart bleibt es dabei, und dieselbe Meldung entsteht nicht erneut.
+  const neu = new A.AlertsStore(dir);
+  neu.probe();
+  assert.deepEqual(neu.list().map((a) => a.sourceRef), ["profile-change:e2"]);
+  assert.equal(neu.hasSourceRef("profile-change:e1"), true);
+  assert.equal(neu.zurueckziehen(["profile-change:e1"]), 0);
+}
 console.log("alarm-neuheiten: alle Pruefungen bestanden");

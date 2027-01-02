@@ -12,6 +12,8 @@ import type { Faehigkeit } from "../../shared/nutzerstand-types";
 
 export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "firmen", text: "Firmen suchen; Profil, Website, Register, Publikationen, Kennzahlen, Tech-Stack, Stellen, Arbeitgeberleistungen, Referenzen, Datenqualitaet; eine Webseite als Text lesen", tools: ["company_*", "kunden_*", "seite_lesen"] },
+  { id: "personalwechsel", text: "Personal- und Geschaeftsfuehrungswechsel bei den eigenen Firmen (wer ist neu, wer ist weg, wer ist aufgestiegen)", tools: ["firmen_ereignisse"] },
+  { id: "ansprache", text: "Ansprache an eine Firma oder Person vorbereiten: Mail, LinkedIn-Nachricht, Brief oder Anrufleitfaden mit aktuellem Anlass", tools: ["ansprache_*"] },
   { id: "sprachmodus", text: "Sprachmodus (mit AVA sprechen) ein-/ausschalten, Stimme und Ruhezeit einstellen", tools: ["sprachmodus_*"], feature: "sprachmodus" },
   { id: "heute", text: "Heute-Liste: wen heute anrufen, mit Durchwahl oder Zentrale, Anlass und Quelle", tools: ["heute_*"], feature: "heute" },
   { id: "themen", text: "Fokus-Themen festlegen: wonach AVA auf jeder Firmen-Website zusaetzlich sucht (mit Zitat und Quelle)", tools: ["themen_*"] },
@@ -20,7 +22,7 @@ export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "kontakte", text: "Personen nach Name finden, Kontakte je Firma mit Herkunft, Art.-14-Hinweis, loeschen, Dubletten zusammenfuehren", tools: ["kontakt_suchen", "contact_linkedin_lookup", "person_*"], feature: "kontakte" },
   { id: "email_ableitung", text: "E-Mail-Adressen nach dem Adressmuster der Firma ableiten und per Mail-Server pruefen (Stufe E-Mail, Einstellungen, Vorschau)", tools: ["email_muster_*", "email_adresse_pruefen"], feature: "kontakte" },
   { id: "import", text: "Excel-Listen oder CRM-Firmen importieren; Importstand, Fehler, Wiederholung je Schritt", tools: ["import_*", "resolve_import_matches", "retry_stage", "firma_neu_verarbeiten", "verarbeitung_steuern", "transactions_list", "transaction_get", "transaction_entities", "transaction_errors", "transaction_pipeline"] },
-  { id: "teilen", text: "Recherchen und Radar-Firmen mit der Organisation teilen oder von Kollegen uebernehmen", tools: ["transaction_share", "transaction_adopt", "radar_share", "workflow_share", "workflow_org_list", "workflow_adopt"] },
+  { id: "teilen", text: "Recherchen und Radar-Firmen mit der Organisation teilen oder von Kollegen uebernehmen", tools: ["transaction_share", "transaction_adopt", "radar_share", "workflow_share", "workflow_org_list", "workflow_adopt", "workflow_export", "workflow_import"] },
   { id: "icp", text: "Idealkundenprofil (ICP) festlegen, aus Website-URLs ableiten, aus einem bestehenden ICP-Dokument uebernehmen oder anpassen", tools: ["icp_*", "start_analyse_website", "onboarding_startliste"] },
   { id: "firma_finden", text: "Firmen finden, die nicht in den Stammdaten stehen: live im Handelsregister suchen oder per Google-Eintrag mit eigener Website anlegen", tools: ["register_live_suche", "firma_finden"] },
   { id: "abrechnung", text: "Plan, Aufnahmen nach Stufe, Kosten und Ausgabenlimit nachsehen oder setzen; Firmen ruhen lassen oder aktivieren", tools: ["abrechnung_status", "abrechnung_limit_setzen", "linkedin_limit_setzen", "plan_wechseln", "payg_freigeben", "firma_aktivieren", "firma_ruhen_lassen"] },
@@ -37,7 +39,7 @@ export const FAEHIGKEITEN: Faehigkeit[] = [
   { id: "linkedin_beobachter", text: "LinkedIn-Beobachter: eigenes Konto verbinden, Feed-Signale zu Firmen (Personalwechsel, Produkte, Messen) erkennen und bewerten", tools: ["linkedin_status", "linkedin_connect", "linkedin_disconnect", "linkedin_scan_cancel", "linkedin_signals_cancel", "linkedin_killswitch", "linkedin_beobachter"], feature: "linkedin.beobachter" },
   { id: "watchlist", text: "Personen-Watchlist: oeffentliche LinkedIn-Aktivitaet einzelner Ansprechpartner beobachten; oder einmalig nachsehen, was eine Person zuletzt geliked und kommentiert hat", tools: ["linkedin_watchlist_*", "linkedin_profil_aktivitaet"], feature: "linkedin.watchlist" },
   { id: "personen_radar", text: "Beobachtete LinkedIn-Posts: Automatik, Intervall und Apify-Budget des Personen-Radars einstellen", tools: ["personen_radar_*"], feature: "linkedin.radar" },
-  { id: "linkedin_leads", text: "LinkedIn-Leads: wer auf beobachtete Posts reagiert oder kommentiert hat (Firma, Anlass, Kommentar), Lead uebernehmen (Firma + Kontakt), ignorieren, Posts beobachten", tools: ["linkedin_leads", "linkedin_lead_*", "linkedin_posts_beobachten"], feature: "linkedin.leads" },
+  { id: "linkedin_leads", text: "LinkedIn-Leads: wer auf beobachtete Posts reagiert oder kommentiert hat (Firma, Anlass, Kommentar), Lead uebernehmen (Firma + Kontakt), ignorieren, Posts beobachten", tools: ["linkedin_leads", "linkedin_lead_*", "linkedin_posts_beobachten", "linkedin_post_nachladen"], feature: "linkedin.leads" },
   { id: "link_monitor", text: "Website-Ueberwachung: beliebige URL beobachten und bei Aenderung melden", tools: ["link_monitor_*"] },
   { id: "meldungen", text: "Meldungen (Alerts) ansehen, verwerfen, Einstellungen fuer Benachrichtigungen; Neuigkeiten per E-Mail bestellen oder abbestellen", tools: ["alerts_*", "neuigkeiten_mail"] },
   { id: "watches", text: "Beobachtungsregeln (Watches) mit eigener Bewertungsvorschrift anlegen und verwalten", tools: ["watch_*"] },

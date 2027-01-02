@@ -19,11 +19,11 @@ aktionen:
   - { art: chat_vorschlag, ziel: "Wie steht es um das Mithelfen bei den Stammdaten auf diesem Rechner?", label: "Stand zeigen" }
   - { art: app_oeffnen, ziel: stammdaten_mitpflegen, label: "Mitpflegen öffnen" }
 gilt_fuer: [desktop]
-stand: 2026-12-29
+stand: 2027-01-02
 ---
 Die Firmendaten kommen aus dem Handelsregister. Beim „Mithelfen“ fragt dein Rechner das Register im Hintergrund ab, höchstens 45 Mal je Stunde, nur am Netz und ohne Downloads. Davon haben alle Nutzer etwas.
 
-Deine eigenen Importe gehen immer vor. Das Registerportal erlaubt 60 Abfragen je Stunde für alles zusammen. Solange deine Firmen das Handelsregister brauchen oder Gesellschafterlisten warten, pausiert das Mithelfen. Kurz danach läuft es von selbst weiter.
+Deine eigenen Importe gehen immer vor. Für alles zusammen plane ich 120 Abfragen je Stunde am Registerportal ein; was das Portal nicht beantwortet, zählt nicht mit. Solange deine Firmen das Handelsregister brauchen oder Gesellschafterlisten warten, pausiert das Mithelfen. Kurz danach läuft es von selbst weiter.
 
 Mit einem bezahlten Sitz (Pro, Max, Ultra, Enterprise) ist das Mithelfen von Anfang an eingeschaltet; beim ersten Mal sage ich dir das in einer Meldung. Im Plan Free ist es aus, bis du es einschaltest. Deine eigene Entscheidung gilt dauerhaft: Schaltest du es aus, bleibt es aus, auch wenn sich dein Plan ändert.
 

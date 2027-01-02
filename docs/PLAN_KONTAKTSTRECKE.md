@@ -564,6 +564,14 @@ Registerportal ist noch nichts gelaufen. Kürzel: `G` = `services/db-gateway/src
 | KS11 | 14 Lösungskarten, 22 Prüffragen, Vektoren mit dem Modell der App vorberechnet (Trefferquote unverändert), `docs/TOOLS.md` neu erzeugt (357 Werkzeuge), Sprungziel `strecken` | `D/wissen/karten/**`, `D/wissen/{pruefsatz,vektoren}.json` | `test-wissen` (Volltext 367/372, Vektoren 362/372; die Fehltreffer bestanden vorher schon) |
 | KS0 | Fragenliste für den Kundentermin | `docs/vertrieb/Family_of_Benefits_Klaerungstermin.md` | – |
 
+### Nachtrag 2027-01-02 (PM-2027-0137)
+
+- **Frist in Kalendertagen:** `warteArt` je Stufe; die Frist endet immer an einem Arbeitstag der Strecke und zählt ab dem bestätigten Ereignis (auch zurückdatiert).
+- **Annahme hält andere Kanäle an:** Zusatz `annahmeHaeltAn` je Strecke, Standard aus. Offene Stufen anderer Kanäle werden geschlossen (Grund „Kontaktanfrage angenommen“), der eigene Kanal läuft weiter; ist nichts mehr offen, ist der Lead abgeschlossen. Wirkung `kanaele_angehalten`.
+- **Fehlende Angabe:** `ohneAngabe` je Stufe (pruefliste | auslassen | warten), geht `optional` vor. Warten = Ereignis `wartet`, `wartetSeit`/`geprueftAm` im Stand, eine Nachschau je Tag, nur ein Eintrag im Verlauf.
+- **Späte Annahme:** wird auch beendeten Leads zugeordnet; war der Lead nur durchlaufen und wartet noch eine Stufe auf die Annahme, geht es weiter.
+- Zusätze (`optionen`) werden beim Ändern ergänzt statt ersetzt; `{}` schaltet alle ab.
+
 ### Offen
 
 - **Entscheidung von Joyce** (siehe unten): E2 in der geänderten Form.

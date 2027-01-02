@@ -8699,6 +8699,19 @@ html.dark .wf-card__hinweis { color: #fcd34d; }
 .wf-card__oeffnen { margin-left: auto; }
 .wf-card__fuss { display: flex; gap: 0.75rem; padding-top: 0.4rem; border-top: 1px solid var(--color-border); }
 
+/* Vorschau vor dem Import einer Workflow-Datei (im Bestaetigungsdialog). */
+.ek-dialog:has(.wf-import) { width: min(560px, 100%); }
+.wf-import, .wf-import__inhalt { display: grid; gap: 0.75rem; }
+.wf-import__inhalt { max-height: max(12rem, calc(100vh - 19rem)); overflow-y: auto; margin-right: -0.9rem; padding-right: 0.9rem; }
+.wf-import p, .wf-import ol, .wf-import ul, .wf-import dl, .wf-import dd { margin: 0; }
+.wf-import__eckdaten { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.4rem 0.9rem; }
+.wf-import__eckdaten dt { font-weight: 600; color: var(--color-fg); }
+.wf-import__eckdaten dd { overflow-wrap: anywhere; }
+.wf-import__schritte { padding-left: 1.2rem; }
+.wf-import__hinweise { padding: 0.6rem 0.8rem; border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; background: rgba(245, 158, 11, 0.08); }
+.wf-import__hinweise strong { color: var(--color-fg); }
+.wf-import__hinweise ul { display: grid; gap: 0.25rem; margin-top: 0.3rem; padding-left: 1.1rem; overflow-wrap: anywhere; }
+
 /* Editor: Kopfzeile */
 .wf-editor__bar { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem 1.25rem; padding: 0.65rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-1); flex-wrap: wrap; }
 .wf-editor__title { display: flex; align-items: center; gap: 0.75rem; min-width: 0; flex: 1 1 420px; }

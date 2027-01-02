@@ -53,6 +53,11 @@ export function arbeitstagePlus(iso: string, n: number, arbeitstage: number[]): 
   return d;
 }
 
+/** Ab wann eine Stufe nach ihrem Ausgangspunkt dran ist. Gearbeitet wird nur an Arbeitstagen, auch wenn die Frist in Kalendertagen laeuft. */
+export function faelligNach(datum: string, stufe: Pick<Stufe, "warteTage" | "warteArt">, arbeitstage: number[]): string {
+  return stufe.warteArt === "kalendertage" ? naechsterArbeitstag(plusTage(datum, stufe.warteTage), arbeitstage) : arbeitstagePlus(datum, stufe.warteTage, arbeitstage);
+}
+
 export function erledigtDurch(stufe: Stufe): string[] {
   return stufe.erledigtDurch && stufe.erledigtDurch.length > 0 ? stufe.erledigtDurch : (ERLEDIGT_STANDARD[stufe.kanal] ?? ERLEDIGT_SONST);
 }
@@ -91,7 +96,7 @@ export function aktivieren(strecke: Pick<Strecke, "stufen" | "arbeitstage">, sta
   for (const s of strecke.stufen) {
     if (s.nach !== null || s.ausloeser) continue;
     if (neu[s.id]?.faelligAb || istGeschlossen(neu[s.id])) continue;
-    neu[s.id] = { ...neu[s.id], faelligAb: arbeitstagePlus(heute, s.warteTage, strecke.arbeitstage) };
+    neu[s.id] = { ...neu[s.id], faelligAb: faelligNach(heute, s, strecke.arbeitstage) };
   }
   return neu;
 }
@@ -100,8 +105,20 @@ function nachfolgerFaellig(strecke: Pick<Strecke, "stufen" | "arbeitstage">, sta
   for (const s of strecke.stufen) {
     if (s.nach !== stufeId || s.ausloeser) continue;
     if (stand[s.id]?.faelligAb || istGeschlossen(stand[s.id])) continue;
-    stand[s.id] = { ...stand[s.id], faelligAb: arbeitstagePlus(datum, s.warteTage, strecke.arbeitstage) };
+    stand[s.id] = { ...stand[s.id], faelligAb: faelligNach(datum, s, strecke.arbeitstage) };
   }
+}
+
+/** Nichts mehr zu tun: jede Stufe ohne Ausloeser ist geschlossen, und nichts Angefangenes ist offen. */
+function durchlaufen(strecke: Pick<Strecke, "stufen">, stand: Stand): boolean {
+  return strecke.stufen.length > 0 && strecke.stufen.every((s) => istGeschlossen(stand[s.id]) || (Boolean(s.ausloeser) && !stand[s.id]?.faelligAb));
+}
+
+/** Das Warten auf eine fehlende Angabe ist vorbei. */
+function ohneWarten(st: StufenStand | undefined): StufenStand {
+  if (!st?.wartetSeit) return { ...st };
+  const { wartetSeit: _seit, geprueftAm: _am, grund: _grund, ...rest } = st;
+  return rest;
 }
 
 /** Welche Stufe eine Meldung betrifft: die genannte, sonst die naechstliegende offene im Kanal. */
@@ -136,7 +153,7 @@ export interface Fortschritt extends LeadZustand {
   /** Stufe, die die Meldung betraf. */
   stufe: string | null;
   /** Was die Meldung ausgeloest hat, fuer die Rueckmeldung an den Aufrufer. */
-  wirkung: Wirkung | "termin" | "durchlaufen" | null;
+  wirkung: Wirkung | "termin" | "durchlaufen" | "kanaele_angehalten" | null;
   /** Sperre, die anzulegen ist (Widerspruch). */
   sperre: { art: "widerspruch"; grund: string } | null;
   hinweis: string | null;
@@ -152,10 +169,12 @@ const ABWESENHEIT_ARBEITSTAGE_STANDARD = 5;
 
 /** Grund, aus dem ein Lead nach einer nicht eingeordneten Antwort steht. */
 export const GRUND_UNKLAR = "Antwort: unklar";
+export const GRUND_DURCHLAUFEN = "Alle Stufen durchlaufen";
+export const GRUND_ANGENOMMEN = "Kontaktanfrage angenommen";
 
 /** Schreibt den Zustand eines Leads nach einer gemeldeten Aktivitaet fort. */
 export function fortschreiben(
-  strecke: Pick<Strecke, "stufen" | "arbeitstage" | "wirkungen" | "abwesenheitTage">,
+  strecke: Pick<Strecke, "stufen" | "arbeitstage" | "wirkungen" | "abwesenheitTage"> & Partial<Pick<Strecke, "optionen">>,
   lead: LeadZustand,
   m: Meldung,
   heute: string,
@@ -169,12 +188,37 @@ export function fortschreiben(
   let hinweis: string | null = null;
   const datum = datumVon(m.zeitpunkt, heute);
   const stufe = stufeFuer(strecke, stand, m);
+  // Die Kontaktanfrage war noch offen, als alles andere schon getan war: Auf die spaete Annahme wartet
+  // noch eine Stufe („Nachricht nach Annahme“), also geht es weiter.
+  if (status === "abgeschlossen" && stoppGrund === GRUND_DURCHLAUFEN && strecke.stufen.some((s) => s.ausloeser === m.ereignis && s.kanal === m.kanal && !stand[s.id]?.faelligAb && !istGeschlossen(stand[s.id]))) {
+    status = "aktiv";
+    stoppGrund = null;
+  }
   // Beendete Leads behalten ihren Stand; festgehalten wird trotzdem, und ein Widerspruch sperrt immer.
   const beendet = status === "gestoppt" || status === "abgeschlossen" || status === "ausgeschieden";
 
   const erledige = (s: Stufe, grund?: string): void => {
-    stand[s.id] = { ...stand[s.id], erledigtAm: datum, ...(grund ? { grund } : {}) };
+    stand[s.id] = { ...ohneWarten(stand[s.id]), erledigtAm: datum, ...(grund ? { grund } : {}) };
     nachfolgerFaellig(strecke, stand, s.id, datum);
+  };
+  let angehalten = false;
+  /** Die Person hat die Kontaktanfrage angenommen: offene Stufen der anderen Kanaele entfallen, der eigene Kanal laeuft weiter. */
+  const halteAndereAn = (kanal: string): void => {
+    const offen = strecke.stufen.filter((s) => s.kanal !== kanal && !istGeschlossen(stand[s.id]));
+    if (offen.length === 0) return;
+    angehalten = true;
+    const vorbereitet = offen.filter((s) => stand[s.id]?.vorbereitetAm);
+    for (const s of offen) stand[s.id] = { ...ohneWarten(stand[s.id]), uebersprungenAm: datum, grund: GRUND_ANGENOMMEN };
+    // Was im selben Kanal auf eine davon gewartet hat, rueckt nach.
+    for (const s of offen) nachfolgerFaellig(strecke, stand, s.id, datum);
+    // Stand der Lead nur wegen einer dieser Stufen in der Pruefliste, ist die Frage erledigt.
+    if (status === "pruefliste" && offen.some((s) => stoppGrund?.startsWith(`${s.name}: `))) {
+      status = "aktiv";
+      stoppGrund = null;
+    }
+    wirkung = "kanaele_angehalten";
+    const namen = (l: Stufe[]): string => l.map((s) => `„${s.name}“`).join(", ");
+    hinweis = `Angehalten: ${namen(offen)}.${vorbereitet.length > 0 ? ` Schon vorbereitet und nicht mehr auszuführen: ${namen(vorbereitet)}.` : ""}`;
   };
   const wende = (w: Wirkung, grund: string): void => {
     wirkung = w;
@@ -248,12 +292,22 @@ export function fortschreiben(
     }
   } else if (!beendet) {
     if (m.ereignis === "entwurf") {
-      if (stufe && !stand[stufe.id]?.vorbereitetAm) stand[stufe.id] = { ...stand[stufe.id], vorbereitetAm: datum, ...(stand[stufe.id]?.faelligAb ? {} : { faelligAb: datum }) };
+      if (stufe && !stand[stufe.id]?.vorbereitetAm) stand[stufe.id] = { ...ohneWarten(stand[stufe.id]), vorbereitetAm: datum, ...(stand[stufe.id]?.faelligAb ? {} : { faelligAb: datum }) };
     } else if (m.ereignis === "uebersprungen") {
       if (stufe) {
-        stand[stufe.id] = { ...stand[stufe.id], uebersprungenAm: datum, ...(m.notiz ? { grund: m.notiz.slice(0, 200) } : {}) };
+        stand[stufe.id] = { ...ohneWarten(stand[stufe.id]), uebersprungenAm: datum, ...(m.notiz ? { grund: m.notiz.slice(0, 200) } : {}) };
         nachfolgerFaellig(strecke, stand, stufe.id, datum);
       }
+    } else if (m.ereignis === "wartet") {
+      // Eine Angabe fehlt: Der Lead bleibt in der Strecke, die Stufe ist weiter dran und wird taeglich neu geprueft.
+      if (stufe && !istGeschlossen(stand[stufe.id]) && !stand[stufe.id]?.vorbereitetAm) {
+        const st = stand[stufe.id];
+        stand[stufe.id] = { ...st, faelligAb: st?.faelligAb ?? datum, wartetSeit: st?.wartetSeit ?? datum, geprueftAm: heute, ...(m.notiz ? { grund: m.notiz.slice(0, 200) } : {}) };
+      }
+    } else if (m.ereignis === "angenommen") {
+      // Wer angenommen hat, wurde angefragt, auch wenn das Versenden nie gemeldet wurde.
+      if (stufe && !stufe.ausloeser && !istGeschlossen(stand[stufe.id]) && erledigtDurch(stufe).some((e) => e === "angefragt" || e === "angenommen")) erledige(stufe);
+      if (strecke.optionen?.annahmeHaeltAn) halteAndereAn(m.kanal);
     } else if (m.ereignis === "ruecklaeufer") {
       if (stufe) stand[stufe.id] = { ...stand[stufe.id], grund: "unzustellbar" };
       hinweis = "Unzustellbar: Adresse prüfen. Die übrigen Stufen laufen weiter.";
@@ -267,19 +321,14 @@ export function fortschreiben(
     for (const s of strecke.stufen) {
       if (s.ausloeser !== m.ereignis || s.kanal !== m.kanal) continue;
       if (stand[s.id]?.faelligAb || istGeschlossen(stand[s.id])) continue;
-      stand[s.id] = { ...stand[s.id], faelligAb: arbeitstagePlus(datum, s.warteTage, strecke.arbeitstage) };
+      stand[s.id] = { ...stand[s.id], faelligAb: faelligNach(datum, s, strecke.arbeitstage) };
     }
   }
 
-  // Durchlaufen: jede Stufe ohne Ausloeser ist geschlossen, und nichts Angefangenes ist offen.
-  if (status === "aktiv") {
-    const offenOhneAusloeser = strecke.stufen.some((s) => !s.ausloeser && !istGeschlossen(stand[s.id]));
-    const angefangen = strecke.stufen.some((s) => s.ausloeser && stand[s.id]?.faelligAb && !istGeschlossen(stand[s.id]));
-    if (!offenOhneAusloeser && !angefangen && strecke.stufen.length > 0) {
-      status = "abgeschlossen";
-      stoppGrund = "Alle Stufen durchlaufen";
-      wirkung = wirkung ?? "durchlaufen";
-    }
+  if (status === "aktiv" && durchlaufen(strecke, stand)) {
+    status = "abgeschlossen";
+    stoppGrund = (angehalten as boolean) ? GRUND_ANGENOMMEN : GRUND_DURCHLAUFEN;
+    wirkung = wirkung ?? "durchlaufen";
   }
 
   return { status, stand, pausiertBis, stoppGrund, stufe: stufe?.id ?? null, wirkung, sperre, hinweis };
@@ -299,6 +348,8 @@ export function faelligeStufen(strecke: Pick<Strecke, "stufen">, lead: Pick<Lead
   for (const s of strecke.stufen) {
     const st = lead.stand?.[s.id];
     if (!st?.faelligAb || istGeschlossen(st) || st.faelligAb > heute) continue;
+    // Wartet auf eine Angabe und wurde heute schon angesehen.
+    if (st.wartetSeit && st.geprueftAm === heute) continue;
     out.push({ stufe: s, zustand: st.vorbereitetAm ? "warten" : "vorbereiten", faelligAb: st.faelligAb });
   }
   return out;
@@ -314,6 +365,8 @@ export function aufwecken(strecke: Pick<Strecke, "stufen" | "arbeitstage">, lead
     if (!st?.faelligAb || istGeschlossen(st)) continue;
     if (st.faelligAb < ab) stand[s.id] = { ...st, faelligAb: ab };
   }
+  // Waehrend der Pause kann alles erledigt oder angehalten worden sein.
+  if (durchlaufen(strecke, stand)) return { status: "abgeschlossen", stand, pausiertBis: null, stoppGrund: GRUND_DURCHLAUFEN };
   return { status: "aktiv", stand, pausiertBis: null, stoppGrund: null };
 }
 

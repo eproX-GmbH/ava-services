@@ -932,6 +932,19 @@ export class HeuteDienst {
     return true;
   }
 
+  /** Der Anlass hat sich als falsch erwiesen (Lesefehler am Registerblatt): offene Eintraege dazu entfernen. Bearbeitetes bleibt im Verlauf. */
+  zurueckziehen(sourceRefs: Iterable<string>): number {
+    const refs = new Set(sourceRefs);
+    const d = this.lade();
+    const bleibt = d.eintraege.filter((e) => !refs.has(e.sourceRef) || (e.zustand !== "offen" && e.zustand !== "spaeter"));
+    const weg = d.eintraege.length - bleibt.length;
+    if (weg === 0) return 0;
+    d.eintraege = bleibt;
+    this.schreibe();
+    this.deps.geaendert();
+    return weg;
+  }
+
   /** Im Minutentakt: Fehlt einem offenen Eintrag noch ein Weg und ist das Nachsehen dran, abgleichen. */
   nachsehenPruefen(): boolean {
     if (this.lauf || this.deps.erlaubt?.() === false || !this.einstellung().an) return false;

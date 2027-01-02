@@ -180,13 +180,14 @@ export async function speichereStrecke(pool: Pool, tenantId: string, actorId: st
   ];
   if (streckeId) {
     // Die Zufuhr bleibt stehen, wenn die Aenderung sie nicht nennt (null entfernt sie). Aendert
-    // sie sich (anderer Ort, anderer Umkreis), beginnt die Suche dort von vorn.
+    // sie sich (anderer Ort, anderer Umkreis), beginnt die Suche dort von vorn. Genannte Zusaetze
+    // (optionen) kommen zu den bestehenden; eine leere Angabe schaltet alle ab.
     const r = await pool.query(
       `UPDATE "KontaktStrecke" SET "name" = $3, "beschreibung" = $4, "aktiv" = $5, "stufen" = $6::jsonb, "kriterien" = $7::jsonb, "scoring" = $8::jsonb,
               "tagesziel" = $9, "arbeitstage" = $10::int[], "wirkungen" = $11::jsonb, "abwesenheitTage" = $12,
               "zufuhrStand" = CASE WHEN NOT $14::boolean OR "zufuhr" IS NOT DISTINCT FROM $13::jsonb THEN "zufuhrStand" ELSE NULL END,
               "zufuhr" = CASE WHEN $14::boolean THEN $13::jsonb ELSE "zufuhr" END,
-              "ansprechpartner" = COALESCE($15, "ansprechpartner"), "optionen" = COALESCE($16::jsonb, "optionen"), "updatedAt" = NOW()
+              "ansprechpartner" = COALESCE($15, "ansprechpartner"), "optionen" = CASE WHEN $16::jsonb IS NULL THEN "optionen" WHEN $16::jsonb = '{}'::jsonb THEN $16::jsonb ELSE COALESCE("optionen", '{}'::jsonb) || $16::jsonb END, "updatedAt" = NOW()
         WHERE "tenantId" = $1 AND "id" = $2 AND "geloeschtAt" IS NULL RETURNING *`,
       [tenantId, streckeId, ...werte, e.zufuhr !== undefined, e.ansprechpartner ?? null, e.optionen ? JSON.stringify(e.optionen) : null],
     );
@@ -406,6 +407,9 @@ export async function aendereLead(pool: Pool, tenantId: string, strecke: Strecke
     aktivAb = aktivAb ?? heute;
     pausiertBis = null;
     stoppGrund = null;
+  } else if (a.status === "aktiv") {
+    // Laeuft schon: Was auf eine fehlende Angabe wartet, gleich noch einmal ansehen statt erst morgen.
+    stand = Object.fromEntries(Object.entries(stand).map(([k, st]) => [k, st.wartetSeit ? { ...st, geprueftAm: undefined } : st]));
   }
   const personGenannt = a.personId !== undefined || a.personName !== undefined;
   const person = { personId: a.personId !== undefined ? a.personId : lead.personId, personName: a.personName !== undefined ? a.personName : lead.personName };
@@ -599,6 +603,14 @@ export async function meldeAktivitaet(pool: Pool, tenantId: string, actorId: str
   let f = fortschreiben(strecke, { status: lead.status, stand: lead.stand, pausiertBis: lead.pausiertBis, stoppGrund: lead.stoppGrund }, m, heute);
   /** Schon festgehalten, aber „unklar“ (meist: das Modell war nicht erreichbar); jetzt liegt eine Einordnung vor. */
   let bisherUnklar: Zeile | null = null;
+  // Wartet die Stufe schon, steht das im Verlauf; die taegliche Nachschau schreibt nur den Stand fort.
+  if (m.ereignis === "wartet" && f.stufe && lead.stand[f.stufe]?.wartetSeit) {
+    const alt = await pool.query(`SELECT * FROM "KontaktAktivitaet" WHERE "tenantId" = $1 AND "leadId" = $2 AND "ereignis" = 'wartet' AND "stufe" = $3 ORDER BY "createdAt" DESC LIMIT 1`, [tenantId, lead.id, f.stufe]);
+    if (alt.rows[0]) {
+      await pool.query(`UPDATE "KontaktLead" SET "stand" = $3::jsonb, "updatedAt" = NOW() WHERE "tenantId" = $1 AND "id" = $2`, [tenantId, lead.id, JSON.stringify(f.stand)]);
+      return { aktivitaet: zeileAktivitaet(alt.rows[0]), lead: (await leseLead(pool, tenantId, lead.id))!, neu: false, fortschritt: { stufe: f.stufe, wirkung: null, hinweis: null, gesperrt: false } };
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -817,7 +829,7 @@ async function faelligOhneEntwurf(pool: Pool, tenantId: string, actorId: string,
     if (lead.status === "pausiert") {
       const wach = aufwecken(strecke, lead, heute);
       if (!wach) continue;
-      await pool.query(`UPDATE "KontaktLead" SET "status" = 'aktiv', "stand" = $3::jsonb, "pausiertBis" = NULL, "stoppGrund" = NULL, "updatedAt" = NOW() WHERE "tenantId" = $1 AND "id" = $2 AND "status" = 'pausiert'`, [tenantId, lead.id, JSON.stringify(wach.stand)]);
+      await pool.query(`UPDATE "KontaktLead" SET "status" = $4, "stand" = $3::jsonb, "pausiertBis" = NULL, "stoppGrund" = $5, "updatedAt" = NOW() WHERE "tenantId" = $1 AND "id" = $2 AND "status" = 'pausiert'`, [tenantId, lead.id, JSON.stringify(wach.stand), wach.status, wach.stoppGrund]);
       lead = { ...lead, ...wach };
     }
     for (const f of faelligeStufen(strecke, lead, heute)) {

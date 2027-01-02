@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import L from "../src/lib/kontaktstrecke/logik.ts";
 import T from "../src/lib/kontaktstrecke/typen.ts";
-const { aktivieren, arbeitstagePlus, aufwecken, faelligeStufen, fortschreiben, interesseAus, istArbeitstag, naechsterArbeitstag, pruefeStufen, wochentag, heuteBerlin } = L;
+const { aktivieren, arbeitstagePlus, aufwecken, faelligNach, faelligeStufen, fortschreiben, interesseAus, istArbeitstag, naechsterArbeitstag, pruefeStufen, wochentag, heuteBerlin } = L;
 const { StreckeEingabe } = T;
 
 let fehler = 0;
@@ -121,6 +121,100 @@ pruefe("Nie angenommene Anfrage blockiert den Abschluss nicht", () => {
   let x = { ...neu(), stand: aktivieren(lang, {}, "2026-12-14") };
   for (const m of [{ kanal: "mail", ereignis: "gesendet" }, { kanal: "linkedin", ereignis: "angefragt" }, { kanal: "brief", ereignis: "uebergeben" }, { kanal: "telefon", ereignis: "ergebnis", ergebnis: "erreicht" }]) x = schritt(lang, x, m, "2026-12-14").lead;
   assert.equal(x.status, "abgeschlossen");
+});
+
+console.log("Kalendertage, Annahme, fehlende Angaben (PM-2027-0137)");
+// Erst vernetzen; nach sieben Kalendertagen ohne Annahme kommen die anderen Kanaele dran.
+const vernetzt = {
+  arbeitstage: MO_FR, wirkungen: null, abwesenheitTage: null, optionen: { annahmeHaeltAn: true },
+  stufen: [
+    { id: "vernetzen", name: "Vernetzen", kanal: "linkedin", ausfuehrung: "mensch", nach: null, warteTage: 0, erledigtDurch: ["angefragt"], ohneAngabe: "warten" },
+    { id: "brief", name: "Brief", kanal: "brief", ausfuehrung: "ava", nach: "vernetzen", warteTage: 7, warteArt: "kalendertage" },
+    { id: "anruf", name: "Anruf", kanal: "telefon", ausfuehrung: "mensch", nach: "brief", warteTage: 4 },
+  ],
+};
+const mitNachricht = { ...vernetzt, stufen: [...vernetzt.stufen, { id: "nachricht", name: "Nachricht", kanal: "linkedin", ausfuehrung: "mensch", nach: "vernetzen", warteTage: 1, ausloeser: "angenommen", erledigtDurch: ["gesendet"] }] };
+const angefragt = (s = vernetzt) => schritt(s, { ...neu(), stand: aktivieren(s, {}, "2026-12-14") }, { kanal: "linkedin", ereignis: "angefragt" }, "2026-12-14").lead;
+pruefe("Sieben Kalendertage zaehlen ab dem Versand; endet die Frist am Wochenende, am naechsten Arbeitstag", () => {
+  assert.equal(angefragt().stand.brief.faelligAb, "2026-12-21");
+  assert.equal(faelligNach("2026-12-14", { warteTage: 7 }, MO_FR), "2026-12-23", "ohne Angabe: Arbeitstage");
+  assert.equal(faelligNach("2026-12-12", { warteTage: 7, warteArt: "kalendertage" }, MO_FR), "2026-12-21", "Samstag + 7 = Samstag, also Montag");
+  // Der Dienst meldet spaeter, was vor acht Tagen gesendet wurde: Die Frist laeuft ab dem Versand.
+  const f = schritt(vernetzt, { ...neu(), stand: aktivieren(vernetzt, {}, "2026-12-14") }, { kanal: "linkedin", ereignis: "angefragt", zeitpunkt: "2026-12-14T09:00:00Z" }, "2026-12-22");
+  assert.equal(f.lead.stand.brief.faelligAb, "2026-12-21");
+  assert.deepEqual(faelligeStufen(vernetzt, f.lead, "2026-12-22").map((x) => x.stufe.id), ["brief"]);
+});
+pruefe("Annahme haelt die anderen Kanaele an; nichts mehr offen, also abgeschlossen mit diesem Grund", () => {
+  const f = schritt(vernetzt, angefragt(), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16");
+  assert.equal(f.wirkung, "kanaele_angehalten"); assert.equal(f.hinweis, "Angehalten: „Brief“, „Anruf“.");
+  assert.deepEqual([f.lead.status, f.lead.stoppGrund], ["abgeschlossen", "Kontaktanfrage angenommen"]);
+  assert.deepEqual(f.lead.stand.brief, { faelligAb: "2026-12-21", uebersprungenAm: "2026-12-16", grund: "Kontaktanfrage angenommen" });
+  assert.equal(f.lead.stand.anruf.faelligAb, undefined, "angehalten, nicht nachgerueckt");
+  assert.equal(f.lead.stand.vernetzen.erledigtAm, "2026-12-14", "der Verlauf bleibt");
+});
+pruefe("Der eigene Kanal laeuft nach der Annahme weiter", () => {
+  let f = schritt(mitNachricht, angefragt(mitNachricht), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16");
+  assert.equal(f.lead.status, "aktiv"); assert.equal(f.lead.stand.nachricht.faelligAb, "2026-12-17"); assert.ok(f.lead.stand.brief.uebersprungenAm);
+  f = schritt(mitNachricht, f.lead, { kanal: "linkedin", ereignis: "gesendet" }, "2026-12-17");
+  assert.deepEqual([f.lead.status, f.lead.stoppGrund], ["abgeschlossen", "Alle Stufen durchlaufen"]);
+});
+pruefe("Im selben Kanal rueckt nach, was auf einen angehaltenen Schritt gewartet hat", () => {
+  const s = { ...vernetzt, stufen: [...vernetzt.stufen, { id: "inmail", name: "InMail", kanal: "linkedin", ausfuehrung: "mensch", nach: "brief", warteTage: 2, erledigtDurch: ["gesendet"] }] };
+  const f = schritt(s, angefragt(s), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16");
+  assert.equal(f.lead.status, "aktiv"); assert.equal(f.lead.stand.inmail.faelligAb, "2026-12-18");
+});
+pruefe("Spaete Annahme, der Brief ist raus und der Anruf vorbereitet: Erledigtes bleibt, der Anruf entfaellt mit Hinweis", () => {
+  let l = schritt(vernetzt, angefragt(), { kanal: "brief", ereignis: "uebergeben" }, "2026-12-21").lead;
+  l = schritt(vernetzt, l, { kanal: "telefon", ereignis: "entwurf" }, "2026-12-25").lead;
+  const f = schritt(vernetzt, l, { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-28");
+  assert.equal(f.lead.stand.brief.erledigtAm, "2026-12-21"); assert.equal(f.lead.stand.anruf.uebersprungenAm, "2026-12-28");
+  assert.match(f.hinweis, /Schon vorbereitet und nicht mehr auszuführen: „Anruf“/);
+  assert.deepEqual(faelligeStufen(vernetzt, f.lead, "2026-12-28"), []);
+});
+pruefe("Ohne den Zusatz laufen die anderen Kanaele weiter wie bisher", () => {
+  const ohne = { ...vernetzt, optionen: {} };
+  const f = schritt(ohne, angefragt(ohne), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16");
+  assert.deepEqual([f.wirkung, f.lead.status, f.lead.stand.brief.uebersprungenAm], [null, "aktiv", undefined]);
+});
+pruefe("Annahme ohne gemeldeten Versand belegt die Anfrage", () => {
+  const f = schritt(vernetzt, { ...neu(), stand: aktivieren(vernetzt, {}, "2026-12-14") }, { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16");
+  assert.equal(f.lead.stand.vernetzen.erledigtAm, "2026-12-16"); assert.equal(f.lead.status, "abgeschlossen");
+  const ohne = { ...vernetzt, optionen: {} };
+  assert.equal(schritt(ohne, { ...neu(), stand: aktivieren(ohne, {}, "2026-12-14") }, { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-14").lead.stand.brief.faelligAb, "2026-12-21");
+});
+pruefe("Stand der Lead wegen des Briefs in der Pruefliste, erledigt die Annahme auch das; eine unklare Antwort bleibt dort", () => {
+  const liste = (grund) => ({ ...angefragt(), status: "pruefliste", stoppGrund: grund });
+  assert.equal(schritt(vernetzt, liste("Brief: Keine vollständige Anschrift der Firma bekannt."), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-22").lead.status, "abgeschlossen");
+  const f = schritt(vernetzt, liste("Antwort: unklar"), { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-22").lead;
+  assert.deepEqual([f.status, f.stoppGrund, Boolean(f.stand.brief.uebersprungenAm)], ["pruefliste", "Antwort: unklar", true]);
+});
+pruefe("Annahme waehrend der Pause: Nach der Pause ist der Lead fertig statt fuer immer offen", () => {
+  const f = schritt(vernetzt, { ...angefragt(), status: "pausiert", pausiertBis: "2027-01-11", stoppGrund: "Antwort: spaeter" }, { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-16").lead;
+  assert.equal(f.status, "pausiert");
+  assert.equal(aufwecken(vernetzt, f, "2027-01-11").status, "abgeschlossen");
+});
+pruefe("Beendeter Lead: Die Annahme aendert nichts; wartet noch die Nachricht darauf, geht es weiter", () => {
+  const ende = { ...angefragt(), status: "gestoppt", stoppGrund: "Antwort: absage" };
+  assert.equal(schritt(vernetzt, ende, { kanal: "linkedin", ereignis: "angenommen" }, "2026-12-28").lead.status, "gestoppt");
+  const fertig = (s, grund) => { let l = angefragt(s); l = schritt(s, l, { kanal: "brief", ereignis: "uebergeben" }, "2026-12-21").lead; l = schritt(s, l, { kanal: "telefon", ereignis: "ergebnis", ergebnis: "erreicht" }, "2026-12-28").lead; assert.equal(l.status, "abgeschlossen"); return grund ? { ...l, stoppGrund: grund } : l; };
+  const f = schritt(mitNachricht, fertig(mitNachricht), { kanal: "linkedin", ereignis: "angenommen" }, "2027-01-04").lead;
+  assert.deepEqual([f.status, f.stoppGrund, f.stand.nachricht.faelligAb], ["aktiv", null, "2027-01-05"]);
+  assert.equal(schritt(mitNachricht, fertig(mitNachricht, "Termin vereinbart"), { kanal: "linkedin", ereignis: "angenommen" }, "2027-01-04").lead.status, "abgeschlossen");
+  assert.equal(schritt(vernetzt, fertig(vernetzt), { kanal: "linkedin", ereignis: "angenommen" }, "2027-01-04").lead.status, "abgeschlossen");
+});
+pruefe("Fehlt das Profil, wartet der Lead: taeglich einmal nachsehen, dann geht es normal weiter", () => {
+  const warten = { kanal: "linkedin", ereignis: "wartet", stufe: "vernetzen", notiz: "Kein LinkedIn-Profil bekannt." };
+  let l = schritt(vernetzt, { ...neu(), stand: aktivieren(vernetzt, {}, "2026-12-14") }, warten, "2026-12-14").lead;
+  assert.equal(l.status, "aktiv"); assert.deepEqual(l.stand.vernetzen, { faelligAb: "2026-12-14", wartetSeit: "2026-12-14", geprueftAm: "2026-12-14", grund: "Kein LinkedIn-Profil bekannt." });
+  assert.equal(l.stand.brief, undefined, "die anderen Kanaele beginnen nicht");
+  assert.deepEqual(faelligeStufen(vernetzt, l, "2026-12-14"), []); assert.equal(faelligeStufen(vernetzt, l, "2026-12-15").length, 1);
+  l = schritt(vernetzt, l, warten, "2026-12-15").lead;
+  assert.deepEqual([l.stand.vernetzen.wartetSeit, l.stand.vernetzen.geprueftAm], ["2026-12-14", "2026-12-15"]);
+  l = schritt(vernetzt, l, { kanal: "linkedin", ereignis: "entwurf", stufe: "vernetzen" }, "2026-12-16").lead;
+  assert.deepEqual(l.stand.vernetzen, { faelligAb: "2026-12-14", vorbereitetAm: "2026-12-16" });
+  l = schritt(vernetzt, l, warten, "2026-12-17").lead;
+  assert.equal(l.stand.vernetzen.wartetSeit, undefined, "Vorbereitetes wartet nicht mehr auf Angaben");
+  assert.equal(schritt(vernetzt, l, { kanal: "linkedin", ereignis: "angefragt" }, "2026-12-17").lead.stand.brief.faelligAb, "2026-12-24");
 });
 
 console.log("Antworten und Stopp");

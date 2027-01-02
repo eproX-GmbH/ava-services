@@ -49,6 +49,10 @@ export type StrukturierterInhalt = {
   lastRegisterEntry: string | null;
   lastRegisterModification: string | null;
   managingDirectors: SiGeschaeftsfuehrer[];
+  /** Woraus gelesen wurde: strukturierter Inhalt (si) oder chronologischer Abdruck (cd). */
+  quelle?: "si" | "cd";
+  /** Nur beim Abdruck: Der Leser konnte jede Person und jede Eintragung zuordnen (cd-parser.ts). */
+  vollstaendig?: boolean;
 };
 
 /** Hoechstgroesse einer SI-Datei; echte Auszuege liegen bei 10 bis 200 KB. */
@@ -186,6 +190,7 @@ export function parseStrukturierterInhalt(xml: string, erwarteterName?: string):
     lastRegisterEntry: isoDatum(text(suche(baum, "tns:letzteEintragung"))),
     lastRegisterModification: isoDatum(text(suche(baum, "tns:aenderungsdatum"))),
     managingDirectors: managingDirectors.slice(0, 200),
+    quelle: "si",
   };
 }
 

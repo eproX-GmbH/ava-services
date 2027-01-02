@@ -2,11 +2,12 @@
 // AVA baut Workflows im Chat; hier: Ueberblick, starten, pausieren,
 // Freigaben entscheiden, in den Editor wechseln.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { unvollstaendigKurz, unvollstaendigText, zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowListEntry, type WorkflowOffeneFirma, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
+import { unvollstaendigKurz, unvollstaendigText, zielVerfehltText, type OrgWorkflowRow, type WorkflowApproval, type WorkflowExecution, type WorkflowImportVorschau, type WorkflowListEntry, type WorkflowOffeneFirma, type WorkflowProgressFrame, type WorkflowTrigger, type WorkflowZiel } from "../../../shared/workflow-types";
 import { ArrowRightIcon, PlayIcon, TriggerIcon } from "../components/workflow-icons";
+import { bestaetigen } from "../components/Bestaetigung";
 
 const TAGE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 
@@ -179,6 +180,54 @@ export function FirmenAuswahl({
   );
 }
 
+/** Inhalt des Dialogs vor dem Import: was der Workflow tut, was er braucht, was fest darin steht. */
+export function ImportVorschau({ v }: { v: WorkflowImportVorschau }): JSX.Element {
+  const schreibend = v.schritte.filter((s) => s.schreibt && !s.aus).length;
+  const punkte = [...v.voraussetzungen, ...v.angaben, ...v.maengel];
+  return (
+    <div className="wf-import">
+      <div className="wf-import__inhalt">
+        {v.beschreibung && <p>{v.beschreibung}</p>}
+        <dl className="wf-import__eckdaten">
+          <dt>Auslöser</dt>
+          <dd>
+            {triggerText(v.ausloeser)}
+            {v.pausiert ? " (bleibt pausiert, bis du ihn einschaltest)" : ""}
+          </dd>
+          <dt>Schritte</dt>
+          <dd>
+            <ol className="wf-import__schritte">
+              {v.schritte.map((s, i) => (
+                <li key={i}>
+                  {s.name}
+                  {s.aus ? <span className="muted"> · abgeschaltet</span> : s.schreibt ? <span className="muted"> · schreibt</span> : null}
+                </li>
+              ))}
+            </ol>
+          </dd>
+          {v.weitere.length > 0 && (
+            <>
+              <dt>Dazu</dt>
+              <dd>{v.weitere.join(", ")}</dd>
+            </>
+          )}
+        </dl>
+        {punkte.length > 0 && (
+          <div className="wf-import__hinweise">
+            <strong>Darauf achten</strong>
+            <ul>
+              {punkte.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <p>{schreibend > 0 ? "Schreibende Schritte fragen dich bei jedem Lauf, bis du sie freigibst. " : ""}Importiere nur Dateien von Personen, denen du vertraust.</p>
+    </div>
+  );
+}
+
 export function Workflows(): JSX.Element {
   const [rows, setRows] = useState<WorkflowListEntry[]>([]);
   const [approvals, setApprovals] = useState<WorkflowApproval[]>([]);
@@ -269,6 +318,44 @@ export function Workflows(): JSX.Element {
     }
   };
 
+  const exportieren = async (row: WorkflowListEntry): Promise<void> => {
+    setBusy(row.id);
+    try {
+      const r = await window.api.workflows.exportieren(row.id);
+      if (r.abgebrochen) return;
+      const hinweise = r.hinweise ?? [];
+      setNotice(
+        r.error ??
+          `„${row.name}“ gespeichert: ${r.pfad}. Zugänge, Läufe und Freigaben sind nicht in der Datei.${hinweise.length > 0 ? ` Prüfe vor dem Weitergeben: ${hinweise.join(" ")}` : ""}`,
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const dateiRef = useRef<HTMLInputElement>(null);
+  const importieren = async (datei: File | undefined): Promise<void> => {
+    if (!datei) return;
+    setNotice(null);
+    try {
+      const text = await datei.text();
+      const p = await window.api.workflows.importPruefen(text);
+      if (!p.vorschau) {
+        setNotice(p.error ?? "Die Datei ließ sich nicht lesen.");
+        return;
+      }
+      if (!(await bestaetigen({ titel: `Workflow „${p.vorschau.name}“ importieren?`, text: <ImportVorschau v={p.vorschau} />, bestaetigen: "Importieren" }))) return;
+      const r = await window.api.workflows.importieren(text);
+      setNotice(
+        r.error ??
+          `Importiert: ${(r.angelegt ?? []).map((n) => `„${n}“`).join(", ")}. ${p.vorschau.pausiert ? "Der Auslöser ist pausiert; mit dem Schalter „aktiv“ schaltest du ihn ein." : "Du startest ihn mit „Jetzt ausführen“."} Probiere ihn zuerst mit „Trockenlauf“ aus.`,
+      );
+      void reload();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const decide = async (a: WorkflowApproval, approved: boolean, immer = false): Promise<void> => {
     setBusy(a.id);
     try {
@@ -296,6 +383,20 @@ export function Workflows(): JSX.Element {
           <Link to="/chat" className="proc-toggle">
             Im Chat bauen
           </Link>
+          <button type="button" className="proc-toggle" onClick={() => dateiRef.current?.click()} title="Workflow-Datei (JSON) einer anderen AVA übernehmen">
+            Importieren
+          </button>
+          <input
+            ref={dateiRef}
+            type="file"
+            hidden
+            accept=".json,application/json"
+            onChange={(e) => {
+              const datei = e.target.files?.[0];
+              e.target.value = "";
+              void importieren(datei);
+            }}
+          />
           <button type="button" className="proc-toggle" onClick={() => void reload()}>
             Aktualisieren
           </button>
@@ -516,6 +617,9 @@ export function Workflows(): JSX.Element {
                     Mit Organisation teilen
                   </button>
                 )}
+                <button type="button" className="wf-textknopf" disabled={busy === w.id} onClick={() => void exportieren(w)} title="Als JSON-Datei speichern, z. B. für AVA-Nutzer außerhalb deiner Organisation">
+                  Exportieren
+                </button>
                 <button type="button" className="wf-textknopf wf-textknopf--gefahr" onClick={() => void remove(w)}>
                   Löschen
                 </button>

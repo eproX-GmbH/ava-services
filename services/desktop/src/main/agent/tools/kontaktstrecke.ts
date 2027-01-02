@@ -8,7 +8,7 @@ import { defineTool, userDeclined } from "../define-tool";
 import type { GatewayClient } from "../gateway-client";
 import type { Tool } from "../types";
 import { StreckenClient, gatewayText, type StreckeEingabe } from "../../kontaktstrecke/client";
-import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, streckeErklaeren } from "../../kontaktstrecke/erklaeren";
+import { STATUS_TEXT, ereignisName, kanalName, klasseName, leadKurz, ohneAngabe, streckeErklaeren } from "../../kontaktstrecke/erklaeren";
 import { wegeText, type LeadWege } from "../../kontaktstrecke/lead-wege";
 import { leadsDerFirma, type StreckenLeadMitVerlauf } from "../../../shared/kontaktstrecke-ansicht";
 import { eintragDerPerson } from "../../../shared/kontaktstrecke-person";
@@ -33,10 +33,12 @@ const stufeSchema = yup.object({
   ausfuehrung: yup.string().oneOf(["mensch", "ava"]).required(),
   nach: kurzname().nullable().defined(),
   warteTage: yup.number().integer().min(0).max(365).required(),
+  warteArt: yup.string().oneOf(["arbeitstage", "kalendertage"]).optional(),
   ausloeser: kurzname().optional(),
   erledigtDurch: yup.array().of(kurzname().required()).max(10).optional(),
   braucht: yup.array().of(yup.string().oneOf([...STUFEN_BEDARF]).required()).max(4).optional(),
   optional: yup.boolean().optional(),
+  ohneAngabe: yup.string().oneOf(["pruefliste", "auslassen", "warten"]).optional(),
   grundlagePflicht: yup.boolean().optional(),
   workflowId: yup.string().trim().max(80).optional(),
   dienstVorlageId: yup.string().trim().min(1).max(120).optional(),
@@ -260,8 +262,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     summary: "Kontaktstrecke anlegen oder ändern: Schritte, Kanäle, Wartezeiten, Pflichtkriterien, Bewertung, Tagesziel",
     category: "strecke",
     description:
-      "Legt eine Kontaktstrecke an oder ändert sie (mit streckeId). Eine Strecke ist frei aufgebaut: beliebig viele Schritte, jeder mit Kanal (mail, linkedin, brief, telefon oder ein eigener Kurzname), Vorgänger (nach; null = beginnt mit der Aufnahme; mehrere Schritte mit demselben Vorgänger laufen nebeneinander), Wartezeit in Arbeitstagen und wer handelt " +
-      "(ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), optional (auslassen, wenn etwas fehlt), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen, dienstVorlageId (Kennung eines Briefs, der beim Versanddienst angelegt ist; dann verschickt der Dienst diesen nach Freigabe, und AVA schreibt keinen eigenen; bei Versendio nötig, Kennung vom Nutzer erfragen). " +
+      "Legt eine Kontaktstrecke an oder ändert sie (mit streckeId). Eine Strecke ist frei aufgebaut: beliebig viele Schritte, jeder mit Kanal (mail, linkedin, brief, telefon oder ein eigener Kurzname), Vorgänger (nach; null = beginnt mit der Aufnahme; mehrere Schritte mit demselben Vorgänger laufen nebeneinander), Wartezeit (warteTage; Arbeitstage oder mit warteArt Kalendertage) und wer handelt " +
+      "(ausfuehrung 'mensch' = AVA bereitet vor, der Mensch führt aus und bestätigt; 'ava' = AVA führt nach Freigabe genau dieser Fassung aus). Optional je Schritt: ausloeser (Ereignis im selben Kanal, das den Schritt fällig macht, z. B. 'angenommen'), erledigtDurch (Ereignisse, die ihn erledigen), braucht (email, linkedin, telefon, anschrift), ohneAngabe (was geschieht, wenn eine benötigte Angabe wie das LinkedIn-Profil fehlt: pruefliste = Standard, auslassen = weiter mit den folgenden Schritten, warten = der Lead bleibt an diesem Schritt, AVA sieht jeden Arbeitstag nach), grundlagePflicht (nur mit dokumentierter Kontaktgrundlage), wiederholungen, dienstVorlageId (Kennung eines Briefs, der beim Versanddienst angelegt ist; dann verschickt der Dienst diesen nach Freigabe, und AVA schreibt keinen eigenen; bei Versendio nötig, Kennung vom Nutzer erfragen). " +
       "Kriterien sind Regeln über Felder (feld, vergleich, wert, muss); welche Felder es gibt, zeigt strecke_felder. Scoring: Dimensionen mit Gewicht und Formel (Ergebnis 0 bis 1). wirkungen: was eine Antwortklasse bewirkt (nichts, stoppen, pausieren, verschieben, pruefliste); ein Widerspruch sperrt immer. " +
       "Beim Ändern (streckeId) nur angeben, was sich ändert; alles nicht Genannte bleibt. Listen wie stufen und kriterien dabei immer vollständig (vorher mit strecken und streckeId lesen). Für eine neue Strecke name und stufen angeben. " +
       "Sollen neue Leads nur aus einem Workflow oder von Hand kommen: zufuhr=null. Erst mit dem Nutzer klären, wie sein Ablauf läuft; nichts annehmen, was er nicht gesagt hat. Danach strecke_erklaeren aufrufen.",
@@ -283,11 +285,13 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
               kanal: { type: "string" },
               ausfuehrung: { type: "string", enum: ["mensch", "ava"] },
               nach: { type: ["string", "null"], description: "id des Vorgängers oder null" },
-              warteTage: { type: "integer", description: "Arbeitstage nach dem Vorgänger" },
+              warteTage: { type: "integer", description: "Tage nach dem Vorgänger" },
+              warteArt: { type: "string", enum: ["arbeitstage", "kalendertage"], description: "Ohne Angabe Arbeitstage. Nennt der Nutzer eine Woche oder Kalendertage: kalendertage" },
               ausloeser: { type: "string" },
               erledigtDurch: { type: "array", items: { type: "string" } },
               braucht: { type: "array", items: { type: "string", enum: [...STUFEN_BEDARF] } },
-              optional: { type: "boolean" },
+              ohneAngabe: { type: "string", enum: ["pruefliste", "auslassen", "warten"] },
+              optional: { type: "boolean", description: "Ältere Schreibweise für ohneAngabe 'auslassen'" },
               grundlagePflicht: { type: "boolean" },
               dienstVorlageId: { type: "string", description: "Kennung des beim ausführenden Dienst angelegten Briefs" },
               wiederholungen: { type: "integer" },
@@ -309,8 +313,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         },
         optionen: {
           type: "object",
-          description: "Zuschaltbare Zusätze, Standard aus. linkedinBeobachten=true: Leads der laufenden Strecke kommen in die LinkedIn-Watchlist (neue Beiträge und Kommentare werden gemeldet) und beim Ende der Strecke wieder heraus. Das verursacht Kosten beim LinkedIn-Abruf und läuft nur mit gesetztem Monatslimit; nur einschalten, wenn der Nutzer es ausdrücklich will. Nicht genannt = bleibt, wie es ist.",
-          properties: { linkedinBeobachten: { type: "boolean" } },
+          description: "Zuschaltbare Zusätze, Standard aus. annahmeHaeltAn=true: Nimmt die Person die Kontaktanfrage an (auch später noch), werden die offenen Schritte der anderen Kanäle (Brief, Anruf, …) für sie angehalten; Schritte im selben Kanal laufen weiter. linkedinBeobachten=true: Leads der laufenden Strecke kommen in die LinkedIn-Watchlist (neue Beiträge und Kommentare werden gemeldet) und beim Ende der Strecke wieder heraus. Das verursacht Kosten beim LinkedIn-Abruf und läuft nur mit gesetztem Monatslimit; nur einschalten, wenn der Nutzer es ausdrücklich will. Nicht Genanntes bleibt, wie es ist.",
+          properties: { annahmeHaeltAn: { type: "boolean" }, linkedinBeobachten: { type: "boolean" } },
         },
         zufuhr: {
           type: ["object", "null"],
@@ -333,7 +337,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
       wirkungen: yup.object(Object.fromEntries(ANTWORT_KLASSEN.filter((k) => k !== "widerspruch").map((k) => [k, yup.string().oneOf([...WIRKUNGEN]).optional()]))).default(undefined).optional(),
       abwesenheitTage: yup.number().integer().min(1).max(60).nullable().optional(),
       ansprechpartner: yup.string().oneOf(["register", "kontakte"]).optional(),
-      optionen: yup.object({ linkedinBeobachten: yup.boolean().optional() }).default(undefined).optional(),
+      optionen: yup.object({ annahmeHaeltAn: yup.boolean().optional(), linkedinBeobachten: yup.boolean().optional() }).default(undefined).optional(),
       zufuhr: yup
         .object({
           art: yup.string().oneOf(["register"]).required(),
@@ -378,6 +382,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
           neu.beschreibung !== undefined && alt ? "Beschreibung: geändert" : "",
           neu.zufuhr ? `Neue Kandidaten: Registerfirmen im Umkreis von ${neu.zufuhr.radiusKm} km um ${neu.zufuhr.near}` : neu.zufuhr === null ? "Neue Kandidaten: keine eigene Suche, nur über einen Workflow oder von Hand" : "",
           anzuhalten.length > 0 ? `Angehalten wird: ${anzuhalten.map((w) => `„${w.name}“`).join(", ")}` : "",
+          neu.optionen?.annahmeHaeltAn ? "Kontaktanfrage angenommen: offene Schritte der anderen Kanäle werden angehalten" : neu.optionen?.annahmeHaeltAn === false && alt ? "Kontaktanfrage angenommen: die anderen Kanäle laufen weiter" : "",
           neu.optionen?.linkedinBeobachten ? "LinkedIn: Leads der laufenden Strecke werden beobachtet (Abrufkosten, nur mit Monatslimit)" : neu.optionen?.linkedinBeobachten === false && alt ? "LinkedIn: Leads werden nicht beobachtet" : "",
         ].filter(Boolean);
         const v = await c.ui.confirmAction(
@@ -1095,9 +1100,14 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     preview: (r) => ("error" in r ? `Fehler: ${r.error}` : "userDeclined" in r ? "verworfen" : `${r.mitEinsicht.length} mit Einsicht`),
   });
 
-  /** Stufe auslassen oder, wenn sie nicht optional ist, den Lead in die Pruefliste legen. */
-  async function lasseAus(lead: KontaktLead, stufe: StreckenStufe, grund: string, signal: AbortSignal): Promise<{ weiter: boolean; ausgelassen?: boolean; pruefliste?: boolean; grund: string; hinweis: string }> {
-    if (stufe.optional) {
+  /** Eine Voraussetzung fehlt: je nach Einstellung der Stufe auslassen, warten oder den Lead in die Pruefliste legen. */
+  async function lasseAus(lead: KontaktLead, stufe: StreckenStufe, grund: string, signal: AbortSignal): Promise<{ weiter: boolean; ausgelassen?: boolean; wartet?: boolean; pruefliste?: boolean; grund: string; hinweis: string }> {
+    const dann = ohneAngabe(stufe);
+    if (dann === "warten") {
+      await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "wartet", stufe: stufe.id, notiz: grund }, signal);
+      return { weiter: false, wartet: true, grund, hinweis: `„${stufe.name}“ wartet, bis die Angabe da ist. Ich sehe am nächsten Arbeitstag wieder nach; der Lead bleibt in der Strecke.` };
+    }
+    if (dann === "auslassen") {
       await client.melde(lead.id, { kanal: stufe.kanal, ereignis: "uebersprungen", stufe: stufe.id, notiz: grund }, signal);
       return { weiter: false, ausgelassen: true, grund, hinweis: `„${stufe.name}“ wurde ausgelassen; die folgenden Schritte laufen weiter.` };
     }
@@ -1105,8 +1115,8 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     return { weiter: false, pruefliste: true, grund, hinweis: "Der Lead steht jetzt in der Prüfliste." };
   }
 
-  /** Warum die Stufe bei diesem Lead gerade nicht vorzubereiten ist; null = sie ist dran. */
-  function nichtDran(x: StreckenLeadMitVerlauf, stufeId: string): string | null {
+  /** Warum die Stufe bei diesem Lead gerade nicht vorzubereiten ist; null = sie ist dran. `genau` = der Lead ist ausdruecklich genannt, dann zaehlt auch eine zweite Nachschau am selben Tag. */
+  function nichtDran(x: StreckenLeadMitVerlauf, stufeId: string, genau = false): string | null {
     const { lead, strecke } = x;
     if (!strecke) return "Die Firma ist in keiner Strecke.";
     if (!strecke.stufen.some((s) => s.id === stufeId)) return `Die Strecke „${strecke.name}“ hat keine Stufe „${stufeId}“.`;
@@ -1116,6 +1126,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     if (st?.erledigtAm || st?.uebersprungenAm) return "Die Stufe ist schon erledigt.";
     if (st?.vorbereitetAm) return "Die Stufe ist schon vorbereitet und wartet auf den Menschen.";
     if (!st?.faelligAb || st.faelligAb > heuteBerlin()) return "Die Stufe ist noch nicht dran.";
+    if (st.wartetSeit && st.geprueftAm === heuteBerlin() && !genau) return `Die Stufe wartet und wurde heute schon geprüft. ${st.grund ?? ""}`.trim();
     return null;
   }
 
@@ -1125,7 +1136,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     category: "strecke",
     description:
       "Für Abläufe, die eine Stufe einer Kontaktstrecke vorbereiten: prüft für die Firma, ob die Stufe jetzt dran und noch nicht vorbereitet ist (laufen mehrere Personen der Firma, ist je Aufruf eine an der Reihe), ob eine Kontaktsperre besteht und, wenn die Stufe es verlangt, ob eine Kontaktgrundlage für den Kanal dokumentiert ist. " +
-      "Liefert `weiter` (true/false), den Lead, den Ansprechpartner, die Art des Entwurfs (`art` für ansprache_vorbereiten) und bei Briefen die Anschrift. Bei `weiter: false` nichts vorbereiten. Fehlt die Kontaktgrundlage, wird die Stufe ausgelassen (wenn sie optional ist) oder der Lead kommt in die Prüfliste.",
+      "Liefert `weiter` (true/false), den Lead, den Ansprechpartner, die Art des Entwurfs (`art` für ansprache_vorbereiten) und bei Briefen die Anschrift. Bei `weiter: false` nichts vorbereiten. Fehlt die Kontaktgrundlage, geschieht, was an der Stufe eingestellt ist: auslassen, warten oder der Lead kommt in die Prüfliste.",
     parameters: { type: "object", properties: { companyId: { type: "string" }, stufe: { type: "string", description: "id der Stufe" }, streckeId: { type: "string", description: "Nur Leads dieser Strecke" }, leadId: { type: "string", description: "Genau dieser Lead; ohne Angabe die nächste Person der Firma, bei der die Stufe dran ist" } }, required: ["companyId", "stufe"] },
     schema: yup.object({ companyId: yup.string().trim().required(), stufe: kurzname().required(), streckeId: yup.string().trim().optional(), leadId: yup.string().trim().optional() }),
     run: async (args, c) => {
@@ -1133,7 +1144,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         const r = await client.leadZuFirma(args.companyId, c.signal);
         const alle = leadsDerFirma(r).filter((x) => (!args.leadId || x.lead.id === args.leadId) && (!args.streckeId || x.lead.streckeId === args.streckeId));
         if (alle.length === 0) return { weiter: false, grund: !r.lead && r.vorhanden ? "Der Lead gehört einem anderen Mitglied." : "Die Firma ist in keiner Strecke." };
-        const dran = alle.filter((x) => nichtDran(x, args.stufe) === null);
+        const dran = alle.filter((x) => nichtDran(x, args.stufe, Boolean(args.leadId)) === null);
         const gewaehlt = reihum(`stufe:${args.stufe}`, dran);
         const stufe = gewaehlt?.strecke?.stufen.find((s) => s.id === args.stufe);
         if (!gewaehlt || !stufe) return { weiter: false, grund: nichtDran(alle[0]!, args.stufe) ?? "Die Stufe ist noch nicht dran." };
@@ -1176,7 +1187,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     name: "strecke_stufe_auslassen",
     summary: "Stufe einer Kontaktstrecke auslassen, weil etwas fehlt (z. B. keine Adresse, kein Profil)",
     category: "strecke",
-    description: "Für Abläufe: lässt eine Stufe für einen Lead aus, weil eine Voraussetzung fehlt (z. B. keine nutzbare Mail-Adresse, kein LinkedIn-Profil). Ist die Stufe als optional eingestellt, laufen die folgenden Schritte weiter; sonst kommt der Lead mit dem Grund in die Prüfliste. `grund` in einem Satz für den Nutzer.",
+    description: "Für Abläufe: lässt eine Stufe für einen Lead aus, weil eine Voraussetzung fehlt (z. B. keine nutzbare Mail-Adresse, kein LinkedIn-Profil). Was dann geschieht, ist an der Stufe eingestellt (ohneAngabe): auslassen und weiter, warten und am nächsten Arbeitstag wieder nachsehen, sonst kommt der Lead mit dem Grund in die Prüfliste. `grund` in einem Satz für den Nutzer.",
     parameters: { type: "object", properties: { companyId: { type: "string" }, leadId: { type: "string", description: "Der Lead aus strecke_stufe_beginnen" }, stufe: { type: "string" }, grund: { type: "string" } }, required: ["companyId", "stufe", "grund"] },
     schema: yup.object({ companyId: yup.string().trim().required(), leadId: yup.string().trim().optional(), stufe: kurzname().required(), grund: yup.string().trim().min(3).max(200).required() }),
     run: async (args, c) => {
@@ -1194,7 +1205,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
         return fehler(err);
       }
     },
-    preview: (r) => ("error" in r ? `Fehler: ${String(r.error)}` : (r as { ausgelassen?: boolean }).ausgelassen ? "ausgelassen" : "in der Prüfliste"),
+    preview: (r) => ("error" in r ? `Fehler: ${String(r.error)}` : (r as { ausgelassen?: boolean }).ausgelassen ? "ausgelassen" : (r as { wartet?: boolean }).wartet ? "wartet auf eine Angabe" : "in der Prüfliste"),
   });
 
   /**

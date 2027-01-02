@@ -204,6 +204,21 @@ export class AlertsStore {
   }
 
   /**
+   * Meldungen zurueckziehen, deren Ereignis sich als falsch erwiesen hat (2027-01-02: ein
+   * Lesefehler am Registerblatt meldete jemanden als ausgeschieden). Sie verschwinden wie
+   * verworfene aus der Liste und bleiben zur Nachvollziehbarkeit auf der Platte.
+   */
+  zurueckziehen(sourceRefs: Iterable<string>): number {
+    const all = this.loadCache();
+    const jetzt = new Date().toISOString();
+    const offen = [...new Set(sourceRefs)].map((r) => this.bySourceRef.get(r)).filter((i): i is number => i !== undefined && all[i]?.dismissedAt === null);
+    if (offen.length === 0) return 0;
+    const weg = new Set(offen);
+    this.rewrite(all.map((a, i) => (weg.has(i) ? { ...a, dismissedAt: jetzt, seenAt: a.seenAt ?? jetzt } : a)));
+    return offen.length;
+  }
+
+  /**
    * Bulk-dismiss every currently-visible alert. Returns the number of
    * rows touched. Used by the `alerts_dismiss_all` tool when the user
    * tells the agent "lösche alle Meldungen". Dismissed rows stay on

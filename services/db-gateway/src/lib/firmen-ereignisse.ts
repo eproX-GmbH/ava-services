@@ -228,8 +228,8 @@ export async function firmenEreignisse(q: EreignisAbfrage): Promise<FirmenEreign
     const g = getGatewayPool();
     const r = await g
       .query<{ id: string; companyId: string; kind: string; added: Array<{ firstName?: string; lastName?: string }>; removed: Array<{ firstName?: string; lastName?: string }>; createdAt: Date }>(
-        `SELECT id, "companyId", kind, added, removed, "createdAt" FROM "ProfileChangeEvent"
-          WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors'`,
+        `SELECT id, "companyId", kind, added, removed, "createdAt" FROM "ProfileChangeEvent" e
+          WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors' AND to_jsonb(e)->>'widerlegtAm' IS NULL`,
         [ids],
       )
       .catch(() => ({ rows: [] }));

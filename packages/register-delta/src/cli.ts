@@ -90,18 +90,28 @@ async function sucheAdHoc(argv: string[]): Promise<void> {
   }
   browserProtokoll(log);
   const portal = new RegisterPortal({ chromeBinaryPath: process.env.CHROME_BIN, log });
+  // Die Suche fragt der Nutzer selbst an: sie zaehlt mit, wartet aber nie. Ohne Antwort zaehlt sie nicht.
+  const buch = portalBuch();
+  let offen = false;
+  const ohneAntwort = () => {
+    if (offen) buch?.storniere("suche");
+    offen = false;
+  };
   const t = setTimeout(() => {
+    ohneAntwort();
     antwort({ fehler: "Zeitueberschreitung (120 s)" });
     void portal.schliessen().finally(() => process.exit(3));
   }, 120_000);
   try {
     await portal.oeffnen();
-    // Die Suche fragt der Nutzer selbst an: sie zaehlt mit, wartet aber nie.
-    portalBuch()?.buche("suche");
+    offen = buch?.buche("suche") === true;
     const e = await portal.sucheName(name, exakt);
+    if (e.gesperrt) ohneAntwort();
+    offen = false;
     const treffer = e.treffer.map((x) => ({ ...x, ortTreffer: ort ? x.sitz.toLowerCase().includes(ort) : null }));
     antwort({ gesperrt: e.gesperrt, trefferRoh: e.trefferRoh, dauerMs: e.dauerMs, treffer });
   } catch (err) {
+    ohneAntwort();
     antwort({ fehler: err instanceof Error ? err.message : String(err) });
   } finally {
     clearTimeout(t);

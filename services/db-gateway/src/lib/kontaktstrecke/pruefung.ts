@@ -58,9 +58,9 @@ export interface PruefAbhaengigkeiten {
 
 export const MAX_VERSUCHE = 3;
 /**
- * So viele Portal-Abfragen darf die Lead-Pruefung eines Mitglieds je Stunde ausloesen. Das
- * Registerportal erlaubt 60 je Stunde und Nutzer; der Rest bleibt fuer Importe und die
- * Auffrischung auf demselben Rechner. Umgebung KONTAKTSTRECKE_PORTAL_JE_STUNDE.
+ * So viele Portal-Abfragen darf die Lead-Pruefung eines Mitglieds je Stunde ausloesen. Ein
+ * Rechner fragt das Registerportal hoechstens 120 Mal je Stunde (portal-buch.ts der Desktop-App);
+ * der Rest bleibt fuer Importe und die Auffrischung auf demselben Rechner. Umgebung KONTAKTSTRECKE_PORTAL_JE_STUNDE.
  */
 export const PORTAL_BUDGET_JE_STUNDE = (() => {
   const n = Number(process.env.KONTAKTSTRECKE_PORTAL_JE_STUNDE);

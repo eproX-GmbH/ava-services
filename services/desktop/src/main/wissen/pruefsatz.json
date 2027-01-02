@@ -849,6 +849,22 @@
     "erwartet": "workflow-teilen"
   },
   {
+    "frage": "kann ich einen workflow als json exportieren und jemandem schicken",
+    "erwartet": "workflow-export-import"
+  },
+  {
+    "frage": "ich habe eine workflow datei bekommen, wie lade ich die in ava",
+    "erwartet": "workflow-export-import"
+  },
+  {
+    "frage": "mein importierter workflow läuft nicht von selbst los",
+    "erwartet": "workflow-export-import"
+  },
+  {
+    "frage": "workflow an einen ava nutzer in einer anderen firma weitergeben",
+    "erwartet": "workflow-export-import"
+  },
+  {
     "frage": "erinner mich nächsten dienstag an das angebot für müller",
     "erwartet": "erinnerung-anlegen"
   },
@@ -2056,5 +2072,17 @@
       "gesellschafter",
       "gesellschafterliste-wartet"
     ]
+  },
+  {
+    "frage": "wenn er die linkedin anfrage annimmt soll der brief nicht mehr raus",
+    "erwartet": "kontaktstrecke-vernetzen-zuerst"
+  },
+  {
+    "frage": "kann ein lead warten bis ava sein linkedin profil kennt",
+    "erwartet": "kontaktstrecke-vernetzen-zuerst"
+  },
+  {
+    "frage": "ich will nach der vernetzungsanfrage sieben kalendertage warten",
+    "erwartet": "kontaktstrecke-vernetzen-zuerst"
   }
 ]

@@ -13,7 +13,7 @@ schlagworte: [zeitüberschreitung, timeout, registerportal, handelsregister, suc
 aktionen:
   - { art: chat_vorschlag, ziel: "Welche Gesellschafterlisten meiner Firmen fehlen noch, und woran hängt es?", label: "Fehlende Listen zeigen" }
 gilt_fuer: [desktop]
-stand: 2027-01-01
+stand: 2027-01-02
 ---
 **Zeitüberschreitung** heißt: Das Registerportal hat auf die Suche nicht rechtzeitig geantwortet. Das liegt am Portal, nicht an der Firma, und trifft manche Bundesländer zeitweise häufiger.
 
@@ -21,6 +21,6 @@ Ich warte bis zu drei Minuten und versuche es danach von selbst noch dreimal, na
 
 Scheitert auch der letzte Versuch, wird der Punkt orange: Der Registerinhalt ist da, die Gesellschafterliste fehlt. Ich hole sie nach einigen Stunden nach, solange AVA läuft. „Jetzt lesen“ im Reiter Verflechtungen startet sofort einen neuen Versuch.
 
-**Stundenbudget ausgeschöpft** heißt: Das Portal erlaubt 60 Abfragen je Stunde, und die sind gerade verbraucht. Die Liste wartet dann in der Schlange und läuft weiter, sobald wieder Platz ist.
+**Stundenbudget ausgeschöpft** heißt: Ich plane 120 Abfragen je Stunde am Registerportal ein, und die sind gerade verbraucht. Es zählen nur Abfragen, auf die das Portal geantwortet hat. Die Liste wartet dann in der Schlange und läuft weiter, sobald wieder Platz ist.
 
 **Holdings:** Gehört eine Firma einer anderen Firma, lese ich auch deren Liste, nach den Listen deiner aufgenommenen Firmen. Bei vielen neuen Firmen kann das einige Stunden dauern. Liegt die Liste der Holding schon vor, nutze ich sie sofort. Von selbst gehe ich eine Ebene weit; „Tiefer verfolgen“ im Reiter Verflechtungen geht weiter nach oben.

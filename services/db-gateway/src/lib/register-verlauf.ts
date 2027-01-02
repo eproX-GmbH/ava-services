@@ -59,6 +59,9 @@ export type RegisterFeld =
   | "lastRegisterModification"
   | "geschaeftsfuehrung";
 
+/** Alter Stand, der falsch gelesen war und still berichtigt wurde: bleibt liegen, zaehlt aber nicht als Verlauf. */
+export const QUELLE_BERICHTIGUNG = "berichtigung";
+
 const norm = (v: unknown): string => (v == null ? "" : String(v).replace(/\s+/g, " ").trim().toLowerCase());
 const datum = (v: unknown): string => {
   if (v == null || v === "") return "";
@@ -155,10 +158,10 @@ export async function listeRegisterVerlauf(companyId: string, limit = 50): Promi
   }>(
     `SELECT id::text, "companyId", quelle, felder, "bestandVon", "ersetztAm", stand
        FROM "RegisterSnapshot"
-      WHERE "companyId" = $1
+      WHERE "companyId" = $1 AND quelle <> $3
       ORDER BY "ersetztAm" DESC, id DESC
       LIMIT $2`,
-    [companyId, Math.max(1, Math.min(500, limit))],
+    [companyId, Math.max(1, Math.min(500, limit)), QUELLE_BERICHTIGUNG],
   );
   return r.rows.map((z) => ({
     id: z.id,

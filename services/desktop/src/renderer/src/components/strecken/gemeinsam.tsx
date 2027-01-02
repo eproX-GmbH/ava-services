@@ -140,13 +140,13 @@ export function abText(datum: string, heute: string): string {
 // ---- Stand eines Leads -----------------------------------------------------------
 
 /** Der offene Schritt mit der frühesten Fälligkeit (nur bei Leads in der Strecke). */
-export function naechsterSchritt(lead: KontaktLead, strecke: Kontaktstrecke | null): { stufe: StreckenStufe; faelligAb: string; wartet: boolean } | null {
+export function naechsterSchritt(lead: KontaktLead, strecke: Kontaktstrecke | null): { stufe: StreckenStufe; faelligAb: string; wartet: boolean; fehlt: string | null } | null {
   if (lead.status !== "aktiv" || !strecke) return null;
-  let bester: { stufe: StreckenStufe; faelligAb: string; wartet: boolean } | null = null;
+  let bester: ReturnType<typeof naechsterSchritt> = null;
   for (const s of strecke.stufen) {
     const st = lead.stand?.[s.id];
     if (!st?.faelligAb || st.erledigtAm || st.uebersprungenAm) continue;
-    if (!bester || st.faelligAb < bester.faelligAb) bester = { stufe: s, faelligAb: st.faelligAb, wartet: Boolean(st.vorbereitetAm) };
+    if (!bester || st.faelligAb < bester.faelligAb) bester = { stufe: s, faelligAb: st.faelligAb, wartet: Boolean(st.vorbereitetAm), fehlt: st.wartetSeit ? (st.grund ?? "Eine Angabe fehlt.") : null };
   }
   return bester;
 }

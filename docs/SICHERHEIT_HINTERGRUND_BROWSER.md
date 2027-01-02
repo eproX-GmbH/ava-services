@@ -66,7 +66,11 @@ Stand 2026-09-12 (Desktop v0.1.639). Anlass: Rückmeldung eines Windows-Testers
   handelsregister.de (Erweiterte Suche und Registerbekanntmachungen), lädt
   nichts herunter und öffnet keinen Port. Kindprozess des Desktops mit
   Bearer-Token aus einer Datei mit Rechten 600 im userData-Verzeichnis;
-  höchstens 60 Abfragen je Stunde (Nutzungsordnung des Registerportals).
+  eine Abfrage je Minute und höchstens 45 je Stunde, gemessen an allen Abfragen
+  des Rechners. Für Importe, Gesellschafterlisten und Live-Suche zusammen plant
+  AVA seit 2027-01-02 120 Abfragen je Stunde und Rechner ein (vorher 60; die
+  Nutzungsordnung des Registerportals nennt 60 Abrufe je Stunde). Gezählt wird
+  nur, worauf das Portal geantwortet hat.
   Details: `docs/PLAN_STAMMDATEN_DELTA.md`.
 - **Allowlist** (`DOWNLOAD_ALLOW_HOSTS`): `handelsregister.de`,
   `unternehmensregister.de` inkl. Subdomains. Erweiterung nur mit

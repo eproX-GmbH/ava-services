@@ -1,11 +1,15 @@
 // Gemeinsames Abfragebuch fuer handelsregister.de (PM-2026-0101, 2026-12-29).
 //
-// Die Nutzungsordnung des Registerportals erlaubt 60 Abfragen je Stunde und Anschluss. Auf einem
+// AVA fragt das Registerportal je Rechner hoechstens PORTAL_JE_STUNDE Mal je Stunde ab. Auf einem
 // Rechner fragen drei Prozesse dort an: der Producer der Registerstufe (Importe und
 // Gesellschafterlisten), die Stammdatenpflege und die Live-Suche. Bisher zaehlte jeder fuer sich.
 // Dieses Buch zaehlt sie zusammen: eine kleine Datei je Rechner, eine Zeile je Abfrage
 // ("<Millisekunden> <Zweck>"), dazu der Anspruch der Importe (anspruch.json), auf den die Pflege
 // hoert. Es stehen nur Zeitpunkte und Zwecke darin, nie Firmen.
+//
+// Gezaehlt wird nur, worauf das Portal geantwortet hat (Joyce 2027-01-02). Eingetragen wird trotzdem
+// vor der Abfrage, damit zwei Prozesse nicht denselben Platz nehmen; bleibt die Antwort aus (Fehler
+// des Portals, Zeitueberschreitung), nimmt `storniere` den Eintrag wieder heraus.
 //
 // Geschrieben wird unter einer Sperrdatei und immer als ganze Datei per Umbenennen, damit Leser nie
 // eine halbe Datei sehen. Nichts hier wirft: Ist der Ordner nicht beschreibbar, melden die Methoden
@@ -23,8 +27,12 @@ import { join } from "node:path";
 export type PortalZweck = "register" | "liste" | "suche" | "pflege";
 export const PORTAL_ZWECKE: readonly PortalZweck[] = ["register", "liste", "suche", "pflege"];
 
-/** Grenze der Nutzungsordnung je Stunde und Anschluss. */
-export const PORTAL_JE_STUNDE = 60;
+/**
+ * Obergrenze, die AVA sich je Stunde und Rechner setzt. Seit 2027-01-02 120 (Entscheidung Joyce),
+ * vorher 60. Die Nutzungsordnung des Portals nennt 60 Abrufe je Stunde: Texte duerfen deshalb nicht
+ * sagen, das Portal erlaube 120.
+ */
+export const PORTAL_JE_STUNDE = 120;
 /**
  * Soviel davon nimmt die Stammdatenpflege hoechstens. Der Rest bleibt frei, damit ein Import sofort
  * anfangen kann (eine Firma mit Gesellschafterliste braucht acht bis neun Abfragen). 45 sind drei
@@ -142,6 +150,24 @@ export class PortalBuch {
       const alt = this.eintraege();
       if (alt === null || alt.length + anzahl > grenze) return false;
       return this.schreibe([...alt, ...this.zeilen(zweck, anzahl)]);
+    } finally {
+      this.freigeben();
+    }
+  }
+
+  /**
+   * Die Abfrage blieb ohne Antwort und zaehlt nicht: Eintrag dieses Zwecks entfernen, der `at` am
+   * naechsten liegt. false, wenn keiner mehr da ist oder das Buch sich nicht schreiben laesst.
+   */
+  storniere(zweck: PortalZweck, at: number = this.jetzt()): boolean {
+    if (!this.sperren()) return false;
+    try {
+      const alt = this.eintraege();
+      let weg = -1;
+      (alt ?? []).forEach((e, i) => {
+        if (e.zweck === zweck && (weg === -1 || Math.abs(e.at - at) <= Math.abs(alt![weg]!.at - at))) weg = i;
+      });
+      return weg !== -1 && this.schreibe(alt!.filter((_, i) => i !== weg));
     } finally {
       this.freigeben();
     }

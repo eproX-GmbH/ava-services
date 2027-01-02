@@ -551,6 +551,10 @@ const api = {
     adopt: (orgId: string): Promise<{ workflow?: import("../shared/workflow-types").WorkflowDefinition; problems?: Array<{ node?: string; message: string }>; error?: string }> =>
       ipcRenderer.invoke("workflows:adopt", orgId),
     orgRevoke: (orgId: string): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke("workflows:orgRevoke", orgId),
+    exportieren: (id: string): Promise<{ pfad?: string; hinweise?: string[]; abgebrochen?: boolean; error?: string }> => ipcRenderer.invoke("workflows:exportieren", id),
+    importPruefen: (text: string): Promise<{ vorschau?: import("../shared/workflow-types").WorkflowImportVorschau; error?: string }> => ipcRenderer.invoke("workflows:importPruefen", text),
+    importieren: (text: string): Promise<{ workflow?: import("../shared/workflow-types").WorkflowDefinition; problems?: Array<{ node?: string; message: string }>; angelegt?: string[]; error?: string }> =>
+      ipcRenderer.invoke("workflows:importieren", text),
     resolveCompany: (query: string): Promise<{ kandidaten?: Array<{ companyId: string; name: string; ort: string | null }>; error?: string }> =>
       ipcRenderer.invoke("workflows:resolveCompany", query),
     cancel: (executionId: string): Promise<{ ok: boolean }> => ipcRenderer.invoke("workflows:cancel", executionId),

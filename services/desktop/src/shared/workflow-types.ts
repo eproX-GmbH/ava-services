@@ -146,6 +146,24 @@ export interface WorkflowDefinition {
   sharedFrom?: { orgWorkflowId: string; sharedBy: string } | null;
 }
 
+/** Was vor dem Import einer Workflow-Datei zu sehen ist (main/workflows/datei.ts). */
+export interface WorkflowImportVorschau {
+  name: string;
+  beschreibung: string;
+  ausloeser: WorkflowTrigger;
+  /** Zeitplan oder Ereignis: uebernommen, startet aber erst, wenn der Nutzer den Workflow einschaltet. */
+  pausiert: boolean;
+  schritte: Array<{ name: string; schreibt: boolean; aus?: boolean }>;
+  /** Mitgelieferte Unter- und Fehler-Workflows. */
+  weitere: string[];
+  /** Was beim Empfaenger vorhanden sein muss (Dienste, Funktionen, Radar). */
+  voraussetzungen: string[];
+  /** Feste Angaben der Person, die den Workflow gebaut hat (Mailadressen, Firmen, Strecken). */
+  angaben: string[];
+  /** Fehler im Ablauf selbst. */
+  maengel: string[];
+}
+
 export interface WorkflowItem {
   json: Record<string, unknown>;
   pairedItem?: { item: number; input?: number };

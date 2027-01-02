@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { GatewayClient, Job } from "./gateway-client";
 import { fuehreJobAus, Zurueckgestellt, type PortalSchnittstelle } from "./jobs";
 import { ANSPRUCH_GUELTIG_MS, PFLEGE_JE_STUNDE, PORTAL_JE_STUNDE, PORTAL_STUNDE_MS, PortalBuch } from "./portal-buch";
-import { GemeinsamerTakt } from "./takt";
+import { GemeinsamerTakt, Taktgeber } from "./takt";
 import { RegisterWorker } from "./worker";
 
 const ordner = () => mkdtempSync(join(tmpdir(), "portal-buch-"));
@@ -87,6 +87,51 @@ test("Buch: vier Prozesse gleichzeitig vergeben genau die Grenze und verlieren k
   const summe = (await Promise.all([lauf(), lauf(), lauf(), lauf()])).reduce((a, b) => a + b, 0);
   assert.equal(summe, 40);
   assert.equal(new PortalBuch(dir).eintraege()!.length, 40);
+});
+
+test("Buch: eine Abfrage ohne Antwort wird zurueckgenommen, genau eine und die richtige", () => {
+  const dir = ordner();
+  const u = uhr();
+  const buch = new PortalBuch(dir, u.jetzt);
+  buch.buche("liste");
+  const erste = u.t;
+  u.t += MIN;
+  buch.buche("liste");
+  buch.buche("register");
+  assert.equal(buch.storniere("liste", erste + 3), true, "die zeitlich naechste dieses Zwecks");
+  assert.deepEqual(buch.eintraege(), [{ at: u.t, zweck: "liste" }, { at: u.t, zweck: "register" }]);
+  assert.equal(buch.storniere("suche"), false, "nichts da: nichts entfernen");
+  assert.equal(buch.eintraege()!.length, 2);
+});
+
+test("Takt: ohne Antwort zaehlt nichts, der Minutenabstand bleibt", async () => {
+  const u = uhr();
+  const buch = new PortalBuch(ordner(), u.jetzt);
+  for (const takt of [new GemeinsamerTakt(buch, { jetzt: u.jetzt, schlafen: u.schlafen }), new Taktgeber(60, u.jetzt, u.schlafen)]) {
+    const beginn = u.t;
+    for (let i = 0; i < 10; i++) {
+      await takt.warten();
+      takt.zurueck();
+    }
+    assert.equal(takt.verbraucht(), 0);
+    assert.ok(u.t - beginn >= 9 * MIN, "ein stummes Portal wird nicht schneller gefragt");
+  }
+});
+
+test("Jobs: gezaehlt wird, worauf das Portal geantwortet hat", async () => {
+  const u = uhr();
+  const zaehle = async (portal: PortalSchnittstelle, si = false) => {
+    const buch = new PortalBuch(ordner(), u.jetzt);
+    const takt = new GemeinsamerTakt(buch, { jetzt: u.jetzt, schlafen: u.schlafen });
+    await fuehreJobAus(job("refresh", { firmen: [1, 2].map((nummer) => ({ gericht: "Bad Oeynhausen", art: "HRB", nummer })) }), { workerId: "w", portal, takt, si, cd: false }).catch(() => undefined);
+    return buch.eintraege()!.length;
+  };
+  assert.equal(await zaehle(portalAttrappe()), 2, "zwei beantwortete Suchen");
+  assert.equal(await zaehle(portalAttrappe((n) => { if (n === 2) throw new Error("timeout"); })), 1, "die Zeitueberschreitung zaehlt nicht");
+  const ohneSi = { ...portalAttrappe(), strukturierterInhalt: async () => { throw new Error("SI: keine XML-Datei innerhalb von 60 s"); } };
+  assert.equal(await zaehle(ohneSi, true), 2, "Suchen zaehlen, die gescheiterten SI-Abrufe nicht");
+  assert.equal(await zaehle({ ...portalAttrappe(), strukturierterInhalt: async () => null }, true), 2, "ohne SI-Link ging keine Abfrage hinaus");
+  assert.equal(await zaehle({ ...portalAttrappe(), suche: async () => ({ gesperrt: true, treffer: [] }) as never }), 0, "eine Sperrseite ist keine Antwort");
 });
 
 test("Anspruch: gilt, solange er erneuert wird, und verfaellt nach einem Absturz", () => {

@@ -38,10 +38,15 @@ export function kriteriumText(k: StreckenKriterium): string {
   return `${k.feld} ${VERGLEICH[k.vergleich] ?? k.vergleich}${wert ? ` ${wert}` : ""}`;
 }
 
-function wartezeit(n: number): string {
+function wartezeit(s: Pick<StreckenStufe, "warteTage" | "warteArt">): string {
+  const n = s.warteTage;
   if (n === 0) return "sofort";
-  return n === 1 ? "einen Arbeitstag später" : `${n} Arbeitstage später`;
+  const tag = s.warteArt === "kalendertage" ? "Kalendertag" : "Arbeitstag";
+  return n === 1 ? `einen ${tag} später` : `${n} ${tag}e später`;
 }
+
+/** Was geschieht, wenn eine benoetigte Angabe fehlt; die aeltere Angabe `optional` gilt weiter. */
+export const ohneAngabe = (s: Pick<StreckenStufe, "ohneAngabe" | "optional">): "pruefliste" | "auslassen" | "warten" => s.ohneAngabe ?? (s.optional ? "auslassen" : "pruefliste");
 
 function erledigt(s: StreckenStufe): string {
   const ev = s.erledigtDurch && s.erledigtDurch.length > 0 ? s.erledigtDurch : (ERLEDIGT_STANDARD[s.kanal] ?? ERLEDIGT_SONST);
@@ -67,16 +72,16 @@ export function streckeErklaeren(s: Kontaktstrecke): string {
   zeilen.push("Schritte:");
   s.stufen.forEach((st, i) => {
     const wann = st.ausloeser
-      ? `${wartezeit(st.warteTage)} nach „${ereignisName(st.ausloeser)}“`
+      ? `${wartezeit(st)} nach „${ereignisName(st.ausloeser)}“`
       : st.nach === null
-        ? st.warteTage === 0 ? "gleich nach der Aufnahme" : `${wartezeit(st.warteTage)} nach der Aufnahme`
-        : `${wartezeit(st.warteTage)} nach „${name(st.nach)}“`;
+        ? st.warteTage === 0 ? "gleich nach der Aufnahme" : `${wartezeit(st)} nach der Aufnahme`
+        : `${wartezeit(st)} nach „${name(st.nach)}“`;
     const wer = st.ausfuehrung === "mensch" ? "Ich bereite vor, du führst aus und bestätigst es mir" : "Ich bereite vor und führe aus, sobald du diese eine Fassung freigegeben hast";
     const extras = [
       st.braucht && st.braucht.length > 0 ? `braucht ${st.braucht.map((b) => ({ email: "eine geprüfte Mail-Adresse", linkedin: "ein LinkedIn-Profil", telefon: "eine Telefonnummer", anschrift: "eine Anschrift" })[b]).join(" und ")}` : "",
       st.dienstVorlageId ? `verschickt wird der beim Dienst angelegte Brief (Kennung ${st.dienstVorlageId}), kein Text aus AVA` : "",
       st.grundlagePflicht ? "nur mit dokumentierter Kontaktgrundlage" : "",
-      st.optional ? "wird ausgelassen, wenn etwas davon fehlt" : "",
+      ohneAngabe(st) === "auslassen" ? "wird ausgelassen, wenn etwas davon fehlt" : ohneAngabe(st) === "warten" ? "fehlt eine Angabe, wartet der Lead hier; ich sehe jeden Arbeitstag nach und mache weiter, sobald sie da ist" : "",
     ].filter(Boolean);
     zeilen.push(`${i + 1}. ${st.name} (${kanalName(st.kanal)}), ${wann}. ${wer}. Erledigt mit: ${erledigt(st)}.${extras.length ? ` Hinweis: ${extras.join("; ")}.` : ""}`);
   });
@@ -100,6 +105,11 @@ export function streckeErklaeren(s: Kontaktstrecke): string {
     zeilen.push(`- ${klasseName(k)}: ${WIRKUNG[w]}.`);
   }
   zeilen.push("- Termin vereinbart: der Lead ist abgeschlossen, nichts Weiteres geht raus.");
+  if (s.stufen.some((st) => st.warteArt === "kalendertage")) zeilen.push("", "Endet eine Frist in Kalendertagen an einem freien Tag, ist der Schritt am nächsten Arbeitstag dran.");
+  if (s.optionen?.annahmeHaeltAn) {
+    zeilen.push("");
+    zeilen.push("Nimmt die Person deine Kontaktanfrage an, auch später noch, halte ich die offenen Schritte der anderen Kanäle für sie an. Schritte im selben Kanal laufen weiter; gibt es keine, ist der Lead damit abgeschlossen. Was schon erledigt ist, bleibt im Verlauf.");
+  }
   if (s.optionen?.linkedinBeobachten) {
     zeilen.push("");
     zeilen.push("Solange ein Lead in der Strecke ist, steht sein LinkedIn-Profil in deiner Watchlist: Ich melde neue Beiträge und Kommentare. Mit dem Ende der Strecke nehme ich das Profil wieder heraus. Das läuft nur mit gesetztem Monatslimit für die LinkedIn-Beobachtung.");
@@ -116,7 +126,7 @@ export function leadKurz(l: KontaktLead, strecke?: Kontaktstrecke | null): Recor
     .map((s) => {
       const st = l.stand?.[s.id];
       if (!st) return null;
-      const z = st.erledigtAm ? `erledigt am ${st.erledigtAm}` : st.uebersprungenAm ? `ausgelassen am ${st.uebersprungenAm}` : st.vorbereitetAm ? `vorbereitet am ${st.vorbereitetAm}, wartet auf dich` : st.faelligAb ? `fällig ab ${st.faelligAb}` : "offen";
+      const z = st.erledigtAm ? `erledigt am ${st.erledigtAm}` : st.uebersprungenAm ? `ausgelassen am ${st.uebersprungenAm}` : st.vorbereitetAm ? `vorbereitet am ${st.vorbereitetAm}, wartet auf dich` : st.wartetSeit ? `wartet seit ${st.wartetSeit} auf eine Angabe` : st.faelligAb ? `fällig ab ${st.faelligAb}` : "offen";
       return `${s.name}: ${z}${st.grund ? ` (${st.grund})` : ""}${st.versuche ? `, ${st.versuche} Versuch(e)` : ""}`;
     })
     .filter(Boolean);

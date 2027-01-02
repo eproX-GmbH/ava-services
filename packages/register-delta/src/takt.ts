@@ -1,11 +1,14 @@
-// Taktgeber: hoechstens N Abfragen je Stunde (Nutzungsordnung des
-// Registerportals: 60), gleichmaessig verteilt mit etwas Streuung, damit die
-// Abfragen nicht im Sekundentakt kommen. Zaehlt ueber ein gleitendes Fenster.
+// Taktgeber: hoechstens N Abfragen je Stunde, gleichmaessig verteilt mit etwas
+// Streuung, damit die Abfragen nicht im Sekundentakt kommen. Zaehlt ueber ein
+// gleitendes Fenster. Eine Abfrage ohne Antwort zaehlt nicht mit (`zurueck`),
+// der Abstand zur naechsten bleibt aber: Ein Portal, das gerade nicht
+// antwortet, wird nicht schneller gefragt als eines, das antwortet.
 
 import { PFLEGE_JE_STUNDE, PORTAL_JE_STUNDE, PORTAL_STUNDE_MS, type PortalBuch } from "./portal-buch";
 
 export class Taktgeber {
   private readonly zeiten: number[] = [];
+  private letzterVersuch: number | undefined;
   private readonly mindestAbstandMs: number;
 
   constructor(
@@ -27,11 +30,16 @@ export class Taktgeber {
     return Math.max(0, this.jeStunde - this.verbraucht());
   }
 
+  /** Die zuletzt gebuchte Abfrage blieb ohne Antwort und zaehlt nicht. */
+  zurueck(): void {
+    this.zeiten.pop();
+  }
+
   /** Wartet, bis die naechste Abfrage erlaubt ist, und bucht sie. */
   async warten(): Promise<void> {
     for (;;) {
       const n = this.verbraucht();
-      const letzte = this.zeiten[this.zeiten.length - 1];
+      const letzte = this.letzterVersuch;
       const now = this.jetzt();
       if (n >= this.jeStunde) {
         await this.schlafen(Math.max(1000, this.zeiten[0] + 3_600_000 - now + 500));
@@ -42,7 +50,8 @@ export class Taktgeber {
         await this.schlafen(this.mindestAbstandMs - seitLetzter + Math.floor(Math.random() * 800));
         continue;
       }
-      this.zeiten.push(this.jetzt());
+      this.letzterVersuch = this.jetzt();
+      this.zeiten.push(this.letzterVersuch);
       return;
     }
   }
@@ -58,8 +67,8 @@ export type GemeinsamerTaktOptionen = {
   schlafen?: (ms: number) => Promise<void>;
 };
 
-/** Abstand zweier Abfragen der Pflege, wie im Taktgeber mit 60 je Stunde. */
-const PFLEGE_ABSTAND_MS = PORTAL_STUNDE_MS / PORTAL_JE_STUNDE;
+/** Abstand zweier Abfragen der Pflege: eine je Minute, unabhaengig von der Obergrenze des Rechners. */
+const PFLEGE_ABSTAND_MS = 60_000;
 /** Laenger wartet ein angefangenes Blatt nicht; der Auftrag muss in die Lease (20 Min.) passen. */
 const ZU_ENDE_HOECHSTENS_MS = 5 * 60_000;
 /** So lange darf das Buch das Eintragen verweigern, bevor der Auftrag scheitert. */
@@ -69,8 +78,8 @@ const BLICK_MS = 2_000;
 
 /**
  * Takt der Stammdatenpflege, wenn auf demselben Rechner Importe laufen koennen (PM-2026-0101).
- * Er zaehlt ueber das gemeinsame Abfragebuch: Die Pflege nimmt hoechstens `jeStunde` der 60
- * erlaubten Abfragen, gemessen an allen, und tritt zurueck, sobald Importe das Portal brauchen.
+ * Er zaehlt ueber das gemeinsame Abfragebuch: Die Pflege fragt nur, solange alle
+ * zusammen unter `jeStunde` liegen, und tritt zurueck, sobald Importe das Portal brauchen.
  *
  * `warten()` liefert false, wenn sie zuruecktreten soll; dann wird NICHT abgefragt.
  */
@@ -79,6 +88,7 @@ export class GemeinsamerTakt {
   private readonly beenden: () => boolean;
   private readonly jetzt: () => number;
   private readonly schlafen: (ms: number) => Promise<void>;
+  private letzterVersuch = -Infinity;
 
   constructor(
     private readonly buch: PortalBuch,
@@ -132,7 +142,7 @@ export class GemeinsamerTakt {
   /**
    * Wartet auf die naechste erlaubte Abfrage und bucht sie. false: zuruecktreten, nicht abfragen.
    * `zuEnde`: Ein angefangenes Blatt darf fertig werden. Dann zaehlt nur noch die Grenze des
-   * Portals, und der Import wartet die eine Abfrage ab.
+   * Rechners, und der Import wartet die eine Abfrage ab.
    */
   async warten(o: { zuEnde?: boolean } = {}): Promise<boolean> {
     const beginn = this.jetzt();
@@ -150,7 +160,10 @@ export class GemeinsamerTakt {
         rest = this.letztePflege(e) + PFLEGE_ABSTAND_MS - now;
         if (e.length >= grenze) rest = Math.max(rest, e[e.length - grenze].at + PORTAL_STUNDE_MS - now);
         if (rest <= 0) {
-          if (this.buch.reserviere("pflege", grenze)) return true;
+          if (this.buch.reserviere("pflege", grenze)) {
+            this.letzterVersuch = this.jetzt();
+            return true;
+          }
           rest = 250; // Sperre belegt oder Platz gerade vergeben
           frei = true;
         }
@@ -161,8 +174,14 @@ export class GemeinsamerTakt {
     }
   }
 
+  /** Die zuletzt gebuchte Abfrage blieb ohne Antwort und zaehlt nicht. */
+  zurueck(): void {
+    this.buch.storniere("pflege");
+  }
+
+  /** Letzte Abfrage der Pflege, auch eine ohne Antwort. */
   private letztePflege(e: Array<{ at: number; zweck: string }>): number {
-    let letzte = -Infinity;
+    let letzte = this.letzterVersuch;
     for (const x of e) if (x.zweck === "pflege" && x.at > letzte) letzte = x.at;
     return letzte;
   }

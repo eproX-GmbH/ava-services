@@ -55,7 +55,8 @@ export interface ProfileChangeRow {
 
 let schemaReady: Promise<void> | null = null;
 
-async function ensureSchema(pool: Pool): Promise<void> {
+/** Tabelle und Spalten anlegen, soweit sie fehlen. */
+export async function ensureProfileChangeSchema(pool: Pool): Promise<void> {
   if (!schemaReady) {
     schemaReady = pool
       .query(
@@ -73,7 +74,11 @@ async function ensureSchema(pool: Pool): Promise<void> {
          -- Ereignis liegt irgendwo zwischen bestandVon und createdAt; ist
          -- dieses Fenster gross, ist der Wechsel vermutlich alt.
          ALTER TABLE "ProfileChangeEvent"
-           ADD COLUMN IF NOT EXISTS "bestandVon" TIMESTAMPTZ;`,
+           ADD COLUMN IF NOT EXISTS "bestandVon" TIMESTAMPTZ;
+         -- 2027-01-02: Stellt sich ein Ereignis als Lesefehler heraus, bleibt die Zeile
+         -- liegen, aber kein Leser zeigt sie mehr (register-berichtigung.ts).
+         ALTER TABLE "ProfileChangeEvent"
+           ADD COLUMN IF NOT EXISTS "widerlegtAm" TIMESTAMPTZ;`,
       )
       .then(() => undefined)
       .catch((err) => {
@@ -132,7 +137,7 @@ export async function recordManagingDirectorChange(
   if (diff.added.length === 0 && diff.removed.length === 0) return;
   try {
     const pool = getGatewayPool();
-    await ensureSchema(pool);
+    await ensureProfileChangeSchema(pool);
     await pool.query(
       `INSERT INTO "ProfileChangeEvent" (id, "companyId", kind, added, removed, "bestandVon")
        VALUES ($1, $2, 'managing-directors', $3::jsonb, $4::jsonb, $5)`,
@@ -193,7 +198,7 @@ export async function listProfileChanges(
   limit = 20,
 ): Promise<ProfileChangeRow[]> {
   const pool = getGatewayPool();
-  await ensureSchema(pool);
+  await ensureProfileChangeSchema(pool);
   const r = await pool.query<{
     id: string;
     companyId: string;
@@ -205,7 +210,7 @@ export async function listProfileChanges(
   }>(
     `SELECT id, "companyId", kind, added, removed, "createdAt", "bestandVon"
        FROM "ProfileChangeEvent"
-      WHERE "companyId" = $1
+      WHERE "companyId" = $1 AND "widerlegtAm" IS NULL
       ORDER BY "createdAt" DESC
       LIMIT $2`,
     // Mehr lesen als zurueckgeben: Schein-Aenderungen fallen danach heraus.
@@ -298,7 +303,7 @@ export async function recordStammdatenAenderungen(
   if (aenderungen.length === 0) return;
   try {
     const pool = getGatewayPool();
-    await ensureSchema(pool);
+    await ensureProfileChangeSchema(pool);
     for (const a of aenderungen) {
       await pool.query(
         `INSERT INTO "ProfileChangeEvent" (id, "companyId", kind, added, removed, "bestandVon")
@@ -333,7 +338,7 @@ export async function listeProfilAenderungen(
 ): Promise<ProfileChangeRow[]> {
   if (companyIds.length === 0) return [];
   const pool = getGatewayPool();
-  await ensureSchema(pool);
+  await ensureProfileChangeSchema(pool);
   const r = await pool.query<{
     id: string;
     companyId: string;
@@ -345,7 +350,7 @@ export async function listeProfilAenderungen(
   }>(
     `SELECT id, "companyId", kind, added, removed, "createdAt", "bestandVon"
        FROM "ProfileChangeEvent"
-      WHERE "companyId" = ANY($1::text[]) AND "createdAt" > $2
+      WHERE "companyId" = ANY($1::text[]) AND "createdAt" > $2 AND "widerlegtAm" IS NULL
       ORDER BY "createdAt" DESC
       LIMIT $3`,
     [companyIds, seit, Math.max(1, Math.min(2000, limit)) * 2],
@@ -361,4 +366,21 @@ export async function listeProfilAenderungen(
     bestandVon: row.bestandVon ? new Date(row.bestandVon).toISOString() : null,
   }));
   return nurEchte(zeilen).slice(0, Math.max(1, Math.min(2000, limit)));
+}
+
+/**
+ * Kennungen der Ereignisse, die sich in den letzten 90 Tagen als falsch erwiesen haben. Die App zieht
+ * damit Meldungen zurueck, die sie schon angezeigt hat.
+ */
+export async function listeWiderlegteAenderungen(companyIds: string[]): Promise<string[]> {
+  if (companyIds.length === 0) return [];
+  const pool = getGatewayPool();
+  await ensureProfileChangeSchema(pool);
+  const r = await pool.query<{ id: string }>(
+    `SELECT id FROM "ProfileChangeEvent"
+      WHERE "companyId" = ANY($1::text[]) AND "widerlegtAm" > NOW() - INTERVAL '90 days'
+      ORDER BY "widerlegtAm" DESC LIMIT 2000`,
+    [companyIds],
+  );
+  return r.rows.map((z) => z.id);
 }

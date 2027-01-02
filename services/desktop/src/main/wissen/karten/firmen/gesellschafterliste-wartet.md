@@ -8,15 +8,15 @@ fragen:
   - warum wurde die gesellschafterliste nicht übernommen
   - gesellschafterliste gelesen aber nicht übernommen
   - wie sicher ist die gelesene gesellschafterliste
-schlagworte: [gesellschafterliste, handelsregister, mithelfen, vorrang, läuft, wartet, warteschlange, registerportal, orange, 60 abfragen, stunde, workflow, verarbeitung, nicht übernommen, verworfen, lesung, stammkapital, nennbetrag, zwei lesungen]
+schlagworte: [gesellschafterliste, handelsregister, mithelfen, vorrang, läuft, wartet, warteschlange, registerportal, orange, 120 abfragen, stunde, workflow, verarbeitung, nicht übernommen, verworfen, lesung, stammkapital, nennbetrag, zwei lesungen]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wie ist der Stand der Gesellschafterliste dieser Firma, und woran hängt es?", label: "Stand der Liste zeigen" }
 gilt_fuer: [desktop]
-stand: 2027-01-01
+stand: 2027-01-02
 ---
 Die Gesellschafterliste gehört zum Registerabruf einer Firma. Die Stufe „Handelsregister“ gilt erst als fertig, wenn auch die Liste gelesen ist. Ein Workflow, der auf die Verarbeitung wartet, hat die Gesellschafter danach vor sich.
 
-Das Registerportal erlaubt 60 Abfragen je Stunde, eine Liste braucht etwa sechs. Nimmst du viele Firmen auf einmal auf, warten die Listen in einer Schlange. Hilft dein Rechner bei den Stammdaten mit, pausiert das so lange. Wie viele Abfragen in der letzten Stunde wofür liefen und wie viele Listen warten, steht unter Einstellungen → Recherche → Stammdaten mitpflegen. Die Stufe zeigt so lange „läuft“, und wenn du mit der Maus darauf bleibst, steht dort, wie viele Abfragen verbraucht sind und wann es etwa weitergeht. Website, Profil und Kontakte der Firma laufen in der Zeit weiter. Schließt du AVA vorher, bleibt die Schlange gespeichert und läuft beim nächsten Start weiter.
+Ich plane 120 Abfragen je Stunde am Registerportal ein, eine Liste braucht etwa sechs. Abfragen, die am Portal scheitern, zählen nicht mit. Nimmst du viele Firmen auf einmal auf, warten die Listen in einer Schlange. Hilft dein Rechner bei den Stammdaten mit, pausiert das so lange. Wie viele Abfragen in der letzten Stunde wofür liefen und wie viele Listen warten, steht unter Einstellungen → Recherche → Stammdaten mitpflegen. Die Stufe zeigt so lange „läuft“, und wenn du mit der Maus darauf bleibst, steht dort, wie viele Abfragen verbraucht sind und wann es etwa weitergeht. Website, Profil und Kontakte der Firma laufen in der Zeit weiter. Schließt du AVA vorher, bleibt die Schlange gespeichert und läuft beim nächsten Start weiter.
 
 Antwortet das Registerportal nicht, versuche ich es mehrmals von selbst; so lange bleibt die Stufe auf „läuft“. Fehlt die Liste danach immer noch, wird sie orange.
 

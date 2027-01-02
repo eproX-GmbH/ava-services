@@ -192,6 +192,21 @@ await pruefe("Erledigt entfernt den Eintrag und laesst aeltere Anlaesse der Firm
   assert.equal(l.eintraege.length, 0);
   assert.ok(geaendert() > vorher);
 });
+await pruefe("Zurueckgezogene Meldung (Lesefehler am Register) verschwindet von der Liste; anderes und Erledigtes bleibt", async () => {
+  const falsch = meldung({ kind: "profile-change", headline: "Geschäftsführerwechsel bei Musterwerk", sourceRef: "profile-change:falsch" });
+  const quelle = [falsch, meldung({ companyId: "F2", kind: "job-posting", headline: "Zweitwerk sucht Vertrieb", sourceRef: "job:2" })];
+  const { d, geaendert } = dienst(quelle);
+  await d.abgleichen();
+  assert.equal(d.liste().eintraege.length, 2);
+  const vorher = geaendert();
+  quelle.splice(0, 1); // die Meldung selbst ist verworfen
+  assert.equal(d.zurueckziehen(["profile-change:falsch", "profile-change:unbekannt"]), 1);
+  assert.ok(geaendert() > vorher);
+  await d.abgleichen();
+  assert.deepEqual(d.liste().eintraege.map((e) => e.companyId), ["F2"]);
+  d.rueckmeldung(d.liste().eintraege[0].id, { art: "erledigt" });
+  assert.equal(d.zurueckziehen(["job:2"]), 0, "Bearbeitetes bleibt im Verlauf");
+});
 await pruefe("Spaeter kommt am gewaehlten Tag wieder, vorher nicht", async () => {
   const { d, zeit } = dienst([meldung({})]);
   await d.abgleichen();

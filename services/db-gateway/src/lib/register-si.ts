@@ -24,11 +24,11 @@ export function nurZugeordneteBestelldaten(personen: SiAusDelta["managingDirecto
 export async function schreibeSiAusDelta(companyId: string, si: SiAusDelta, jobId: string): Promise<"geschrieben" | "uebersprungen"> {
   const result: StructuredContentResult = { ...si, companyId, managingDirectors: nurZugeordneteBestelldaten(si.managingDirectors) };
   const jetzt = new Date();
-  const geschrieben = await schreibeStructuredContent(getProducerPool("structured-content"), result, jetzt, logger, { runId: `register-delta:${jobId}`, tenantId: null });
-  if (!geschrieben) return "uebersprungen";
+  const geltend = await schreibeStructuredContent(getProducerPool("structured-content"), result, jetzt, logger, { runId: `register-delta:${jobId}`, tenantId: null });
+  if (!geltend) return "uebersprungen";
   await recordFreshness(companyId, "structured-content", null, null, `register-delta:${jobId}`);
   try {
-    await spiegleStructuredContentNachMasterData(result, jetzt.toISOString(), "register-delta");
+    await spiegleStructuredContentNachMasterData(geltend, jetzt.toISOString(), "register-delta");
   } catch (err) {
     logger.warn({ companyId, err: err instanceof Error ? err.message : String(err) }, "[register-si] Rollen-Spiegel fehlgeschlagen");
   }

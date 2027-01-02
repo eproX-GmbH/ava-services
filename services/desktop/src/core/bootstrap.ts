@@ -1117,7 +1117,14 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
   // (transactions → entities → publications). 2026-11-08: der fruehere
   // Demo-Rueckfall (erfundene Meldungen zu Kannegiesser/Hettich bei jedem
   // neuen Konto) ist entfernt; ohne echte Kandidaten gibt es keine Meldung.
-  const realCandidateSource = buildRealCandidateSource(gatewayClient);
+  // Stellt sich ein Registerereignis als Lesefehler heraus, verschwindet die Meldung dazu wieder.
+  const realCandidateSource = buildRealCandidateSource(gatewayClient, (sourceRefs) => {
+    const zurueck = alerts.zurueckziehen(sourceRefs);
+    heuteDienst?.zurueckziehen(sourceRefs);
+    if (zurueck === 0) return;
+    console.log(`[alerts] ${zurueck} Meldung(en) zurückgezogen: laut Handelsregister gab es die Änderung nicht`);
+    broadcastAlertsChanged();
+  });
   const compositeCandidateSource = (() => {
     return async (since: Date | null) => {
       const real = await realCandidateSource(since);

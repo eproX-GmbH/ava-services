@@ -45,10 +45,14 @@ export const StufeShape = z.object({
   ausfuehrung: z.enum(["mensch", "ava"]),
   nach: kurzname.nullable(),
   warteTage: z.number().int().min(0).max(365),
+  /** Wie die Wartezeit zaehlt. Kalendertage enden trotzdem an einem Arbeitstag der Strecke. Standard: Arbeitstage. */
+  warteArt: z.enum(["arbeitstage", "kalendertage"]).optional(),
   ausloeser: kurzname.optional(),
   erledigtDurch: z.array(kurzname).max(10).optional(),
   braucht: z.array(z.enum(["email", "linkedin", "telefon", "anschrift"])).max(4).optional(),
   optional: z.boolean().optional(),
+  /** Was geschieht, wenn eine benoetigte Angabe fehlt; geht `optional` vor. warten = der Lead bleibt in der Strecke, die Stufe wird taeglich neu geprueft. */
+  ohneAngabe: z.enum(["pruefliste", "auslassen", "warten"]).optional(),
   grundlagePflicht: z.boolean().optional(),
   workflowId: z.string().trim().max(80).optional(),
   /** Kennung der Vorlage, die beim ausfuehrenden Dienst angelegt ist (z. B. ein Brief in Versendio). */
@@ -122,6 +126,8 @@ export interface ZufuhrStand {
 export const OptionenShape = z.object({
   /** Leads der laufenden Strecke treten in die LinkedIn-Watchlist des Mitglieds ein und beim Ende wieder aus. */
   linkedinBeobachten: z.boolean().optional(),
+  /** Nimmt die Person die Kontaktanfrage an, werden die offenen Stufen der anderen Kanaele angehalten. */
+  annahmeHaeltAn: z.boolean().optional(),
 });
 
 export const StreckeEingabe = z.object({
@@ -138,7 +144,7 @@ export const StreckeEingabe = z.object({
   zufuhr: ZufuhrShape.nullable().optional(),
   /** Woher die Ansprechpartner kommen: Personen des Registerblatts (Standard) oder Kontakte der Firma. */
   ansprechpartner: z.enum(["register", "kontakte"]).optional(),
-  /** Nicht genannt = bleiben, wie sie sind. */
+  /** Nicht genannt = bleiben, wie sie sind; das gilt auch fuer jeden einzelnen Zusatz. {} schaltet alle ab. */
   optionen: OptionenShape.optional(),
 });
 export type StreckeEingabeT = z.infer<typeof StreckeEingabe>;
@@ -171,6 +177,9 @@ export const StufenStandShape = z.object({
   uebersprungenAm: datum.optional(),
   grund: z.string().max(200).optional(),
   versuche: z.number().int().optional(),
+  /** Seit wann die Stufe auf eine fehlende Angabe wartet (Grund in `grund`), und wann zuletzt nachgesehen wurde. */
+  wartetSeit: datum.optional(),
+  geprueftAm: datum.optional(),
 });
 export type StufenStand = z.infer<typeof StufenStandShape>;
 export type Stand = Record<string, StufenStand>;

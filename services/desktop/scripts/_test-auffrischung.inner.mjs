@@ -19,10 +19,11 @@ const firma = (id, webTage, extra = {}) => ({
   },
   ...extra,
 });
+// Der Takt fuer die Website ist seit 2026-11-02 14 Tage (vorher 7); die Alter unten richten sich danach.
 // 250 Firmen ueber zwei Seiten; frueher sah der Planer nur die 25 neuesten Transaktionen.
-const alle = Array.from({ length: 250 }, (_, i) => firma(`F${i}`, 8));
-alle.push(firma("KALT_ALT", 40));                      // kalt, aber sehr alt
-alle.push(firma("HEISS", 10));                          // heiss, maessig alt
+const alle = Array.from({ length: 250 }, (_, i) => firma(`F${i}`, 16));
+alle.push(firma("KALT_ALT", 80));                      // kalt, aber sehr alt
+alle.push(firma("HEISS", 20));                          // heiss, maessig alt
 alle.push(firma("ANGEHALTEN", 90, { held: true }));
 alle.push(firma("GESCHLOSSEN", 90, { registerStatus: "CLOSED" }));
 const seitenAbrufe = [];
@@ -39,6 +40,7 @@ const gateway = {
 const dir = mkdtempSync(join(tmpdir(), "ava-fr-"));
 const prefs = new FreshnessPrefsStore(dir);
 assert.equal(prefs.get().cadenceDays.companyPublication, 30, "Standard Jahresabschluss 30 Tage");
+assert.equal(prefs.get().cadenceDays.website, 14, "Standard Website 14 Tage");
 const versandt = [];
 let scheitern = new Set();
 const s = new FreshnessScheduler({
@@ -50,8 +52,8 @@ const t = await s.triggerNow();
 assert.deepEqual(seitenAbrufe, [1, 2], "ganze Firmenliste seitenweise");
 const kandidaten = t.candidates.map((c) => c.companyId);
 assert.ok(!kandidaten.includes("ANGEHALTEN") && !kandidaten.includes("GESCHLOSSEN"), "angehalten/geschlossen ausgenommen");
-assert.equal(t.candidates[0].companyId, "KALT_ALT", "sehr alt schlaegt heiss: (40-7)/7=4,7 > (10-7)/7*3=1,3");
-assert.equal(t.candidates[1].companyId, "HEISS", "heiss vor den normalen 8-Tage-Faellen");
+assert.equal(t.candidates[0].companyId, "KALT_ALT", "sehr alt schlaegt heiss: (80-14)/14=4,7 > (20-14)/14*3=1,3");
+assert.equal(t.candidates[1].companyId, "HEISS", "heiss vor den normalen 16-Tage-Faellen");
 assert.equal(relevanzFaktor(9), 3); assert.equal(relevanzFaktor(7), 2); assert.equal(relevanzFaktor(4), 1.5); assert.equal(relevanzFaktor(null), 1);
 assert.ok(versandt.length > 0 && versandt.every((r) => r.transactionId), "Retry mit Transaktion");
 // Fehlversuch: Zelle 24 h ruhen lassen

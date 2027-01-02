@@ -35,6 +35,7 @@ import { startBillingCron } from "./lib/billing-cron";
 import { startCloudAbgleich } from "./lib/cloud/betrieb";
 import { startRelevanzCron } from "./lib/relevanz-cron";
 import { startNeuigkeitenCron } from "./lib/neuigkeiten-cron";
+import { startRegisterBerichtigung } from "./lib/register-berichtigung";
 import { startRegisterrollenNachtrag } from "./lib/registerrollen-nachtrag";
 import { startVerflechtungenCron } from "./lib/verflechtungen";
 import { getGatewayPool } from "./lib/producer-pools";
@@ -315,6 +316,10 @@ if (PROD) void import("./lib/start-analyse/auftrag").then(({ startLaeuferStarten
 // Registerrollen des Bestands berichtigen: Wer im Registerblatt ohne bekannte Rolle stand, galt als
 // Geschaeftsfuehrer (PM-2027-0132). Einmaliger Durchgang in kleinen Buendeln; endet von selbst.
 if (PROD) startRegisterrollenNachtrag();
+
+// Falsch gemeldete Registeraenderungen zuruecknehmen: Ein unvollstaendig gelesener Abdruck hatte
+// Personen als ausgeschieden gemeldet (2027-01-02). Einmaliger Durchgang; endet von selbst.
+if (PROD) startRegisterBerichtigung();
 
 // Kontaktstrecke — Leads je Person: alten Schluessel je Firma entfernen, sobald nur noch neuer Code laeuft.
 if (PROD) void import("./lib/kontaktstrecke/firmenschluessel").then(({ starteFirmenschluesselUmstellung }) => starteFirmenschluesselUmstellung(getGatewayPool(), logger)).catch(() => undefined);

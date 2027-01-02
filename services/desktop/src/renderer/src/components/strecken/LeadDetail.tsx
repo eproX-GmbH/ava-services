@@ -45,6 +45,7 @@ function standText(st: LeadStufenStand | undefined, vonAva: boolean): string {
   if (st.erledigtAm) teile.push(`erledigt am ${datumText(st.erledigtAm)}`);
   else if (st.uebersprungenAm) teile.push(`ausgelassen am ${datumText(st.uebersprungenAm)}`);
   else if (st.vorbereitetAm) teile.push(`vorbereitet am ${datumText(st.vorbereitetAm)}, wartet auf ${vonAva ? "deine Freigabe" : "dich"}`);
+  else if (st.wartetSeit) teile.push(`wartet seit ${datumText(st.wartetSeit)}`);
   else if (st.faelligAb) teile.push(`fällig ab ${datumText(st.faelligAb)}`);
   else teile.push("offen");
   if (st.grund) teile.push(st.grund);

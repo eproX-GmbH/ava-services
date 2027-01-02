@@ -657,7 +657,7 @@ if (!PGlite) {
 
   // Schreiben des Stands von Anfang bis Ende (schreibeStructuredContent), auf einer eigenen Firma.
   const stammdaten = { companyId: "D_HRB_4", name: "Rollen GmbH", legalForm: "Gesellschaft mit beschränkter Haftung (GmbH)", street: "Weg", houseNumber: "1", zipCode: "32427", city: "Minden", foundingYear: 2020, corporatePurpose: "Handel", shareCapital: 25000, lastRegisterEntry: "2024-03-01", lastRegisterModification: null };
-  const schreibe = (personen, wann) => still(() => P.schreibeStructuredContent(pgPool, { ...stammdaten, managingDirectors: personen }, new Date(wann), logger, { runId: `test:${wann}`, tenantId: null }));
+  const schreibe = (personen, wann) => still(() => P.schreibeStructuredContent(pgPool, { ...stammdaten, managingDirectors: personen }, new Date(wann), logger, { runId: `test:${wann}`, tenantId: null })).then((stand) => stand !== null);
   await pruefe("Schreiben des Stands: Rolle und Code werden gespeichert; doppelte Person traegt beide Rollen", async () => {
     assert.equal(await schreibe([
       { firstName: "Gerda", lastName: "Geschäft", birthDay: "1980-05-05T00:00:00.000Z", city: "Minden", rolle: "Geschäftsführer(in)", rollenCode: "086" },

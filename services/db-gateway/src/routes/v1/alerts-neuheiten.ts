@@ -32,7 +32,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { requireScope } from "../../middleware/auth";
 import { getProducerPool } from "../../lib/producer-pools";
-import { listeProfilAenderungen } from "../../lib/profile-changes";
+import { listeProfilAenderungen, listeWiderlegteAenderungen } from "../../lib/profile-changes";
 import { gfDiffBereinigen } from "../../lib/stammdaten-vergleich";
 import { getGatewayPool } from "../../lib/producer-pools";
 import { logger } from "../../lib/logger";
@@ -179,7 +179,7 @@ const route = createRoute({
   summary: "Alle Neuheiten einer Firmenliste seit einem Zeitpunkt (Heartbeat-Buendel)",
   request: { body: { content: { "application/json": { schema: Body } }, required: true } },
   responses: {
-    200: { content: { "application/json": { schema: z.object({ seit: z.string(), items: z.array(Item) }) } }, description: "ok" },
+    200: { content: { "application/json": { schema: z.object({ seit: z.string(), items: z.array(Item), widerlegt: z.array(z.string()).describe("Kennungen von profile-change-Ereignissen, die sich als falsch erwiesen haben; schon angezeigte Meldungen dazu gelten nicht mehr") }) } }, description: "ok" },
     400: { content: { "application/json": { schema: ErrorShape } }, description: "bad request" },
     401: { content: { "application/json": { schema: ErrorShape } }, description: "unauthenticated" },
     403: { content: { "application/json": { schema: ErrorShape } }, description: "forbidden" },
@@ -416,8 +416,8 @@ async function kontaktAenderungen(ids: string[], seit: Date): Promise<NeuheitIte
   const neuBestellt = new Map<string, Array<{ name: string; am: Date }>>();
   try {
     const ev = await getGatewayPool().query<{ companyId: string; added: Array<{ firstName?: string; lastName?: string; rolleOffen?: boolean }>; removed: Array<{ firstName?: string; lastName?: string }>; createdAt: Date }>(
-      `SELECT "companyId", added, removed, "createdAt" FROM "ProfileChangeEvent"
-        WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors' AND "createdAt" > $2`,
+      `SELECT "companyId", added, removed, "createdAt" FROM "ProfileChangeEvent" e
+        WHERE "companyId" = ANY($1::text[]) AND kind = 'managing-directors' AND "createdAt" > $2 AND to_jsonb(e)->>'widerlegtAm' IS NULL`,
       [ids, new Date(jetzt - ZEITBEZUG_MS)],
     );
     for (const r of ev.rows) {
@@ -709,6 +709,12 @@ export async function sammleNeuheiten(companyIds: string[], since: string | null
 alertsNeuheitenRouter.openapi(route, async (c) => {
   const { companyIds, since } = c.req.valid("json");
   const actorId = ((c.get("auth") as { actorId?: string | null } | undefined)?.actorId) ?? null;
-  const { seit, items } = await sammleNeuheiten(companyIds, since, actorId);
-  return c.json({ seit: seit.toISOString(), items }, 200);
+  const [{ seit, items }, widerlegt] = await Promise.all([
+    sammleNeuheiten(companyIds, since, actorId),
+    listeWiderlegteAenderungen(companyIds).catch((err) => {
+      logger.warn({ err }, "neuheiten: widerlegte Aenderungen nicht lesbar");
+      return [] as string[];
+    }),
+  ]);
+  return c.json({ seit: seit.toISOString(), items, widerlegt }, 200);
 });

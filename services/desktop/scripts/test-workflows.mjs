@@ -58,4 +58,8 @@ const aufraeumen = spawnSync(
   ["--import", "tsx", join(here, "_test-workflows-aufraeumen.inner.mjs")],
   { stdio: "inherit", cwd: root },
 );
-process.exit(aufraeumen.status ?? 1);
+if ((aufraeumen.status ?? 1) !== 0) process.exit(aufraeumen.status ?? 1);
+
+// Weitergeben als JSON-Datei: Export, Pruefung fremder Dateien, Import.
+const datei = spawnSync(process.execPath, ["--import", "tsx", join(here, "_test-workflow-datei.inner.mjs")], { stdio: "inherit", cwd: root });
+process.exit(datei.status ?? 1);

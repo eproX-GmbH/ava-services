@@ -2,15 +2,19 @@
 // Die Handler sind unverändert; die Abhängigkeiten kommen explizit über `deps`.
 // Spät gesetzte Dienste (vormals `let` in index.ts) werden als Getter übergeben.
 
-import { ipcMain } from "electron";
+import { dialog, ipcMain, type BrowserWindow } from "electron";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { paths } from "../../core/platform";
 import { WorkflowService } from "../workflows";
 
 export interface AblaeufeIpcDeps {
   wf: () => WorkflowService;
+  focusedWindow: () => BrowserWindow | null;
 }
 
 export function registerAblaeufeIpc(deps: AblaeufeIpcDeps): void {
-  const { wf } = deps;
+  const { wf, focusedWindow } = deps;
 
   ipcMain.handle("workflows:list", () => wf().list());
 
@@ -84,6 +88,40 @@ export function registerAblaeufeIpc(deps: AblaeufeIpcDeps): void {
     try {
       await wf().revokeOrgWorkflow(String(orgId));
       return { ok: true };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  // Weitergeben als Datei, auch ausserhalb der Organisation (workflows/datei.ts).
+  ipcMain.handle("workflows:exportieren", async (_e, id: string) => {
+    try {
+      const d = wf().exportieren(String(id));
+      const res = await dialog.showSaveDialog(focusedWindow() ?? (undefined as never), {
+        title: "Workflow exportieren",
+        defaultPath: join(paths().get("downloads"), d.dateiname),
+        filters: [{ name: "AVA-Workflow", extensions: ["json"] }],
+      });
+      if (res.canceled || !res.filePath) return { abgebrochen: true };
+      await writeFile(res.filePath, d.text, "utf8");
+      return { pfad: res.filePath, hinweise: d.hinweise };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("workflows:importPruefen", (_e, text: string) => {
+    try {
+      return { vorschau: wf().importPruefen(String(text)) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("workflows:importieren", (_e, text: string) => {
+    try {
+      const { workflow, problems, angelegt } = wf().importieren(String(text), { createdBy: "user" });
+      return { workflow, problems, angelegt };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }

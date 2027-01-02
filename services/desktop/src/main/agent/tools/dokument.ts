@@ -18,6 +18,7 @@ import type { Tool, ToolContext } from "../types";
 import type { AttachmentStore } from "../attachment-store";
 import { DokumentAblage, type DokumentMeta } from "../../dokument/ablage";
 import { dokumentErzeugen } from "../../dokument/erzeugen";
+import { dateiLink } from "./datei-link";
 import { RechenblattFehler, rechenblattAuswerten, rechenblattEingangsgroessen } from "../../dokument/rechenblatt";
 import { BRIEFBOGEN_MAX_BYTES, DokumentVorlagen, type BriefbogenQuelle, type DokumentVorlage, type VorlageSpeichern } from "../../dokument/vorlagen";
 import {
@@ -58,12 +59,6 @@ function zeilenAus(wert: unknown, max: number): string[] {
 const ZEILEN_FELD = yup.mixed<string | string[]>().test("zeilen", "Erwartet wird Text oder eine Liste von Zeilen.", (v) => v == null || typeof v === "string" || (Array.isArray(v) && v.every((z) => typeof z === "string" || typeof z === "number")));
 
 const ZEILEN_PARAM = (beschreibung: string) => ({ type: "array", items: { type: "string" }, description: beschreibung });
-
-/** So gibt der Chat eine lokale Datei an den Nutzer: Link mit dem Schema avafile. */
-function dateiLink(beschriftung: string, pfad: string): string {
-  const text = beschriftung.replace(/[[\]]/g, "");
-  return /[\s()<>]/.test(pfad) ? `[${text}](<avafile:${pfad}>)` : `[${text}](avafile:${pfad})`;
-}
 
 function dateinameAus(titel: string, id: string): string {
   const sauber = titel

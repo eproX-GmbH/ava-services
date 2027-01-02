@@ -449,7 +449,7 @@ app.whenReady().then(async () => {
   registerKontaktstreckeIpc({ gatewayClient, leadWege: core.leadWege, sperrenGeaendert: sperrenGeaendertMelden });
   registerHeuteIpc({ heuteDienst: core.heuteDienst, heuteEinstellungen: core.heuteEinstellungen, telegramVerbunden: () => telegramStore.hasToken() && telegramStore.getConfig().chatId !== null });
   registerErlaubnisseIpc({ audit });
-  registerAblaeufeIpc({ wf });
+  registerAblaeufeIpc({ wf, focusedWindow });
   registerDiscoveryIpc({ agent, audit, customerProfiles, discoveryMatches, gatewayClient, icpAnalysisRunning: core.icpAnalysisRunning, icpStore, providers, radarSupervisor: core.radarSupervisor, userProfile });
   registerKontoIpc({ auth });
   registerRelevanzIpc({ crmManager, gatewayClient });

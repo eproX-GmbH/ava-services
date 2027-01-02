@@ -125,9 +125,10 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
       if (gleich.length > 0) log(`[strecke] Ereignis ${e.id} passt zu ${gleich.length} Leads gleichen Namens, aber nicht eindeutig; nicht zugeordnet.`);
       return null;
     };
-    // Erst laufende Leads; eine Antwort (womoeglich ein Widerspruch) zaehlt auch nach dem Ende.
+    // Erst laufende Leads; eine Antwort (womoeglich ein Widerspruch) und die Annahme einer Anfrage, die
+    // noch offen war, zaehlen auch nach dem Ende.
     const ueberAlle = async (streng: boolean): Promise<KontaktLead | null> =>
-      (await suche(["aktiv", "pausiert", "pruefliste", "bereit"], streng)) ?? (dienstArt(e.typ) === "antwort" ? await suche(["gestoppt", "abgeschlossen"], streng) : null);
+      (await suche(["aktiv", "pausiert", "pruefliste", "bereit"], streng)) ?? (["antwort", "angenommen"].includes(dienstArt(e.typ) ?? "") ? await suche(["gestoppt", "abgeschlossen"], streng) : null);
 
     if (e.companyId) {
       let leads: KontaktLead[] = [];
@@ -223,6 +224,12 @@ function baue(deps: DienstAnbindungDeps): { verarbeite: (e: Ereignis) => Promise
     // zustaendigen Mitglieds, das dasselbe Ereignis selbst empfaengt (gemeinsames Konto beim Dienst). Das
     // entscheidet das Gateway; dann benachrichtigt auch nur dessen AVA (PM-2027-0129).
     if (r.neu && ein) benachrichtige(ein, ziel, r, text, k.linkedin, m.beleg!);
+    else if (r.neu && r.fortschritt?.wirkung === "kanaele_angehalten") {
+      deps.melde({
+        companyId: ziel.companyId, companyName: ziel.companyName ?? ziel.companyId, schluessel: `strecke:${m.beleg!}`, url: k.linkedin, urlTitel: "Profil auf LinkedIn", dringend: false,
+        titel: `Kontaktanfrage angenommen: ${wer(ziel)}`, text: `Die anderen Kanäle sind für diese Person angehalten. ${r.fortschritt.hinweis ?? ""}`.trim(),
+      });
+    }
     return { r, ein };
   }
 

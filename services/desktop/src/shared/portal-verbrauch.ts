@@ -2,9 +2,9 @@
 // (main/register-delta/portal-buch.ts, PM-2026-0101). Texte fuer Einstellungen und Chat.
 
 export interface PortalVerbrauch {
-  /** Abfragen in der letzten Stunde, alle Zwecke zusammen. */
+  /** Beantwortete und laufende Abfragen der letzten Stunde, alle Zwecke zusammen. */
   gesamt: number;
-  /** Was das Registerportal je Stunde und Anschluss erlaubt. */
+  /** Was AVA je Stunde und Rechner einplant (PORTAL_JE_STUNDE). */
   grenze: number;
   /** register = Registerblaetter der eigenen Firmen, liste = Gesellschafterlisten, suche = Live-Suche, pflege = Mithelfen. */
   jeZweck: { register: number; liste: number; suche: number; pflege: number };
@@ -14,7 +14,7 @@ export interface PortalVerbrauch {
   importAktiv: boolean;
 }
 
-/** Ein Satz je Aussage, z. B. "Registerabfragen in der letzten Stunde: 34 von 60 (…)."; null, wenn es nichts zu sagen gibt. */
+/** Ein Satz je Aussage, z. B. "Registerabfragen in der letzten Stunde: 34 von 120 (…)."; null, wenn es nichts zu sagen gibt. */
 export function portalVerbrauchText(p: PortalVerbrauch | null | undefined): string | null {
   if (!p) return null;
   const saetze: string[] = [];
@@ -25,7 +25,7 @@ export function portalVerbrauchText(p: PortalVerbrauch | null | undefined): stri
       p.jeZweck.suche > 0 ? `Live-Suche ${p.jeZweck.suche}` : "",
       p.jeZweck.pflege > 0 ? `Stammdatenpflege ${p.jeZweck.pflege}` : "",
     ].filter(Boolean);
-    const menge = p.gesamt > p.grenze ? `${p.gesamt}, erlaubt sind ${p.grenze}` : `${p.gesamt} von ${p.grenze}`;
+    const menge = p.gesamt > p.grenze ? `${p.gesamt}, eingeplant sind ${p.grenze}` : `${p.gesamt} von ${p.grenze}`;
     saetze.push(`Registerabfragen in der letzten Stunde: ${menge} (${teile.join(", ")}).`);
   }
   if (p.listenWarten > 0) {

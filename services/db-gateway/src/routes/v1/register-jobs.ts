@@ -73,6 +73,9 @@ const SiShape = z.object({
   shareCapital: z.number().nonnegative().nullable().default(null),
   lastRegisterEntry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
   lastRegisterModification: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+  // Woraus gelesen wurde und, beim Abdruck, ob der Leser jede Person zuordnen konnte (register-abgleich.ts).
+  quelle: z.enum(["si", "cd"]).optional().catch(undefined),
+  vollstaendig: z.boolean().optional().catch(undefined),
   managingDirectors: z
     .array(
       z.object({

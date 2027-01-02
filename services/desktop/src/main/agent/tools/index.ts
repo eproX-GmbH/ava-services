@@ -547,6 +547,7 @@ export function buildReadOnlyRegistry(deps: {
       return { provider: st.kind, model: st.model };
     },
     getConversationMessages: (id) => deps.memory.load(id),
+    attachments: deps.attachments,
   }))
     registry.register(t);
   for (const t of buildEmailMusterTools({ get: () => deps.getEmailMuster?.() ?? null })) registry.register(t);

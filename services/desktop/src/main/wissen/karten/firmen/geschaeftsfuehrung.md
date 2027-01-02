@@ -12,10 +12,11 @@ fragen:
   - ist das ein geschäftsführer oder ein prokurist
   - gilt für die geschäftsführung die website oder das register
   - der geschäftsführer steht als ausgeschieden da
+  - falsche meldung zum geschäftsführer
 schlagworte: [geschäftsführer, geschäftsführung, vorstand, leitung, prokurist, handelsregister, officers, directors, rollen, management, alter, dauer, seit wann]
 aktionen:
   - { art: chat_vorschlag, ziel: "Wer ist Geschäftsführer dieser Firma laut Register?", label: "Geschäftsführung zeigen" }
-stand: 2027-01-01
+stand: 2027-01-02
 ---
 Frag mich „Wer führt die Firma?“. Ich nenne dir die Geschäftsführung aus dem Handelsregister. In der App steht das auf der Firmenseite im Reiter Personen unter „Laut Handelsregister“.
 
@@ -31,4 +32,4 @@ Je Land unterschiedlich:
 - Norwegen: die Rollen aus dem Enhetsregisteret.
 - Österreich, Schweiz und Finnland: Die kostenlosen Registerdaten enthalten keine Personen. Dort kommt die Leitung nur aus der Website, wenn sie dort genannt ist.
 
-Ansprechpartner über die Geschäftsführung hinaus findest du dort direkt darunter. Hat sich die Geschäftsführung geändert, melde ich das, sobald ich es im Register sehe.
+Ansprechpartner über die Geschäftsführung hinaus findest du dort direkt darunter. Einen Wechsel melde ich nur, wenn im Registerblatt eine neue Eintragung steht. Manchmal bietet das Registerportal den strukturierten Inhalt einer Firma nicht an. Dann lese ich ersatzweise den chronologischen Abdruck; kann ich darin nicht jede Person sicher zuordnen, bleibt der bisherige Stand und es gibt keine Meldung.

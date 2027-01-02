@@ -26,8 +26,10 @@ export interface StreckenStufe {
   ausfuehrung: "mensch" | "ava";
   /** Vorgaenger; null = beginnt mit der Aufnahme in die Strecke. Mehrere Stufen duerfen denselben Vorgaenger haben (laufen dann nebeneinander). */
   nach: string | null;
-  /** Arbeitstage nach Erledigung des Vorgaengers (bzw. nach Aufnahme oder nach dem Ausloeser). */
+  /** Tage nach Erledigung des Vorgaengers (bzw. nach Aufnahme oder nach dem Ausloeser); wie sie zaehlen, sagt warteArt. */
   warteTage: number;
+  /** Standard: Arbeitstage der Strecke. Eine Frist in Kalendertagen endet trotzdem an einem Arbeitstag. */
+  warteArt?: "arbeitstage" | "kalendertage";
   /**
    * Ereignis im selben Kanal, das die Stufe faellig macht, statt der Erledigung des Vorgaengers
    * (z. B. "angenommen": die Nachricht ist erst dran, wenn die Kontaktanfrage angenommen wurde).
@@ -39,6 +41,8 @@ export interface StreckenStufe {
   braucht?: StufenBedarf[];
   /** true = fehlt der Bedarf oder die Kontaktgrundlage, wird die Stufe uebersprungen statt den Lead in die Pruefliste zu legen. */
   optional?: boolean;
+  /** Was geschieht, wenn eine benoetigte Angabe fehlt; geht `optional` vor. warten = der Lead bleibt an diesem Schritt, AVA sieht jeden Arbeitstag nach. */
+  ohneAngabe?: "pruefliste" | "auslassen" | "warten";
   /** true = die Stufe laeuft nur mit dokumentierter Kontaktgrundlage fuer ihren Kanal. */
   grundlagePflicht?: boolean;
   /**
@@ -162,6 +166,8 @@ export interface Kontaktstrecke {
 export interface StreckenOptionen {
   /** Leads der laufenden Strecke stehen solange in der LinkedIn-Watchlist des Mitglieds. */
   linkedinBeobachten?: boolean;
+  /** Nimmt die Person die Kontaktanfrage an, werden die offenen Stufen der anderen Kanaele angehalten. */
+  annahmeHaeltAn?: boolean;
 }
 
 /** Zufuhr neuer Kandidaten: Registerfirmen mit Sitz im Umkreis eines Orts. */
@@ -214,6 +220,9 @@ export interface LeadStufenStand {
   grund?: string;
   /** Zahl der Versuche (z. B. Anrufe ohne Erreichen). */
   versuche?: number;
+  /** Seit wann die Stufe auf eine fehlende Angabe wartet (Grund in `grund`), und wann zuletzt nachgesehen wurde. */
+  wartetSeit?: string;
+  geprueftAm?: string;
 }
 
 /** Dokumentierte Grundlage, einen Kanal fuer Werbung zu nutzen. */

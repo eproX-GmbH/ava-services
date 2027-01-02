@@ -37,8 +37,8 @@ export function buildRegisterDeltaTools(deps: {
     category: "stammdaten mithelfen register handelsregister registerportal abfragen verbrauch stunde worker queue status aktualisierung",
     description:
       "Zeigt, ob dieser Rechner Register-Jobs abarbeitet (Nummernfront neuer Firmen, Registerbekanntmachungen, Auffrischung bekannter Firmen), " +
-      "warum er gerade pausiert, welchen Job er bearbeitet, wie viele Abfragen an das Registerportal dieser Rechner in der letzten Stunde gestellt hat " +
-      "(lokal.portal und portalText: erlaubt sind 60 fuer alles zusammen; getrennt nach Registerblaettern der eigenen Firmen, " +
+      "warum er gerade pausiert, welchen Job er bearbeitet, wie viele Abfragen an das Registerportal dieser Rechner in der letzten Stunde beantwortet bekam " +
+      "(lokal.portal und portalText: AVA plant 120 fuer alles zusammen ein, Fehler und Zeitueberschreitungen des Portals zaehlen nicht; getrennt nach Registerblaettern der eigenen Firmen, " +
       "Gesellschafterlisten, Live-Suche und Stammdatenpflege, dazu wartende Gesellschafterlisten; das Mithelfen nimmt hoechstens 45 " +
       "davon und pausiert, solange eigene Importe das Portal brauchen), den Stand der " +
       "geteilten Queue (offene und erledigte Jobs, aktive Worker) und den eigenen Beitrag (beitrag: Abfragen, gelesene Registerblaetter, " +
