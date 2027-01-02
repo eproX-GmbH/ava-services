@@ -103,6 +103,9 @@ jobs:
     if: ${{ github.event.inputs.nur_pruefen != 'ja' }}
     runs-on: ubuntu-latest
     strategy:
+      # Die drei Repos haengen nicht voneinander ab: Scheitert eines, laufen die anderen weiter
+      # (Befund 2027-01-02: ava-website brach die Auslieferung von ava-app zweimal mit ab).
+      fail-fast: false
       matrix:
         repo: [ava-app, ava-admin, ava-website]
     steps:
