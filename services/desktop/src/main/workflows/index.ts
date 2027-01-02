@@ -35,7 +35,8 @@ import { HEUTE_ABLAEUFE_LEER, HEUTE_ABLAUF_MINUTEN, type HeuteAblaeufe } from ".
 import { buildCatalog, catalogForAgent, isToolAllowedInWorkflows } from "./catalog";
 import type { CompanyScope } from "./context";
 import { WORKFLOW_TEMPLATES, templateToDefinition } from "./templates";
-import { naechsterZeitplanStart, zeitplanFaellig, type ZeitplanLage } from "./zeitplan";
+import { portalStand } from "../kontaktstrecke/portal-stand";
+import { PRUEFRUNDE_MS, istLeadPruefung, naechsterZeitplanStart, zeitplanFaellig, type ZeitplanLage } from "./zeitplan";
 import { importEntwuerfe, importVorschau, workflowDateiErstellen, workflowDateiLesen, workflowDateiname } from "./datei";
 
 const TICK_MS = 60_000;
@@ -69,6 +70,8 @@ export class WorkflowService {
   private timer: NodeJS.Timeout | null = null;
   /** Workflows, deren Zeitplan-Runde gerade laeuft (der Takt darf keine zweite starten). */
   private readonly zeitplanRunden = new Set<string>();
+  /** Lead-Pruefung der Strecken: wann zuletzt nachgesehen wurde, je Workflow. */
+  private readonly pruefRunden = new Map<string, number>();
   /** Wartende Laeufe (Status „wartet“) fuer die Heute-Liste; null = noch nicht eingelesen. */
   private wartende: Map<string, string> | null = null;
 
@@ -774,7 +777,13 @@ export class WorkflowService {
         for (const f of r.items ?? []) out.push({ companyId: f.lead.companyId, ...(f.lead.companyName ? { companyName: f.lead.companyName } : {}) });
         return out;
       }
-      const r = await this.deps.gatewayRequest<{ items?: Array<{ companyId: string; companyName?: string | null }> }>(`/v1/kontaktstrecke/leads?streckeId=${id}&status=${src.status ?? "pruefung"}&mitglied=ich&limit=${limit}`);
+      // Zur Pruefung nur, wer jetzt weiterkommt; wer auf einen Abruf wartet, braucht keinen Lauf.
+      const portal = portalStand();
+      const pfad =
+        (src.status ?? "pruefung") === "pruefung"
+          ? `/v1/kontaktstrecke/pruefbar?streckeId=${id}&limit=${Math.min(limit, 100)}${portal ? `&portalFrei=${portal.frei}&portalOffen=${portal.offen}` : ""}`
+          : null;
+      const r = await this.deps.gatewayRequest<{ items?: Array<{ companyId: string; companyName?: string | null }> }>(pfad ?? `/v1/kontaktstrecke/leads?streckeId=${id}&status=${src.status ?? "pruefung"}&mitglied=ich&limit=${limit}`);
       for (const l of r.items ?? []) out.push({ companyId: l.companyId, ...(l.companyName ? { companyName: l.companyName } : {}) });
       return out;
     }
@@ -800,6 +809,7 @@ export class WorkflowService {
 
   private nextRunAt(w: WorkflowDefinition, letzterStart: () => number): string | null {
     if (!w.enabled || w.trigger.kind !== "schedule") return null;
+    if (istLeadPruefung(w.trigger)) return new Date(Math.max(Date.now(), (this.pruefRunden.get(w.id) ?? 0) + PRUEFRUNDE_MS)).toISOString();
     return naechsterZeitplanStart(w.trigger, this.zeitplanLage(w, letzterStart));
   }
 
@@ -830,6 +840,17 @@ export class WorkflowService {
       if (this.zeitplanRunden.has(w.id)) continue;
       if (this.blockedReason(w)) continue;
       const t = w.trigger;
+      if (istLeadPruefung(t)) {
+        if (now - (this.pruefRunden.get(w.id) ?? 0) < PRUEFRUNDE_MS) continue;
+        this.pruefRunden.set(w.id, now);
+        this.zeitplanRunden.add(w.id);
+        try {
+          await this.pruefRunde(w);
+        } finally {
+          this.zeitplanRunden.delete(w.id);
+        }
+        continue;
+      }
       // Uhrzeit ohne Nachholen nur im Fenster danach, mit Nachholen bis Mitternacht (workflows/zeitplan.ts).
       const faellig = zeitplanFaellig(t, this.zeitplanLage(w, () => this.letzterStartMs(w.id), new Date(now)));
       if (!faellig.faellig) continue;
@@ -842,6 +863,18 @@ export class WorkflowService {
       } finally {
         this.zeitplanRunden.delete(w.id);
       }
+    }
+  }
+
+  /** Lead-Pruefung einer Strecke: ein Lauf je Lead, der jetzt weiterkommt. Gibt es keinen, geschieht nichts. */
+  private async pruefRunde(w: WorkflowDefinition): Promise<void> {
+    try {
+      for (const company of await this.resolveCompanySource(w)) {
+        if (!this.store.get(w.id)?.enabled) break;
+        await this.run(w.id, { trigger: "schedule", company });
+      }
+    } catch (err) {
+      this.deps.audit({ action: "workflow.run.error", severity: "error", summary: `Workflow „${w.name}“ (Zeitplan): ${err instanceof Error ? err.message : String(err)}`, metadata: { workflowId: w.id } });
     }
   }
 

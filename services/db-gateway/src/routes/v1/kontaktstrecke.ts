@@ -37,7 +37,7 @@ import { heuteBerlin, pruefeStufen } from "../../lib/kontaktstrecke/logik";
 import { pruefeFormel } from "../../lib/kontaktstrecke/ausdruck";
 import { FELDER, FELD_STUFEN } from "../../lib/kontaktstrecke/felder";
 import { pruefeDefinition } from "../../lib/kontaktstrecke/kriterien";
-import { pruefeLead } from "../../lib/kontaktstrecke/pruefung";
+import { pruefbareLeads, pruefeLead } from "../../lib/kontaktstrecke/pruefung";
 import { ladeFelder, ladeZugang } from "../../lib/kontaktstrecke/felder-lader";
 import { registerKurzabrufAnstossen } from "../../lib/kontaktstrecke/register-kurzabruf";
 import { ZufuhrFehler, firmenImUmkreis, fuelleNach, zufuhrZiele } from "../../lib/kontaktstrecke/zufuhr";
@@ -392,11 +392,51 @@ kontaktstreckeRouter.openapi(
   },
 );
 
+/** Abfragebuch des Rechners: freie und schon anstehende Abfragen am Registerportal. */
+const PortalStand = z.object({ frei: z.coerce.number().int().min(0).max(1000), offen: z.coerce.number().int().min(0).max(100_000) });
+
+kontaktstreckeRouter.openapi(
+  createRoute({
+    method: "get", path: "/kontaktstrecke/pruefbar", tags: TAGS,
+    summary: "Eigene Leads in Pruefung, die jetzt weiterkommen: Daten eingetroffen, naechste Quelle faellig oder neu. Registerabrufe nur, soweit das Portal gerade Platz hat.",
+    request: {
+      query: z.object({
+        streckeId: z.string(),
+        limit: z.coerce.number().int().min(1).max(100).default(100),
+        portalFrei: PortalStand.shape.frei.optional().openapi({ description: "Freie Registerabfragen laut Abfragebuch des Rechners; ohne Angabe schaetzt das Gateway" }),
+        portalOffen: PortalStand.shape.offen.optional(),
+      }),
+    },
+    responses: { 200: json(z.object({ items: z.array(z.object({ leadId: z.string(), companyId: z.string(), companyName: z.string().nullable() })), inPruefung: z.number().int() })), ...fehler },
+  }),
+  async (c) => {
+    const a = auth(c);
+    const q = c.req.valid("query");
+    const pool = getGatewayPool();
+    const s = await streckeOder404(a.tenantId, q.streckeId);
+    const r = await store.listeLeads(pool, a.tenantId, { streckeId: s.id, status: ["pruefung"], zustaendig: a.actorId, limit: 500, offset: 0 });
+    const alle = await store.leseLeadsZuFirmen(pool, a.tenantId, [...new Set(r.items.map((l) => l.companyId))]);
+    const dran = await pruefbareLeads(
+      a,
+      s,
+      { pruefen: r.items, alle },
+      { limit: q.limit, ...(q.portalFrei !== undefined ? { portal: { frei: q.portalFrei, offen: q.portalOffen ?? 0 } } : {}), rolleNachholen: process.env.KONTAKTSTRECKE_ROLLE_NACHHOLEN !== "0" },
+      {
+        ladeFelder,
+        jetzt: () => new Date(),
+        portalLast: (tenantId, actorId, jetzt) => store.portalLastLetzteStunde(pool, tenantId, actorId, jetzt),
+        portalOffen: (tenantId, actorId, jetzt) => store.portalOffenUnterwegs(pool, tenantId, actorId, jetzt),
+      },
+    );
+    return c.json({ items: dran.map((l) => ({ leadId: l.id, companyId: l.companyId, companyName: l.companyName ?? null })), inPruefung: r.gesamt }, 200);
+  },
+);
+
 kontaktstreckeRouter.openapi(
   createRoute({
     method: "post", path: "/kontaktstrecke/leads/{id}/pruefen", tags: TAGS,
     summary: "Lead gegen die Kriterien der Strecke pruefen: je Kriterium erfuellt, nicht erfuellt oder unbekannt, mit Quelle. Fehlt eine Datenquelle, wird die guenstigste angestossen.",
-    request: { params: idParam, ...rumpf(z.object({ anstossen: z.boolean().default(true) })) },
+    request: { params: idParam, ...rumpf(z.object({ anstossen: z.boolean().default(true), portal: PortalStand.optional() })) },
     responses: {
       200: json(z.object({
         urteil: z.enum(["erfuellt", "ausgeschieden", "pruefliste", "offen"]),
@@ -424,13 +464,15 @@ kontaktstreckeRouter.openapi(
     // der Registerstufe zu loeschen. Das ist sonst dem Betreiber vorbehalten (Z10, lib/rollen.ts).
     // Ausnahme mit Joyces Entscheidung vom 2026-12-12: Die Lead-Pruefung darf es, begrenzt auf die
     // Registerstufe und einmal in 30 Tagen je Firma. Abschalten: KONTAKTSTRECKE_ROLLE_NACHHOLEN=0.
-    const r = await pruefeLead(getGatewayPool(), a, s, lead, { anstossen: c.req.valid("json").anstossen, rolleNachholen: process.env.KONTAKTSTRECKE_ROLLE_NACHHOLEN !== "0" }, {
+    const { anstossen, portal } = c.req.valid("json");
+    const r = await pruefeLead(getGatewayPool(), a, s, lead, { anstossen, ...(portal ? { portal } : {}), rolleNachholen: process.env.KONTAKTSTRECKE_ROLLE_NACHHOLEN !== "0" }, {
       ladeFelder,
       kurzabruf: (k) => registerKurzabrufAnstossen(k),
       speichere: store.speicherePruefung,
       jetzt: () => new Date(),
       geschwister: async (tenantId, companyId, leadId) => (await store.leseLeadsZuFirma(getGatewayPool(), tenantId, companyId)).filter((l) => l.id !== leadId),
       portalLast: (tenantId, actorId, jetzt) => store.portalLastLetzteStunde(getGatewayPool(), tenantId, actorId, jetzt),
+      portalOffen: (tenantId, actorId, jetzt) => store.portalOffenUnterwegs(getGatewayPool(), tenantId, actorId, jetzt),
     });
     // Wer alle Pflichtkriterien erfuellt, soll vollstaendig aufbereitet werden (Profil, Website,
     // Kontakte), sonst fehlt der Ansprache die Grundlage. Die AVA des Nutzers stoesst das an;

@@ -205,6 +205,8 @@ export const LeadShape = z.object({
       /** Je Stufe: wann die Datenquelle zuletzt angestossen wurde (ISO) und wie oft. */
       angestossen: z.record(z.string(), z.object({ am: z.string(), versuche: z.number().int() })).optional(),
       zuletzt: z.string().optional(),
+      /** Der letzte Abruf scheiterte am Monatskontingent (ISO). */
+      geparktAm: z.string().optional(),
       urteil: z.string().optional(),
       begruendung: z.string().optional(),
     })

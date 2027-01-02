@@ -24,6 +24,7 @@ import type {
   AntwortKlasse,
   Wirkung,
 } from "../../shared/kontaktstrecke-types";
+import { portalStand } from "./portal-stand";
 import type { StreckenLeadZuFirma } from "../../shared/kontaktstrecke-ansicht";
 
 type LeadKurz = NonNullable<SperrPruefung["lead"]>;
@@ -180,7 +181,8 @@ export class StreckenClient {
     return r;
   }
   pruefeLead(leadId: string, anstossen = true, signal?: AbortSignal): Promise<LeadPruefung> {
-    return this.sende("POST", `/v1/kontaktstrecke/leads/${encodeURIComponent(leadId)}/pruefen`, { anstossen }, signal);
+    const portal = anstossen ? portalStand() : null;
+    return this.sende("POST", `/v1/kontaktstrecke/leads/${encodeURIComponent(leadId)}/pruefen`, { anstossen, ...(portal ? { portal } : {}) }, signal);
   }
   async faellig(f: { streckeId?: string; stufe?: string; zustand?: "vorbereiten" | "warten"; limit?: number; mitEntwurf?: boolean } = {}, signal?: AbortSignal): Promise<{ heute: string; items: FaelligeStufe[] }> {
     return this.get("/v1/kontaktstrecke/faellig", { streckeId: f.streckeId, stufe: f.stufe, zustand: f.zustand, limit: String(f.limit ?? 100), ...(f.mitEntwurf ? { mitEntwurf: "true" } : {}) }, signal);

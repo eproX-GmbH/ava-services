@@ -35,6 +35,7 @@ import { ChipErzeugung } from "../main/suggestions/erzeugung";
 import { HeuteDienst, HeuteEinstellungenStore, type HeuteEntscheidung } from "../main/heute/dienst";
 import { angabenAusEntscheider } from "../main/heute/angaben";
 import { StreckenClient, beiAktivitaet } from "../main/kontaktstrecke/client";
+import { setzePortalStand } from "../main/kontaktstrecke/portal-stand";
 import { verfolgungZuStrecke, type StreckenMeldung } from "../main/kontaktstrecke/verfolgung-anbindung";
 import { dienstZuStrecke, ereignisNachtrag, type DienstAnbindungDeps, type EreignisNachtrag } from "../main/kontaktstrecke/dienst-anbindung";
 import { MailVerfolgung } from "../main/mail-entwurf/verfolgung/dienst";
@@ -4646,6 +4647,7 @@ export async function bootstrapCore(hooks: BootstrapHooks = {}) {
     treiberVerzeichnis: () => eigenerBrowser?.treiberVerzeichnis() ?? null,
     meldeStand: (stand) => gatewayClient.request("/v1/stammdaten/mithelfen-stand", { method: "POST", body: stand }).then(() => undefined),
   });
+  setzePortalStand(() => mithelfen?.portalStand() ?? null);
   mithelfen.on("status", (st) => {
     windows().broadcast("register-delta:status:changed", st);
     // Burggraben 4: einmaliger Hinweis, wenn das Mithelfen durch den Standard des Sitzes

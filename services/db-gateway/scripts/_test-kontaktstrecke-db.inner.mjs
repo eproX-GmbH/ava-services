@@ -335,11 +335,110 @@ await pruefe("Bremse für das Registerportal: ist das Stundenbudget verbraucht, 
   }
   assert.equal(abrufe.length - vorher, 20, "40 Abfragen je Stunde reichen für 20 Registerabrufe");
   assert.equal(letzter.angestossen, null); assert.equal(letzter.wartet, true);
-  assert.match(letzter.hinweis, /begrenzte Zahl von Abfragen je Stunde/);
+  assert.match(letzter.hinweis, /begrenzt oft je Stunde/);
   assert.equal(letzter.lead.pruefStand.angestossen?.["1"], undefined, "kein Versuch gezählt");
   assert.equal(await S.portalLastLetzteStunde(pool, "t1", "cleo", zeit), 40);
   assert.equal(await S.portalLastLetzteStunde(pool, "t1", "cleo", new Date("2026-12-16T11:01:00Z")), 0, "eine Stunde später ist das Budget wieder frei");
   assert.equal(await S.portalLastLetzteStunde(pool, "t1", "anna", zeit), 0, "je Mitglied getrennt");
+});
+
+// Ein Rechner, der sein Abfragebuch meldet: gezaehlt ist nur, was das Portal beantwortet hat.
+await pool.query(`CREATE TABLE IF NOT EXISTS "EntityProgress" ("transactionId" TEXT NOT NULL, "companyId" TEXT NOT NULL, "producer" TEXT NOT NULL, "state" TEXT NOT NULL, "errorMessage" TEXT, "updatedAt" TIMESTAMP(3) NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY ("transactionId", "companyId", "producer"))`);
+const schritt = (companyId, state, at) =>
+  pool.query(`INSERT INTO "EntityProgress" ("transactionId", "companyId", "producer", "state", "updatedAt") VALUES ('v', $1, 'structured-content', $2, $3)
+              ON CONFLICT ("transactionId", "companyId", "producer") DO UPDATE SET "state" = $2, "updatedAt" = $3`, [companyId, state, at.toISOString().slice(0, -1)]);
+await pruefe("mit Abfragebuch: die vollen 120 je Stunde, höchstens 30 auf einmal unterwegs; Fehlschläge zählen nicht", async () => {
+  const s3 = await S.speichereStrecke(pool, "t1", "anna", null, { name: "Volle Stunde", stufen: eingabe.stufen, kriterien: [{ id: "alter", feld: "firma.alterJahre", vergleich: "mindestens", wert: 3, muss: true }] });
+  for (let i = 0; i < 80; i++) await S.legeLeadAn(pool, "t1", "dana", s3, { streckeId: s3.id, companyId: `DE_V_${i}`, companyName: `Voll ${i} GmbH` }, MO);
+  const wer = { tenantId: "t1", actorId: "dana" };
+  const da = new Set();
+  const ladeFelder = async (ids) => new Map(ids.map((id) => [id, { companyId: id, name: id, werte: da.has(id) ? { "firma.alterJahre": w(1) } : {}, personen: [], stand: da.has(id) ? stand(1) : stand(0) }]));
+  let uhr = new Date("2026-12-16T10:00:00Z");
+  const buch = []; // Zeitpunkte beantworteter Abfragen
+  const meldung = () => ({ frei: 120 - buch.filter((t) => t > uhr.getTime() - 3_600_000).length, offen: 0 });
+  const abhV = { ...abh, ladeFelder, jetzt: () => uhr, portalLast: (t, a, j) => S.portalLastLetzteStunde(pool, t, a, j), portalOffen: (t, a, j) => S.portalOffenUnterwegs(pool, t, a, j), kurzabruf: async (a) => { unterwegs.push(a.companyIds[0]); return { angestossen: a.companyIds, geparkt: [], unbekannt: [], nichtUnterstuetzt: [] }; } };
+  let unterwegs = [];
+  const runde = async (portal) => {
+    const offen = (await S.listeLeads(pool, "t1", { streckeId: s3.id, status: ["pruefung"], limit: 500, offset: 0 })).items;
+    const dran = await P.pruefbareLeads(wer, s3, { pruefen: offen, alle: offen }, { limit: 100, portal }, abhV);
+    const zuvor = unterwegs.length;
+    for (const l of dran) await P.pruefeLead(pool, wer, s3, l, { anstossen: true, portal }, abhV);
+    return { dran: dran.length, neu: unterwegs.length - zuvor };
+  };
+  let r = await runde(meldung());
+  assert.deepEqual(r, { dran: 15, neu: 15 }, "30 Abfragen auf einmal = 15 Registerabrufe, die Auswahl nennt genau diese");
+  r = await runde(meldung());
+  assert.deepEqual(r, { dran: 0, neu: 0 }, "alle unterwegs: kein Lauf, der doch nur wartet");
+
+  let gescheitert = 0;
+  let gesamt = 15;
+  for (let m = 5; m < 60; m += 5) {
+    uhr = new Date(Date.parse("2026-12-16T10:00:00Z") + m * 60_000);
+    // Der Rechner arbeitet ab; jeder fünfte Abruf bleibt ohne Antwort und steht nicht im Buch.
+    for (const [i, id] of unterwegs.entries()) {
+      const fehl = i % 5 === 4;
+      await schritt(id, fehl ? "failed" : "completed", uhr);
+      if (fehl) gescheitert++;
+      else { buch.push(uhr.getTime(), uhr.getTime()); da.add(id); }
+    }
+    unterwegs = [];
+    gesamt += (await runde(meldung())).neu;
+  }
+  assert.equal(buch.length + unterwegs.length * 2, 120, "genau 120 beantwortete Abfragen in der Stunde");
+  assert.ok(gescheitert > 0 && gesamt === 60 + gescheitert, `für ${gescheitert} Ausfälle kamen andere Leads dran`);
+  assert.equal((await runde({ frei: 1, offen: 0 })).neu, 0, "eine freie Abfrage reicht nicht für einen Abruf");
+  assert.equal((await runde({ frei: 120, offen: 40 })).neu, 0, "ein laufender Import auf dem Rechner geht vor");
+});
+await pruefe("Auswahl: Eingetroffenes sofort, am weitesten Gekommene zuerst, verlorene Abrufe halten nichts auf", async () => {
+  const s4 = await S.speichereStrecke(pool, "t1", "anna", null, { name: "Auswahl", stufen: eingabe.stufen, kriterien: [k("person.alter", "kleiner", 60), k("person.istGesellschafter", "gleich", true)] });
+  const neu = async (id) => (await S.legeLeadAn(pool, "t1", "emil", s4, { streckeId: s4.id, companyId: id, companyName: id }, MO)).lead;
+  const leads = [await neu("DE_W_neu"), await neu("DE_W_reg"), await neu("DE_W_fertig"), await neu("DE_W_laeuft")];
+  const daten = {
+    DE_W_neu: { personen: [], stand: stand(0) },
+    DE_W_reg: { personen: [gf({ "person.alter": w(50) })], stand: stand(1) },
+    DE_W_fertig: { personen: [gf({ "person.alter": w(70) })], stand: stand(1) },
+    DE_W_laeuft: { personen: [], stand: stand(0, 1) },
+  };
+  const uhr = new Date("2026-12-17T10:00:00Z");
+  const a = { ladeFelder: async (ids) => new Map(ids.map((id) => [id, { companyId: id, name: id, werte: {}, ...daten[id] }])), jetzt: () => uhr };
+  const wahl = async (portal) => (await P.pruefbareLeads({ tenantId: "t1", actorId: "emil" }, s4, { pruefen: leads, alle: leads }, { limit: 100, portal }, a)).map((l) => l.companyId);
+  assert.deepEqual(await wahl({ frei: 120, offen: 0 }), ["DE_W_fertig", "DE_W_reg", "DE_W_neu"]);
+  assert.deepEqual(await wahl({ frei: 7, offen: 0 }), ["DE_W_fertig", "DE_W_reg"]);
+  assert.deepEqual(await wahl({ frei: 4, offen: 0 }), ["DE_W_fertig"], "für die Liste wird gespart, statt neue Leads vorzuziehen");
+  const verloren = { am: "2026-12-17T07:30:00Z", versuche: 1 };
+  await pool.query(`UPDATE "KontaktLead" SET "pruefStand" = $2::jsonb WHERE "id" = $1`, [leads[3].id, JSON.stringify({ angestossen: { 1: verloren } })]);
+  await schritt("DE_W_laeuft", "pending", new Date(verloren.am));
+  assert.equal(await S.portalOffenUnterwegs(pool, "t1", "emil", new Date("2026-12-17T08:30:00Z")), 2);
+  assert.equal(await S.portalOffenUnterwegs(pool, "t1", "emil", uhr), 0, "nach zwei Stunden gilt der Abruf als verloren");
+});
+await pruefe("Monatskontingent ausgeschöpft: kein neuer Versuch in jeder Runde, nach sechs Stunden wieder", async () => {
+  const s6 = await S.speichereStrecke(pool, "t1", "anna", null, { name: "Kontingent", stufen: eingabe.stufen, kriterien: [k("person.alter", "kleiner", 60)] });
+  const wer = { tenantId: "t1", actorId: "emil" };
+  let l = (await S.legeLeadAn(pool, "t1", "emil", s6, { streckeId: s6.id, companyId: "DE_K", companyName: "K GmbH" }, MO)).lead;
+  let uhr = new Date("2026-12-17T10:00:00Z");
+  let voll = true;
+  const a = { ...abh, jetzt: () => uhr, ladeFelder: async () => new Map([["DE_K", { companyId: "DE_K", name: "K GmbH", werte: {}, personen: [], stand: stand(0) }]]), kurzabruf: async (x) => ({ angestossen: voll ? [] : x.companyIds, geparkt: voll ? x.companyIds : [], unbekannt: [], nichtUnterstuetzt: [] }) };
+  const portal = { frei: 120, offen: 0 };
+  const dran = async () => (await P.pruefbareLeads(wer, s6, { pruefen: [l], alle: [l] }, { limit: 100, portal }, a)).length;
+  assert.equal(await dran(), 1);
+  l = (await P.pruefeLead(pool, wer, s6, l, { anstossen: true, portal }, a)).lead;
+  assert.ok(l.pruefStand.geparktAm); assert.equal(await dran(), 0);
+  uhr = new Date("2026-12-17T16:01:00Z"); voll = false;
+  assert.equal(await dran(), 1);
+  l = (await P.pruefeLead(pool, wer, s6, l, { anstossen: true, portal }, a)).lead;
+  assert.equal(l.pruefStand.geparktAm, undefined); assert.equal(l.pruefStand.angestossen["1"].versuche, 1);
+});
+await pruefe("Liste da, Abdruck nicht geladen: erneut abrufen statt Prüfliste", async () => {
+  const s5 = await S.speichereStrecke(pool, "t1", "anna", null, { name: "Abdruck", stufen: eingabe.stufen, kriterien: [k("person.rolleSeitJahre", "mindestens", 3), k("person.istGesellschafter", "gleich", true)] });
+  const l = (await S.legeLeadAn(pool, "t1", "emil", s5, { streckeId: s5.id, companyId: "DE_AD", companyName: "AD GmbH" }, MO)).lead;
+  const a = (werte) => ({ ...abh, jetzt: () => new Date("2026-12-17T10:00:00Z"), ladeFelder: async () => new Map([["DE_AD", { companyId: "DE_AD", name: "AD GmbH", werte: {}, personen: [gf(werte)], stand: stand(2) }]]) });
+  const vorher = abrufe.length;
+  let r = await P.pruefeLead(pool, { tenantId: "t1", actorId: "emil" }, s5, l, { anstossen: false }, a({ "person.istGesellschafter": w(true) }));
+  assert.equal(r.urteil, "offen"); assert.equal(r.lead.status, "pruefung");
+  r = await P.pruefeLead(pool, { tenantId: "t1", actorId: "emil" }, s5, r.lead, { anstossen: true }, a({ "person.istGesellschafter": w(true) }));
+  assert.equal(r.angestossen, "gesellschafter"); assert.equal(abrufe.length, vorher + 1); assert.equal(abrufe.at(-1).mitBestelldatum, true);
+  r = await P.pruefeLead(pool, { tenantId: "t1", actorId: "emil" }, s5, r.lead, { anstossen: true }, a({ "person.istGesellschafter": w(true), "person.rolleSeitJahre": w(null, "Chronologischer Abdruck") }));
+  assert.equal(r.urteil, "pruefliste", "gelesen, aber ohne Datum: ein Mensch entscheidet");
 });
 
 console.log("Rechte und Kennzahlen");
@@ -529,8 +628,9 @@ await pruefe("ohne Zufuhr an der Strecke und mit unbekanntem Ort: benannter Fehl
   await assert.rejects(() => Z.fuelleNach(pool, cleo, fremd, {}, zufuhrAbh()), (e) => e.code === "ort_unbekannt");
 });
 await pruefe("Vorschau nimmt nichts auf; UG und gelöschte Firmen fallen schon aus den Stammdaten heraus", async () => {
-  zs = await S.speichereStrecke(pool, "t1", "anna", null, { ...eingabe, name: "Mit Zufuhr", zufuhr: { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE" } });
-  assert.deepEqual(zs.zufuhr, { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE" });
+  zs = await S.speichereStrecke(pool, "t1", "anna", null, { ...eingabe, name: "Mit Zufuhr", zufuhr: { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE", inPruefung: 20 } });
+  assert.deepEqual(zs.zufuhr, { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE", inPruefung: 20 });
+  assert.deepEqual(Z.zufuhrZiele({ tagesziel: 2, zufuhr: { ...zs.zufuhr, inPruefung: undefined } }), { inPruefung: 60, vorrat: 6 }, "ohne Angabe genug für 120 Registerabfragen je Stunde");
   assert.deepEqual(Z.zufuhrZiele(zs), { inPruefung: 20, vorrat: 6 });
   const v = await Z.fuelleNach(pool, cleo, zs, { vorschau: true }, zufuhrAbh());
   assert.equal(v.aufgenommen.length, 20, "Bedarf = so viele sollen in Prüfung stehen");
@@ -581,7 +681,7 @@ await pruefe("Umkreis durchgesehen: erschöpft, 30 Tage Ruhe, danach ein neuer D
   assert.equal(r.gesperrt, 1); assert.ok(r.schonLead > 250); assert.equal(r.erschoepft, true); assert.ok(firmenAufrufe > vorher, "nach 30 Tagen wird wieder gesucht");
 });
 await pruefe("geänderte Zufuhr (anderer Ort) beginnt von vorn; unveränderte behält den Stand", async () => {
-  const gleich = await S.speichereStrecke(pool, "t1", "anna", zs.id, { ...eingabe, name: "Mit Zufuhr", zufuhr: { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE" } });
+  const gleich = await S.speichereStrecke(pool, "t1", "anna", zs.id, { ...eingabe, name: "Mit Zufuhr", zufuhr: { art: "register", near: "Bielefeld", radiusKm: 20, country: "DE", inPruefung: 20 } });
   assert.ok((await S.leseZufuhrStand(pool, "t1", gleich.id)).nach);
   await S.speichereStrecke(pool, "t1", "anna", zs.id, { ...eingabe, name: "Mit Zufuhr", zufuhr: { art: "register", near: "Herford", radiusKm: 10, country: "DE" } });
   assert.deepEqual(await S.leseZufuhrStand(pool, "t1", zs.id), {});

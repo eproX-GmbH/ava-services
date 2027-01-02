@@ -7,7 +7,8 @@
 // abgeleitet, nicht angenommen.
 
 const load = async (p: string) => { const m: any = await import(p); return m.default && typeof m.default === "object" && Object.keys(m.default).length > 0 ? m.default : m; };
-const { zeitplanFaellig, naechsterZeitplanStart, heutigerTermin, QUELLE_PAUSE_MS } = await load("../src/main/workflows/zeitplan.ts");
+const { zeitplanFaellig, naechsterZeitplanStart, heutigerTermin, istLeadPruefung, QUELLE_PAUSE_MS } = await load("../src/main/workflows/zeitplan.ts");
+const { portalStandAus } = await load("../src/main/kontaktstrecke/portal-stand.ts");
 const { triggerAenderung } = await load("../src/main/workflows/store.ts");
 
 let fails = 0;
@@ -83,6 +84,16 @@ check(faellig(STUNDE, um(10, 0), { letzter: um(9, 0) }).faellig === true, "60 Mi
 check(faellig(STUNDE, um(10, 0), { letzter: um(9, 30) }).faellig === false, "30 Minuten: nicht fällig");
 check(faellig(STUNDE, um(10, 0)).faellig === true, "noch nie gelaufen: fällig");
 check(heutigerTermin(STUNDE, um(10, 0)) === null, "Intervall hat keinen Uhrzeit-Termin");
+
+console.log("Lead-Prüfung einer Strecke wartet nicht auf den Takt");
+const LEADS = { kind: "schedule" as const, intervalMinutes: 60, companySource: { kind: "strecke" as const, streckeId: "ks_1", status: "pruefung" as const, limit: 100 } };
+check(istLeadPruefung(LEADS) === true, "der Ablauf „Leads prüfen“ sieht öfter nach");
+check(istLeadPruefung({ ...LEADS, companySource: { kind: "strecke", streckeId: "ks_1", stufe: "opener", limit: 100 } }) === false, "Stufen vorbereiten behält den Takt");
+check(istLeadPruefung({ ...LEADS, companySource: { kind: "strecke", streckeId: "ks_1", status: "aktiv" } }) === false, "andere Leads auch");
+check(istLeadPruefung({ ...LEADS, intervalMinutes: 240 }) === false && istLeadPruefung({ ...LEADS, weekdays: [1] }) === false, "bewusst seltener oder nur an Wochentagen: bleibt so");
+check(istLeadPruefung(STUNDE) === false && istLeadPruefung({ kind: "manual" }) === false, "andere Abläufe unberührt");
+check(JSON.stringify(portalStandAus({ gesamt: 90, grenze: 120, laeufe: 3, listen: 2 })) === JSON.stringify({ frei: 30, offen: 18 }), "Spielraum am Portal aus dem Abfragebuch");
+check(portalStandAus({ gesamt: 130, grenze: 120, laeufe: 0, listen: 0 }).frei === 0, "über der Grenze: nichts frei");
 
 console.log("Nächster Start (Workflow-Karte, Heute-Liste)");
 const n = (t: object, jetzt: Date, o: Parameters<typeof lage>[1] = {}) => naechsterZeitplanStart(t, lage(jetzt, o).lage);

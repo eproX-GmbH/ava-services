@@ -19,6 +19,12 @@ export type ZeitplanTrigger = Extract<WorkflowTrigger, { kind: "schedule" }>;
 
 /** Fenster nach der Uhrzeit, in dem ein Termin ohne Nachholen noch startet. */
 export const AT_FENSTER_MS = 20 * 60_000;
+/**
+ * Die Lead-Pruefung einer Kontaktstrecke wartet nicht auf ihren Takt: So oft wird nachgesehen, ob ein
+ * Lead weiterkommt. Sonst laegen die Daten eines Abrufs bis zum naechsten Lauf (Standard eine Stunde)
+ * unbeachtet, und die Abfragen am Registerportal blieben liegen (Joyce 2027-01-02).
+ */
+export const PRUEFRUNDE_MS = 5 * 60_000;
 /** Pause nach einer nicht lesbaren Firmenquelle, bevor das Nachholen es erneut versucht. */
 export const QUELLE_PAUSE_MS = 15 * 60_000;
 
@@ -47,6 +53,16 @@ export interface Faelligkeit {
   termin?: Date;
   /** Der Lauf startet ausserhalb des 20-Minuten-Fensters, also als Nachholen. */
   nachgeholt?: boolean;
+}
+
+/**
+ * Prueft dieser Zeitplan die Leads einer Strecke? Nur mit einem Takt bis zu einer Stunde: Wer
+ * seltener oder nur an bestimmten Tagen pruefen laesst, hat das so gewollt.
+ */
+export function istLeadPruefung(t: WorkflowTrigger): boolean {
+  if (t.kind !== "schedule" || !t.intervalMinutes || t.intervalMinutes > 60 || (t.weekdays?.length ?? 0) > 0) return false;
+  const q = t.companySource;
+  return q?.kind === "strecke" && !!q.streckeId && !q.stufe && (q.status ?? "pruefung") === "pruefung";
 }
 
 /** Heutiger Termin eines Uhrzeit-Triggers (lokale Zeit) oder null (Intervall, kein at, falscher Wochentag). */

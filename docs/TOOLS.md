@@ -1891,7 +1891,7 @@ _Parameter:_
 
 _Datei:_ `services/desktop/src/main/agent/tools/kontaktstrecke.ts`
 
-Legt für jede Stufe einer Kontaktstrecke einen Ablauf an (oder bringt vorhandene auf den Stand der Strecke), der regelmäßig die fälligen Leads vorbereitet: Mail-Entwurf ins Postfach, LinkedIn-Text zum Kopieren, Brief als Dokument, Leitfaden für den Anruf. Dazu ein Ablauf für die Tagesfreigabe und einer für die Prüfung neuer Leads. Die Abläufe versenden nichts: Sie bereiten vor und halten das fest; ausführen und bestätigen bleibt beim Menschen. Nach strecke_einrichten anbieten. takt = Abstand in Minuten (Standard 60, mindestens 15).
+Legt für jede Stufe einer Kontaktstrecke einen Ablauf an (oder bringt vorhandene auf den Stand der Strecke), der regelmäßig die fälligen Leads vorbereitet: Mail-Entwurf ins Postfach, LinkedIn-Text zum Kopieren, Brief als Dokument, Leitfaden für den Anruf. Dazu ein Ablauf für die Tagesfreigabe und einer für die Prüfung neuer Leads. Die Abläufe versenden nichts: Sie bereiten vor und halten das fest; ausführen und bestätigen bleibt beim Menschen. Nach strecke_einrichten anbieten. takt = Abstand in Minuten (Standard 60, mindestens 15). Die Prüfung neuer Leads wartet darauf nicht: Solange takt höchstens 60 ist, geht sie weiter, sobald Daten da sind und am Registerportal Platz ist.
 
 _Parameter:_
 - `streckeId: string` (required)

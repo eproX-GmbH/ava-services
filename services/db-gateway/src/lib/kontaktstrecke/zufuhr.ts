@@ -65,10 +65,17 @@ export interface ZufuhrErgebnis {
   bedarf: number;
 }
 
+/**
+ * So viele Leads stehen ohne eigene Angabe mindestens in Pruefung. Ein neuer Lead kostet zwei
+ * Registerabfragen; mit 60 reicht der Zulauf fuer die 120, die ein Rechner je Stunde stellt, auch
+ * wenn nur einmal je Stunde nachgefuellt wird (bis 2027-01-02: 20).
+ */
+const IN_PRUEFUNG_MINDESTENS = 60;
+
 /** Wie viele Leads gleichzeitig in Pruefung stehen sollen und ab welchem Vorrat nichts nachkommt. */
 export function zufuhrZiele(strecke: Pick<Strecke, "tagesziel" | "zufuhr">): { inPruefung: number; vorrat: number } {
   const tag = strecke.tagesziel ?? 10;
-  return { inPruefung: strecke.zufuhr?.inPruefung ?? Math.max(20, tag * 2), vorrat: tag * 3 };
+  return { inPruefung: strecke.zufuhr?.inPruefung ?? Math.max(IN_PRUEFUNG_MINDESTENS, tag * 2), vorrat: tag * 3 };
 }
 
 export class ZufuhrFehler extends Error {

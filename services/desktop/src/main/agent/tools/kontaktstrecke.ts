@@ -1249,7 +1249,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
     category: "strecke",
     description:
       "Legt für jede Stufe einer Kontaktstrecke einen Ablauf an (oder bringt vorhandene auf den Stand der Strecke), der regelmäßig die fälligen Leads vorbereitet: Mail-Entwurf ins Postfach, LinkedIn-Text zum Kopieren, Brief als Dokument, Leitfaden für den Anruf. Dazu ein Ablauf für die Tagesfreigabe und einer für die Prüfung neuer Leads. " +
-      "Die Abläufe versenden nichts: Sie bereiten vor und halten das fest; ausführen und bestätigen bleibt beim Menschen. Nach strecke_einrichten anbieten. takt = Abstand in Minuten (Standard 60, mindestens 15).",
+      "Die Abläufe versenden nichts: Sie bereiten vor und halten das fest; ausführen und bestätigen bleibt beim Menschen. Nach strecke_einrichten anbieten. takt = Abstand in Minuten (Standard 60, mindestens 15). Die Prüfung neuer Leads wartet darauf nicht: Solange takt höchstens 60 ist, geht sie weiter, sobald Daten da sind und am Registerportal Platz ist.",
     parameters: { type: "object", properties: { streckeId: { type: "string" }, takt: { type: "integer", description: "Minuten zwischen zwei Läufen, Standard 60" } }, required: ["streckeId"] },
     schema: yup.object({ streckeId: yup.string().trim().required(), takt: yup.number().integer().min(15).max(1440).optional() }),
     run: async (args, c) => {
@@ -1267,6 +1267,7 @@ export function buildKontaktstreckeTools(deps: KontaktstreckeToolDeps): Tool[] {
               `Abläufe für „${s.name}“ anlegen?\n\n${plan.map((p) => `• ${p.def.name}`).join("\n")}\n\n` +
               `Sie laufen alle ${args.takt ?? 60} Minuten, solange AVA läuft, und bereiten vor, ohne jedes Mal zu fragen: Entwürfe ablegen, Texte und Dokumente erstellen, Schritte festhalten. Versendet wird dabei nichts.` +
               (anzuhalten.length > 0 ? `\n\nDie Strecke sucht nicht mehr selbst; angehalten wird: ${anzuhalten.map((w) => `„${w.name}“`).join(", ")}` : "") +
+              (s.kriterien.length > 0 && (args.takt ?? 60) <= 60 ? `\n\nDie Prüfung neuer Leads läuft dazwischen weiter, sobald Daten da sind und am Registerportal Platz ist.` : "") +
               (plan.some((p) => p.hinweis) ? `\n\nHinweise:\n${plan.filter((p) => p.hinweis).map((p) => `• ${p.hinweis}`).join("\n")}` : ""),
             confirmValue: "ja",
             options: [{ value: "ja", label: "Anlegen" }, { value: "nein", label: "Verwerfen" }],

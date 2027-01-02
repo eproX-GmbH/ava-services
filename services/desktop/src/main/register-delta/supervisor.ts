@@ -22,6 +22,7 @@ import { featureEnabled, onOrgPolicyChange } from "../org-policy";
 import { resolveProducerDirUnder } from "../producer-dirs";
 import { power, spawner } from "../../core/platform";
 import type { PortalVerbrauch } from "../../shared/portal-verbrauch";
+import { portalStandAus, type PortalStand } from "../kontaktstrecke/portal-stand";
 import { PORTAL_JE_STUNDE, PortalBuch } from "./portal-buch";
 import { MithelfenSettingsStore, type MithelfenQuelle } from "./settings-store";
 
@@ -164,6 +165,14 @@ export class MithelfenSupervisor extends EventEmitter {
     for (const e of eintraege) jeZweck[e.zweck]++;
     const anspruch = this.buch?.anspruch() ?? null;
     return { gesamt: eintraege.length, grenze: PORTAL_JE_STUNDE, jeZweck, listenWarten: anspruch?.listen ?? 0, importAktiv: anspruch !== null };
+  }
+
+  /** Spielraum am Registerportal fuer die Lead-Pruefung; null ohne Abfragebuch. */
+  portalStand(): PortalStand | null {
+    const eintraege = this.buch?.eintraege() ?? null;
+    if (!eintraege) return null;
+    const anspruch = this.buch?.anspruch() ?? null;
+    return portalStandAus({ gesamt: eintraege.length, grenze: PORTAL_JE_STUNDE, laeufe: anspruch?.laeufe ?? 0, listen: anspruch?.listen ?? 0 });
   }
 
   verlauf(): MithelfenVerlauf {

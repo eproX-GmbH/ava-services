@@ -10,17 +10,21 @@ fragen:
   - der umkreis ist durchgesehen was nun
   - leads nur noch aus meinem workflow, keine eigene suche
   - mehrere personen einer firma als leads aufnehmen
+  - wie schnell prüft ava die leads einer strecke
+  - leads in prüfung kommen nicht voran
 schlagworte: [kandidaten, neue leads, suchen, finden, zufuhr, umkreis, region, ort, radius, handelsregister, auffüllen, nachfüllen, vorrat, vorprüfung, kontingent, workflow, abschalten, personen, gesellschafter]
 aktionen:
   - { art: chat_vorschlag, ziel: "Such neue Kandidaten für meine Kontaktstrecke. Ich nenne dir Ort und Umkreis.", label: "Kandidaten suchen" }
 gilt_fuer: [alle]
-stand: 2026-12-28
+stand: 2027-01-02
 ---
 Neue Leads musst du nicht selbst heraussuchen. Nenn mir für eine Strecke einen Ort und einen Umkreis, zum Beispiel „30 km um Bielefeld“. Dann sehe ich die Firmen aus dem Handelsregister durch, die dort ihren Sitz haben, und nehme passende als Leads auf.
 
 Aufgenommen wird nur, was im Register aktiv ist, in deiner Organisation noch kein Lead ist und keine Kontaktsperre trägt. Was schon an der Rechtsform oder einem anderen Kriterium scheitert, das sich ohne Abruf entscheiden lässt, fällt gleich heraus. Alle weiteren Kriterien prüfe ich danach je Lead.
 
-Ich fülle nur nach Bedarf auf: so viele, dass der Vorrat an geprüften Leads für etwa drei Arbeitstage reicht. Ist der Vorrat voll, kommt nichts nach. Die Suche merkt sich, wie weit sie ist. Ist der Umkreis durchgesehen, sage ich es dir; dann hilft ein größerer Umkreis oder ein anderer Ort.
+Ich fülle nur nach Bedarf auf: so viele, dass der Vorrat an geprüften Leads für etwa drei Arbeitstage reicht. Bis dahin stehen ohne andere Angabe bis zu 60 Kandidaten gleichzeitig in Prüfung. Ist der Vorrat voll, kommt nichts nach. Die Suche merkt sich, wie weit sie ist. Ist der Umkreis durchgesehen, sage ich es dir; dann hilft ein größerer Umkreis oder ein anderer Ort.
+
+Solange AVA läuft, sehe ich alle fünf Minuten nach, welche Leads weiterkommen. Dafür darf eine Strecke alle 120 Abfragen nutzen, die ich je Stunde und Rechner am Registerportal einplane; was dort scheitert, zählt nicht mit. Ein neuer Kandidat kostet etwa zwei Abfragen, Gesellschafterliste und Abdruck zusammen etwa sieben. Nimmst du selbst Firmen auf, gehen sie vor. Ist die Stunde ausgeschöpft, geht es von selbst weiter, sobald wieder Platz ist.
 
 Die Prüfung der Registerdaten eines Kandidaten zählt nicht als aktive Firma in deinem Tarif. Erst wer alle Pflichtkriterien erfüllt und vollständig aufbereitet wird, zählt.
 

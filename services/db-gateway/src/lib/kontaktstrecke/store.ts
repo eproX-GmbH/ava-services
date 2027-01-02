@@ -232,6 +232,13 @@ export async function leseLeadsZuFirma(db: Abfrage, tenantId: string, companyId:
   return mitFirmennamen(db, tenantId, r.rows.map(zeileLead));
 }
 
+/** Saemtliche Leads zu mehreren Firmen (ohne Reihenfolge), fuer die Auswahl der Pruefung. */
+export async function leseLeadsZuFirmen(pool: Pool, tenantId: string, companyIds: string[]): Promise<Lead[]> {
+  if (companyIds.length === 0) return [];
+  const r = await pool.query(`${LEAD_SELECT} WHERE l."tenantId" = $1 AND l."companyId" = ANY($2::text[])`, [tenantId, companyIds]);
+  return r.rows.map(zeileLead);
+}
+
 /** Der Hauptlead einer Firma; hat sie nur einen Lead, ist es dieser. */
 export async function leseLeadZuFirma(pool: Pool, tenantId: string, companyId: string): Promise<Lead | null> {
   return (await leseLeadsZuFirma(pool, tenantId, companyId))[0] ?? null;
@@ -747,6 +754,38 @@ export async function portalLastLetzteStunde(pool: Pool, tenantId: string, actor
        CROSS JOIN LATERAL jsonb_each(COALESCE(l."pruefStand"->'angestossen', '{}'::jsonb)) AS e(key, value)
       WHERE l."tenantId" = $1 AND l."zustaendig" = $2
         AND (e.value->>'am')::timestamptz > $3::timestamptz - INTERVAL '60 minutes'`,
+    [tenantId, actorId, jetzt.toISOString()],
+  );
+  return Number(r.rows[0]?.last ?? 0);
+}
+
+/**
+ * Davon noch unterwegs: angestossen, aber der Rechner des Mitglieds hat den Registerschritt der Firma
+ * noch nicht beendet (Erledigtes und Gescheitertes steht im Abfragebuch des Rechners). Nach zwei
+ * Stunden zaehlt ein Abruf nicht mehr: Dann ist er verloren gegangen und darf nichts aufhalten.
+ */
+export async function portalOffenUnterwegs(pool: Pool, tenantId: string, actorId: string, jetzt: Date = new Date()): Promise<number> {
+  const r = await pool.query<{ last: number | string | null }>(
+    `WITH gestartet AS (
+       SELECT l."companyId", e.key, MAX((e.value->>'am')::timestamptz) AS am
+         FROM "KontaktLead" l
+         CROSS JOIN LATERAL jsonb_each(COALESCE(l."pruefStand"->'angestossen', '{}'::jsonb)) AS e(key, value)
+        WHERE l."tenantId" = $1 AND l."zustaendig" = $2 AND e.key IN ('1', '2')
+          AND (e.value->>'am')::timestamptz > $3::timestamptz - INTERVAL '2 hours'
+        GROUP BY l."companyId", e.key
+     ), stand AS (
+       SELECT "companyId",
+              MAX("updatedAt") FILTER (WHERE state IN ('pending', 'in_progress')) AS offen,
+              MAX("updatedAt") FILTER (WHERE state NOT IN ('pending', 'in_progress')) AS beendet
+         FROM "EntityProgress"
+        WHERE producer = 'structured-content' AND "companyId" IN (SELECT "companyId" FROM gestartet)
+        GROUP BY "companyId"
+     )
+     SELECT COALESCE(SUM(CASE g.key WHEN '1' THEN 2 ELSE 7 END), 0) AS last
+       FROM gestartet g LEFT JOIN stand s ON s."companyId" = g."companyId"
+      WHERE (s.offen IS NOT NULL AND (s.beendet IS NULL OR s.offen >= s.beendet))
+         -- eben erst angestossen, der Schritt ist noch nicht vermerkt
+         OR (g.am > $3::timestamptz - INTERVAL '3 minutes' AND (s.beendet IS NULL OR s.beendet AT TIME ZONE 'UTC' < g.am))`,
     [tenantId, actorId, jetzt.toISOString()],
   );
   return Number(r.rows[0]?.last ?? 0);

@@ -79,6 +79,52 @@ const vormerken = { name: "Heute", type: "tool", mode: "perItem", parameters: { 
 const auf = (args) => ({ name: "Aufräumen", type: "tool", parameters: { tool: "neue_firmen_aufraeumen", args } });
 const kette = (...namen) => Object.fromEntries(namen.slice(0, -1).map((a, i) => [a, { main: [[{ node: namen[i + 1], index: 0 }]] }]));
 
+console.log("Lead-Prüfung der Kontaktstrecken");
+await pruefe("alle fünf Minuten, nur wer weiterkommt; der Spielraum am Registerportal geht mit; ohne Arbeit kein Lauf", async () => {
+  const { setzePortalStand } = await load("../src/main/kontaktstrecke/portal-stand.ts");
+  const anfragen = [];
+  let dran = [{ leadId: "l1", companyId: "DE_1", companyName: "Eins GmbH" }, { leadId: "l2", companyId: "DE_2", companyName: null }];
+  const geprueft = [];
+  const meldungen = [];
+  const tool = { name: "strecke_lead_pruefen", description: "", parameters: { type: "object", properties: {} }, parseArgs: (x) => x, preview: () => "", run: async (a) => { geprueft.push(a.companyId); return { urteil: "ok" }; } };
+  const service = new WorkflowService({
+    registry: { get: (n) => (n === tool.name ? tool : undefined), list: () => [tool] }, providers: { getStatus: () => ({ ready: true }) }, getAutonomyLevel: () => "mutating", getTier: () => null, isSignedIn: () => true, emit: () => {},
+    audit: (e) => meldungen.push(e.action), notify: () => {}, featureEnabled: () => true, gatewayRequest: async (pfad) => { anfragen.push(pfad); return { items: dran }; }, getActorId: () => "a",
+  }, mkdtempSync(join(tmpdir(), "pruefrunde-wf-")));
+  service.save({
+    name: "Strecke: Leads prüfen", description: "", variables: {}, enabled: true, settings: { ...DEFAULT_WORKFLOW_SETTINGS, scope: "company" }, origin: { kind: "manual" },
+    nodes: [{ id: "n0", name: "Start", type: "trigger", position: [0, 0], parameters: {} }, { id: "n1", name: "Prüfen", type: "tool", mode: "allItems", confirmed: true, position: [200, 0], parameters: { tool: tool.name, args: { companyId: "{{ $company.companyId }}" } } }],
+    connections: { Start: { main: [[{ node: "Prüfen", index: 0 }]] } },
+    trigger: { kind: "schedule", intervalMinutes: 60, companySource: { kind: "strecke", streckeId: "ks_1", status: "pruefung", limit: 100 } },
+  }, { createdBy: "user" });
+  const echt = Date.now;
+  let uhr = echt();
+  Date.now = () => uhr;
+  try {
+    setzePortalStand(() => ({ frei: 77, offen: 4 }));
+    await service.tick();
+    assert.deepEqual(geprueft, ["DE_1", "DE_2"]);
+    assert.equal(anfragen.at(-1), "/v1/kontaktstrecke/pruefbar?streckeId=ks_1&limit=100&portalFrei=77&portalOffen=4");
+    uhr += 60_000;
+    await service.tick();
+    assert.equal(anfragen.length, 1, "eine Minute später noch nicht");
+    uhr += 4 * 60_000;
+    dran = [dran[0]];
+    await service.tick();
+    assert.deepEqual(geprueft, ["DE_1", "DE_2", "DE_1"], "dieselbe Firma darf nach fünf Minuten weiter, nicht erst nach dem Takt");
+    dran = [];
+    setzePortalStand(() => null);
+    uhr += 5 * 60_000;
+    await service.tick();
+    assert.equal(anfragen.at(-1), "/v1/kontaktstrecke/pruefbar?streckeId=ks_1&limit=100", "ohne Abfragebuch schätzt das Gateway");
+    assert.equal(geprueft.length, 3);
+    assert.ok(!meldungen.includes("workflow.run.skipped") && !meldungen.includes("workflow.run.error"), meldungen.join());
+  } finally {
+    Date.now = echt;
+    setzePortalStand(() => null);
+  }
+});
+
 console.log("Neue Firmen aufräumen (PM-2026-0093)");
 await pruefe("nur neu importierte Firmen werden entfernt; die vorhandene bleibt, Heute-Eintraege bleiben mit Weg und Anlass", async () => {
   const u = umgebung();
