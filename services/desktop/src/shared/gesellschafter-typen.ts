@@ -50,6 +50,8 @@ export interface EntscheiderStand {
 export interface GesellschafterZeile {
   id: number;
   companyId: string;
+  /** Name der gehaltenen Firma (`companyId`), nur in `beteiligungen`. */
+  companyName?: string | null;
   listeDatum: string;
   typ: "PERSON" | "FIRMA";
   personId: string | null;

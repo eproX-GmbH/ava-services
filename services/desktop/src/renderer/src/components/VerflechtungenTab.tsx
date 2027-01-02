@@ -17,7 +17,7 @@ import { FirmaUebernehmen, useIstUebernommen } from "../routes/firma-uebernehmen
 type Knoten = { id: string; typ: "FIRMA" | "PERSON"; name: string; land?: string | null; registerStatus?: string | null; insolvencyStatus?: string | null; geburtsjahr?: number | null; wohnort?: string | null; tiefe: number };
 type Kante = { von: string; nach: string; art: "BETEILIGUNG" | "GESCHAEFTSFUEHRUNG" | "PROKURA" | "REGISTERPERSON" | "ADRESSE"; prozent?: number | null; nennbetragEur?: number | null; aktuell: boolean; seit?: string | null; bis?: string | null; quelle: string };
 type Netz = { companyId: string; tiefe: number; knoten: Knoten[]; kanten: Kante[]; abgeschnitten: boolean };
-type Beteiligung = { id: number; companyId: string; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean; seit?: Beginn | null };
+type Beteiligung = { id: number; companyId: string; companyName?: string | null; listeDatum: string; typ: "PERSON" | "FIRMA"; personId: string | null; personName: string | null; geburtsjahr: number | null; wohnort: string | null; gesellschafterCompanyId: string | null; gesellschafterFirmaText: string | null; gesellschafterFirmaName?: string | null; anteileNummern: string | null; nennbetragEur: number | null; prozent: number | null; prozentGerechnet?: boolean; veraenderung: string | null; konfidenz: number; unsicher: boolean; seit?: Beginn | null };
 type Stand = { geprueftAt: string; listeDatum: string | null; ergebnis: "LISTE" | "KEINE" | "UNSICHER" | "FEHLER"; format: string | null; modell: string | null; fehler: string | null; gruende: string[]; dokumentId: number | null };
 type Gesellschafter = { companyId: string; stand: Stand | null; gesellschafter: Beteiligung[]; beteiligungen: Beteiligung[]; gelesenListen?: string[]; ehemaligeGesellschafter?: EhemaligerGesellschafter[] };
 // K4: Angaben laut juengstem Konzernabschluss (Gateway /konzern-angaben).
@@ -701,7 +701,7 @@ export function VerflechtungenTab({ id, name }: { id: string; name: string | nul
             <ul>
               {gesellschafter.data.beteiligungen.map((b) => (
                 <li key={b.id}>
-                  <Link to={`/companies/${encodeURIComponent(b.companyId)}`}>{b.companyId}</Link>
+                  <Link to={`/companies/${encodeURIComponent(b.companyId)}`}>{b.companyName ?? b.companyId}</Link>
                   {b.prozent != null ? ` · ${b.prozent.toLocaleString("de-DE", { maximumFractionDigits: 2 })} %` : ""}
                   {b.nennbetragEur != null ? ` · ${eur.format(b.nennbetragEur)}` : ""}
                   <span className="muted small"> (Liste vom {datum(b.listeDatum)})</span>

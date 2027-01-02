@@ -206,7 +206,7 @@ export function buildCompanyTools(ctx: Ctx): Tool[] {
     name: "company_shareholders",
     description:
       "Gesellschafter einer deutschen Firma aus der neuesten Gesellschafterliste des Handelsregisters (Personen mit Geburtsjahr und Wohnort, Firmen mit Registerangabe, Nennbetrag, Prozent; `prozentGerechnet` = die Liste nennt nur Nennbetraege, die Quote ist aus Nennbetrag und Stammkapital gerechnet) " +
-      "sowie Beteiligungen der Firma an anderen Firmen. `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
+      "sowie Beteiligungen der Firma an anderen Firmen (`companyName` = Name der gehaltenen Firma). `stand` sagt, ob und wann die Liste gelesen wurde (LISTE, KEINE = keine Liste im Registerordner, UNSICHER/FEHLER = Lesung verworfen oder gescheitert, mit Grund in `fehler`; AVA versucht es nach einigen Stunden von selbst erneut). " +
       "Bei LISTE oder KEINE mit `fehler` ist nur ein spaeterer Leseversuch gescheitert, die Liste bleibt gueltig. Kein `stand` bei einer HRB-Firma = noch nicht gelesen, AVA holt es im Hintergrund nach. " +
       "`seit` je Gesellschafter = Datum der aeltesten gelesenen Liste, seit der er ohne Luecke genannt ist; `mindestens: true` heisst, der wirkliche Beginn kann frueher liegen (so sagen: 'seit mindestens …', nie als Eintrittsdatum). `gelesenListen` nennt die Daten aller gelesenen Listen; " +
       "bis zu drei fruehere Listen liest AVA im Hintergrund von selbst nach; will der Nutzer weiter zurueck oder nicht warten, bietet company_network_deepen mit `fruehereListen` die aelteren an. " +
